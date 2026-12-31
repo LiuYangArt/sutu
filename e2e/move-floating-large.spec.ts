@@ -166,9 +166,11 @@ async function createThreeLayerDocument(page: Page): Promise<void> {
 }
 
 async function fillLayer(page: Page, color: string): Promise<void> {
-  await page.evaluate((fillColor) => {
-    const win = window as Window & { __canvasFillLayer?: (color: string) => void };
-    win.__canvasFillLayer?.(fillColor);
+  await page.evaluate(async (fillColor) => {
+    const path = '/src/document/actions.ts';
+    const { dispatchDocumentAction } = await import(path);
+    if (!(await dispatchDocumentAction({ type: 'layer.fill', color: fillColor })))
+      throw Error('Move fixture fill rejected');
   }, color);
 }
 
@@ -617,7 +619,9 @@ test.describe('Floating Selection Move On Large Canvas', () => {
     expectPixel(samples[0]!, RED, 'source restored after return');
     expectPixel(samples[1]!, BLUE, 'left edge background');
   });
-  test('keeps tile-boundary move undo from clearing neighboring tiles', async ({ page }, testInfo) => {
+  test('keeps tile-boundary move undo from clearing neighboring tiles', async ({
+    page,
+  }, testInfo) => {
     testInfo.setTimeout(60000);
     await page.setViewportSize({ width: 3200, height: 2200 });
     const hardFailures: string[] = [];
@@ -664,13 +668,16 @@ test.describe('Floating Selection Move On Large Canvas', () => {
     await page.mouse.down();
     await page.mouse.move(to.x, to.y, { steps: 6 });
     await expect
-      .poll(async () => {
-        const pixel = await samplePresentedPixel(page, {
-          x: startCenter.x + moveDelta.dx,
-          y: startCenter.y,
-        });
-        return pixelMatches(pixel, RED);
-      }, { timeout: 10000 })
+      .poll(
+        async () => {
+          const pixel = await samplePresentedPixel(page, {
+            x: startCenter.x + moveDelta.dx,
+            y: startCenter.y,
+          });
+          return pixelMatches(pixel, RED);
+        },
+        { timeout: 10000 }
+      )
       .toBe(true);
     await page.mouse.up();
     await expect.poll(() => hasFloatingMoveSession(page), { timeout: 7000 }).toBe(true);
@@ -765,7 +772,8 @@ test.describe('Floating Selection Move On Large Canvas', () => {
       await page.keyboard.press('Control+D');
       await expect
         .poll(
-          async () => (await sampleFlattenedPixels(page, [{ label: 'anchored', ...targetCenter }]))[0],
+          async () =>
+            (await sampleFlattenedPixels(page, [{ label: 'anchored', ...targetCenter }]))[0],
           { timeout: 10000 }
         )
         .toEqual(expect.objectContaining(RED));

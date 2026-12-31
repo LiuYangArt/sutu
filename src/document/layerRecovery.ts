@@ -1,3 +1,4 @@
+import { checkpointScheduler } from './checkpointRetry';
 import type { Rect } from './patch';
 import { getCanvasEditCount } from '@/stores/canvasContentActivity';
 import { invoke } from '@/platform/adapter';
@@ -6,24 +7,23 @@ import { setLastRecoverableCheckpointFingerprint } from '@/stores/desktopWorkspa
 import { enqueueDesktopPersistTask } from '@/stores/desktopPersistenceQueue';
 import { documentTarget, sameDocument } from './transactions';
 
-// Only follow a contiguous sequence of known edits over a durable base.
-// Unrelated edits break the chain until the next complete autosave.
-let saveCheckpoint: (() => Promise<boolean>) | undefined;
+let recovery: ReturnType<typeof checkpointScheduler> | undefined;
 export function registerRecoveryCheckpoint(save: () => Promise<boolean>) {
-  saveCheckpoint = save;
+  recovery?.cancel();
+  recovery = checkpointScheduler(save);
 }
 export function requestRecoveryCheckpoint() {
-  const target = documentTarget();
   cursor = undefined;
   setLastRecoverableCheckpointFingerprint(null);
-  const save = saveCheckpoint;
-  if (!save) return;
-  // Allow the synchronous edit and history publication to finish before capture.
-  queueMicrotask(() => {
-    if (!sameDocument(target)) return;
-    void save().catch((error) => console.error('[Recovery] Checkpoint failed', error));
-  });
+  recovery?.schedule();
 }
+export function retryBackgroundCheckpoint() {
+  recovery?.schedule(true);
+}
+export async function waitForRecoveryCheckpoint() {
+  await recovery?.wait();
+}
+// Only follow a contiguous sequence of known edits over a durable base.
 function snapshot() {
   const doc = useDocumentStore.getState();
   return {
@@ -76,6 +76,7 @@ export function beginPixelEdit(id: string, region: Rect) {
 
 let cursor: Cursor | undefined;
 export function bindLayerCheckpoint(checkpointId: string | null) {
+  recovery?.cancel();
   cursor = checkpointId
     ? { ...snapshot(), checkpointId, footprints: new Map(), sequence: 0 }
     : undefined;

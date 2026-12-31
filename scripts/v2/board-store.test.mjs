@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { it, expect } from 'vitest';
 import { deflateSync } from 'node:zlib';
 import { crc32, createBoardFixture } from './board-store.mjs';
@@ -70,6 +71,60 @@ it('stores and retries RGBA8 and R8 atomically after close/reopen', () => {
     expect(() => db.submit({ ...third, expectedBoardVersion: 1 }, png, mask)).toThrow(
       'VERSION_CONFLICT'
     );
+  } finally {
+    db.close();
+  }
+});
+
+it('preserves a resolved review during a paused asset upload and rejects whole-board writes', async () => {
+  let db = createBoardFixture('b');
+  console.log('Review fixture', db.directory);
+  try {
+    db.submit(base, png);
+    const add = {
+      protocolVersion: 1,
+      operationId: 'add',
+      kind: 'callout.add',
+      boardId: 'b',
+      imageId: 'a',
+      calloutId: 'note',
+      expectedBoardVersion: 1,
+    };
+    db.review(add);
+    const stale = db.state();
+    const upload = {
+      ...base,
+      imageId: 'second',
+      asset: { ...asset, assetId: 'second' },
+      operationId: 'upload',
+      expectedBoardVersion: 2,
+    };
+    let release;
+    const pending = db.submitPrepared(
+      upload,
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+        })
+    );
+    db.review({ ...add, operationId: 'resolve', kind: 'callout.resolve', expectedBoardVersion: 2 });
+    release({ png });
+    await expect(pending).rejects.toThrow('VERSION_CONFLICT');
+    expect(() => db.read(upload.asset)).toThrow('MISSING_OR_DAMAGED');
+    expect(db.state().callouts[0].resolved).toBe(true);
+    const refreshed = { ...upload, expectedBoardVersion: db.state().version };
+    const ack = await db.submitPrepared(refreshed, async () => ({ png }));
+    db = db.reopen();
+    expect(db.submit(refreshed, png)).toEqual(ack);
+    expect(() => db.review({ kind: 'app_save_board', board: stale })).toThrow(
+      'FULL_SAVE_UNSUPPORTED'
+    );
+    expect(db.state().version).toBe(4);
+    const persisted = JSON.parse(readFileSync(db.directory + '/bundle.json', 'utf8'));
+    expect(Object.keys(persisted.assets)).toHaveLength(2);
+    expect(db.state().cards.map((c) => c.imageId)).toEqual(['a', 'second']);
+    expect(db.read(upload.asset)).toEqual(png);
+    expect(db.state().callouts).toEqual([{ calloutId: 'note', imageId: 'a', resolved: true }]);
   } finally {
     db.close();
   }

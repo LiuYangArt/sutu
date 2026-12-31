@@ -1,3 +1,5 @@
+import { removeActiveLayerOrClearSelection } from './deleteSelectionOrLayers';
+import { dispatchStackAction } from '@/document/stackActions';
 import { dispatchDocumentAction } from '@/document/actions';
 import { runCanvasHistory } from '@/commands/canvasHistory';
 import { toneCommands } from './toneCommands';
@@ -31,10 +33,7 @@ type CommandWindow = Window & {
   __canvasOpenContextMenu?: (x: number, y: number) => void;
   __canvasOpenColorQuickPanel?: (x: number, y: number) => void;
   __canvasOpenColorQuickPanelAtLastPointer?: () => void;
-  __canvasRemoveLayer?: (id: string) => void;
-  __canvasRemoveLayers?: (ids: string[]) => void;
-  __canvasDuplicateLayer?: (from: string, to: string) => void;
-  __canvasDuplicateActiveLayer?: () => void;
+
   __canvasMergeSelectedLayers?: (ids?: string[]) => number;
   __canvasMergeAllLayers?: () => number;
   __curvesShortcutSessionActive?: boolean;
@@ -65,26 +64,6 @@ function runSelectionMutation(action: () => void, reason = 'selection-mutation')
   const after = useSelectionStore.getState().createSnapshot();
   if (!skipSelectionHistory && didSelectionChange(afterAnchor, after)) {
     useHistoryStore.getState().pushSelection(afterAnchor);
-  }
-}
-
-function removeActiveLayerOrClearSelection(): void {
-  const win = getCommandWindow();
-  const { hasSelection, selectionMaskPending } = useSelectionStore.getState();
-  if (selectionMaskPending || hasSelection) {
-    void dispatchDocumentAction({ type: 'selection.clear' });
-    return;
-  }
-
-  const { activeLayerId, layers, selectedLayerIds } = useDocumentStore.getState();
-  if (selectedLayerIds.length > 1) {
-    win.__canvasRemoveLayers?.(selectedLayerIds);
-    return;
-  }
-  if (!activeLayerId) return;
-  const activeLayer = layers.find((layer) => layer.id === activeLayerId);
-  if (activeLayer && !activeLayer.isBackground) {
-    win.__canvasRemoveLayer?.(activeLayerId);
   }
 }
 
@@ -619,9 +598,9 @@ const commandDefinitions = [
     defaultBindings: { windows: ['N'], mac: ['N'] },
     run: () => {
       const documentStore = useDocumentStore.getState();
-      documentStore.addLayer({
+      void dispatchStackAction({
         name: getNextAutoLayerName(documentStore.layers, t('layerPanel.defaultLayerName')),
-        type: 'raster',
+        type: 'layer.create',
       });
     },
   },
@@ -644,7 +623,13 @@ const commandDefinitions = [
     visibility: 'user',
     defaultBindings: { windows: ['Ctrl+J', 'Ctrl+Alt+D'], mac: ['Meta+J'] },
     run: () => {
-      getCommandWindow().__canvasDuplicateActiveLayer?.();
+      const id = useDocumentStore.getState().activeLayerId;
+      if (id)
+        void dispatchStackAction({
+          type: 'layer.duplicate',
+          id,
+          selectionOnly: useSelectionStore.getState().hasSelection,
+        });
     },
   },
   {

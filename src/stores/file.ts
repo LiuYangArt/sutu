@@ -1,5 +1,6 @@
 import {
   registerRecoveryCheckpoint,
+  retryBackgroundCheckpoint,
   bindLayerCheckpoint,
   layerPreviewActive,
 } from '@/document/layerRecovery';
@@ -63,7 +64,9 @@ import { enqueueWebDraftSave, resetWebDraftSaveQueue } from './webDraftSaveQueue
 import { useViewportStore } from './viewport';
 import { useArtboardStore } from './artboard';
 import {
-  detectFileFormatFromPath,
+  type OpenPathOptions,
+  resolveLoadedDocumentFilePath,
+  resolveLoadedDocumentFileFormat,
   ensureRequiredBytes,
   getDisplayNameFromPath,
   getReusableWebDraftRasterBytes,
@@ -107,17 +110,6 @@ import {
 interface SaveTargetResult {
   success: boolean;
   error?: string;
-}
-
-interface OpenPathOptions {
-  asUntitled?: boolean;
-  rememberAsLastSaved?: boolean;
-  clearUnsavedTemp?: boolean;
-  suppressErrorLog?: boolean;
-  trackRecent?: boolean;
-  markDocumentDirty?: boolean;
-  filePathOverride?: string | null;
-  fileFormatOverride?: FileFormat | null;
 }
 
 interface SaveTargetOptions {
@@ -194,29 +186,6 @@ interface FileState {
 
 function clearWebDraftLayerExportCache(): void {
   webDraftLayerExportCache.clear();
-}
-
-function resolveLoadedDocumentFilePath(filePath: string, options: OpenPathOptions): string | null {
-  if (options.filePathOverride !== undefined) {
-    return options.filePathOverride;
-  }
-  if (options.asUntitled) {
-    return null;
-  }
-  return filePath;
-}
-
-function resolveLoadedDocumentFileFormat(
-  filePath: string,
-  options: OpenPathOptions
-): FileFormat | null {
-  if (options.fileFormatOverride !== undefined) {
-    return options.fileFormatOverride;
-  }
-  if (options.asUntitled) {
-    return null;
-  }
-  return detectFileFormatFromPath(filePath) ?? 'ora';
 }
 
 function toWebDraftLayerIdList(layerIds?: string | string[]): string[] | null {
@@ -1010,6 +979,7 @@ export const useFileStore = create<FileState>((set, get) => ({
           if (!useDocumentStore.getState().isDirty) return false;
         }
 
+        const captureEpoch = getDocumentSessionEpoch();
         const totalStart = requestedAt;
         const waitQueueMs = Math.max(0, performance.now() - totalStart);
         const requestId = nextDesktopWorkspaceRequestId();
@@ -1095,6 +1065,7 @@ export const useFileStore = create<FileState>((set, get) => ({
 
           const { snapshot, captureMetrics, capturedFingerprint } = captureResult;
 
+          if (captureEpoch !== getDocumentSessionEpoch() || documentWriteActive()) return false;
           const currentDocAfterCapture = useDocumentStore.getState();
           const outcome = await persistDesktopWorkspaceSnapshotWithMetrics(snapshot, 'autosave', {
             sourceFilePath: currentDocAfterCapture.filePath,
@@ -1153,6 +1124,7 @@ export const useFileStore = create<FileState>((set, get) => ({
         } catch (error) {
           const errorMessage = error instanceof Error ? error.message : String(error);
           set({ error: errorMessage });
+          if (!force && captureEpoch === getDocumentSessionEpoch()) retryBackgroundCheckpoint();
           console.error('[file] Desktop workspace autosave failed:', error);
           return false;
         }
@@ -1350,7 +1322,7 @@ export const useFileStore = create<FileState>((set, get) => ({
 }));
 
 registerRecoveryCheckpoint(async () => {
-  if (getRuntimeAdapterKind() !== 'tauri') return false;
+  if (getRuntimeAdapterKind() !== 'tauri') return true;
   return useFileStore
     .getState()
     .runAutoSaveTick('idle', true, performance.now(), getDocumentSessionEpoch());

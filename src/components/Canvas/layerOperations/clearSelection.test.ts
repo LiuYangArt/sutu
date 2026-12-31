@@ -1,3 +1,4 @@
+import { registerStackActions } from '@/document/stackActions';
 import { requestFill } from './fillLayer';
 import {
   documentTarget,
@@ -88,10 +89,17 @@ describe('Delete selection', () => {
       updateThumbnail: vi.fn(),
     };
     const remove = vi.fn();
-    detach = registerDocumentActions((action) =>
+    const detachDocument = registerDocumentActions((action) =>
       action.type === 'selection.clear' ? requestClear(runtime, action.target) : undefined
     );
-    vi.stubGlobal('__canvasRemoveLayer', remove);
+    const detachStack = registerStackActions(async (action) => {
+      remove(action);
+      return true;
+    });
+    detach = () => {
+      detachDocument();
+      detachStack();
+    };
     return { runtime, layer, remove };
   }
   it.each(['layer', 'mask', 'readback'])(
@@ -303,7 +311,7 @@ describe('Delete selection', () => {
     expect(useHistoryStore.getState().undoStack).toHaveLength(0);
     useSelectionStore.setState({ hasSelection: false, selectionMask: null });
     dispatch();
-    expect(remove).toHaveBeenCalledWith('a');
+    expect(remove).toHaveBeenCalledWith({ type: 'layer.delete', ids: ['a'] });
   });
   it('queues both clears on an unallocated layer and keeps the top entry on failed replay', async () => {
     const { runtime, layer } = setup();

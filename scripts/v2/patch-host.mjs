@@ -1,3 +1,5 @@
+import { waitForPersistIdle } from '/src/appExitSaveWait.ts';
+import { exerciseStack } from './stack-ui.mjs';
 import { exerciseUi } from './patch-ui.mjs';
 import { getCanvasLayerPng } from '/src/stores/fileCanvasExport.ts';
 import { waitForDesktopPersistIdle } from '/src/stores/desktopPersistenceQueue.ts';
@@ -108,6 +110,24 @@ async function start() {
   const inspect = () => call({ op: 'document.inspect', version: 1 });
   async function run({ name, args }) {
     guard();
+    if (selfTest && write && name === 'fault') {
+      const error = await new Promise((resolve) => {
+        const stop = useFileStore.subscribe((state) => {
+          if (state.error) {
+            stop();
+            resolve(state.error);
+          }
+        });
+        document.querySelector('[data-testid=stack-add]').click();
+      });
+      const prior = await loadDesktopWorkspaceRecovery();
+      return { error, checkpoint: prior?.checkpointId, depth: history.getState().undoStack.length };
+    }
+    if (selfTest && write && name === 'drain') {
+      await waitForPersistIdle();
+      return true;
+    }
+    if (selfTest && write && name === 'stack') return exerciseStack();
     if (selfTest && write && name === 'ui') return exerciseUi(args.newLayer);
     if (selfTest && write && name === 'overflow') {
       const checkpoints = [];
@@ -206,14 +226,12 @@ async function start() {
         if (!(await useFileStore.getState().save()))
           throw Error('SAVE_ORA_' + useFileStore.getState().error);
         if (
-          !(await useFileStore
-            .getState()
-            .openPath(savePath, {
-              asUntitled: true,
-              trackRecent: false,
-              rememberAsLastSaved: false,
-              clearUnsavedTemp: false,
-            }))
+          !(await useFileStore.getState().openPath(savePath, {
+            asUntitled: true,
+            trackRecent: false,
+            rememberAsLastSaved: false,
+            clearUnsavedTemp: false,
+          }))
         )
           throw Error('OPEN_ORA_' + useFileStore.getState().error);
         await waitForDesktopPersistIdle();

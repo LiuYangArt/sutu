@@ -180,6 +180,7 @@ export function LayerPanelPortals({
             <div className="context-menu-divider" />
             <button
               className="context-menu-item"
+              data-testid="stack-duplicate"
               onClick={onDuplicateLayer}
               disabled={!contextHasLayer}
             >

@@ -42,6 +42,14 @@ export function formatHistoryEntryLabel(entry: HistoryEntry): string {
         ? t('historyPanel.entry.brushStrokeGpu')
         : t('historyPanel.entry.brushStroke');
     }
+    case 'layerStack':
+      if (entry.operation === 'layer.delete')
+        return entry.changed.length > 1
+          ? t('historyPanel.entry.deleteLayers', { count: entry.changed.length })
+          : t('historyPanel.entry.deleteLayer');
+      if (entry.operation === 'layer.reorder') return t('historyPanel.entry.reorder');
+      if (entry.operation === 'layer.duplicate') return t('layerPanel.contextMenu.duplicateLayer');
+      return t('historyPanel.entry.addLayer');
     case 'addLayer':
       return t('historyPanel.entry.addLayer');
     case 'removeLayer':
@@ -65,6 +73,8 @@ export function formatHistoryEntryLabel(entry: HistoryEntry): string {
 
 export function getHistoryEntryKey(entry: HistoryEntry, index: number): string {
   switch (entry.type) {
+    case 'layerStack':
+      return 'stack-' + entry.timestamp + '-' + index;
     case 'stroke':
       return `stroke-${entry.entryId}`;
     case 'addLayer':

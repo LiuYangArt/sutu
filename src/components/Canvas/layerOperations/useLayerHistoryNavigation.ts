@@ -1,16 +1,16 @@
+import { replayStack } from './stackTransaction';
+import { documentWriteActive } from '@/document/transactions';
 import { uploadPlacement } from './placementTiles';
 import { requestRecoveryCheckpoint, beginPixelEdit } from '@/document/layerRecovery';
 import { replayLayerProperties } from '@/document/layerProperties';
 import { getDocumentSessionEpoch } from '@/stores/desktopWorkspaceState';
 import { replayClear } from './clearSelectionRuntime';
 import { orderCanvasEdit, selectionCommitInProgress, waitForCanvasEdits } from './canvasEditOrder';
-import type { UseLayerOperationsParams } from './types';
+import type { UseLayerHistoryNavigationParams } from './types';
 import { useCallback, useRef } from 'react';
-import type React from 'react';
 import { useSelectionStore, type SelectionSnapshot } from '@/stores/selection';
-import { useDocumentStore, type Layer } from '@/stores/document';
+import { useDocumentStore } from '@/stores/document';
 import { useHistoryStore, type HistoryEntry } from '@/stores/history';
-import type { LayerRenderer } from '@/utils/layerRenderer';
 import { cloneImageData, snapshotLayers } from './shared';
 import {
   scheduleHistoryThumbnail,
@@ -28,27 +28,6 @@ function describeHistoryEntry(entry: HistoryEntry | null): object | null {
   }
   return { type: entry.type };
 }
-interface UseLayerHistoryNavigationParams {
-  clearRuntime?: UseLayerOperationsParams['clearRuntime'];
-  hasPendingGpuCpuSyncTiles?: (id: string) => boolean;
-  undo: ReturnType<typeof useHistoryStore.getState>['undo'];
-  redo: ReturnType<typeof useHistoryStore.getState>['redo'];
-  layers: Layer[];
-  onBeforeCanvasMutation?: (reason?: string) => void;
-  layerRendererRef: React.RefObject<LayerRenderer | null>;
-  applyGpuStrokeHistory?: (
-    entryId: string,
-    direction: 'undo' | 'redo',
-    layerId: string,
-    group?: { layerId: string; entryId: string }[]
-  ) => Promise<boolean>;
-  markLayerDirty: (layerIds?: string | string[]) => void;
-  compositeAndRender: (options?: { forceCpu?: boolean }) => void;
-  updateThumbnail: (layerId: string) => void;
-  updateThumbnailWithSize: (layerId: string, docWidth: number, docHeight: number) => void;
-  syncGpuLayerForHistory?: (layerId: string) => Promise<boolean>;
-}
-
 export function useLayerHistoryNavigation({
   clearRuntime,
   hasPendingGpuCpuSyncTiles,
@@ -147,6 +126,12 @@ export function useLayerHistoryNavigation({
   );
   const replay = useCallback(
     (direction: 'undo' | 'redo') => {
+      if (documentWriteActive()) return Promise.resolve(false);
+      const stackStep = replayStack(
+        { layerRendererRef, clearRuntime, markLayerDirty, compositeAndRender, updateThumbnail },
+        direction
+      );
+      if (stackStep) return stackStep;
       const result = replayLayerProperties(direction, {
         renderer: layerRendererRef.current,
         refresh: (ids) => {

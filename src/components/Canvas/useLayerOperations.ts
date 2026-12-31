@@ -1,3 +1,5 @@
+import { registerStackActions } from '@/document/stackActions';
+import { editStack } from './layerOperations/stackTransaction';
 import { registerPlacement } from '@/document/patch';
 import { requestPlacement } from './layerOperations/placeImage';
 import { requestFill } from './layerOperations/fillLayer';
@@ -316,6 +318,34 @@ export function useLayerOperations({
     ]
   );
 
+  useEffect(
+    () =>
+      registerStackActions((action) =>
+        editStack(
+          {
+            layerRendererRef,
+            clearRuntime,
+            hasPendingGpuCpuSyncTiles,
+            syncGpuLayerForHistory,
+            markLayerDirty,
+            compositeAndRender,
+            updateThumbnail,
+            onBeforeCanvasMutation,
+          },
+          action
+        )
+      ),
+    [
+      layerRendererRef,
+      clearRuntime,
+      hasPendingGpuCpuSyncTiles,
+      syncGpuLayerForHistory,
+      markLayerDirty,
+      compositeAndRender,
+      updateThumbnail,
+      onBeforeCanvasMutation,
+    ]
+  );
   // Fill active layer with a color (Alt+Backspace shortcut)
   useEffect(
     () =>

@@ -979,6 +979,7 @@
     "historyPanel.entry.clearLayer": "Clear Layer",
     "historyPanel.entry.gradientFill": "Gradient Fill",
     "historyPanel.entry.curvesAdjustment": "Curves Adjustment",
+    "historyPanel.entry.reorder": "Reorder layers",
     "historyPanel.entry.addLayer": "Add Layer",
     "historyPanel.entry.deleteLayer": "Delete Layer",
     "historyPanel.entry.deleteLayers": "Delete {{count}} Layers",

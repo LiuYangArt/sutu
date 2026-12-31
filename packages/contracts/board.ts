@@ -28,7 +28,12 @@ export type BoardOperation = {
   asset: Asset;
 } & Push;
 type Ack = { boardId: string; operationId: string; version: number; imageId: string };
+export type ReviewOperation = Pick<
+  BoardOperation,
+  'protocolVersion' | 'boardId' | 'imageId' | 'operationId' | 'expectedBoardVersion'
+> & { kind: 'callout.add' | 'callout.resolve'; calloutId: string };
 export type Board = {
+  callouts?: { calloutId: string; imageId: string; resolved: boolean }[];
   boardId: string;
   version: number;
   cards: BoardOperation[];
@@ -125,9 +130,28 @@ function canonical(value: unknown): string {
 export function boardSession(initial: Board, assets: readonly Asset[]) {
   let state = structuredClone(initial);
   const available = structuredClone(assets);
-  function submit(input: BoardOperation) {
+  function submit(input: BoardOperation | ReviewOperation) {
     const op = structuredClone(input);
-    validate(op);
+    if ('kind' in op) {
+      exact(op, [
+        'protocolVersion',
+        'operationId',
+        'boardId',
+        'expectedBoardVersion',
+        'imageId',
+        'kind',
+        'calloutId',
+      ]);
+      requireValue(
+        op.protocolVersion === 1 &&
+          id(op.boardId) &&
+          id(op.operationId) &&
+          id(op.imageId) &&
+          id(op.calloutId) &&
+          natural(op.expectedBoardVersion) &&
+          (op.kind === 'callout.add' || op.kind === 'callout.resolve')
+      );
+    } else validate(op);
     requireValue(state.boardId === op.boardId, 'WRONG_BOARD');
     const payload = canonical(op);
     const prior = state.recent.find((r) => r.ack.operationId === op.operationId);
@@ -137,21 +161,44 @@ export function boardSession(initial: Board, assets: readonly Asset[]) {
     }
     if (op.expectedBoardVersion !== state.version)
       throw Object.assign(Error('VERSION_CONFLICT'), { latest: structuredClone(state) });
-    requireValue(!state.cards.some((c) => c.imageId === op.imageId), 'DUPLICATE_IMAGE');
-    for (const a of op.pushKind === 'region_patch' ? [op.asset, op.mask] : [op.asset]) {
-      const matches = available.filter((v) => v.assetId === a.assetId && v.revision === a.revision);
-      requireValue(matches.length === 1 && canonical(matches[0]) === canonical(a), 'UNKNOWN_ASSET');
-    }
     const cards = state.cards.slice();
-    if (op.pushKind === 'independent') cards.push(op);
-    else {
-      const index = cards.findIndex((c) => c.imageId === op.parentImageId);
+    const callouts = state.callouts?.slice() ?? [];
+    if ('kind' in op) {
       requireValue(
-        index >= 0 && cards[index]?.asset.revision === op.sourceRevision,
-        'STALE_PARENT'
+        cards.some((c) => c.imageId === op.imageId),
+        'UNKNOWN_IMAGE'
       );
-      // The parent relation is the lineage edge. Patches retain their own kind.
-      cards.splice(index + 1, 0, op);
+      const index = callouts.findIndex((c) => c.calloutId === op.calloutId);
+      if (op.kind === 'callout.add') {
+        requireValue(index < 0, 'DUPLICATE_CALLOUT');
+        callouts.push({ calloutId: op.calloutId, imageId: op.imageId, resolved: false });
+      } else {
+        const item = callouts[index];
+        requireValue(item && item.imageId === op.imageId && !item.resolved, 'INVALID_CALLOUT');
+        callouts[index] = { ...item, resolved: true };
+      }
+    } else {
+      requireValue(!state.cards.some((c) => c.imageId === op.imageId), 'DUPLICATE_IMAGE');
+      for (const a of op.pushKind === 'region_patch' ? [op.asset, op.mask] : [op.asset]) {
+        const matches = available.filter(
+          (v) => v.assetId === a.assetId && v.revision === a.revision
+        );
+        requireValue(
+          matches.length === 1 && canonical(matches[0]) === canonical(a),
+          'UNKNOWN_ASSET'
+        );
+      }
+
+      if (op.pushKind === 'independent') cards.push(op);
+      else {
+        const index = cards.findIndex((c) => c.imageId === op.parentImageId);
+        requireValue(
+          index >= 0 && cards[index]?.asset.revision === op.sourceRevision,
+          'STALE_PARENT'
+        );
+        // The parent relation is the lineage edge. Patches retain their own kind.
+        cards.splice(index + 1, 0, op);
+      }
     }
     const version = state.version + 1;
     requireValue(natural(version));
@@ -161,7 +208,13 @@ export function boardSession(initial: Board, assets: readonly Asset[]) {
       operationId: op.operationId,
       imageId: op.imageId,
     };
-    state = { ...state, cards, version, recent: [...state.recent, { payload, ack }].slice(-128) };
+    state = {
+      ...state,
+      ...(callouts.length ? { callouts } : {}),
+      cards,
+      version,
+      recent: [...state.recent, { payload, ack }].slice(-128),
+    };
     return { ...ack };
   }
   return { submit, snapshot: () => structuredClone(state) };

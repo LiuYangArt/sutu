@@ -1,3 +1,4 @@
+import { registerStackActions } from '@/document/stackActions';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getCommandDefinitionById, getCommandDefinitions } from './registry';
 import { registerArtboardWorkspaceActions } from '@/artboard/actionBridge';
@@ -17,7 +18,6 @@ import { useSelectionStore } from '@/stores/selection';
 import { useTransformToolbarStore } from '@/stores/transformToolbar';
 
 type DuplicateCommandWindow = Window & {
-  __canvasDuplicateActiveLayer?: () => void;
   __canvasBeforeSelectionMutation?: (reason?: string) => void;
 };
 
@@ -43,7 +43,6 @@ const commandRuntime = {
 
 describe('command registry', () => {
   beforeEach(() => {
-    delete getDuplicateCommandWindow().__canvasDuplicateActiveLayer;
     delete getDuplicateCommandWindow().__canvasBeforeSelectionMutation;
     clearFloatingSelectionSession();
     useHistoryStore.getState().clear();
@@ -51,22 +50,29 @@ describe('command registry', () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
-    delete getDuplicateCommandWindow().__canvasDuplicateActiveLayer;
     delete getDuplicateCommandWindow().__canvasBeforeSelectionMutation;
     clearFloatingSelectionSession();
     useHistoryStore.getState().clear();
   });
 
-  it('routes layer.duplicate through canvas active-layer duplicate bridge', () => {
+  it('routes layer.duplicate through a targeted document action', () => {
     const duplicateActiveLayer = vi.fn();
-    getDuplicateCommandWindow().__canvasDuplicateActiveLayer = duplicateActiveLayer;
+    const detach = registerStackActions(duplicateActiveLayer);
+    const old = useDocumentStore.getState().activeLayerId;
+    useDocumentStore.setState({ activeLayerId: 'source' });
 
     const command = getCommandDefinitionById('layer.duplicate');
     expect(command).not.toBeNull();
 
     command!.run(commandRuntime);
 
-    expect(duplicateActiveLayer).toHaveBeenCalledTimes(1);
+    detach();
+    useDocumentStore.setState({ activeLayerId: old });
+    expect(duplicateActiveLayer).toHaveBeenCalledWith({
+      type: 'layer.duplicate',
+      id: 'source',
+      selectionOnly: useSelectionStore.getState().hasSelection,
+    });
   });
 
   it('anchors before Ctrl+D deselect and skips separate selection history', () => {

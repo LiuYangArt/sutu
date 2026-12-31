@@ -770,13 +770,13 @@ export async function runM4ParityGateScenario(page) {
   const capturePath = path.resolve('abr', 'debug-stroke-capture.json');
   const captureJson = existsSync(capturePath) ? readFileSync(capturePath, 'utf8') : null;
   await ensureDocumentSize(page, 1920, 1080);
-  await page.evaluate(() => {
+  await page.evaluate(async () => {
     const { useSelectionStore, useDocumentStore } = window.__benchModules;
     useSelectionStore.getState().deselectAll();
     const existing = useDocumentStore.getState().layers;
     for (let i = existing.length - 1; i >= 1; i -= 1) {
       const layer = existing[i];
-      if (layer) window.__canvasRemoveLayer?.(layer.id);
+      if (layer) await (await import('/src/document/stackActions.ts')).dispatchStackAction({type:'layer.delete',ids:[layer.id]});
     }
     useDocumentStore.getState().addLayer({ name: 'M4-ParityLayer', type: 'raster', placement: 'top' });
   });

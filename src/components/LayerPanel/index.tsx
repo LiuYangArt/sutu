@@ -1,3 +1,4 @@
+import { dispatchStackAction } from '@/document/stackActions';
 import { PatchButton } from './PatchDialog';
 import { BlendModeOptions } from '@/components/BlendModeOptions';
 import { OpacityRange } from '@/components/OpacityRange';
@@ -69,14 +70,9 @@ export function LayerPanel(): JSX.Element {
     layerSelectionAnchorId,
     setActiveLayer,
     setLayerSelection,
-    addLayer,
-    removeLayer,
-    duplicateLayer,
     toggleLayerVisibility,
     toggleLayerLock,
     renameLayer,
-    moveLayer,
-    moveLayers,
     width,
     height,
   } = useDocumentStore((s) => ({
@@ -86,14 +82,9 @@ export function LayerPanel(): JSX.Element {
     layerSelectionAnchorId: s.layerSelectionAnchorId,
     setActiveLayer: s.setActiveLayer,
     setLayerSelection: s.setLayerSelection,
-    addLayer: s.addLayer,
-    removeLayer: s.removeLayer,
-    duplicateLayer: s.duplicateLayer,
     toggleLayerVisibility: s.toggleLayerVisibility,
     toggleLayerLock: s.toggleLayerLock,
     renameLayer: s.renameLayer,
-    moveLayer: s.moveLayer,
-    moveLayers: s.moveLayers,
     width: s.width,
     height: s.height,
   }));
@@ -270,56 +261,19 @@ export function LayerPanel(): JSX.Element {
   );
 
   const handleDuplicateLayer = useCallback(() => {
-    if (contextMenu.layerId) {
-      const newLayerId = duplicateLayer(contextMenu.layerId);
-      // Trigger canvas to copy layer content
-      if (newLayerId) {
-        const win = window as Window & {
-          __canvasDuplicateLayer?: (from: string, to: string) => void;
-        };
-        if (win.__canvasDuplicateLayer) {
-          win.__canvasDuplicateLayer(contextMenu.layerId, newLayerId);
-        }
-      }
-    }
+    if (contextMenu.layerId)
+      void dispatchStackAction({
+        type: 'layer.duplicate',
+        id: contextMenu.layerId,
+        selectionOnly: false,
+      });
     closeContextMenu();
-  }, [contextMenu.layerId, duplicateLayer, closeContextMenu]);
-
-  // Helper to remove layer via Canvas interface (saves history)
-  const safeRemoveLayer = useCallback(
-    (id: string) => {
-      const win = window as Window & { __canvasRemoveLayer?: (id: string) => void };
-      if (win.__canvasRemoveLayer) {
-        win.__canvasRemoveLayer(id);
-      } else {
-        removeLayer(id);
-      }
-    },
-    [removeLayer]
-  );
-
-  const getUniqueLayerIds = useCallback((ids: string[]): string[] => {
-    return Array.from(new Set(ids));
+  }, [contextMenu.layerId, closeContextMenu]);
+  const getUniqueLayerIds = useCallback((ids: string[]) => Array.from(new Set(ids)), []);
+  const safeRemoveLayers = useCallback((ids: string[]) => {
+    void dispatchStackAction({ type: 'layer.delete', ids });
   }, []);
-
-  const safeRemoveLayers = useCallback(
-    (ids: string[]) => {
-      const uniqueIds = getUniqueLayerIds(ids);
-      if (uniqueIds.length === 0) return;
-      const win = window as Window & {
-        __canvasRemoveLayers?: (layerIds: string[]) => number;
-      };
-      if (win.__canvasRemoveLayers) {
-        win.__canvasRemoveLayers(uniqueIds);
-        return;
-      }
-      for (const id of uniqueIds) {
-        safeRemoveLayer(id);
-      }
-    },
-    [getUniqueLayerIds, safeRemoveLayer]
-  );
-
+  const safeRemoveLayer = useCallback((id: string) => safeRemoveLayers([id]), [safeRemoveLayers]);
   const safeMergeSelectedLayers = useCallback(
     (ids: string[]) => {
       const uniqueIds = getUniqueLayerIds(ids);
@@ -409,12 +363,12 @@ export function LayerPanel(): JSX.Element {
   }, [closeContextMenu, getContextSelectionIds, openRenameDialog]);
 
   const handleCreateLayerFromContextMenu = useCallback(() => {
-    addLayer({
+    void dispatchStackAction({
       name: getNextAutoLayerName(layers, t('layerPanel.defaultLayerName')),
-      type: 'raster',
+      type: 'layer.create',
     });
     closeContextMenu();
-  }, [addLayer, closeContextMenu, layers, t]);
+  }, [closeContextMenu, layers, t]);
 
   const handleDeleteLayer = useCallback(() => {
     const targetIds = getContextSelectionIds();
@@ -562,11 +516,7 @@ export function LayerPanel(): JSX.Element {
 
     if (fromIndex !== -1 && toIndex !== -1) {
       notifyBeforeLayerMutation('layer-reorder');
-      if (draggedIdsSnapshot.length > 1) {
-        moveLayers(draggedIdsSnapshot, toIndex);
-      } else {
-        moveLayer(primaryDraggedId, toIndex);
-      }
+      void dispatchStackAction({ type: 'layer.reorder', ids: draggedIdsSnapshot, to: toIndex });
     }
   }
 
@@ -704,9 +654,9 @@ export function LayerPanel(): JSX.Element {
   }
 
   function handleAddLayer(): void {
-    addLayer({
+    void dispatchStackAction({
       name: getNextAutoLayerName(layers, t('layerPanel.defaultLayerName')),
-      type: 'raster',
+      type: 'layer.create',
     });
   }
 
@@ -1013,6 +963,7 @@ export function LayerPanel(): JSX.Element {
         <div className="layer-toolbar">
           <button
             className="toolbar-btn"
+            data-testid="stack-add"
             onClick={handleAddLayer}
             title={t('layerPanel.toolbar.newLayer')}
           >
@@ -1045,6 +996,7 @@ export function LayerPanel(): JSX.Element {
           />
           <button
             className="toolbar-btn danger"
+            data-testid="stack-delete"
             onClick={handleDeleteActiveLayer}
             title={t('layerPanel.toolbar.deleteLayer')}
             disabled={!activeLayerId || layers.length <= 1}

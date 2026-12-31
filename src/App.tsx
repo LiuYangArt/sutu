@@ -1,3 +1,4 @@
+import { removeActiveLayerOrClearSelection } from './commands/deleteSelectionOrLayers';
 import { dispatchDocumentAction } from '@/document/actions';
 import { Suspense, useEffect, useState, useRef, useCallback } from 'react';
 import { getCurrentWindow, isTauriRuntime } from '@/platform/adapter';
@@ -66,8 +67,6 @@ declare global {
     __openQuickExportPanel?: () => void;
     __requestNewFile?: (mode?: DocumentKind) => void;
     __requestAppExit?: () => void;
-    __canvasRemoveLayer?: (id: string) => void;
-    __canvasRemoveLayers?: (ids: string[]) => void;
     __canvasBeforeSelectionMutation?: (reason?: string) => void;
     __canvasResize?: (options: ResizeCanvasOptions) => void;
     __prepareCanvasSnapshot?: () => Promise<void>;
@@ -288,25 +287,7 @@ function App() {
       if (e.key === 'Delete' && !e.ctrlKey && !e.altKey && !e.shiftKey) {
         e.preventDefault();
 
-        const { hasSelection, selectionMaskPending } = useSelectionStore.getState();
-        if (selectionMaskPending || hasSelection) {
-          void dispatchDocumentAction({ type: 'selection.clear' });
-          return;
-        }
-
-        const { activeLayerId, layers, selectedLayerIds } = useDocumentStore.getState();
-        if (selectedLayerIds.length > 1) {
-          window.__canvasRemoveLayers?.(selectedLayerIds);
-          return;
-        }
-        if (!activeLayerId) return;
-
-        const activeLayer = layers.find((l) => l.id === activeLayerId);
-
-        // Prevent deleting background layer
-        if (activeLayer && !activeLayer.isBackground) {
-          window.__canvasRemoveLayer?.(activeLayerId);
-        }
+        removeActiveLayerOrClearSelection();
         return;
       }
     },

@@ -247,15 +247,11 @@ export function useGlobalExports({
   handleRedo,
   jumpToHistoryIndex,
   handleClearLayer,
-  handleDuplicateLayer,
-  handleDuplicateActiveLayer,
   handleCopyImage,
   handlePreviewLayerBlendMode,
   handleClearLayerBlendModePreview,
   handleSetLayerOpacity,
   handleSetLayerBlendMode,
-  handleRemoveLayer,
-  handleRemoveLayers,
   handleMergeSelectedLayers,
   handleMergeAllLayers,
   handleResizeCanvas,
@@ -332,13 +328,9 @@ export function useGlobalExports({
       __getThumbnailBytes?: () => Promise<number[] | undefined>;
 
       __canvasClearLayer?: () => void;
-      __canvasDuplicateLayer?: (from: string, to: string) => void;
-      __canvasDuplicateActiveLayer?: () => void;
       __canvasCopyImage?: () => void | Promise<void>;
       __canvasPreviewLayerBlendMode?: (ids: string[], blendMode: BlendMode) => number;
       __canvasClearLayerBlendModePreview?: () => number;
-      __canvasRemoveLayer?: (id: string) => void;
-      __canvasRemoveLayers?: (ids: string[]) => number;
       __canvasMergeSelectedLayers?: (ids?: string[]) => number;
       __canvasMergeAllLayers?: () => number;
       __canvasResize?: (options: ResizeCanvasOptions) => void;
@@ -430,10 +422,6 @@ export function useGlobalExports({
       jump: jumpToHistoryIndex,
     });
     win.__canvasClearLayer = handleClearLayer;
-    win.__canvasDuplicateLayer = handleDuplicateLayer;
-    if (handleDuplicateActiveLayer) {
-      win.__canvasDuplicateActiveLayer = handleDuplicateActiveLayer;
-    }
     if (handleCopyImage) {
       win.__canvasCopyImage = handleCopyImage;
     }
@@ -448,10 +436,6 @@ export function useGlobalExports({
         ? (handleSetLayerOpacity?.(action.ids, action.value) ?? 0)
         : (handleSetLayerBlendMode?.(action.ids, action.value) ?? 0)
     );
-    win.__canvasRemoveLayer = handleRemoveLayer;
-    if (handleRemoveLayers) {
-      win.__canvasRemoveLayers = handleRemoveLayers;
-    }
     if (handleMergeSelectedLayers) {
       win.__canvasMergeSelectedLayers = handleMergeSelectedLayers;
     }
@@ -921,13 +905,9 @@ export function useGlobalExports({
       unregisterHistory();
 
       delete win.__canvasClearLayer;
-      delete win.__canvasDuplicateLayer;
-      delete win.__canvasDuplicateActiveLayer;
       delete win.__canvasCopyImage;
       delete win.__canvasPreviewLayerBlendMode;
       delete win.__canvasClearLayerBlendModePreview;
-      delete win.__canvasRemoveLayer;
-      delete win.__canvasRemoveLayers;
       delete win.__canvasMergeSelectedLayers;
       delete win.__canvasMergeAllLayers;
       delete win.__canvasResize;
@@ -969,15 +949,11 @@ export function useGlobalExports({
     handleRedo,
     jumpToHistoryIndex,
     handleClearLayer,
-    handleDuplicateLayer,
-    handleDuplicateActiveLayer,
     handleCopyImage,
     handlePreviewLayerBlendMode,
     handleClearLayerBlendModePreview,
     handleSetLayerOpacity,
     handleSetLayerBlendMode,
-    handleRemoveLayer,
-    handleRemoveLayers,
     handleMergeSelectedLayers,
     handleMergeAllLayers,
     handleResizeCanvas,

@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { appendFileSync, openSync, closeSync, mkdtempSync } from 'node:fs';
+import { appendFileSync, openSync, closeSync, mkdtempSync, statSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import path from 'node:path';
 import { once } from 'node:events';
@@ -16,7 +16,15 @@ async function launch(root, profile, write, selfTest, reopen) {
       JSON.stringify({ at: new Date().toISOString(), event, ...data }) + '\n',
       { mode: 0o600 }
     );
-  const errFd = openSync(profile + '/stderr.log', 'w');
+  const files = () =>
+    Object.fromEntries(
+      ['workspace.sqlite', 'workspace.sqlite-wal', 'workspace.sqlite-shm'].map((name) => {
+        const info = statSync(path.join(profile, name), { throwIfNoEntry: false });
+        return [name, info ? { inode: info.ino, bytes: info.size } : null];
+      })
+    );
+  if (reopen) audit('reopen', { profile, files: files() });
+  const errFd = openSync(profile + '/stderr.log', 'a');
   const child = spawn(root + '/patch-host' + (process.platform === 'win32' ? '.exe' : ''), [], {
     stdio: ['pipe', 'pipe', errFd],
     env: {
@@ -37,7 +45,7 @@ async function launch(root, profile, write, selfTest, reopen) {
   process.on('exit', stop);
   const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
   async function receive() {
-    const timeout = setTimeout(stop, 30000);
+    const timeout = setTimeout(stop, selfTest ? 90000 : 30000);
     try {
       for (;;) {
         const { done, value } = await lines.next();
@@ -86,14 +94,15 @@ async function launch(root, profile, write, selfTest, reopen) {
       if (!res.ok) throw Error(res.error);
       return res.result;
     },
-    async interruptAndReopen() {
+    async interruptAndReopen(afterExit) {
       if (!write || !selfTest || reopen) throw Error('NOT_TEST');
       const exited = once(child, 'exit');
       if (!child.kill('SIGKILL')) throw Error('INTERRUPT_FAILED');
       const [, signal] = await exited;
       process.off('exit', stop);
       if (process.platform !== 'win32' && signal !== 'SIGKILL') throw Error('NOT_INTERRUPTED');
-      audit('interrupted', { signal });
+      audit('interrupted', { signal, profile, files: files() });
+      await afterExit?.();
       return launch(root, profile, true, true, true);
     },
     async close() {

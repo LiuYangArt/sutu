@@ -83,6 +83,7 @@ export interface PendingMovePointer {
 type MoveMode = 'full' | 'selection';
 
 export interface MoveSession {
+  write?: ReturnType<typeof import('./moveWrite').bindMoveWrite>;
   pointerId: number;
   sessionId: string;
   layerId: string;

@@ -1,7 +1,5 @@
 {
   "src/App.tsx": {
-    "__canvasRemoveLayer": 2,
-    "__canvasRemoveLayers": 2,
     "__canvasBeforeSelectionMutation": 1,
     "__canvasResize": 1
   },
@@ -18,10 +16,6 @@
     "__canvasOpenContextMenu": 2,
     "__canvasOpenColorQuickPanel": 2,
     "__canvasOpenColorQuickPanelAtLastPointer": 2,
-    "__canvasRemoveLayer": 2,
-    "__canvasRemoveLayers": 2,
-    "__canvasDuplicateLayer": 1,
-    "__canvasDuplicateActiveLayer": 2,
     "__canvasMergeSelectedLayers": 2,
     "__canvasMergeAllLayers": 2,
     "__canvasOpenFreeTransform": 2,
@@ -79,13 +73,9 @@
     "runtime probe": 1,
     "__canvasFillLayer": 3,
     "__canvasClearLayer": 5,
-    "__canvasDuplicateLayer": 3,
-    "__canvasDuplicateActiveLayer": 3,
     "__canvasCopyImage": 3,
     "__canvasPreviewLayerBlendMode": 3,
     "__canvasClearLayerBlendModePreview": 3,
-    "__canvasRemoveLayer": 3,
-    "__canvasRemoveLayers": 3,
     "__canvasMergeSelectedLayers": 3,
     "__canvasMergeAllLayers": 3,
     "__canvasResize": 3
@@ -103,9 +93,6 @@
   "src/components/LayerPanel/index.tsx": {
     "__canvasBeforeLayerMutation": 1,
     "__canvasClearLayerBlendModePreview": 2,
-    "__canvasDuplicateLayer": 3,
-    "__canvasRemoveLayer": 3,
-    "__canvasRemoveLayers": 3,
     "__canvasMergeSelectedLayers": 2,
     "__canvasMergeAllLayers": 3,
     "__canvasPreviewLayerBlendMode": 2,
@@ -116,10 +103,10 @@
   "src/components/SettingsPanel/BridgeSettings.tsx": {
     "runtime probe": 1
   },
-  "src/components/SettingsPanel/index.tsx": {
+  "src/components/SettingsPanel/SettingsPanelTabletSettings.tsx": {
     "runtime probe": 3
   },
-  "src/components/SettingsPanel/SettingsPanelTabletSettings.tsx": {
+  "src/components/SettingsPanel/index.tsx": {
     "runtime probe": 3
   },
   "src/components/Toolbar/AppMenu.tsx": {
@@ -166,15 +153,7 @@
     "__canvasClearLayer": 2
   },
   "scripts/large-canvas-perf-benchmark.mjs": {
-    "__canvasRemoveLayer": 3,
-    "__canvasFillLayer": 1,
     "__canvasLoadLayerAlphaSelection": 1
-  },
-  "scripts/large-canvas-perf-phase5-kernel.mjs": {
-    "__canvasRemoveLayer": 1
-  },
-  "scripts/large-canvas-perf-phase6-sparse.mjs": {
-    "__canvasRemoveLayer": 1
   },
   "scripts/large-canvas-perf-scenarios.mjs": {
     "__canvasResize": 1,
@@ -191,12 +170,10 @@
     "__canvasFillLayer": 6
   },
   "e2e/move-floating-large.spec.ts": {
-    "__canvasResize": 2,
-    "__canvasFillLayer": 2
+    "__canvasResize": 2
   },
   "e2e/move-tool.spec.ts": {
     "__canvasResize": 4,
-    "__canvasFillLayer": 6,
     "__canvasClearLayer": 2
   },
   "e2e/stroke-flicker.spec.ts": {

@@ -4,7 +4,12 @@ import type { Layer, ResizeCanvasOptions } from '@/stores/document';
 import type { GradientPoint, GradientRenderConfig } from '@/utils/gradientRenderer';
 import type { Rect } from '@/utils/strokeBuffer';
 import type { LayerRenderer } from '@/utils/layerRenderer';
-import type { LayerPropsChange, StrokeEntry, StrokeSnapshotMode } from '@/stores/history';
+import type {
+  useHistoryStore,
+  LayerPropsChange,
+  StrokeEntry,
+  StrokeSnapshotMode,
+} from '@/stores/history';
 
 export interface UseLayerOperationsParams {
   clearRuntime?: {
@@ -146,3 +151,24 @@ export type LayerStrokeHistoryEntry = {
 };
 
 export type ResizeCanvasHandler = (options: ResizeCanvasOptions) => void;
+
+export interface UseLayerHistoryNavigationParams {
+  clearRuntime?: UseLayerOperationsParams['clearRuntime'];
+  hasPendingGpuCpuSyncTiles?: (id: string) => boolean;
+  undo: ReturnType<typeof useHistoryStore.getState>['undo'];
+  redo: ReturnType<typeof useHistoryStore.getState>['redo'];
+  layers: Layer[];
+  onBeforeCanvasMutation?: (reason?: string) => void;
+  layerRendererRef: RefObject<LayerRenderer | null>;
+  applyGpuStrokeHistory?: (
+    entryId: string,
+    direction: 'undo' | 'redo',
+    layerId: string,
+    group?: { layerId: string; entryId: string }[]
+  ) => Promise<boolean>;
+  markLayerDirty: (layerIds?: string | string[]) => void;
+  compositeAndRender: (options?: { forceCpu?: boolean }) => void;
+  updateThumbnail: (layerId: string) => void;
+  updateThumbnailWithSize: (layerId: string, docWidth: number, docHeight: number) => void;
+  syncGpuLayerForHistory?: (layerId: string) => Promise<boolean>;
+}

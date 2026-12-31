@@ -49,6 +49,7 @@ interface MoveGpuPreviewSession {
 }
 
 export interface PrepareMoveSelectionGpuPreviewParams {
+  stagePlacement?: (place: () => void) => void;
   sessionId: string;
   sourceId: string;
   layerId: string;
@@ -377,24 +378,29 @@ export function useCanvasGpuMovePreviewPipeline({
             syncStoreSelectionMaskToGpu(gpuRenderer);
             return null;
           }
-          const committedTiles = commitGpuMoveInitialPlacement({
-            gpuRenderer,
-            historyStore,
-            layerId: session.layerId,
-            transform: initialPlacementTransform,
-            entryId,
-            captureHistory: session.historySnapshotMode === 'gpu',
-          });
-          if (committedTiles.length === 0) {
+          const place = () => {
+            const committedTiles = commitGpuMoveInitialPlacement({
+              gpuRenderer,
+              historyStore,
+              layerId: session.layerId,
+              transform: initialPlacementTransform,
+              entryId,
+              captureHistory: session.historySnapshotMode === 'gpu',
+            });
+            if (!committedTiles.length) return;
+            trackCanvasDirtyTiles(session.layerId, committedTiles, GPU_TILE_SIZE);
+            trackPendingGpuCpuSyncTiles(session.layerId, committedTiles);
+            session.historyEntryId = entryId;
+            session.initialPlacementCommitted = true;
+          };
+          if (params.stagePlacement) params.stagePlacement(place);
+          else place();
+          if (!session.initialPlacementCommitted) {
             if (beganHistoryEntry) historyStore.discardStroke(entryId);
             gpuRenderer.releaseTransformSources([session.sourceId]);
             syncStoreSelectionMaskToGpu(gpuRenderer);
             return null;
           }
-          trackCanvasDirtyTiles(session.layerId, committedTiles, GPU_TILE_SIZE);
-          trackPendingGpuCpuSyncTiles(session.layerId, committedTiles);
-          session.historyEntryId = entryId;
-          session.initialPlacementCommitted = true;
           bindMoveMask(gpuRenderer, session);
         }
 

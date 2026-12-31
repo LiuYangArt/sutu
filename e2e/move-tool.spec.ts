@@ -3,14 +3,24 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 async function getPresentedRenderDataUrl(page: Page): Promise<string | undefined> {
-  return page.evaluate(() => {
-    const gpu = document.querySelector('[data-testid="gpu-canvas"]') as HTMLCanvasElement | null;
-    if (gpu && window.getComputedStyle(gpu).display !== 'none') {
-      return gpu.toDataURL('image/png');
-    }
-    const main = document.querySelector('[data-testid="main-canvas"]') as HTMLCanvasElement | null;
-    return main?.toDataURL('image/png');
-  });
+  // WebGPU discards the swap texture after composition. Reading toDataURL then
+  // returns transparent pixels. Sample the browser surface, not a new texture.
+  const gpu = page.getByTestId('gpu-canvas');
+  if (await gpu.isVisible()) {
+    const clip = await gpu.boundingBox();
+    if (!clip) throw Error('Missing GPU viewport');
+    // Isolate the GPU canvas from cursor, panels and animated selection UI for the pixel diff.
+    const png = await page.screenshot({
+      clip,
+      scale: 'css',
+      style:
+        'body * { visibility:hidden !important } [data-testid=gpu-canvas] { visibility:visible !important }',
+    });
+    return 'data:image/png;base64,' + png.toString('base64');
+  }
+  return page
+    .getByTestId('main-canvas')
+    .evaluate((canvas) => (canvas as HTMLCanvasElement).toDataURL('image/png'));
 }
 
 async function getAuthoritativeRenderDataUrl(page: Page): Promise<string | undefined> {
@@ -121,7 +131,7 @@ async function getIssue237PerfSnapshot(page: Page): Promise<Issue237PerfSnapshot
 }
 
 async function anchorFloatingMove(page: Page): Promise<void> {
-  await page.keyboard.press('Control+D');
+  await page.keyboard.press('ControlOrMeta+d');
   await expect.poll(async () => hasFloatingMoveSession(page), { timeout: 3000 }).toBe(false);
 }
 
@@ -248,9 +258,11 @@ async function prepareBlendMoveScene(page: Page): Promise<{ x: number; y: number
     return { x: 0, y: 0 };
   }
 
-  await page.evaluate(() => {
-    const win = window as Window & { __canvasFillLayer?: (color: string) => void };
-    win.__canvasFillLayer?.('#6a90c0');
+  await page.evaluate(async () => {
+    const path = '/src/document/actions.ts';
+    const { dispatchDocumentAction } = await import(path);
+    if (!(await dispatchDocumentAction({ type: 'layer.fill', color: '#6a90c0' })))
+      throw Error('Move fixture fill rejected');
   });
   await newLayerBtn.click();
   await page.evaluate(() => {
@@ -411,15 +423,14 @@ async function waitForPixel(page: Page, point: LabeledPoint, expected: RgbaPixel
   await waitForSamplesToMatchReference(page, [{ ...point, ...expected }]);
 }
 async function samplePresentedPixel(page: Page, point: LabeledPoint): Promise<SampledPixel> {
+  const snapshot = await getPresentedRenderDataUrl(page);
   return page.evaluate(
-    async ({ point: requestedPoint }) => {
+    async ({ point: requestedPoint, dataUrl }) => {
       const gpu = document.querySelector('[data-testid="gpu-canvas"]') as HTMLCanvasElement | null;
-      const main = document.querySelector(
-        '[data-testid="main-canvas"]'
-      ) as HTMLCanvasElement | null;
-      const useGpu = Boolean(gpu && window.getComputedStyle(gpu).display !== 'none');
-      const isViewportPresented = useGpu && gpu?.dataset.presentationMode === 'viewport';
-      const dataUrl = useGpu ? gpu?.toDataURL('image/png') : main?.toDataURL('image/png');
+      const isViewportPresented =
+        gpu &&
+        window.getComputedStyle(gpu).display !== 'none' &&
+        gpu.dataset.presentationMode === 'viewport';
       if (!dataUrl) throw new Error('Presented canvas is unavailable');
       const image = await new Promise<HTMLImageElement>((resolve, reject) => {
         const nextImage = new Image();
@@ -469,7 +480,7 @@ async function samplePresentedPixel(page: Page, point: LabeledPoint): Promise<Sa
         a: imageData.data[index + 3] ?? 0,
       };
     },
-    { point }
+    { point, dataUrl: snapshot }
   );
 }
 
@@ -607,9 +618,11 @@ async function fillLayerAndWaitForPixel(
   probe: LabeledPoint,
   expected: RgbaPixel
 ): Promise<void> {
-  await page.evaluate((fillColor) => {
-    const win = window as Window & { __canvasFillLayer?: (color: string) => void };
-    win.__canvasFillLayer?.(fillColor);
+  await page.evaluate(async (fillColor) => {
+    const path = '/src/document/actions.ts';
+    const { dispatchDocumentAction } = await import(path);
+    if (!(await dispatchDocumentAction({ type: 'layer.fill', color: fillColor })))
+      throw Error('Move fixture fill rejected');
   }, color);
   await waitForPixel(page, probe, expected);
 }
@@ -787,9 +800,11 @@ test.describe('Move Tool', () => {
       win.__moveSelectionPerfDiagReset?.();
     });
     await resizeDocumentForIssue237Baseline(page);
-    await page.evaluate(() => {
-      const win = window as Window & { __canvasFillLayer?: (color: string) => void };
-      win.__canvasFillLayer?.('#6a90c0');
+    await page.evaluate(async () => {
+      const path = '/src/document/actions.ts';
+      const { dispatchDocumentAction } = await import(path);
+      if (!(await dispatchDocumentAction({ type: 'layer.fill', color: '#6a90c0' })))
+        throw Error('Move fixture fill rejected');
     });
     const point = await prepareBlendMoveScene(page);
     await page.evaluate(() => {
@@ -1120,7 +1135,7 @@ test.describe('Move Tool', () => {
     const floatingStack = await getHistoryStackSnapshot(page);
     expect(floatingStack.undoTop?.entryId).toBe(beforeStack.undoTop?.entryId);
 
-    await page.keyboard.press('Control+Z');
+    await page.keyboard.press('ControlOrMeta+z');
     await expect.poll(async () => hasFloatingMoveSession(page), { timeout: 3000 }).toBe(false);
     await expect
       .poll(
@@ -1178,7 +1193,7 @@ test.describe('Move Tool', () => {
 
     const targetPoint = { label: 'anchored destination stays visible', x: 96, y: 64 };
     expectPixelMatches(await samplePresentedPixel(page, targetPoint), MOVE_REGRESSION_RED);
-    await page.keyboard.press('Control+D');
+    await page.keyboard.press('ControlOrMeta+d');
     expectPixelMatches(await samplePresentedPixel(page, targetPoint), MOVE_REGRESSION_RED);
     await waitOneAnimationFrame(page);
     expectPixelMatches(await samplePresentedPixel(page, targetPoint), MOVE_REGRESSION_RED);
@@ -1359,6 +1374,8 @@ test.describe('Move Tool', () => {
     const point = await prepareBlendMoveScene(page);
     await page.keyboard.press('v');
 
+    const beforeDocument = await getAuthoritativeRenderDataUrl(page);
+    expect(beforeDocument).toBeTruthy();
     const beforeDrag = await getPresentedRenderDataUrl(page);
     expect(beforeDrag).toBeTruthy();
 
@@ -1383,7 +1400,7 @@ test.describe('Move Tool', () => {
       .poll(
         async () => {
           const committedImage = await getAuthoritativeRenderDataUrl(page);
-          const diff = await diffRenderDataUrls(page, beforeDrag, committedImage);
+          const diff = await diffRenderDataUrls(page, beforeDocument, committedImage);
           return diff.compared && diff.changedPixels > 0;
         },
         { timeout: 3000 }

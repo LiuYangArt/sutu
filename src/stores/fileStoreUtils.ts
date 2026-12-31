@@ -216,3 +216,39 @@ export function getReusableWebDraftRasterBytes(args: {
   }
   return null;
 }
+
+export interface OpenPathOptions {
+  asUntitled?: boolean;
+  rememberAsLastSaved?: boolean;
+  clearUnsavedTemp?: boolean;
+  suppressErrorLog?: boolean;
+  trackRecent?: boolean;
+  markDocumentDirty?: boolean;
+  filePathOverride?: string | null;
+  fileFormatOverride?: FileFormat | null;
+}
+export function resolveLoadedDocumentFilePath(
+  filePath: string,
+  options: OpenPathOptions
+): string | null {
+  if (options.filePathOverride !== undefined) {
+    return options.filePathOverride;
+  }
+  if (options.asUntitled) {
+    return null;
+  }
+  return filePath;
+}
+
+export function resolveLoadedDocumentFileFormat(
+  filePath: string,
+  options: OpenPathOptions
+): FileFormat | null {
+  if (options.fileFormatOverride !== undefined) {
+    return options.fileFormatOverride;
+  }
+  if (options.asUntitled) {
+    return null;
+  }
+  return detectFileFormatFromPath(filePath) ?? 'ora';
+}

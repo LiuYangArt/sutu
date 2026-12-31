@@ -334,15 +334,18 @@ describe('useGlobalExports', () => {
     expect(typeof win.__canvasFillLayer).toBe('function');
     expect(win.__canvasClearSelection).toBeUndefined();
     expect(win.__canvasHistoryJumpTo).toBeUndefined();
+    for (const name of [
+      '__canvasRemoveLayer',
+      '__canvasRemoveLayers',
+      '__canvasDuplicateLayer',
+      '__canvasDuplicateActiveLayer',
+    ])
+      expect(Reflect.has(win, name)).toBe(false);
     expect(typeof win.__canvasClearLayer).toBe('function');
-    expect(typeof win.__canvasDuplicateLayer).toBe('function');
-    expect(typeof win.__canvasDuplicateActiveLayer).toBe('function');
     expect(typeof win.__canvasPreviewLayerBlendMode).toBe('function');
     expect(typeof win.__canvasClearLayerBlendModePreview).toBe('function');
     expect(win.__canvasSetLayerOpacity).toBeUndefined();
     expect(win.__canvasSetLayerBlendMode).toBeUndefined();
-    expect(typeof win.__canvasRemoveLayer).toBe('function');
-    expect(typeof win.__canvasRemoveLayers).toBe('function');
     expect(typeof win.__canvasMergeSelectedLayers).toBe('function');
     expect(typeof win.__canvasMergeAllLayers).toBe('function');
     expect(typeof win.__canvasResize).toBe('function');
@@ -382,14 +385,10 @@ describe('useGlobalExports', () => {
       runCanvasHistory('undo');
       runCanvasHistory('redo');
       win.__canvasClearLayer();
-      win.__canvasDuplicateLayer('from', 'to');
-      win.__canvasDuplicateActiveLayer();
       win.__canvasPreviewLayerBlendMode(['id'], 'screen');
       win.__canvasClearLayerBlendModePreview();
       dispatchLayerAction({ type: 'layer.opacity', ids: ['id'], value: 66 });
       dispatchLayerAction({ type: 'layer.blendMode', ids: ['id'], value: 'multiply' });
-      win.__canvasRemoveLayer('id');
-      win.__canvasRemoveLayers(['a', 'b']);
       win.__canvasMergeSelectedLayers(['a', 'b']);
       win.__canvasMergeAllLayers();
       win.__canvasResize({
@@ -427,14 +426,10 @@ describe('useGlobalExports', () => {
     expect(handleRedo).toHaveBeenCalledTimes(1);
     expect(jumpToHistoryIndex).toHaveBeenCalledWith(2);
     expect(handleClearLayer).toHaveBeenCalledTimes(1);
-    expect(handleDuplicateLayer).toHaveBeenCalledWith('from', 'to');
-    expect(handleDuplicateActiveLayer).toHaveBeenCalledTimes(1);
     expect(handlePreviewLayerBlendMode).toHaveBeenCalledWith(['id'], 'screen');
     expect(handleClearLayerBlendModePreview).toHaveBeenCalledTimes(1);
     expect(handleSetLayerOpacity).toHaveBeenCalledWith(['id'], 66);
     expect(handleSetLayerBlendMode).toHaveBeenCalledWith(['id'], 'multiply');
-    expect(handleRemoveLayer).toHaveBeenCalledWith('id');
-    expect(handleRemoveLayers).toHaveBeenCalledWith(['a', 'b']);
     expect(handleMergeSelectedLayers).toHaveBeenCalledWith(['a', 'b']);
     expect(handleMergeAllLayers).toHaveBeenCalledTimes(1);
     expect(handleResizeCanvas).toHaveBeenCalledTimes(1);

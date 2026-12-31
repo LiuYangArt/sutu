@@ -1,3 +1,4 @@
+import { bumpDocumentSessionEpoch } from '@/stores/desktopWorkspaceState';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { useMoveTool } from '../useMoveTool';
@@ -232,73 +233,81 @@ describe('useMoveTool', () => {
     expect(setActiveLayer).toHaveBeenCalledWith('top');
   });
 
-  it('does not block preview on captureBeforeImage; save waits for capture completion', async () => {
-    const width = 32;
-    const height = 32;
-    const layerA = makeLayerCanvas('layerA', width, height);
-    const renderer = {
-      getLayer: vi.fn(() => layerA),
-    } as unknown as LayerRenderer;
+  it.each([false, true])(
+    'previews while capture is pending and only saves to its original document (switched=%s)',
+    async (switched) => {
+      const width = 32;
+      const height = 32;
+      const layerA = makeLayerCanvas('layerA', width, height);
+      const renderer = {
+        getLayer: vi.fn(() => layerA),
+      } as unknown as LayerRenderer;
 
-    let resolveCapture: (() => void) | null = null;
-    const captureBeforeImage = vi.fn(
-      () =>
-        new Promise<void>((resolve) => {
-          resolveCapture = resolve;
+      let resolveCapture: (() => void) | null = null;
+      const captureBeforeImage = vi.fn(
+        () =>
+          new Promise<void>((resolve) => {
+            resolveCapture = resolve;
+          })
+      );
+      const saveStrokeToHistory = vi.fn();
+      const compositeAndRender = vi.fn();
+
+      const { result } = renderHook(() =>
+        useMoveTool({
+          layerRendererRef: { current: renderer },
+          currentTool: 'move',
+          layers: [{ id: 'layerA', visible: true, locked: false, opacity: 100 } as Layer],
+          activeLayerId: 'layerA',
+          width,
+          height,
+          setActiveLayer: vi.fn(),
+          syncAllPendingGpuLayersToCpu: vi.fn(async () => 0),
+          captureBeforeImage,
+          discardCapturedStrokeHistory: vi.fn(),
+          saveStrokeToHistory,
+          markLayerDirty: vi.fn(),
+          compositeAndRender,
+          updateThumbnail: vi.fn(),
         })
-    );
-    const saveStrokeToHistory = vi.fn();
-    const compositeAndRender = vi.fn();
+      );
 
-    const { result } = renderHook(() =>
-      useMoveTool({
-        layerRendererRef: { current: renderer },
-        currentTool: 'move',
-        layers: [{ id: 'layerA', visible: true, locked: false, opacity: 100 } as Layer],
-        activeLayerId: 'layerA',
-        width,
-        height,
-        setActiveLayer: vi.fn(),
-        syncAllPendingGpuLayersToCpu: vi.fn(async () => 0),
-        captureBeforeImage,
-        discardCapturedStrokeHistory: vi.fn(),
-        saveStrokeToHistory,
-        markLayerDirty: vi.fn(),
-        compositeAndRender,
-        updateThumbnail: vi.fn(),
-      })
-    );
+      act(() => {
+        result.current.handleMovePointerDown(4, 4, { ctrlKey: false, pointerId: 7 });
+        result.current.handleMovePointerMove(12, 10, { pointerId: 7 });
+        result.current.handleMovePointerUp(12, 10, { pointerId: 7 });
+      });
 
-    act(() => {
-      result.current.handleMovePointerDown(4, 4, { ctrlKey: false, pointerId: 7 });
-      result.current.handleMovePointerMove(12, 10, { pointerId: 7 });
-      result.current.handleMovePointerUp(12, 10, { pointerId: 7 });
-    });
+      const hasMovePreviewCallBeforeCaptureDone = compositeAndRender.mock.calls.some((call) => {
+        const payload = call[0] as
+          | { movePreview?: { layerId: string }; clipRect?: { left: number; top: number } }
+          | undefined;
+        return payload?.movePreview?.layerId === 'layerA';
+      });
+      expect(hasMovePreviewCallBeforeCaptureDone).toBe(true);
+      expect(saveStrokeToHistory).not.toHaveBeenCalled();
 
-    const hasMovePreviewCallBeforeCaptureDone = compositeAndRender.mock.calls.some((call) => {
-      const payload = call[0] as
-        | { movePreview?: { layerId: string }; clipRect?: { left: number; top: number } }
-        | undefined;
-      return payload?.movePreview?.layerId === 'layerA';
-    });
-    expect(hasMovePreviewCallBeforeCaptureDone).toBe(true);
-    expect(saveStrokeToHistory).not.toHaveBeenCalled();
+      await waitFor(() => {
+        expect(captureBeforeImage).toHaveBeenCalledWith(false);
+        expect(resolveCapture).toBeTypeOf('function');
+      });
+      act(() => {
+        if (switched) bumpDocumentSessionEpoch();
+        resolveCapture?.();
+      });
+      await act(async () => {
+        await flushAsync(8);
+      });
 
-    await waitFor(() => {
-      expect(captureBeforeImage).toHaveBeenCalledWith(false);
-      expect(resolveCapture).toBeTypeOf('function');
-    });
-    act(() => {
-      resolveCapture?.();
-    });
-    await act(async () => {
-      await flushAsync(8);
-    });
-
-    await waitFor(() => {
-      expect(saveStrokeToHistory).toHaveBeenCalledTimes(1);
-    });
-  });
+      if (switched) {
+        expect(saveStrokeToHistory).not.toHaveBeenCalled();
+        return;
+      }
+      await waitFor(() => {
+        expect(saveStrokeToHistory).toHaveBeenCalledTimes(1);
+      });
+    }
+  );
 
   it('selection drag uses composite injection movePreview instead of writing layer during preview', async () => {
     const width = 32;

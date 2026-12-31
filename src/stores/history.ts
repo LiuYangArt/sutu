@@ -5,7 +5,18 @@ import type { SelectionSnapshot } from './selection';
 /**
  * History entry types for unified timeline
  */
+export type StackState = LayerSelectionStateSnapshot & { order: string[] };
+export type StackEntry = {
+  type: 'layerStack';
+  operation: import('@/document/stackActions').StackAction['type'];
+  before: StackState;
+  after: StackState;
+  changed: { meta: Layer; pixels?: ImageData }[];
+  timestamp: number;
+  epoch: number;
+};
 export type HistoryEntry =
+  | StackEntry
   | StrokeEntry
   | AddLayerEntry
   | RemoveLayerEntry
@@ -171,6 +182,7 @@ interface HistoryState {
   pushStroke: (params: PushStrokeParams) => void;
 
   // Push layer add operation
+  pushStack: (entry: StackEntry) => void;
   pushAddLayer: (
     layerId: string,
     layerMeta: Layer,
@@ -384,6 +396,7 @@ export const useHistoryStore = create<HistoryState>((set, get) => {
       });
     },
 
+    pushStack: pushEntry,
     pushAddLayer: (layerId, layerMeta, layerIndex, placement) => {
       pushEntry({
         ...(placement ? { placement } : {}),

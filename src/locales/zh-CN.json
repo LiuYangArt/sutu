@@ -978,6 +978,7 @@
     "historyPanel.entry.clearLayer": "清除图层",
     "historyPanel.entry.gradientFill": "渐变填充",
     "historyPanel.entry.curvesAdjustment": "曲线调整",
+    "historyPanel.entry.reorder": "重排图层",
     "historyPanel.entry.addLayer": "添加图层",
     "historyPanel.entry.deleteLayer": "删除图层",
     "historyPanel.entry.deleteLayers": "删除 {{count}} 个图层",

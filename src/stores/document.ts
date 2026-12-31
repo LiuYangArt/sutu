@@ -153,7 +153,8 @@ interface DocumentState {
 }
 
 // Helper to generate unique IDs
-const generateId = () => `layer_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+export const generateLayerId = () =>
+  `layer_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
 type LayerSelectionState = Pick<
   DocumentState,
   'activeLayerId' | 'selectedLayerIds' | 'layerSelectionAnchorId'
@@ -236,7 +237,7 @@ export const useDocumentStore = create<DocumentState>()(
         const preset = config.background?.preset ?? 'white';
         if (preset === 'transparent') {
           const layer: Layer = {
-            id: generateId(),
+            id: generateLayerId(),
             name: 'Layer 1',
             type: 'raster',
             visible: true,
@@ -257,7 +258,7 @@ export const useDocumentStore = create<DocumentState>()(
         state.backgroundFillColor = fillColor;
 
         const bgLayer: Layer = {
-          id: generateId(),
+          id: generateLayerId(),
           name: 'Background',
           type: 'raster',
           visible: true,
@@ -298,7 +299,7 @@ export const useDocumentStore = create<DocumentState>()(
       guardCanvasMutation('add-layer');
       set((state) => {
         const newLayer: Layer = {
-          id: generateId(),
+          id: generateLayerId(),
           name: config.name,
           type: config.type,
           visible: true,
@@ -372,7 +373,7 @@ export const useDocumentStore = create<DocumentState>()(
         const original = state.layers.find((layer) => layer.id === id);
         if (!original) return;
 
-        newLayerId = generateId();
+        newLayerId = generateLayerId();
         const duplicated: Layer = {
           ...original,
           id: newLayerId,

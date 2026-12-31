@@ -148,6 +148,21 @@ export function createBoardFixture(boardId) {
       directory,
       state: () => load().board,
       submit,
+      async submitPrepared(input, prepare) {
+        const op = structuredClone(input);
+        const { png, mask } = await prepare();
+        return submit(op, png, mask);
+      },
+      review(op) {
+        if (op.kind !== 'callout.add' && op.kind !== 'callout.resolve')
+          throw Error('FULL_SAVE_UNSUPPORTED');
+        const bundle = load();
+        const session = boardSession(bundle.board, []);
+        const ack = session.submit(op);
+        const board = session.snapshot();
+        if (board.version !== bundle.board.version) publish({ ...bundle, board });
+        return ack;
+      },
       read,
       close: () => {
         closed = true;

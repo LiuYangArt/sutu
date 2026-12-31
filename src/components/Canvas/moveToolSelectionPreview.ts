@@ -221,6 +221,7 @@ export function renderSelectionPreview(args: {
 
 export function commitFullLayerMove(args: {
   layerCtx: CanvasRenderingContext2D;
+  publish: () => void;
   offsetX: number;
   offsetY: number;
   width: number;
@@ -228,10 +229,17 @@ export function commitFullLayerMove(args: {
 }): void {
   const { layerCtx, offsetX, offsetY, width, height } = args;
   const snapshot = createCanvasWithContext(width, height);
-  if (!snapshot) return;
+  if (!snapshot) throw Error('Missing move rollback canvas');
   snapshot.ctx.drawImage(layerCtx.canvas, 0, 0);
-  layerCtx.clearRect(0, 0, width, height);
-  layerCtx.drawImage(snapshot.canvas, offsetX, offsetY);
+  try {
+    layerCtx.clearRect(0, 0, width, height);
+    layerCtx.drawImage(snapshot.canvas, offsetX, offsetY);
+    args.publish();
+  } catch (error) {
+    layerCtx.clearRect(0, 0, width, height);
+    layerCtx.drawImage(snapshot.canvas, 0, 0);
+    throw error;
+  }
 }
 
 export function computeFullMoveDirtyRect(args: {
