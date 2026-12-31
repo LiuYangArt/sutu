@@ -91,6 +91,8 @@ module.exports = async (wc, dir, feed) => {
           JSON.stringify({
             synthetic: true,
             firstTile: true,
+            precisionProbe: process.env.SUTU_TILE_PRECISION || 'stock',
+            firstImage: await evaluate('__v2Run.report.firstImage'),
             burst,
             step,
             batches: await evaluate('__v2Run.report.batches'),

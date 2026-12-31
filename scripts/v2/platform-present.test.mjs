@@ -31,6 +31,9 @@ function fixture(platform = 'macos') {
       {
         ...common,
         recordId: 'link',
+        ...(platform === 'macos'
+          ? { layerInstanceId: 'metal-1', drawableId: 0, submittedTime: 2 }
+          : {}),
         event: 'composite',
         markers: [marker],
         compositorToken: 'a',
@@ -55,6 +58,11 @@ function fixture(platform = 'macos') {
               event: 'MTLDrawable.presentedTime',
               clock: 'CACurrentMediaTime',
               presentedTime: 2.3,
+              layerInstanceId: 'metal-1',
+              drawableId: 0,
+              source: 'MTLDrawable.addPresentedHandler',
+              estimated: false,
+              observedTime: 2.4,
             }),
       },
     ],
@@ -99,4 +107,36 @@ it.each([
   const l = fixture('windows');
   change(l);
   expect(() => resolvePlatform(l, 'windows')).toThrow();
+});
+
+it.each([
+  { source: 'Viz.PresentationFeedback' },
+  { source: 'CVDisplayLink' },
+  { source: undefined },
+  { estimated: true },
+  { estimated: undefined },
+  { presentedTime: 0 },
+  { presentedTime: 1.99 },
+  { observedTime: 2.2 },
+  { layerInstanceId: 'metal-2' },
+  { drawableId: 1 },
+  { drawableId: undefined },
+])('rejects estimated, skipped and unmatched drawable receipts %#', (patch) => {
+  const l = fixture();
+  Object.assign(l.events[0], patch);
+  expect(() => resolvePlatform(l, 'macos')).toThrow();
+});
+it('rejects a first marker or drawable reused with another compositor token', () => {
+  const l = fixture();
+  const other = {
+    ...l.composites[0],
+    recordId: 'link2',
+    compositorToken: 'b',
+    nativePresentId: '43',
+  };
+  l.composites.push(other);
+  l.events.push({ ...l.events[0], recordId: 'os2', frameId: 4, nativePresentId: '43' });
+  expect(() => resolvePlatform(l, 'macos')).toThrow('Ambiguous first marker');
+  other.markers = ['sutu-submit-fixture-2'];
+  expect(() => resolvePlatform(l, 'macos')).toThrow('reused drawable');
 });

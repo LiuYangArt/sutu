@@ -60,6 +60,24 @@ export function resolvePlatform(ledger, platform) {
   requireField(new Set(ids).size === ids.length, 'Reused platform record');
   const byToken = index(composites, 'compositorToken'),
     byPresent = index(events, 'nativePresentId');
+  const markerOwners = new Map();
+  const draws = new Set();
+  for (const composite of composites) {
+    requireField(Array.isArray(composite.markers) && composite.markers.length > 0, 'No markers');
+    for (const marker of composite.markers) {
+      requireField(valid(marker) && !markerOwners.has(marker), 'Ambiguous first marker');
+      markerOwners.set(marker, composite);
+    }
+    if (!windows) {
+      // A drawable ID starts at zero and is unique only within its CAMetalLayer.
+      const draw = key(composite, 'layerInstanceId') + ':' + composite.drawableId;
+      requireField(
+        Number.isSafeInteger(composite.drawableId) && composite.drawableId >= 0 && !draws.has(draw),
+        'Missing or reused drawable'
+      );
+      draws.add(draw);
+    }
+  }
   const used = new Set();
   const displays = [];
   const links = content.map((row) => {
@@ -72,9 +90,7 @@ export function resolvePlatform(ledger, platform) {
     );
     const composite = byToken.get(key(row, 'compositorToken'));
     requireField(
-      composite?.event === 'composite' &&
-        composite.markers?.includes(row.marker) &&
-        Array.isArray(composite.markers),
+      composite?.event === 'composite' && markerOwners.get(row.marker) === composite,
       'No compositor submission'
     );
     const event = byPresent.get(key(composite, 'nativePresentId'));
@@ -84,6 +100,19 @@ export function resolvePlatform(ledger, platform) {
         event.clock === (windows ? 'QPC' : 'CACurrentMediaTime'),
       'Missing OS display event'
     );
+    if (!windows)
+      requireField(
+        event.source === 'MTLDrawable.addPresentedHandler' &&
+          event.layerInstanceId === composite.layerInstanceId &&
+          event.drawableId === composite.drawableId &&
+          event.estimated === false &&
+          Number.isFinite(event.observedTime) &&
+          event.observedTime >= event.presentedTime &&
+          Number.isFinite(composite.submittedTime) &&
+          composite.submittedTime > 0 &&
+          event.presentedTime >= composite.submittedTime,
+        'Missing actual drawable callback'
+      );
     if (windows)
       requireField(
         event.frequency === ledger.qpcFrequency &&

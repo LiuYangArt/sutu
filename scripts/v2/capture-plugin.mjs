@@ -1,15 +1,19 @@
+import { precisionProbe } from './precision-probe.mjs';
 import { randomUUID } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 
 // Dev-only, same-origin sink. No caller-supplied filenames or general filesystem access.
 export function capturePlugin(profile, runtime, synthetic = false, firstTile = false) {
+  const precision = precisionProbe(process.env.SUTU_TILE_PRECISION, synthetic, firstTile);
   const endpoint = '/capture-' + randomUUID();
   const head = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
   return {
     name: 'v2-manual-capture',
     enforce: 'pre',
     transform(code, id) {
+      const probe = precision?.(code, id);
+      if (probe) return probe;
       // The workload clock owns idle ticks. Do not race a second web timer.
       if (id.endsWith('/src/App.tsx')) {
         const marker = "const saved = await runAutoSaveTick('idle');";
@@ -27,7 +31,7 @@ export function capturePlugin(profile, runtime, synthetic = false, firstTile = f
         return code.replace(
           marker,
           marker +
-            `window.__v2Run?.report.batches.push([this.instanceBuffer?.count,this.textureInstanceBuffer?.count,this.secondaryInstanceBuffer?.count,this.secondaryTextureInstanceBuffer?.count]);`
+            `if(window.__v2Run) window.__v2Run.report.precisionProbe=${JSON.stringify(process.env.SUTU_TILE_PRECISION || 'stock')};window.__v2Run?.report.batches.push([this.instanceBuffer?.count,this.textureInstanceBuffer?.count,this.secondaryInstanceBuffer?.count,this.secondaryTextureInstanceBuffer?.count]);`
         );
       }
       if (firstTile && synthetic && id.endsWith('/layers/GpuCanvasRenderer.ts')) {

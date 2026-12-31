@@ -69,6 +69,7 @@ export async function exercise(host, firstTile = false, step = false) {
           return {
             synthetic: true,
             firstTile: true,
+            precisionProbe: run.report.precisionProbe || 'stock',
             step,
             engineHash: await digest(run.report.engine),
             batches: run.report.batches,

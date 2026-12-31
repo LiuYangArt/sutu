@@ -1,4 +1,5 @@
 // Strict, offline review of complete synthetic pairs. Never issue hardware approval.
+import { pathToFileURL } from 'node:url';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { confirmedBatch } from './checkpoint-proof.mjs';
@@ -6,7 +7,7 @@ const read = (file) => JSON.parse(readFileSync(file, 'utf8'));
 const check = (ok, reason) => {
   if (!ok) throw Error(reason);
 };
-function imageDiff(a, b) {
+export function imageDiff(a, b) {
   check(
     a && b && !a.truncated && !b.truncated && a.background === b.background,
     'Cannot compare sparse images'
@@ -112,5 +113,7 @@ function review(dir) {
   console.log(JSON.stringify({ dir, hosts, pixels, exact, hardwareApproval: false }, null, 2));
   if (!exact) process.exitCode = 1;
 }
-if (process.argv.length < 3) throw Error('Supply a pair directory');
-for (const dir of process.argv.slice(2)) review(dir);
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+  if (process.argv.length < 3) throw Error('Supply a pair directory');
+  for (const dir of process.argv.slice(2)) review(dir);
+}

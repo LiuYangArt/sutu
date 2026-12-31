@@ -430,6 +430,35 @@ node scripts/v2/tile-numeric.mjs artifacts/v2/tauri/session-{DmPSco,VwwCpI}/repo
 
 本次没有更改普通笔画精度或替换运行时。双宿主 8K 早期两像素差异、真实 Present 和两端真笔门禁仍未解除。
 
+#### R24 · 公开呈现接口与实际笔印分组对照
+
+基线 `21b1f398`。以下命令从仓库根目录执行。本机记录目录为 `artifacts/v2/macos/round24/`，原始隔离数据不入库。
+
+- `node scripts/v2/surface/source-audit.mjs --public-source` 只读本机公开 SDK 和四个公开源码文件，每个文件上限 450000 字节。source-final.json 记录版本、URL、行号和哈希。此命令仅复核证据来源，永不签发实笔许可。源码判断与后续方案见 [审计](audit.md)。
+- `scripts/v2/platform-present.mjs` 加严 Mac 输入要求。composites 和 events 必须共享 layerInstanceId 及非负整数 drawableId。layerInstanceId 在本次跟踪内跨进程唯一，图层重建须更换。composites 提供 submittedTime，events 提供 source 为 MTLDrawable.addPresentedHandler、estimated 为 false、observedTime。三个时间使用同一单调域的秒值，提交不晚于实际呈现，回调观察时间不早于呈现。旧记录缺字段直接拒绝。两个平台的每个首见 marker 只允许属于一个合成帧，同一 marker 可覆盖多点。解析器验证一致性，真实性仍须回查独立原始记录。
+- `scripts/v2/precision-probe.mjs` 仅对 `--first-tile` 的合成输入，通过 Vite 在主笔刷 alpha 或副笔刷遮罩的每个笔印后插入 binary16 往返。原始 WGSL、真实输入、普通运行和门槛均未改。该实验只覆盖固定解析笔头的 8192² 双笔刷湿边首笔，未测持续吞吐。
+
+```sh
+node apps/desktop/launch.mjs --first-tile --step
+node apps/desktop/launch.mjs --first-tile --burst
+SUTU_TILE_PRECISION=primary node apps/desktop/launch.mjs --first-tile --step
+SUTU_TILE_PRECISION=primary node apps/desktop/launch.mjs --first-tile --burst
+SUTU_TILE_PRECISION=primary node scripts/v2/tauri-smoke.mjs --first-tile --step
+```
+
+将前四条命令打印的 session 目录中 tile.json 依次交给 `node scripts/v2/precision-review.mjs`。脚本检查引擎哈希、初始图、批次配对、数值参考、完整稀疏像素和全图哈希。组别不匹配时拒绝比较。也可将 primary 分别换为 secondary 或 both 做隔离消融。
+
+| 舍入位置 | 分步首批 35/13 的两点 alpha 位型 | 连续首批 5/26 的两点 alpha 位型 | 两种分组的全图哈希前缀 |
+| --- | --- | --- | --- |
+| 原实现 | 14597、14380 | 14598、14381 | 6173980eb0b1、fd70f92dc1c4 |
+| 仅副遮罩 | 14597、14380 | 14598、14381 | b3bb1a1a84c5、26d26a0fa081 |
+| 仅主笔刷 | 14598、14382 | 14598、14382 | 均为 0c34768fe058 |
+| 主副同时 | 14598、14382 | 14598、14382 | 均为 e6dca2a9c237 |
+
+14 次隔离回放的输入引擎哈希与初始图一致，numeric.log 的 28 个样本均与读回数值吻合。Tauri 分步的主笔刷和同时舍入分别与对应 Electron 结果相同。precision-final.json 使用 Electron 的 dvFYya、7LjC0R、wfFotP、DblGan 四个 session，原实现分组间差 2 像素，主笔刷实验差 0，但相对原实现分别改变 36160、36158 像素，最大通道差 1，脚本按预期返回 1。拒绝上线。原两种输出本身不同，不可能用单一输出逐位同时保留。更高精度或固定分块需先明确规范参考并重新测量存储和延迟，不能用放宽容差代替。本轮没有重新做长时负载或真实呈现采集。
+
+R24 的 v2.log 对应 `pnpm verify:v2` 485 项通过，strict.log 对应 `pnpm verify:strict` 2508 项通过、2 跳过、8 待办，ESLint 126 个警告，Mac Clippy 通过。解析器负例使用测试数据，未产生任何有效硬件回执。
+
 #### 后续交付顺序与完成定义
 
 按独立可验收的用户流程推进。已通过的入口转为固定回归。只有涉及输入、窗口、显示或性能路径时才重跑双宿主负载。

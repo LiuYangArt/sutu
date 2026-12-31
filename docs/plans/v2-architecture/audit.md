@@ -1,6 +1,6 @@
 # Sutu v2 架构审计与集中验收
 
-审计基线为本地分支 `v2/architecture-refactor` 的第二十三轮，功能验收提交 `659dacb3a5428f809a776108226b7c73ef3f6692`，R22 事务与恢复提交 `892b35d24dcb16b0bd30203b97d0c98a79a2fe3b`，R21 功能验证提交 `addf4137e248de0c5dc4401a764a0e42dcce6a60`，完整回放基线 `c93f01ff`。本文与 [实施记录](implementation.md) 配套。主架构是候选目标，SDK 是草案。每行的「已实现」只覆盖该行描述的范围。证据缩写 Rn 指 `/Users/apple/CodeProjects/sutu/artifacts/v2/macos/round<n>/`，旧轮次保留当时的构建和结果。命令均从仓库根目录运行。没有实际证据的条目不计通过。
+审计基线为本地分支 `v2/architecture-refactor` 的第二十四轮，平台研究起点 `21b1f398`，R23 功能验收提交 `659dacb3a5428f809a776108226b7c73ef3f6692`，R22 事务与恢复提交 `892b35d24dcb16b0bd30203b97d0c98a79a2fe3b`，R21 功能验证提交 `addf4137e248de0c5dc4401a764a0e42dcce6a60`，完整回放基线 `c93f01ff`。本文与 [实施记录](implementation.md) 配套。主架构是候选目标，SDK 是草案。每行的「已实现」只覆盖该行描述的范围。证据缩写 Rn 指 `/Users/apple/CodeProjects/sutu/artifacts/v2/macos/round<n>/`，旧轮次保留当时的构建和结果。命令均从仓库根目录运行。没有实际证据的条目不计通过。
 
 **结论**　保留 Tauri。正式迁移还缺内容帧到实际显示的可审计关联、两平台实笔对照和实时分组下的一致性证据。软件层也仍有独立交付，不能把剩余工作归结为手感验收。
 
@@ -97,7 +97,15 @@
 
 ### Electron 替换前的平台研发
 
-建议先做 macOS 双内核插桩可行性验证。用同一固定输入在 WebKit GPU 和 Chromium Viz 各生成一条可独立解析的首帧链及一条主动丢弃的反例。插桩构建只验证方法，需再证明与交付构建一致。系统宿主无法取得同等证据时，转入原生最终交换链方案的独立评审，先明确两个宿主的纹理所有权与同步，再重建基线。现阶段无需用户持笔。
+**R24 的平台结论。** 已在 `21b1f398` 上核对两个宿主的公开能力与源码。保留 Tauri，暂缓邀请用户测试。常规跟踪开关即使增加事件数量，也无法把预测的显示时间变成实际回执。没有安装或编译浏览器。复核入口与 8K 诊断见 [实施记录](implementation.md)。
+
+- 当前 Electron 45.8.2 运行时报告 Chromium 156.0.8078.159，与 [DEPS](https://github.com/electron/electron/blob/v45.8.2/DEPS) 一致。[Mac 合成输出](https://github.com/chromium/chromium/blob/156.0.8078.159/gpu/ipc/service/image_transport_surface_overlay_mac.mm#L310-L340) 采用 1500 微秒锁存余量预测下一个或更晚的显示时刻，启动时还可能使用锁存时刻。[CA 协调器](https://github.com/chromium/chromium/blob/156.0.8078.159/ui/accelerated_widget_mac/ca_layer_tree_coordinator.mm#L284-L299) 将该值写入 feedback.timestamp 并标注 kHWCompletion。该路径上的标志、now_to_display 或 Viz 回调均不能证明实际呈现。Electron 的 beginFrameSubscription 交付图像与脏矩形，WebFrame token 标识网页框架，均没有最终 drawable 的显示身份。
+- [上游 WebKit 参考](https://github.com/WebKit/WebKit/blob/main/Source/WebCore/html/canvas/GPUCanvasContextCocoa.mm#L820-L853) 用 MachSendRight 交付显示缓冲区，委托给图层并循环复用 frameIndex。这里的 present 不提供系统最终显示回调。上游文件 SHA-256 为 d3903e4927ead87d7527cb7f587e19dab536b93dac8bc23431a057c7c1695bbb，不能推断本机系统二进制完全相同。本机公开 WebKit SDK 215 个顶层头文件未找到相应标识或回调，结合 R20 实测尚无可用链路。
+- 原生 Metal 允许真实所有者在同一 CAMetalLayer 生命周期内用 drawableID 和 addPresentedHandler 获取 presentedTime。ID 可为 0，时间为 0 表示没有呈现或被跳过。应用无法从现有 WebView 取得该最终对象。独立窗口、共享离屏纹理或旁路叠层都不能证明原内容已显示。
+- **下一步最小工程决策**。先向平台侧确认能否提供系统合成器对指定表面更新的实际显示回执及跨进程内容映射。若有，才值得在专用构建机上分别准备 WebKit 和 Chromium/Electron 完整源码、工具链、符号及独立输出目录，验证两种构建与交付版本的对应关系。只给浏览器加 marker 不能解决终点缺失。若无供应商回执，优先单独评审原生最终交换链。在两个宿主上各验证一个零拷贝纹理交接、生产者同步栅栏、窗口代次、真实最终合成、非零回执和主动丢弃样本，禁止靠逐帧 CPU 读回。WKWebView 无共享纹理导出时还需要引擎或宿主渲染边界改造。此路径改变了实际显示链，必须重建双端基线。
+- **开始手验的最低条件**。目标平台两宿主可安装且后端自检正确，隔离采集端到端自动预演能逐跳复核首个可见输入、正确拒绝丢弃与错配，并且固定负载输出一致。预演数据永不计入实笔结果。正式替换还需双平台同机实笔、延迟与尾延迟、丢包背压、窗口焦点、保存导出和全部 Phase 0 判据。当前没有满足最低条件的平台。
+
+以下是正式证据要求。
 
 1. 两端均须由保留原绘制路径的引擎跟踪构建记录输入序号、内容版本、窗口代次和首次包含该笔迹的画布提交。沿合成树逐跳传递可回查的标识，保留丢帧、遮挡、重用和同帧多输入关系。不得按时间最近配对。
 2. macOS 需在 WebKit GPU 进程和 Chromium Viz 的实际输出端，把画布资源、合成帧、最终 CAMetalLayer 与 drawable 身份相连，记录目标进程、显示器、非零 presentedTime 和系统原始跟踪。Windows 需在 WebView2 和 Chromium 的合成端导出帧令牌、目标 HWND 代次、交换链和 Present 序号，再与 ETW 的实际 displayed 事件及 QPC 对应。若系统 WebView 无法插桩，需有可验证的供应商跟踪支持，或另行开发由原生宿主拥有最终交换链的方案并重新建立两端基线。独立测试窗口无法证明现有宿主行为。
