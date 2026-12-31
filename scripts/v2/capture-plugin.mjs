@@ -19,24 +19,16 @@ export function capturePlugin(profile, runtime, synthetic = false) {
       if (id.endsWith('/stores/file.ts')) {
         const marker = 'const persistResult = await persistWebCanvasDraft({';
         if (!code.includes(marker)) throw Error('Missing web snapshot marker');
-        const receipt = 'observedRecoveryId = outcome.result.checkpointId;';
-        const drift =
-          "throw new Error('[file] Document changed while committing workspace recovery');";
-        const branch = code.indexOf('} else return false;', code.indexOf(drift));
-        if (!code.includes(receipt) || !code.includes(drift) || branch < 0)
-          throw Error('Missing autosave receipt');
-        // Keep the real return value. A durable checkpoint may already be superseded.
-        return (
-          code.slice(0, branch) +
-          code
-            .slice(branch)
-            .replace(
-              '} else return false;',
-              '} else { window.__v2Run?.superseded?.(outcome.result.checkpointId); return false; }'
-            )
-        )
-          .replace(receipt, receipt + 'window.__v2Run?.persisted?.(observedRecoveryId);')
-          .replace(marker, 'window.__v2Run?.snapshotReady?.();' + marker);
+        return code.replace(marker, 'window.__v2Run?.snapshotReady?.();' + marker);
+      }
+      if (synthetic && id.endsWith('/gpuCanvasRendererReadback.ts')) {
+        const marker = 'const source = ctx.resolveLayerTileRef(layer.id, coord);';
+        if (!code.includes(marker)) throw Error('Layer sample point missing');
+        return code.replace(
+          marker,
+          marker +
+            'if(window.__v2Run?.probing) await window.__v2Run.inspectTile(ctx.device,source.texture,tileRect);'
+        );
       }
       if (synthetic && id.endsWith('/Canvas/useGlobalExports.ts')) {
         const gpu = 'return imageDataToCanvas(gpuImage) ?? undefined;';
@@ -52,7 +44,7 @@ export function capturePlugin(profile, runtime, synthetic = false) {
       if (id.endsWith('/stores/desktopWorkspacePersistence.ts')) {
         const marker = 'const result = await invoke<WorkspaceCheckpointSaveResult>(';
         if (!code.includes(marker)) throw Error('Missing workspace marker');
-        return code.replace(marker, 'window.__v2Run?.checkpointReady?.();' + marker);
+        return code.replace(marker, 'window.__v2Run?.checkpointReady?.(request.project);' + marker);
       }
       if (id.endsWith('/gpuCanvasRendererDisplayPass.ts')) {
         const submit = 'ctx.device.queue.submit([encoder.finish()]);';

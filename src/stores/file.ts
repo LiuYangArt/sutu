@@ -18,6 +18,8 @@ import {
 } from '@/document/layerRecovery';
 import {
   documentTarget,
+  sameDocument,
+  documentNeedsRecovery,
   committedSnapshotCurrent,
   documentReadBlocked,
 } from '@/document/transactions';
@@ -155,6 +157,17 @@ const webDraftLayerExportCache = new Map<string, WebDraftLayerExportCacheEntry>(
 
 export type FileLoadingPhase = 'opening' | 'decoding' | 'preparing' | 'rendering';
 
+// Per invocation only. A recoverable SQLite snapshot need not protect the live head.
+// The boolean return remains the conservative current-version contract for exit.
+export interface AutosaveAudit {
+  receipt?: {
+    checkpointId: string;
+    target: ReturnType<typeof documentTarget>;
+    persistedAt: number;
+    binding: 'unconfirmed' | 'current' | 'superseded';
+  };
+}
+
 export interface FileState {
   isSaving: boolean;
   isLoading: boolean;
@@ -171,7 +184,8 @@ export interface FileState {
     trigger?: WebDraftSaveTrigger,
     force?: boolean,
     requestedAt?: number,
-    recoveryEpoch?: number
+    recoveryEpoch?: number,
+    audit?: AutosaveAudit
   ) => Promise<boolean>;
   flushWebDraftNow: (trigger?: WebDraftSaveTrigger) => Promise<boolean>;
   restoreOnStartup: () => Promise<boolean>;
@@ -795,8 +809,10 @@ export const useFileStore = create<FileState>((set, get) => ({
     trigger = 'unknown',
     force = false,
     requestedAt = performance.now(),
-    recoveryEpoch?: number
+    recoveryEpoch?: number,
+    audit?: AutosaveAudit
   ) => {
+    if (audit) delete audit.receipt;
     if (getRuntimeAdapterKind() === 'web') {
       return await enqueueWebDraftSave(
         {
@@ -949,6 +965,13 @@ export const useFileStore = create<FileState>((set, get) => ({
           if (outcome?.result?.recoverable !== true || !outcome.result.checkpointId) {
             throw new Error('[file] Workspace did not confirm a recoverable checkpoint');
           }
+          const receipt: NonNullable<AutosaveAudit['receipt']> = {
+            checkpointId: outcome.result.checkpointId,
+            target: checkpointTarget,
+            persistedAt: Math.round(performance.now() * 1000),
+            binding: 'unconfirmed',
+          };
+          if (audit) audit.receipt = receipt;
           if (captureEpoch !== getDocumentSessionEpoch()) return false;
           observedRecoveryId = outcome.result.checkpointId;
           setLastRecoverableCheckpointFingerprint(null);
@@ -990,9 +1013,14 @@ export const useFileStore = create<FileState>((set, get) => ({
           ) {
             setLastRecoverableCheckpointFingerprint(capturedFingerprint);
             bindLayerCheckpoint(outcome.result.checkpointId);
+            receipt.binding = 'current';
           } else if (force) {
             throw new Error('[file] Document changed while committing workspace recovery');
-          } else return false;
+          } else {
+            if (sameDocument(checkpointTarget) && !documentNeedsRecovery())
+              receipt.binding = 'superseded';
+            return false;
+          }
           set({ error: null });
           return true;
         } catch (error) {

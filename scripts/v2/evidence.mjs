@@ -1,3 +1,4 @@
+import { confirmedBatch } from './checkpoint-proof.mjs';
 import { calibrate, tickCalibration } from './clock.mjs';
 import { createHash } from 'node:crypto';
 const hash = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -209,6 +210,16 @@ export function assemble(raw, trace) {
   check(!active.length && strokes.length === 100, 'Incomplete strokes');
   const w = r.workload;
   workloadProof(w, strokes);
+  if (e.runtime === 'tauri')
+    check(
+      confirmedBatch(w.jobs, false) &&
+        w.jobs.some(
+          (j) =>
+            j.kind === 'autoSave' &&
+            strokes.some(([a, b]) => a < j.receipt.persistedAt && b > j.persistStart)
+        ),
+      'Unconfirmed checkpoint or no persistence overlap'
+    );
   check(hash(resources(w.profile)) === e.resourceHash, 'Unbound resource set');
   check(
     w.points.filter((p) => p.at >= r.startUs).every((p) => p.source === e.activeBackend),

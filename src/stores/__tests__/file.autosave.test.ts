@@ -933,6 +933,31 @@ describe('file store autosave and startup restore', () => {
     expect(read).toHaveBeenCalledTimes(2);
   });
 
+  it('audits a durable older snapshot without acknowledging the next edit on exit', async () => {
+    seedSingleRasterDocument();
+    markLayerContentChanged('layer_1');
+    (window as ExportWindow).__getLayerImagePng = vi
+      .fn()
+      .mockResolvedValue({ bytes: makeFakePngBytes(1), source: 'gpu' });
+    const audit: import('../file').AutosaveAudit = {};
+    coreMocks.invoke.mockImplementationOnce(async () => {
+      markLayerContentChanged('layer_1');
+      return { recoverable: true, checkpointId: 'older' };
+    });
+    const tick = useFileStore.getState().runAutoSaveTick;
+    expect(await tick('idle', false, undefined, undefined, audit)).toBe(false);
+    expect(audit.receipt).toMatchObject({ binding: 'superseded', checkpointId: 'older' });
+    const old = audit.receipt?.target.contentVersion;
+    expect(await tick('beforeunload', true, undefined, undefined, audit)).toBe(true);
+    expect(audit.receipt?.binding).toBe('current');
+    expect(audit.receipt?.target.contentVersion).not.toBe(old);
+    expect(getInvokeCalls('save_workspace_checkpoint_raw')).toHaveLength(2);
+    markLayerContentChanged('layer_1');
+    coreMocks.invoke.mockResolvedValueOnce({ recoverable: false });
+    expect(await tick('beforeunload', true, undefined, undefined, audit)).toBe(false);
+    expect(audit.receipt).toBeUndefined();
+  });
+
   it('retries the session update if writing it failed after the checkpoint committed', async () => {
     seedSingleRasterDocument();
     markLayerContentChanged('layer_1');

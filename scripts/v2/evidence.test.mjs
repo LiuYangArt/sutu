@@ -37,6 +37,14 @@ function fixture() {
         ok: true,
         start: 9999,
         end: 10100,
+        current: true,
+        persistStart: 10000,
+        receipt: {
+          checkpointId: 'c' + i,
+          persistedAt: 10050,
+          binding: 'current',
+          target: { docId: 'fixture', contentVersion: i },
+        },
         hash: head + 'a'.repeat(24),
       }))
     ).flat(),
@@ -165,6 +173,15 @@ describe('platform evidence parsing (fixtures only)', () => {
   });
   it.each([
     (r) => (r.synthetic = true),
+    (r) => delete r.capture.workload.jobs[0].receipt,
+    (r) => (r.capture.workload.jobs[0].receipt.binding = 'unconfirmed'),
+    (r) => (r.capture.workload.jobs[0].receipt.checkpointId = 'c1'),
+    (r) => (r.capture.workload.jobs[0].receipt.target.docId = 'other'),
+    (r) => {
+      const j = r.capture.workload.jobs.at(-2);
+      j.current = false;
+      j.receipt.binding = 'superseded';
+    },
     (r) => (r.capture.workload.jobs[2].ok = false),
     (r, t) => (t.links[0].marker = 'sutu-submit-other-1'),
     (r, t) => (t.links[0].compositorToken = 'wrong'),

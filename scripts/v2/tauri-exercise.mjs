@@ -1,3 +1,4 @@
+import { confirmedBatch, projectHash } from './checkpoint-proof.mjs';
 // Only imported by the isolated synthetic launcher. No driver timestamps are generated.
 import { emit } from '@tauri-apps/api/event';
 import { prepare, depth, checkpoint, committed, imageHash, mirrorDown } from './workload.mjs';
@@ -90,6 +91,7 @@ export async function exercise(host) {
     const last = report.jobs.filter((j) => j.kind === 'autoSave').at(-1);
     const recovered = {
       checkpointId: head?.checkpointId,
+      contentHash: head ? await projectHash(head.project) : null,
       width: head?.project.width,
       height: head?.project.height,
       layers: head?.project.layers.length,
@@ -102,6 +104,8 @@ export async function exercise(host) {
       synthetic: true,
       recovered,
       ok:
+        confirmedBatch(report.jobs, true) &&
+        recovered.contentHash === last?.originalHash &&
         !!last?.ok &&
         !!last.checkpointId &&
         last.checkpointId === recovered.checkpointId &&

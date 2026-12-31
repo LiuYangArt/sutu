@@ -1,3 +1,6 @@
+import { inspectTile } from './pixel-probe.mjs';
+import { durable, projectHash } from './checkpoint-proof.mjs';
+import { getRuntimeAdapterKind } from '/src/platform/adapter/index.ts';
 import { replayMeta } from './replay.mjs';
 import { useDocumentStore as doc } from '/src/stores/document.ts';
 import { useHistoryStore as history } from '/src/stores/history.ts';
@@ -128,6 +131,7 @@ export async function prepare() {
     jobs: [],
     points: [],
     engine: [],
+    layerSamples: [],
     pixelStages: { x: 2914, y: 2540 },
     submits: [],
     overflow: false,
@@ -140,6 +144,7 @@ export async function prepare() {
   }
   window.__v2Run = {
     report,
+    inspectTile: (device, texture, rect) => inspectTile(device, texture, rect, report.layerSamples),
     probe(stage, source) {
       if (!this.probing || !source) return;
       const { x, y } = report.pixelStages;
@@ -187,35 +192,51 @@ export async function prepare() {
             job.snapshotReady = now();
             release();
           };
+        let frozen;
         if (kind === 'autoSave')
-          run.checkpointReady = () => {
+          run.checkpointReady = (project) => {
+            if (run.automatic) frozen = project;
             job.persistStart = now();
             release();
           };
-        if (kind === 'autoSave') {
-          run.persisted = (id) => {
-            job.checkpointId = id;
-            job.persistedAt = now();
-          };
-          run.superseded = (id) => {
-            if (job.checkpointId === id) job.superseded = true;
-          };
-        }
         report.jobs.push(job);
         const task = (async () => {
           try {
-            if (kind === 'autoSave') job.ok = await files.getState().runAutoSaveTick('idle', false);
-            else {
+            if (kind === 'autoSave') {
+              const audit = {};
+              job.current = await files
+                .getState()
+                .runAutoSaveTick('idle', false, undefined, undefined, audit);
+              job.end = now();
+              if (getRuntimeAdapterKind() === 'tauri') {
+                job.receipt = audit.receipt;
+                job.checkpointId = audit.receipt?.checkpointId;
+                job.persistedAt = audit.receipt?.persistedAt;
+                job.superseded = audit.receipt?.binding === 'superseded';
+                if (durable(job)) {
+                  if (run.automatic) {
+                    const { loadDesktopWorkspaceCheckpoint } =
+                      await import('/src/stores/desktopWorkspacePersistence.ts');
+                    const loaded = await loadDesktopWorkspaceCheckpoint(job.checkpointId);
+                    if (loaded?.checkpointId !== job.checkpointId) throw Error('Wrong recovery ID');
+                    job.originalHash = await projectHash(frozen);
+                    job.recoveredHash = await projectHash(loaded.project);
+                    if (job.originalHash !== job.recoveredHash)
+                      throw Error('Recovered layer mismatch');
+                  }
+                  job.ok = true;
+                }
+              } else job.ok = job.current;
+            } else {
               job.hash = await imageHash(false);
               job.ok = true;
             }
           } catch (e) {
             job.error = String(e);
           } finally {
-            job.end = now();
+            job.end ??= now();
             if (kind === 'autoSave') {
-              run.persisted = undefined;
-              run.superseded = undefined;
+              frozen = undefined;
               run.snapshotReady = undefined;
               run.checkpointReady = undefined;
               release();

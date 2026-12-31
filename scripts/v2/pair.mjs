@@ -1,3 +1,4 @@
+import { confirmedBatch } from './checkpoint-proof.mjs';
 import { firstPixelDifference, compareEngineSamples } from './replay.mjs';
 // Sequential isolated host sessions. No dependency installation, driver control or release action.
 import { execFileSync } from 'node:child_process';
@@ -70,8 +71,20 @@ for (const [runtime, script] of [
             changes === 110 && before !== after && before === undo && after === redo;
           result.recovered = evidence.recovered;
           result.supersededCheckpoints = w.jobs
-            .filter((j) => j.superseded && j.persistedAt && !j.ok)
+            .filter((j) => j.superseded && j.persistedAt && !j.current)
             .map((j) => j.checkpointId);
+          if (runtime === 'tauri') {
+            const saves = w.jobs.filter((j) => j.kind === 'autoSave');
+            result.currentBindings = saves.filter((j) => j.current).length;
+            result.verifiedRecovery =
+              confirmedBatch(w.jobs, true) &&
+              evidence.recovered?.contentHash === saves.at(-1).originalHash &&
+              evidence.recovered?.checkpointId === saves.at(-1).checkpointId;
+            result.persistOverlap = saves.filter((j) =>
+              w.points.some((p) => p.at > j.persistStart && p.at < j.persistedAt)
+            ).length;
+            if (!result.verifiedRecovery || !result.persistOverlap) process.exitCode = 1;
+          }
           result.completedJobs = w.jobs.filter((j) => j.ok).length;
         }
         result.viewport = c.viewport;
