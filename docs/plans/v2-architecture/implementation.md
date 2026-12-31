@@ -327,6 +327,28 @@ Mac 原目录 `/Users/apple/CodeProjects/sutu`，下表日志相对 `artifacts/v
 
 下一步优先核实 Present 身份关联和 Windows 交叉构建边界。真实数位板、屏幕呈现、刷新率和显示器校准均未测。Tauri 仍为默认宿主。
 
+#### R19 · 交付审计与回放复验
+
+本轮从 `cec937d7` 开始。代码提交 `0000d32d` 和 `72770770`。证据根目录为 `/Users/apple/CodeProjects/sutu/artifacts/v2/macos/round19/`，下文 R19 指此目录。完整范围及分平台操作见 [审计](audit.md)。
+
+| 检查 | 结果与证据 |
+| --- | --- |
+| 吸管 | R19 pick-unit.log 45 项通过，pick2.log 两个浏览器用例各重复三次。正常抬起后只有原文档、世代、颜色、工具和会话仍匹配时可完成首个在途读。取消、新会话和过期结果拒绝。真实操作回归在 `e2e/move-tool.spec.ts` |
+| Windows x64 | R19 sutu-input.log、native.log 和 win-static.log 通过，复现见本文件第 3 轮命令，加 `--offline`。完整 src-tauri 的 Clippy 在 libsqlite3-sys 缺 stdlib.h，release DLL 缺 link.exe，换 rust-lld 后仍缺 kernel32、ntdll 等导入库。见 src-tauri.log、dll.log、win-lld.log。未使用任何 Windows 机器，未确认 WinTab 实笔 |
+| 原生时间 | R19 tools.log 确认 Metal System Trace 模板。独立 Swift 探针 `artifacts/v2/platform-kK0mQq/drawable.jsonl.error` 中窗口可见标志为真，drawable 0、1、2 回调身份匹配，presentedTime 全为 0。拒绝三帧，不能从回调时间推算呈现。即使探针成功，也只覆盖自有 CAMetalLayer |
+| 身份校验 | R19 ledger2.log 57 项通过，涵盖平台链、校准、负载和分位数。reject.log 拒绝模拟 pair。没有实笔、真实内容与呈现配对、Windows 跟踪或 12 ms 结论 |
+| 自动验证 | 依次执行 `pnpm verify:v2` 442 通过、`pnpm verify:standard` 2461 通过、`pnpm v2:formats` 41 通过、`pnpm v2:abr` 1 通过、`pnpm test:e2e:nightly` 9 通过、`pnpm lint:rust` Mac 通过，最后 `pnpm verify:strict` 2461 通过、2 跳过、8 待办，ESLint 126 条警告。R19 下各命令名将冒号换成连字符后加 .log 和 .exit。上述验证不含大画布双宿主门禁 |
+
+两次 `node scripts/v2/pair.mjs` 原始会话分别见 `artifacts/v2/pair-kDQf3T/summary.json`、`artifacts/v2/pair-bKNqPU/summary.json`。前者定位故障，后者新增诊断，未改变生产保存返回值。运行 `node artifacts/v2/macos/round19/analyze.mjs artifacts/v2/pair-bKNqPU` 可重算两端稀疏像素差异和时钟括号。原始输出 R19 pair.log、pair2.log、first.json、second.json。
+
+两轮都返回 1。两端各 1100 点、110 笔，计划、输入及引擎采样一致，首笔各自导出、撤销、重做一致。第二轮 Electron 会话 session-NSMQ0I 完成 20 项，18 项与输入重叠。Tauri 会话 session-8J7TEF 的 10 次导出及末次保存成功，合计 11/20。10 次均收到不同的 recoverable 检查点 ID。前 9 次在持久化调用与回执间进入了下一笔，`src/stores/file.ts` 在确认检查点后检查提交版本与忙态，拒绝绑定且返回 false。仅 9 项导出计入有效重叠。末次用 loadDesktopWorkspaceRecovery 读回 ws_bench_6b3670c8d8f2160，匹配最后回执、8192² 和单层。未验证该恢复图的全量像素或本轮重启恢复。没有把已过期回执改记为成功。
+
+两轮首笔未截断，跨端恰有两个像素相差 1。Tauri 相对 Electron 在 (2914,2540) 绿色少 1，在 (2945,2591) 蓝色少 1。第一处 GPU 读回已为 138 与 139，各自 PNG 编码前和解码后均未再变化。暂不能区分着色器、合成与读回，没有改画笔、舍入或容差。第二轮首尾单调时钟偏移差 Tauri 171 µs、Electron 25 µs，各端最窄括号估计误差 1000 µs。此项为模拟会话时钟自检。
+
+**Mac 真实采集诊断**　初次目标提前退出，保留 platform-uHdn89。延长隔离探针进程寿命后，`node scripts/v2/trace-host.mjs --record 80738 9` 成功，80738 只代表本次 PID。原始 `artifacts/v2/platform-n5MfxJ/metal.trace.zip`，R19 long.jsonl。运行 `python3 scripts/v2/metal-tables.py artifacts/v2/platform-n5MfxJ` 后查看 tables-6enp3bp3/diagnostic.json。按进程和命令缓冲 ID 匹配 3 次提交到 3 次呈现请求，表面依次为 420、627、420。仅有两条回调行，at-time 均为空，displayed-surfaces-interval 零行。表面 ID 会复用，无法按 ID 单独推导显示时间。没有把此独立窗口算作画布。R19 reject-export.log 记录真实跟踪配模拟入口被拒绝。
+
+**尚未达到实笔验收条件。** 优先明确后台任务的完成契约。固定快照落盘、在保存途中出现新笔画、当前版本已受保护是三个可独立观察的状态。不能将旧快照绑定为新版本，也不能删除失败轮次。保留现有检查，补独立的重开内容核对和真实写入时段对照。跨端容差须在下轮采集前冻结。随后再复核实际合成帧身份及平台构建。
+
 #### 后续交付顺序与完成定义
 
 按独立可验收的用户流程推进。已通过的入口转为固定回归。只有涉及输入、窗口、显示或性能路径时才重跑双宿主负载。
@@ -341,15 +363,32 @@ Mac 原目录 `/Users/apple/CodeProjects/sutu`，下表日志相对 `artifacts/v
 
 | 范围 | 当前交付 | 下一步与依赖 |
 | --- | --- | --- |
-| 宿主与输入 | 第 1 至 4 轮隔离原型、回放和采集校验 | 先补可审计的真实 Present 关联，再做双平台实笔、焦点和性能验收。默认宿主保持 Tauri |
+| 宿主与输入 | 隔离原型、V3 回放、进程跟踪命令及三段身份校验，R19 模拟对照未通过 | 先补可审计的真实 Present 关联，再做双平台实笔、焦点和性能验收。默认宿主保持 Tauri |
 | 格式与构建 | 第 3 轮共享核心、ABR 和 WASM 边界 | 逐格式迁移剩余宿主适配，维持兼容文件和 ABI 回归 |
-| 四层写入口 | selection.clear、layer.opacity、layer.blendMode、属性历史、layer.fill、image.commit、图层栈、移动锚定、导入、条带合并、笔画和变换历史、曲线、整层清除、尺寸裁切、透明度选区、形状、反选、羽化、选区历史和跳转补偿 | 会话级隔离和批事务，完整设备重建 |
+| 四层写入口 | selection.clear、layer.opacity、layer.blendMode、属性历史、layer.fill、image.commit、图层栈、移动锚定、导入、条带合并、笔画和变换历史、曲线、整层清除、尺寸裁切、透明度选区、形状、反选、羽化、选区历史和跳转补偿 | 已有交互仲裁、属性批处理和可恢复路径。剩余像素与结构混批、直接 store 写入和再次失效保全 |
 | 保存与恢复 | 多层像素日志、8K 逐行恢复、超限转存、检查点故障重试、带 WAL 的整应用强制终止重开、双 ORA 切换与有界回退、小图清空一步历史、脏文档草稿、条带尺寸历史与 SQLite 有界瓦片索引 | 真实磁盘满、恢复降级提示和多文档退出恢复 |
-| API、AI 与 SDK | 本地 PNG 授权、替换和新图层置入、内置工具撤权、隔离 stdio MCP | 跨会话资产清理与独立宿主，外部客户端仍需独立身份和授权 |
-| UI 原语 | 不透明度输入、混合模式选项、历史跳转接口 | 补对话框与面板生命周期，保留键盘和可访问性测试 |
+| API、AI 与 SDK | 本地 PNG 授权、替换与新层、内置工具撤权、受控任务、部分忙态镜像和增量事件、隔离 stdio MCP | 跨会话资产清理与独立宿主，外部客户端仍需独立身份和授权 |
+| UI 原语 | 独立 ui-kit、工具组、数字输入、色块和 SchemaPanel 沙盒，R19 修复吸管快速点击 | 补对话框与面板生命周期，保留键盘和可访问性测试 |
+| 色彩 | sRGB RGBA8 置入提示和可关闭的视口 LUT | 缺 ICC 精确转换、嵌入写出、高位深工作空间，实际显示校准另验 |
 | ArtBoard | Sutu 内 v1 增量操作、资产字节持久化、幂等重试、批注并发和坐标合同 | 独立验证裁切变换和旧数据适配。daemon 与插件另行交付 |
 
 ### 真机入口和证据门槛
+
+R19 的 `scripts/v2/trace-host.mjs` 仅采集诊断资料。Mac 通过 xctrace 录制指定 PID 并导出目录，Windows 通过指定 PID 的 PresentMon ETW 会话保留 CSV。二者均不能单独产生合格的内容映射。需来自持有实际表面和内容标识的跟踪提供方，缺任何一段均停止，不手填或猜测记录。
+
+**平台元数据输入**沿用下方环境和计数器，另附 ledger。版本 1 要求 scope 为 webview-content、lostEvents 为 0、synthetic 为 false、与入口相同的 traceId 和与原始 ZIP 相同的 osTraceSha256。三组行均带唯一 recordId、traceId、synthetic 为 false、显示进程 pid、windowId、generation、surfaceId。原始内容和合成进程不同时，由平台记录证明二者到该显示进程的映射。不得直接套用父进程 PID。
+
+- content 为 300 条 first-visible-content 事件，带下文 links 的原生输入、点和提交身份及 compositorToken。需要逐点首次可见证据。
+- composites 为 composite 事件，以 compositorToken 关联精确 markers 数组和 nativePresentId。表面标识必须包含交换链或图层生命周期，nativePresentId 必须区分 drawable 的重复使用。
+- events 以 nativePresentId 映射唯一 frameId。Mac 事件为 MTLDrawable.presentedTime，clock 为 CACurrentMediaTime。Windows 事件为 ETW-Displayed，clock 为 QPC，frequency 必须等于 ledger.qpcFrequency。Windows 包时间的粗粒度误差另计，不能宣称 12 ms 精度。
+
+对每端执行以下命令。将 INGRESS 换为 summary 中对应的原始文件，HOST 为 tauri 或 electron，路径均指向同一 pair 目录。原始归档和独立提供方的元数据不得来自模拟会话。
+
+```sh
+node scripts/v2/platform-present.mjs INGRESS HOST-metadata.json HOST.trace.zip HOST-trace.json
+```
+
+导出器从三组记录派生 links 和 displays。review 会从 ledger 重新计算并检查一致性、归档头与摘要。来源真实性和「首次可见」需独立审阅原始平台轨迹，摘要不能证明数据真实。事件校验夹具见 `scripts/v2/platform-present.test.mjs`。
 
 先从同一会话采集渲染进程 User Timing 与系统显示跟踪，保留设备、显示器、进程、窗口及校准记录。macOS 用 Web Inspector 或 Chromium DevTools 记录标记，配合 Instruments Metal System Trace 与 Core Animation 审核合成链。必须能从持有实际 drawable 的进程取得 presentedTime。Windows 用 Chromium 或 WebView2 跟踪的 User Timing 和 Viz 合成帧标识，结合 ETW 的对应交换链、Displayed QPC 与最终状态。保存原始文件为单个归档，使用 `shasum -a 256` 或 Get-FileHash 将摘要填入 osTraceSha256。归档摘要只检验文件一致性。
 
@@ -367,6 +406,6 @@ node scripts/v2/join-present.mjs electron-ingress.json electron-trace.json elect
 pnpm v2:pen tauri.json electron.json
 ```
 
-- [ ] 仍缺 WKWebView 和 Chromium 合成器到实际 drawable 或 ETW 显示帧的可审计内容关联与平台导出器。当前仅解析外部显示记录，脚本不能鉴别伪造的来源。Tauri 窗口身份需由外部跟踪提供。performance.mark、GPU 完成与 rAF 均不证明 Present。真实数位板、实际呈现、两平台九项分位数和主观手感全部未测。保留 Tauri，禁止据模拟数据放行。
+- [ ] 仍缺 WKWebView 和 Chromium 合成器到实际 drawable 或 ETW 显示帧的可审计内容关联与平台导出器。R19 从三类外部记录派生映射并复算，脚本不能鉴别伪造的来源。Tauri 窗口身份需由外部跟踪提供。performance.mark、GPU 完成与 rAF 均不证明 Present。真实数位板、实际呈现、两平台九项分位数和主观手感全部未测。保留 Tauri，禁止据模拟数据放行。
 - [x] 六个包共享根 Cargo.lock，默认构建 src-tauri。ABR、PAT 和笔刷库导入由 sutu-core-formats 提供，桌面保留重导出，WASM 移除四个源码引用。分别执行 `pnpm v2:formats`、`cargo test --locked -p sutu-core-formats --features parallel-import --lib` 和 `pnpm v2:abr`。WASM 固定串行路径。安装 wasm32-unknown-unknown 与 wasm-bindgen-cli 0.2.114 后执行 `pnpm v2:wasm`，可用 WASM_BINDGEN 指定工具路径。核对两套 JS、声明及二进制与当前仓库逐字节一致，见 round3/wasm-abi-final.log。
-- [ ] 将选区删除的串行仲裁和回滚扩展到其他编辑，实现设备丢失恢复及 WAL 关闭。随后分别验证 AI 控制面和权限、插件撤销与 UI 原语。调色精度另测。外部 ArtBoard 服务及插件按联动文档独立交付，不进入当前原型。
+- [ ] 按里程碑表继续补齐事务、恢复、独立客户端和可信插件生命周期。外部 ArtBoard 服务及插件按联动文档独立交付，不进入当前原型。

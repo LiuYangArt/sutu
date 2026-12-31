@@ -1,6 +1,6 @@
 # Sutu v2 架构审计与集中验收
 
-审计基线为本地分支 `v2/architecture-refactor` 的第十八轮，起点 `b4b6d175`。本文与 [实施记录](implementation.md) 配套。主架构是候选目标，SDK 是草案。每行的「已实现」只覆盖该行描述的范围。证据缩写 Rn 指 `/Users/apple/CodeProjects/sutu/artifacts/v2/macos/round<n>/`，旧轮次保留当时的构建和结果。命令均从仓库根目录运行。没有实际证据的条目不计通过。
+审计基线为本地分支 `v2/architecture-refactor` 的第十九轮，代码基线 `72770770`。本文与 [实施记录](implementation.md) 配套。主架构是候选目标，SDK 是草案。每行的「已实现」只覆盖该行描述的范围。证据缩写 Rn 指 `/Users/apple/CodeProjects/sutu/artifacts/v2/macos/round<n>/`，旧轮次保留当时的构建和结果。命令均从仓库根目录运行。没有实际证据的条目不计通过。
 
 **结论**　保留 Tauri。正式迁移还缺内容帧到实际显示的可审计关联、两平台实笔对照和分平台像素容差。软件层也仍有独立交付，不能把剩余工作归结为手感验收。
 
@@ -17,7 +17,9 @@
 | --- | --- | --- |
 | Web、Tauri、候选 Electron 能力、默认后端、窗口移动与心跳 | 部分 | `src/platform/runtime.ts`、`src/platform/desktopInput.ts`、`src/platform/adapter/`、`src/stores/tablet.ts`。R2 smoke-final.log、R15 v2-final.log。候选仅输入与窗口，未承接桌面存储和生产心跳 |
 | 主线程窗口、WinTab 专线程、代次与焦点、取消、ACK 和过载 | 待真机门禁 | `apps/desktop/{main,preload,transport}.cjs`、`apps/desktop/native/src/{mac,win}.rs`、`crates/sutu-input/src/`、`src/engine/kritaParityInput/unifiedSessionRouterV3.ts`。R2 win-final2.log、`scripts/v2/transport.test.mjs`。Windows 仅交叉检查部分模块，完整 Tauri 构建缺 Windows SDK，单绘画窗口 |
-| 实笔到 Present、固定混合负载、预热、相同输入、历史和导出 | 待真机门禁 | `scripts/v2/{workload,record-ingress,clock,pair,evidence,join-present,pen-baseline}.mjs`。R15 replay.log 重审 R3 模拟采集。两个 1100 点引擎序列相同，首个不同像素 (2914,2540)，绿色 138 与 139。修复先前同引擎判定只看首笔标志的问题。R15 negative.log 拒绝用模拟报告做实机审查。无平台内容关联导出器，12 ms 目标也未测 |
+| 实笔到 Present、固定负载与回放 | 部分，暂缓实笔 | `scripts/v2/{trace-host,platform-present,workload,record-ingress,clock,pair,evidence,join-present,pen-baseline}.mjs`。R19 ledger2.log、first.json、pair2.log。Mac 探针拒绝零值。缺少从 WKWebView 和 Chromium 导出首个可见内容、合成与显示身份的可信生产者。另有自动保存及跨端像素差距，详见实施记录 |
+| Win64 构建 | 部分 | R19 sutu-input.log、native.log、win-static.log 交叉检查通过。src-tauri.log 缺标准库头，dll.log 缺 link.exe，win-lld.log 缺 SDK 导入库。须在具备 MSVC、Windows SDK 和 WebView2 的 x64 环境跑完整构建及 Rust lint |
+| 吸管工作色 | 已实现限定场景 | `src/components/Canvas/inputSession/eyedropperSession.ts`、`e2e/move-tool.spec.ts`。R19 pick-unit.log、pick2.log。正常抬起可完成首个在途读，取消、过期和新会话拒绝，灰度预览中瞬时点击与按住均取原色 |
 | 画笔、橡皮、缩放、导出、变换与跨瓦片 | 部分 | `e2e/`、`playwright.gpu-stress.config.ts`、`scripts/v2/merge-bands-probe.mjs`。R6 e2e.log、R14 bands.log、R15 move.log。须独立核对真实 GPU 适配器与闪烁 |
 | 格式核心、ABR/WASM、Cargo | 已实现 | `Cargo.toml`、`crates/sutu-core-formats`、`crates/sutu-abr-wasm`、`crates/sutu-formats-wasm`。R3 formats1.log、workspace-check.log、wasm-abi-final.log。六成员根工作区和原文件契约。未将链接器、包体优化或 ICC 算作通过 |
 | 全局画布入口退役 | 部分 | `src/document/{actions,interactionActions,surfaceActions}.ts`、`src/commands/registry.ts`、`scripts/v2/legacy-uses.json`。源码 19 处限类型和 DEV，`node scripts/v2/check-production.mjs` 检查生产分块，R15 bundle.log。旧驱动仍使用开发绑定，未移除所有其他运行时探针。字符串检查不能排除动态拼接 |
@@ -67,10 +69,25 @@
 
 ## 集中人工验收脚本
 
-入口为 `node scripts/v2/acceptance.mjs --help`。当前只验证了说明、拒绝模拟对照以及各解析器夹具。下列脚本供平台跟踪链完备后使用。两平台分别按同一流程执行一次，不会主动连接另一设备。
+**当前暂缓用户实笔验收。** 下列第一段是开发环境和证据链预检。只有审计者能从同一份原始跟踪独立还原内容标记、窗口代次、合成表面和真实呈现，且两端固定回放通过，才执行第二段。两平台分别在本机运行，禁止借用另一台机器的采集数据。
 
-1. 仅使用隔离测试数据和干净的相同提交。记录 GPU、驱动、设备、系统、刷新率、缩放、电源和工作色域。安装锁定依赖，macOS 用 `sh apps/desktop/build-mac.sh`，Windows x64 用 `node apps/desktop/build-win.mjs`。先单独运行 `node scripts/v2/pair.mjs` 留下非计时合成回放，核对每端导出及单笔历史。跨端差异按事先冻结的平台阈值独立评审。
-2. 启动经过验证的 OS 跟踪，再运行 `node scripts/v2/acceptance.mjs --capture`。此模式会启动隔离的本地开发宿主，顺序为 Tauri、Electron。确认 Windows WinTab 或 macOS macnative 的实际来源。看到 Capture ready 后 Shift+F7 建立 8192² 双笔刷湿边场景，预热 10 笔，Shift+F8 正式开始。每组 10 笔中第 1、6 笔轻压长线，其余快速短线，正常收笔，遵守 Pause/GO。完成 100 笔再按 Shift+F9，确认打印入口文件后关闭。两端均检查每十笔后台导出和自动保存与绘画重叠。
-3. 独立非计时会话检查压力、倾角、快速抬笔、失焦、移窗、跨屏 DPI、过载取消、驱动中断、关窗重开。检查每笔仅一条历史，撤销、重做、导出和再次打开一致。记录漏笔、粘笔、混源和主观手感。不要用真实画稿试验。
-4. 在输出的 pair 目录放入 `tauri-trace.json`、`electron-trace.json`、`tauri.trace.zip`、`electron.trace.zip`。保留两个原始会话和 summary.json，跟踪格式见 [实施记录末尾](implementation.md) 与 `scripts/v2/evidence.mjs`。macOS 需要实际 drawable 的 presentedTime，Windows 需要同交换链的 ETW Displayed QPC 与 Presented 状态。不能用 GPU 完成、rAF 或最近时间点替代。
-5. 执行 `node scripts/v2/acceptance.mjs --review artifacts/v2/pair-实际目录后缀`。脚本校验采集身份、归档摘要、帧关联和对照条件。成功时在新建的 review 目录保存两份输入和 comparison.json。缺失、复用、合成、不配对或退化均不放行。审核原始跟踪来源、对应关系及误差后，逐平台比较 down、move、up 各 P50/P95/P99，九项均不得退化，12 ms 单列。脚本始终不自动批准迁移。真实断电与磁盘耗尽不属于本次实笔流程。
+### 开发预检
+
+在同一干净提交的隔离测试环境安装锁定依赖。Windows x64 用装有 MSVC、Windows SDK、WebView2、WinTab 驱动和 PresentMon CLI 的开发者 PowerShell，另跑 `pnpm lint:rust`。Mac 用带 Xcode、Rust 和 Node 头的终端。每步检查退出状态，失败就保留日志并停止该平台的正式计时。
+
+```sh
+git status -sb
+git rev-parse HEAD
+pnpm install --frozen-lockfile
+pnpm --dir apps/desktop install --frozen-lockfile
+```
+
+Windows x64 执行 `node apps/desktop/build-win.mjs`，macOS 执行 `sh apps/desktop/build-mac.sh`。随后执行 `node scripts/v2/trace-host.mjs --check` 和 `node scripts/v2/pair.mjs`。前者在 Mac 读取独立窗口的 Metal drawable，在 Windows 核对 PresentMon 参数。后者是非计时模拟负载。开发者核对 `artifacts/v2/pair-*/summary.json` 的两个退出状态、1100 个输入、引擎、110 条历史、撤销重做、20 项任务和两类重叠，并另看 sameFirstStrokePixels。没有事先冻结的误差界限时不得自动接受差异。
+
+### 双宿主实笔与呈现
+
+1. 开发者准备平台内容跟踪和两个终端。记录提交号、GPU 与驱动、数位板及驱动、系统、显示刷新率和缩放、电源与工作色域。终端一运行 `node scripts/v2/acceptance.mjs --capture`，按 Tauri、Electron 顺序启动隔离窗口。保存打印的 pair 路径、宿主 PID 和 profile。确认实际后端为 Windows wintab 或 Mac macnative。
+2. 每端进入 Capture ready 后，先从系统跟踪确认持有目标交换链或 drawable 的进程。终端二运行 `node scripts/v2/trace-host.mjs --record 12345 600`，把 12345 换为该进程 PID。宿主 PID 未必是合成进程。Mac 输出 metal.trace、toc.xml、metal.trace.zip，Windows 输出 present.csv，均在各自的 `artifacts/v2/platform-*/`。录制结束后 Mac 可运行 `python3 scripts/v2/metal-tables.py artifacts/v2/platform-实际后缀`，保留 tables-*/diagnostic.json 和原始表。必须同时开启内容身份导出及原始系统记录。CSV 的 CPUStartQPC、帧时长、时间邻近、GPU 完成、rAF、截图及零值均不能替代显示事件。没有可信身份导出时停在这里。
+3. 仅这一步和下一步需要实际持笔。Shift+F7 建立 8192² 双笔刷湿边场景，预热 10 笔，Shift+F8 开始。每组 10 笔中第 1、6 笔轻压长线，其余快速短线，正常收笔，共 10 组。遵守 Pause/GO，最后等 Shift+F9 提示再按键。确认 Saved 和入口文件后关闭窗口。对第二宿主重复，检查跟踪覆盖全部测量。笔记本按需加 Fn。
+4. 另用非计时隔离画布核对压力、倾角、快速抬笔、移窗、跨屏 DPI、失焦、过载取消、驱动中断、关窗重开。记录漏笔、粘笔、混源、主观手感和一笔一条历史，核对撤销重做及导出重开。真实断电、磁盘耗尽和设备故障不安排在本次操作中。
+5. 开发者按[实施记录](implementation.md)在 pair 目录生成每端的 `HOST-trace.json` 和 `HOST.trace.zip`。保留 summary.json 指向的两份原始入口，使用 `node scripts/v2/acceptance.mjs --review artifacts/v2/pair-实际后缀`。核对 review-*/comparison.json 或 rejected.json 和原始对应关系。每端 100 笔按 down、中间 move、up 取 300 样本，同平台九项 P50/P95/P99 均不得退化，另列 12 ms 目标和校准误差。没有自动迁移许可。
