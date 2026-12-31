@@ -54,6 +54,7 @@ mod tests {
 
     fn sample_project_core() -> ProjectDataCore {
         ProjectDataCore {
+            metadata: None,
             width: 1,
             height: 1,
             dpi: 72,
@@ -127,6 +128,37 @@ mod tests {
         }
     }
 
+    #[test]
+    fn icc_project_roundtrip() {
+        let mut project = sample_project_core();
+        let bytes = moxcms::ColorProfile::new_srgb()
+            .encode()
+            .expect("generated RGB");
+        let original = hex::encode(bytes);
+        project.metadata = Some(shared_formats::ProjectMetadataCore {
+            document_kind: None,
+            source_icc_hex: Some(original.clone()),
+        });
+        for format in [FileFormat::Ora, FileFormat::Psd] {
+            let path = temp_file_path(format.extension());
+            save_project_core(&path, format, &project).expect("save");
+            let encoded = fs::read(&path).expect("read");
+            let memory =
+                shared_formats::load_project_core_from_bytes(&encoded, None).expect("decode");
+            let disk = load_project_core(&path).expect("open");
+            for loaded in [memory, disk] {
+                assert_eq!(
+                    loaded.metadata.and_then(|m| m.source_icc_hex).as_ref(),
+                    Some(&original)
+                );
+            }
+            let mut bad = project.clone();
+            bad.metadata.as_mut().expect("meta").source_icc_hex = Some("00".into());
+            assert!(save_project_core(&path, format, &bad).is_err());
+            assert_eq!(fs::read(&path).expect("unchanged"), encoded);
+            fs::remove_file(path).expect("cleanup");
+        }
+    }
     #[test]
     fn ora_roundtrip_keeps_document_shape() {
         let path = temp_file_path("ora");

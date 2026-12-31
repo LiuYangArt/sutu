@@ -125,6 +125,26 @@ async function start() {
   async function run({ name, args }) {
     guard();
     if (selfTest && write && name === 'draftRestart') return checkInterruptedDraft(args.saved);
+    if (selfTest && write && name === 'exitFailure') {
+      await waitForPersistIdle();
+      const { useToastStore } = await import('/src/stores/toast.ts');
+      const { useAppExitStore } = await import('/src/stores/appExit.ts');
+      if (!useToastStore.getState().toasts.some((t) => t.variant === 'error' && t.durationMs === 0))
+        throw Error('NO_EXHAUSTION_NOTICE');
+      window.__requestAppExit();
+      for (let i = 0; i < 200 && !document.querySelector('[data-testid=exit-cancel]'); i++)
+        await wait(40);
+      if (!document.querySelector('[data-testid=exit-save-as]')) throw Error('NO_SAVE_AS');
+      const error = useAppExitStore.getState().errorMessage;
+      document.querySelector('[data-testid=exit-cancel]').click();
+      return {
+        error,
+        phase: useAppExitStore.getState().phase,
+        dirty: doc.getState().isDirty,
+        depth: history.getState().undoStack.length,
+        checkpoint: (await loadDesktopWorkspaceRecovery())?.checkpointId,
+      };
+    }
     if (selfTest && write && name === 'fault') {
       const error = await new Promise((resolve) => {
         const stop = useFileStore.subscribe((state) => {
@@ -137,6 +157,11 @@ async function start() {
       });
       const prior = await loadDesktopWorkspaceRecovery();
       return { error, checkpoint: prior?.checkpointId, depth: history.getState().undoStack.length };
+    }
+    if (selfTest && write && name === 'resumeCheckpoint') {
+      const { requestRecoveryCheckpoint } = await import('/src/document/layerRecovery.ts');
+      requestRecoveryCheckpoint();
+      return true;
     }
     if (selfTest && write && name === 'drain') {
       await waitForPersistIdle();
@@ -384,7 +409,11 @@ async function start() {
         const original = await Promise.all(
           saved.project.layers.map((l) => decode(l.layerPngBytes))
         );
-        doc.setState({ filePath: savePath, fileFormat: 'ora' });
+        doc.setState({
+          metadata: { ...doc.getState().metadata, sourceIccHex: args.sourceIccHex },
+          filePath: savePath,
+          fileFormat: 'ora',
+        });
         if (!(await useFileStore.getState().save()))
           throw Error('SAVE_ORA_' + useFileStore.getState().error);
         if (
@@ -399,6 +428,8 @@ async function start() {
         await waitForDesktopPersistIdle();
         await wait(400);
         const layers = doc.getState().layers;
+        if (doc.getState().metadata.sourceIccHex !== args.sourceIccHex)
+          throw Error('ORA_SOURCE_ICC');
         if (layers.length !== original.length) throw Error('ORA_LAYER_COUNT');
         for (let i = 0; i < layers.length; i++) {
           const reopened = await decode((await getCanvasLayerPng(layers[i].id, 'recovery')).bytes);

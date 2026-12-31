@@ -66,7 +66,23 @@ function publishNewLayer(
         layerSelectionAnchorId: id,
         isDirty: true,
       });
+      const verifyPublication = () => {
+        const live = useDocumentStore.getState(),
+          selection = useSelectionStore.getState();
+        if (
+          !sameDocument(target) ||
+          live.layers !== layers ||
+          live.activeLayerId !== id ||
+          selection.selectionMaskBuildId !== target.selectionGeneration ||
+          selection.selectionMaskRevision !== target.expectedSelectionRevision ||
+          runtime.layerRendererRef.current !== renderer ||
+          patch.grantLive?.() === false
+        )
+          throw Error('STALE_SNAPSHOT');
+      };
+      verifyPublication();
       history.pushAddLayer(id, meta, index, { x: region.x, y: region.y, pixels, previous });
+      verifyPublication();
       const stack = useHistoryStore.getState().undoStack;
       const last = stack[stack.length - 1];
       if (last?.type !== 'addLayer' || last.layerId !== id) throw Error('HISTORY_FAILED');

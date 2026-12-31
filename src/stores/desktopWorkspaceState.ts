@@ -18,6 +18,7 @@ export interface DesktopDocumentFingerprintInput {
   height: number;
   dpi: number;
   documentKind?: string;
+  sourceIccHex?: string;
   filePath: string | null;
   fileFormat: string | null;
   layers: readonly DesktopDocumentFingerprintLayerInput[];
@@ -228,6 +229,7 @@ export function computeDesktopDocumentFingerprint(
     height: doc.height,
     dpi: doc.dpi,
     documentKind: doc.documentKind ?? 'canvas',
+    sourceIccHex: doc.sourceIccHex,
     filePath: doc.filePath,
     fileFormat: doc.fileFormat,
     layers: layerTuples,

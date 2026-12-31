@@ -1226,9 +1226,17 @@ export const useFileStore = create<FileState>((set, get) => ({
   },
 }));
 
-registerRecoveryCheckpoint(async () => {
-  if (getRuntimeAdapterKind() !== 'tauri') return true;
-  return useFileStore
-    .getState()
-    .runAutoSaveTick('idle', true, performance.now(), getDocumentSessionEpoch());
-});
+registerRecoveryCheckpoint(
+  async () => {
+    if (getRuntimeAdapterKind() !== 'tauri') return true;
+    return useFileStore
+      .getState()
+      .runAutoSaveTick('idle', true, performance.now(), getDocumentSessionEpoch());
+  },
+  () => {
+    if (useDocumentStore.getState().isDirty)
+      useToastStore
+        .getState()
+        .pushToast(t('appExit.checkpointFailed'), { variant: 'error', durationMs: 0 });
+  }
+);

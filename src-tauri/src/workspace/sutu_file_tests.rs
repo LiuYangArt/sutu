@@ -23,6 +23,7 @@ fn read_first_pixel(bytes: &[u8]) -> [u8; 4] {
 
 fn sample_project(seed: u8) -> ProjectDataCore {
     ProjectDataCore {
+        metadata: None,
         width: 32,
         height: 24,
         dpi: 72,

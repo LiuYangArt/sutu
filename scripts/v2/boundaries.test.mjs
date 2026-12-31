@@ -2,6 +2,9 @@ import { expect, it } from 'vitest';
 import { inspectFile, increases } from './boundaries.mjs';
 
 it.each([
+  ['packages/ui-kit/modal.tsx', "export * from '@sutu/engine'"],
+  ['plugins/test/tool.ts', "import('@sutu/ui-kit/NumberInput')"],
+  ['plugins/test/tool.ts', "import '../../packages/ui-kit/NumberInput'"],
   ['src/gpu/pipeline.ts', "import '../../plugins/tool'"],
   ['src/engine/tool.ts', "import '@sutu/ui-kit'"],
   ['packages/ui-kit/modal.tsx', "import '@/stores/tool'"],

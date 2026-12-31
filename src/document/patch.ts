@@ -3,6 +3,8 @@ export type Rect = { x: number; y: number; width: number; height: number };
 export type ResultImage = { width: number; height: number; rgba: Uint8Array };
 export type Placement = {
   target: WriteTarget;
+  // Recheck the grant independently once publication has changed the active layer.
+  grantLive?: () => boolean;
   newLayer?: boolean;
   layerOpacity?: number;
   region: Rect;

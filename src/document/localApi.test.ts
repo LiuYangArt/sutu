@@ -196,6 +196,26 @@ it('binds staged bytes to one asset, permits recovery after selection drift, and
   }
 });
 
+it('binds one write attempt to a completed snapshot and expires the idle tool', async () => {
+  vi.useFakeTimers();
+  const tools = trustedToolHost();
+  try {
+    const call = await tools.activate('builtin.local-png', 1);
+    expect(() => tools.allowWrite()).toThrow('DENIED');
+    const view = await call(inspect);
+    if (!('target' in view)) throw Error('VIEW');
+    await call({ op: 'layer.snapshot', version: 1, target: view.target });
+    tools.allowWrite();
+    await expect(call({ op: 'image.stage' })).rejects.toThrow();
+    expect(() => tools.allowWrite()).toThrow('DENIED');
+    await expect(call({ op: 'image.stage' })).rejects.toThrow('DENIED');
+    await vi.advanceTimersByTimeAsync(31000);
+    expect(tools.active()).toBe(false);
+  } finally {
+    tools.deactivate();
+    vi.useRealTimers();
+  }
+});
 it('loads only registered tools and revokes pending loads, old sessions and in-flight reads', async () => {
   const tools = trustedToolHost();
   const activate = () => tools.activate('builtin.local-png', 1);

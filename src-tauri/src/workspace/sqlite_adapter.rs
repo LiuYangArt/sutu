@@ -1,3 +1,5 @@
+#[path = "checkpoint_metadata.rs"]
+mod checkpoint_metadata;
 #[path = "layer_recovery.rs"]
 mod layer_recovery;
 use super::schema::{
@@ -190,6 +192,7 @@ fn save_workspace_checkpoint_to_path_with_metrics(
     )
     .map_err(|err| err.to_string())?;
 
+    checkpoint_metadata::save(&tx, &checkpoint_id, &request.project)?;
     for (layer_order, layer) in request.project.layers.iter().enumerate() {
         let layer_blob_id = upsert_optional_blob_timed(
             &tx,
@@ -383,6 +386,9 @@ fn open_workspace_connection(db_path: &Path) -> Result<Connection, String> {
                 source_format_hint TEXT,
                 thumbnail_blob_id TEXT,
                 flattened_blob_id TEXT
+            );
+            CREATE TABLE IF NOT EXISTS checkpoint_document_metadata (
+                checkpoint_id TEXT PRIMARY KEY, metadata TEXT NOT NULL
             );
             CREATE TABLE IF NOT EXISTS recovery_tiles (
                 checkpoint_id TEXT NOT NULL, layer_id TEXT NOT NULL,
@@ -853,6 +859,7 @@ fn load_checkpoint_project(
         source_file_path,
         source_format_hint_raw.and_then(|value| FileFormat::from_extension(&value)),
         ProjectDataCore {
+            metadata: checkpoint_metadata::load(connection, checkpoint_id)?,
             width: width as u32,
             height: height as u32,
             dpi: dpi as u32,
@@ -920,6 +927,11 @@ fn prune_old_autosave_checkpoints(tx: &Transaction<'_>, keep_count: usize) -> Re
         .collect();
 
     for checkpoint_id in delete_ids {
+        tx.execute(
+            "DELETE FROM checkpoint_document_metadata WHERE checkpoint_id=?1",
+            params![checkpoint_id],
+        )
+        .map_err(|e| e.to_string())?;
         tx.execute(
             "DELETE FROM checkpoint_layers WHERE checkpoint_id = ?1",
             params![checkpoint_id],

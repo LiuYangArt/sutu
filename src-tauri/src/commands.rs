@@ -803,6 +803,7 @@ mod tests {
             .expect("decode should succeed");
 
         crate::core::contracts::ProjectDataCore {
+            metadata: None,
             width: 1,
             height: 1,
             dpi: 72,

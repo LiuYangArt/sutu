@@ -14,6 +14,7 @@ fn make_png_bytes(r: u8, g: u8, b: u8, a: u8) -> Vec<u8> {
 
 fn sample_project(red: u8) -> ProjectDataCore {
     ProjectDataCore {
+        metadata: None,
         width: 16,
         height: 12,
         dpi: 72,
@@ -374,10 +375,16 @@ fn layer_journal_reopens_replays_and_fences_writers() {
 #[test]
 fn saves_and_loads_recoverable_checkpoint_roundtrip() {
     let db_path = temp_workspace_db_path("roundtrip");
+    let mut project = sample_project(32);
+    let profile = hex::encode(moxcms::ColorProfile::new_srgb().encode().expect("sRGB"));
+    project.metadata = Some(sutu_core_formats::ProjectMetadataCore {
+        source_icc_hex: Some(profile.clone()),
+        document_kind: Some("canvas".into()),
+    });
     let result = save_workspace_checkpoint_to_path(
         &db_path,
         &WorkspaceCheckpointSaveRequest {
-            project: sample_project(32),
+            project,
             reason: WorkspaceCheckpointReason::Autosave,
             source_file_path: Some("C:/work/recovery.ora".to_string()),
             source_format_hint: Some(FileFormat::Ora),
@@ -397,6 +404,14 @@ fn saves_and_loads_recoverable_checkpoint_roundtrip() {
         Some("C:/work/recovery.ora")
     );
     assert_eq!(recovery.source_format_hint, Some(FileFormat::Ora));
+    assert_eq!(
+        recovery
+            .project
+            .metadata
+            .as_ref()
+            .and_then(|m| m.source_icc_hex.as_ref()),
+        Some(&profile)
+    );
     assert_eq!(recovery.project.width, 16);
     assert_eq!(recovery.project.layers.len(), 1);
     assert_eq!(recovery.project.layers[0].offset_x, 3);

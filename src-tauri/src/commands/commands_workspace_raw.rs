@@ -364,6 +364,7 @@ mod tests {
 
     fn sample_project_shell() -> ProjectDataCore {
         ProjectDataCore {
+            metadata: None,
             width: 8,
             height: 8,
             dpi: 144,

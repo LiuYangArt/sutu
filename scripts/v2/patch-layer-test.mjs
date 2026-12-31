@@ -1,3 +1,4 @@
+import { inflateSync } from 'node:zlib';
 import assert from 'node:assert/strict';
 import { startFixture } from './patch-process.mjs';
 let host = await startFixture(true, true);
@@ -45,7 +46,14 @@ try {
   assert.equal(reopened.checkpoint, redo.checkpoint);
   assert.deepEqual((await check({ layerId: base.activeId })).pixels, base.pixels);
   console.log('LAYER RESTART PASS');
-  const saved = await host.call('roundtrip');
+  const png = Buffer.from(await host.call('icc'));
+  const pos = png.indexOf(Buffer.from('iCCP'));
+  assert.ok(pos > 4);
+  const sourceIccHex = inflateSync(
+    png.subarray(png.indexOf(0, pos + 4) + 2, pos + 4 + png.readUInt32BE(pos - 4))
+  ).toString('hex');
+  assert.ok(sourceIccHex.length > 264);
+  const saved = await host.call('roundtrip', { sourceIccHex });
   assert.deepEqual(saved, { layers: 2, bytes: 524288 });
   console.log('ORA PASS', saved);
 } finally {

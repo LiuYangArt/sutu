@@ -41,6 +41,7 @@ if (mode === '--help') {
     'build-patch',
     'color-layer-test',
     'patch-ui-test',
+    'patch-layer-test',
     'proof-test',
     'rebuild-test',
   ]) {

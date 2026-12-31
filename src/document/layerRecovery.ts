@@ -8,9 +8,9 @@ import { enqueueDesktopPersistTask } from '@/stores/desktopPersistenceQueue';
 import { documentTarget, sameDocument } from './transactions';
 
 let recovery: ReturnType<typeof checkpointScheduler> | undefined;
-export function registerRecoveryCheckpoint(save: () => Promise<boolean>) {
+export function registerRecoveryCheckpoint(save: () => Promise<boolean>, exhausted?: () => void) {
   recovery?.cancel();
-  recovery = checkpointScheduler(save);
+  recovery = checkpointScheduler(save, exhausted);
 }
 export function requestRecoveryCheckpoint() {
   cursor = undefined;

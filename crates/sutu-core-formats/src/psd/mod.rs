@@ -67,6 +67,7 @@ pub(crate) fn load_psd_project_from_bytes(
     let layer_count = layers.len();
 
     Ok(ProjectDataCore {
+        metadata: crate::icc::psd(bytes)?,
         width,
         height,
         dpi: 72,

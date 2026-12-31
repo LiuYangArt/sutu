@@ -95,7 +95,10 @@ export function createProjectLoader(clearWebDraftLayerExportCache: () => void) {
         width: projectData.width,
         height: projectData.height,
         dpi: projectData.dpi,
-        metadata: { documentKind: projectData.metadata?.documentKind ?? 'canvas' },
+        metadata: {
+          sourceIccHex: projectData.metadata?.sourceIccHex,
+          documentKind: projectData.metadata?.documentKind ?? 'canvas',
+        },
         layers: loadedLayers,
         activeLayerId,
         selectedLayerIds: activeLayerId ? [activeLayerId] : [],

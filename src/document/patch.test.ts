@@ -97,7 +97,7 @@ describe('selected image placement', () => {
     expect(markLayerDirty).toHaveBeenCalledWith('a');
     resetCanvasDirtyTiles();
   });
-  it('rolls back a new layer if history publication fails', async () => {
+  it.each(['history', 'revoked'])('rolls back a new layer with opacity on %s', async (reason) => {
     const layer = {},
       removeLayer = vi.fn(),
       setLayerImageData = vi.fn();
@@ -114,11 +114,19 @@ describe('selected image placement', () => {
       compositeAndRender: vi.fn(),
       updateThumbnail: vi.fn(),
     };
-    const p = { ...patch(), newLayer: true };
-    vi.spyOn(useHistoryStore.getState(), 'pushAddLayer').mockImplementation(() => {
-      throw Error('history');
-    });
-    await expect(requestPlacement(runtime, p)).rejects.toThrow('history');
+    const p = {
+      ...patch(),
+      newLayer: true,
+      layerOpacity: 43,
+      grantLive: () => reason !== 'revoked' || useHistoryStore.getState().undoStack.length === 0,
+    };
+    if (reason === 'history')
+      vi.spyOn(useHistoryStore.getState(), 'pushAddLayer').mockImplementation(() => {
+        throw Error('history');
+      });
+    await expect(requestPlacement(runtime, p)).rejects.toThrow(
+      reason === 'history' ? 'history' : 'STALE_SNAPSHOT'
+    );
     expect(removeLayer).toHaveBeenCalledOnce();
     expect(useDocumentStore.getState().layers.map((l) => l.id)).toEqual(['a']);
     expect(useDocumentStore.getState().activeLayerId).toBe('a');

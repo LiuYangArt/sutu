@@ -5,11 +5,16 @@ import { useAppExitStore } from '@/stores/appExit';
 import './AppExitOverlay.css';
 
 interface AppExitOverlayProps {
+  onSaveAs?: () => void;
   onRetry: () => void;
   onCancelExit: () => void;
 }
 
-export function AppExitOverlay({ onRetry, onCancelExit }: AppExitOverlayProps): JSX.Element | null {
+export function AppExitOverlay({
+  onSaveAs,
+  onRetry,
+  onCancelExit,
+}: AppExitOverlayProps): JSX.Element | null {
   const { t } = useI18n();
   const { phase, errorMessage } = useAppExitStore(
     useShallow((state) => ({
@@ -43,9 +48,24 @@ export function AppExitOverlay({ onRetry, onCancelExit }: AppExitOverlayProps): 
           ) : null}
           {!isSaving ? (
             <div className="app-exit-overlay-actions">
-              <button className="app-exit-overlay-btn" onClick={onCancelExit} type="button">
+              <button
+                className="app-exit-overlay-btn"
+                data-testid="exit-cancel"
+                onClick={onCancelExit}
+                type="button"
+              >
                 {t('appExit.cancelExit')}
               </button>
+              {onSaveAs && (
+                <button
+                  type="button"
+                  data-testid="exit-save-as"
+                  className="app-exit-overlay-btn"
+                  onClick={onSaveAs}
+                >
+                  {t('appExit.saveAs')}
+                </button>
+              )}
               <button className="app-exit-overlay-btn primary" onClick={onRetry} type="button">
                 {t('appExit.retry')}
               </button>

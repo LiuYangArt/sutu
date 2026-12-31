@@ -81,6 +81,7 @@ export type DocumentKind = 'canvas' | 'skysphere';
 
 export interface DocumentMetadata {
   documentKind: DocumentKind;
+  sourceIccHex?: string;
 }
 
 export interface NewDocumentBackgroundConfig {
@@ -230,6 +231,7 @@ export const useDocumentStore = create<DocumentState>()(
         state.isDirty = false;
         state.metadata = {
           documentKind: config.metadata?.documentKind ?? 'canvas',
+          sourceIccHex: config.metadata?.sourceIccHex,
         };
 
         state.pendingHistoryLayerAdds = [];

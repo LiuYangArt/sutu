@@ -2,7 +2,7 @@ import { documentTarget, sameDocument } from './transactions';
 
 // Each scheduled retry asks the file store to capture the latest committed
 // state in the original session. Never rerun the edit that requested it.
-export function checkpointScheduler(save: () => Promise<boolean>) {
+export function checkpointScheduler(save: () => Promise<boolean>, exhausted?: () => void) {
   let serial = 0;
   let pending: Promise<void> | undefined;
   let wake: (() => void) | undefined;
@@ -37,8 +37,10 @@ export function checkpointScheduler(save: () => Promise<boolean>) {
             console.error('[Recovery] Checkpoint attempt failed', error);
           }
         }
-        if (valid())
+        if (valid()) {
+          exhausted?.();
           console.error('[Recovery] Retry budget exhausted. Keeping last recoverable checkpoint.');
+        }
       })
       .finally(() => {
         if (owner === serial) pending = undefined;

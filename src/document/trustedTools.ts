@@ -21,12 +21,16 @@ export function trustedToolHost(report: (event: string, generation: number) => v
   let current: Authority | undefined, pending: Promise<Call> | undefined;
   let dispose: (() => void) | undefined;
   let lifetime: AbortController | undefined;
+  let grant: 'none' | 'snapshot' | 'allowed' | 'staged' | 'spent' = 'none';
+  let leaseTimer: ReturnType<typeof setTimeout> | undefined;
   let busy = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let detach: (() => void) | undefined;
   function deactivate(reason = 'REVOKED') {
     const subject = current;
     if (!subject) return;
+    clearTimeout(leaseTimer);
+    grant = 'none';
     current = undefined;
     pending = undefined;
     subject.trusted = false;
@@ -136,9 +140,34 @@ export function trustedToolHost(report: (event: string, generation: number) => v
               throw Error('STALE_SNAPSHOT');
             captured = true;
           }
-          const result = await run(() => request(input));
-          guard();
-          return result;
+          const op = args?.op;
+          const writing = op === 'image.stage' || op === 'image.commit';
+          if (writing && grant !== (op === 'image.stage' ? 'allowed' : 'staged'))
+            throw Error('DENIED');
+          let staged = false;
+          try {
+            const result = await run(() => request(input));
+            guard();
+            if (op === 'layer.snapshot' && 'image' in result) {
+              if (!composite) grant = 'snapshot';
+              leaseTimer = setTimeout(
+                () => {
+                  if (current === principal) deactivate('EXPIRED');
+                },
+                Math.max(0, result.image.expiresAt - performance.now())
+              );
+            }
+            if (op === 'image.stage') {
+              grant = 'staged';
+              staged = true;
+            }
+            return result;
+          } finally {
+            if (writing && !staged && current === principal) {
+              grant = 'spent';
+              principal.granted = ['canvas:read'];
+            }
+          }
         };
       })
       .catch((error) => {
@@ -149,6 +178,8 @@ export function trustedToolHost(report: (event: string, generation: number) => v
   }
   function allowWrite() {
     if (!current || !current.capabilities.includes('image.commit')) throw Error('REVOKED');
+    if (busy || grant !== 'snapshot') throw Error('DENIED');
+    grant = 'allowed';
     current.granted = ['canvas:read', 'canvas:write'];
   }
   return { activate, allowWrite, deactivate, run, active: () => !!current };

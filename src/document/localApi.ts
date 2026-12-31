@@ -554,6 +554,10 @@ export function createLocalApi(authority: () => Authority, now = () => performan
         throw Error('SIZE_MISMATCH');
       ok = await placeImage({
         target: bound,
+        grantLive: () => {
+          check('image.commit');
+          return current === record && staged === boundAsset && now() < record.lease.expiresAt;
+        },
         newLayer: input.destination === 'new-layer',
         layerOpacity: opacity === undefined ? undefined : Math.round(opacity * 100),
         image: staged.image,

@@ -696,6 +696,26 @@ function App() {
     runAutoSaveTick,
   ]);
 
+  async function saveAsAndStay() {
+    const state = useAppExitStore.getState();
+    if (
+      appExitInProgressRef.current ||
+      state.phase !== 'error' ||
+      useArtboardStore.getState().appMode !== 'canvas-edit'
+    )
+      return;
+    appExitInProgressRef.current = true;
+    state.setSaving();
+    try {
+      if (await fileSave(true)) state.reset();
+      else state.setError(useFileStore.getState().error || state.errorMessage);
+    } catch (error) {
+      state.setError(error instanceof Error ? error.message : String(error));
+    } finally {
+      appExitInProgressRef.current = false;
+    }
+  }
+
   const requestAppExit = useCallback(async (): Promise<boolean> => {
     if (appExitInProgressRef.current) {
       return false;
@@ -1058,6 +1078,7 @@ function App() {
         canvas={getCanvasElement()}
       />
       <AppExitOverlay
+        onSaveAs={appMode === 'canvas-edit' ? saveAsAndStay : undefined}
         onRetry={() => {
           void requestAppExit();
         }}

@@ -78,9 +78,10 @@ export function inspectFile(file, source) {
       : fileName;
     if (
       file.startsWith('packages/ui-kit/') &&
-      /^(?:@\/|src\/|plugins\/|(?:packages|@sutu)\/(?:engine|ui-core|plugin-sdk)\/)/.test(dep)
+      /^(?:@\/|src\/|plugins\/|(?:packages|@sutu)\/(?:engine|ui-core|plugin-sdk)(?:\/|$))/.test(dep)
     )
       add('ui-kit depends on host ' + dep);
+    if (plugin && /^(?:packages|@sutu)\/ui-kit\//.test(dep)) add('use public ui-kit entry ' + dep);
     if (cli && /^(?:node:|electron(?:\/|$))/.test(dep)) continue;
     if (
       /^(?:@tauri-apps\/|electron(?:\/|$)|node:|apps\/desktop\/|src\/platform\/|@\/platform\/)/.test(

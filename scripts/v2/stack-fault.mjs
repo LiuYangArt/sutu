@@ -54,7 +54,18 @@ try {
   assert.equal(failure.checkpoint, base.checkpoint);
   assert.match(failure.error, /fixture_disk_failure/);
   assert.equal(failure.depth, base.depth + 1);
+  const exhaust = process.argv.includes('--exhaust');
+  if (exhaust) {
+    const exit = await host.call('exitFailure');
+    assert.match(exit.error, /fixture_disk_failure/);
+    assert.equal(exit.phase, 'idle');
+    assert.equal(exit.dirty, true);
+    assert.equal(exit.depth, failure.depth);
+    assert.equal(exit.checkpoint, base.checkpoint);
+    console.log('EXIT CANCEL PASS', exit);
+  }
   sql('DROP TRIGGER test_abort;');
+  if (exhaust) await host.call('resumeCheckpoint');
   await host.call('drain');
   const saved = await host.call('verify', { layerId: base.activeId });
   assert.equal(saved.depth, failure.depth);
