@@ -1,3 +1,4 @@
+import { runCanvasHistory } from '@/commands/canvasHistory';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { useGlobalExports } from '../useGlobalExports';
@@ -31,8 +32,6 @@ function cleanupGlobals(): void {
   delete win.__getThumbnail;
   delete win.__getThumbnailBytes;
   delete win.__loadLayerImages;
-  delete win.__canvasUndo;
-  delete win.__canvasRedo;
   delete win.__canvasHistoryJumpTo;
   delete win.__canvasClearLayer;
   delete win.__canvasDuplicateLayer;
@@ -332,8 +331,6 @@ describe('useGlobalExports', () => {
 
     expect(typeof win.__canvasFillLayer).toBe('function');
     expect(typeof win.__canvasClearSelection).toBe('function');
-    expect(typeof win.__canvasUndo).toBe('function');
-    expect(typeof win.__canvasRedo).toBe('function');
     expect(typeof win.__canvasHistoryJumpTo).toBe('function');
     expect(typeof win.__canvasClearLayer).toBe('function');
     expect(typeof win.__canvasDuplicateLayer).toBe('function');
@@ -380,8 +377,8 @@ describe('useGlobalExports', () => {
     act(() => {
       win.__canvasFillLayer('#ffffff');
       win.__canvasClearSelection();
-      win.__canvasUndo();
-      win.__canvasRedo();
+      runCanvasHistory('undo');
+      runCanvasHistory('redo');
       win.__canvasClearLayer();
       win.__canvasDuplicateLayer('from', 'to');
       win.__canvasDuplicateActiveLayer();
@@ -501,8 +498,6 @@ describe('useGlobalExports', () => {
     expect(win.__getThumbnail).toBeUndefined();
     expect(win.__getThumbnailBytes).toBeUndefined();
     expect(win.__loadLayerImages).toBeUndefined();
-    expect(win.__canvasUndo).toBeUndefined();
-    expect(win.__canvasRedo).toBeUndefined();
     expect(win.__canvasHistoryJumpTo).toBeUndefined();
     expect(win.__canvasClearLayer).toBeUndefined();
     expect(win.__canvasDuplicateLayer).toBeUndefined();

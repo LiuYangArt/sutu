@@ -1,5 +1,6 @@
 import type { MutableRefObject } from 'react';
-import { getCurrentWindow, isTauriRuntime } from '@/platform/adapter';
+import { desktopInput, getRuntimeCapabilities } from '@/platform/runtime';
+import { getCurrentWindow } from '@/platform/adapter';
 import { logTabletTrace } from '@/utils/tabletTrace';
 
 interface DiscardedNativePointsSnapshot {
@@ -176,7 +177,12 @@ export function subscribeWindowMoveIsolation(
   isFocusIsolationActive: () => boolean,
   enterFocusIsolation: (reason: string) => void
 ): (() => void) | void {
-  if (!isTauriRuntime()) {
+  const input = desktopInput();
+  if (input)
+    return input.onMoved(() => {
+      if (!isFocusIsolationActive()) enterFocusIsolation('window_moved');
+    });
+  if (!getRuntimeCapabilities().windowMovement) {
     return;
   }
 

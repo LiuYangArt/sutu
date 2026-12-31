@@ -1,0 +1,101 @@
+import { capturePlugin } from './capture-plugin.mjs';
+import { createServer } from 'vite';
+import { spawn, execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+if (process.platform !== 'darwin') throw Error('Profile isolation is currently macOS only');
+const root = process.cwd();
+const output = path.resolve('artifacts/v2/tauri');
+mkdirSync(output, { recursive: true });
+const profile = mkdtempSync(output + '/session-');
+const endpoint = '/v2-report-' + randomUUID();
+const manual = process.argv.includes('--manual');
+let report;
+const server = await createServer({
+  root,
+  cacheDir: output + '/vite',
+  server: { host: '127.0.0.1', port: 0, hmr: false },
+  plugins: [
+    ...(manual ? [capturePlugin(profile, 'tauri')] : []),
+    {
+      name: 'isolated-input-probe',
+      transformIndexHtml() {
+        return [
+          {
+            tag: 'script',
+            attrs: { type: 'module' },
+            children: `import {probe} from '/scripts/v2/host-probe.mjs';
+ probe('tauri').then(result=>fetch('${endpoint}',{method:'POST',body:JSON.stringify(result)}));`,
+          },
+        ];
+      },
+      configureServer(vite) {
+        vite.middlewares.use(endpoint, (req, res) => {
+          if (
+            req.method !== 'POST' ||
+            req.headers.origin !== 'http://127.0.0.1:' + vite.httpServer.address().port
+          ) {
+            res.writeHead(403).end();
+            return;
+          }
+          let data = '';
+          req.on('data', (chunk) => {
+            if (data.length < 4096) data += chunk;
+          });
+          req.on('end', () => {
+            try {
+              report = JSON.parse(data);
+            } catch {
+              res.writeHead(400).end();
+              return;
+            }
+            writeFileSync(profile + '/report.json', data);
+            console.log(profile, report);
+            res.end('ok');
+            if (!manual) child?.kill();
+          });
+        });
+      },
+    },
+  ],
+});
+let child;
+try {
+  await server.listen();
+  await server.transformRequest('/src/main.tsx');
+  await server.waitForRequestsIdle();
+  const devUrl = 'http://127.0.0.1:' + server.httpServer.address().port;
+  const config = { identifier: 'com.sutu.phase0', build: { devUrl } };
+  execFileSync(
+    'cargo',
+    [
+      'build',
+      '--locked',
+      '--target-dir',
+      output + '/target',
+      '--manifest-path',
+      'src-tauri/Cargo.toml',
+      '--bin',
+      'sutu',
+      '--no-default-features',
+      '--features',
+      'desktop-crate,parallel-import',
+    ],
+    { stdio: 'inherit', env: { ...process.env, TAURI_CONFIG: JSON.stringify(config) } }
+  );
+  child = spawn(output + '/target/debug/sutu', [], {
+    stdio: 'inherit',
+    env: { ...process.env, HOME: profile, CFFIXED_USER_HOME: profile, SUTU_OPEN_DEVTOOLS: '0' },
+  });
+  const timeout = manual ? null : setTimeout(() => child.kill(), 45000);
+  for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => child.kill());
+  await new Promise((resolve, reject) => {
+    child.on('exit', resolve);
+    child.on('error', reject);
+  });
+  clearTimeout(timeout);
+  if (!report?.ok) throw Error('Missing or failed host probe');
+} finally {
+  await server.close();
+}

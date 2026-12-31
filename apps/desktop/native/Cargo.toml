@@ -1,0 +1,11 @@
+[package]
+name = "sutu-desktop-input"
+edition = "2021"
+version = "0.1.0"
+publish = false
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+sutu-input = { path = "../../../crates/sutu-input" }

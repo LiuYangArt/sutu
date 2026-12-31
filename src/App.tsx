@@ -6,6 +6,7 @@ import type { CanvasSizePrefill } from './components/CanvasSizePanel/CanvasSizeP
 import { useDocumentStore, type ResizeCanvasOptions } from './stores/document';
 import type { DocumentKind } from '@/platform/formats/types';
 import { useSelectionStore } from './stores/selection';
+import { desktopInput } from '@/platform/runtime';
 import { useTabletStore } from './stores/tablet';
 import { useToolStore } from './stores/tool';
 import { useSettingsStore, initializeSettings } from './stores/settings';
@@ -455,6 +456,17 @@ function App() {
           return;
         }
         tabletInitializedRef.current = true;
+
+        const input = desktopInput();
+        if (input) {
+          await initTablet({ backend: input.backend });
+          await startTablet();
+          const tablet = useTabletStore.getState();
+          if (!tablet.isStreaming || tablet.activeBackend !== input.backend)
+            throw new Error('Desktop input unavailable');
+          finishAppInitPerf({ tauri_ready: false });
+          return;
+        }
 
         // Wait for Tauri to be ready
         const tauriReady = await waitForTauri();

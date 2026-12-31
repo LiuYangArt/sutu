@@ -1,3 +1,4 @@
+import { runCanvasHistory } from '@/commands/canvasHistory';
 import { toneCommands } from './toneCommands';
 import { isToneTool } from '@/utils/toneStroke';
 import type { CommandDefinition } from '@/commands/types';
@@ -37,8 +38,6 @@ type CommandWindow = Window & {
   __canvasDuplicateActiveLayer?: () => void;
   __canvasMergeSelectedLayers?: (ids?: string[]) => number;
   __canvasMergeAllLayers?: () => number;
-  __canvasUndo?: () => void;
-  __canvasRedo?: () => void;
   __curvesShortcutSessionActive?: boolean;
   __canvasOpenFreeTransform?: () => boolean;
   __canvasOpenSelectionFeatherDialog?: () => void;
@@ -507,7 +506,7 @@ const commandDefinitions = [
     when: () => !isCurvesShortcutSessionActive(),
     defaultBindings: { windows: ['Ctrl+Z'], mac: ['Meta+Z'] },
     run: () => {
-      getCommandWindow().__canvasUndo?.();
+      runCanvasHistory('undo');
     },
   },
   {
@@ -522,7 +521,7 @@ const commandDefinitions = [
       mac: ['Meta+Shift+Z', 'Meta+Y'],
     },
     run: () => {
-      getCommandWindow().__canvasRedo?.();
+      runCanvasHistory('redo');
     },
   },
   {

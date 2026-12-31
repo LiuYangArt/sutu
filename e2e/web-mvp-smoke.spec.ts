@@ -255,6 +255,39 @@ test.describe('Web MVP smoke baseline', () => {
     );
   });
 
+  test('one stroke creates one history entry and undo/redo restores pixels', async ({ page }) => {
+    await waitForWebAppReady(page);
+    const metrics = await getCanvasMetrics(page);
+    const depth = () =>
+      page.evaluate(async () => {
+        const path = '/src/stores/history.ts';
+        const { useHistoryStore } = await import(path);
+        const state = useHistoryStore.getState();
+        return [state.undoStack.length, state.redoStack.length];
+      });
+    const [initial] = await depth();
+    const before = await getFlattenedImage(page);
+    await page.keyboard.press('B');
+    await drawStroke(page, metrics, { x: 0.3, y: 0.3 }, { x: 0.7, y: 0.7 }, 28);
+    await expect.poll(depth).toEqual([initial + 1, 0]);
+    const after = await getFlattenedImage(page);
+    expect(after === before).toBe(false);
+    const label = await page.getByTestId('undo-btn').getAttribute('title');
+    const mod = label?.includes('Cmd+') ? 'Meta' : 'Control';
+    await page.getByTestId('undo-btn').click();
+    await expect.poll(depth).toEqual([initial, 1]);
+    await expect.poll(async () => (await getFlattenedImage(page)) === before).toBe(true);
+    await page.getByTestId('redo-btn').click();
+    await expect.poll(depth).toEqual([initial + 1, 0]);
+    await expect.poll(async () => (await getFlattenedImage(page)) === after).toBe(true);
+    await page.locator('.canvas-container').focus();
+    await page.keyboard.press(mod + '+z');
+    await expect.poll(depth).toEqual([initial, 1]);
+    await page.keyboard.press(mod + '+Shift+z');
+    await expect.poll(depth).toEqual([initial + 1, 0]);
+    await expect.poll(async () => (await getFlattenedImage(page)) === after).toBe(true);
+  });
+
   test('supports zoom and pan viewport interaction', async ({ page }) => {
     await waitForWebAppReady(page);
     const metrics = await getCanvasMetrics(page);

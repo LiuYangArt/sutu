@@ -1,3 +1,4 @@
+import { runCanvasHistory } from '@/commands/canvasHistory';
 import {
   Undo2,
   Redo2,
@@ -79,13 +80,11 @@ export function Toolbar(): JSX.Element {
   const zoomPercent = Math.round(scale * 100);
 
   const handleUndo = () => {
-    const win = window as Window & { __canvasUndo?: () => void };
-    win.__canvasUndo?.();
+    runCanvasHistory('undo');
   };
 
   const handleRedo = () => {
-    const win = window as Window & { __canvasRedo?: () => void };
-    win.__canvasRedo?.();
+    runCanvasHistory('redo');
   };
 
   const handleOpenCanvasSizePanel = () => {

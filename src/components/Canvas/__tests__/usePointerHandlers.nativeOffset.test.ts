@@ -27,6 +27,27 @@ vi.mock('@/stores/tablet', () => ({
   },
 }));
 
+let electronWindow = false;
+vi.mock('@/platform/runtime', async (importOriginal) => {
+  const runtime = await importOriginal<typeof import('@/platform/runtime')>();
+  return {
+    ...runtime,
+    getRuntimeCapabilities: () =>
+      runtime.getRuntimeCapabilities(electronWindow ? 'electron' : 'tauri'),
+    desktopInput: () =>
+      electronWindow
+        ? {
+            onMoved: (handler: () => void) => {
+              movedHandler = handler;
+              return () => {
+                movedHandler = null;
+              };
+            },
+          }
+        : undefined,
+  };
+});
+
 vi.mock('@/platform/adapter', async () => {
   const actual = await vi.importActual<typeof import('@/platform/adapter')>('@/platform/adapter');
   return {
@@ -214,6 +235,7 @@ function createHookParams(ctx: HookContext, tool: ToolType = 'brush') {
 
 describe('usePointerHandlers native geometry path', () => {
   beforeEach(() => {
+    electronWindow = false;
     readPointBufferSinceMock.mockReset();
     getTabletStateMock.mockReset();
     clearPointBufferMock.mockReset();
@@ -524,50 +546,54 @@ describe('usePointerHandlers native geometry path', () => {
     expect(params.lockShiftLine).toHaveBeenCalledWith({ x: 40, y: 50 });
   });
 
-  it('drops near-by stale native seed after window move isolation before next trusted pointerdown', async () => {
-    const ctx = createHookContext();
-    const params = createHookParams(ctx, 'brush');
-    const { result } = renderHook(() => usePointerHandlers(params as any));
+  it.each(['tauri', 'electron'])(
+    'drops near-by stale native seed after window move isolation on %s',
+    async (host) => {
+      electronWindow = host === 'electron';
+      const ctx = createHookContext();
+      const params = createHookParams(ctx, 'brush');
+      const { result } = renderHook(() => usePointerHandlers(params as any));
 
-    const staleSeed = createNativePoint({
-      seq: 91,
-      stroke_id: 13,
-      pointer_id: 13,
-      phase: 'down',
-      x_px: 120,
-      y_px: 20,
-      host_time_us: 1_730_000_000_000_000,
-    });
+      const staleSeed = createNativePoint({
+        seq: 91,
+        stroke_id: 13,
+        pointer_id: 13,
+        phase: 'down',
+        x_px: 120,
+        y_px: 20,
+        host_time_us: 1_730_000_000_000_000,
+      });
 
-    readPointBufferSinceMock.mockReturnValue({
-      points: [staleSeed],
-      nextSeq: 91,
-      bufferEpoch: 0,
-    });
+      readPointBufferSinceMock.mockReturnValue({
+        points: [staleSeed],
+        nextSeq: 91,
+        bufferEpoch: 0,
+      });
 
-    act(() => {
-      movedHandler?.();
-    });
+      act(() => {
+        movedHandler?.();
+      });
 
-    await act(async () => {
-      result.current.handlePointerDown(
-        createReactPointerEvent(
-          createNativePointerEvent({
-            pointerId: 1,
-            clientX: 120,
-            clientY: 150,
-            type: 'pointerdown',
-            timeStamp: 1_730_000_000_050,
-          })
-        )
-      );
-      await Promise.resolve();
-    });
+      await act(async () => {
+        result.current.handlePointerDown(
+          createReactPointerEvent(
+            createNativePointerEvent({
+              pointerId: 1,
+              clientX: 120,
+              clientY: 150,
+              type: 'pointerdown',
+              timeStamp: 1_730_000_000_050,
+            })
+          )
+        );
+        await Promise.resolve();
+      });
 
-    expect(clearPointBufferMock).toHaveBeenCalledTimes(2);
-    expect(params.pendingPointsRef.current).toHaveLength(0);
-    expect(params.lockShiftLine).toHaveBeenCalledWith({ x: 120, y: 150 });
-  });
+      expect(clearPointBufferMock).toHaveBeenCalledTimes(2);
+      expect(params.pendingPointsRef.current).toHaveLength(0);
+      expect(params.lockShiftLine).toHaveBeenCalledWith({ x: 120, y: 150 });
+    }
+  );
 
   it('does not read native buffer on pointermove when there is no new native sample', async () => {
     const ctx = createHookContext();

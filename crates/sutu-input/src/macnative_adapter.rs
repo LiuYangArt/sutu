@@ -5,7 +5,7 @@ use super::types::{
     clamp_pressure_0_1, clamp_tilt_deg, normalize_rotation_deg, InputPhaseV3, InputSourceV3,
     NativeTabletEventV3,
 };
-use crate::input::backend::TabletV3Diagnostics;
+use crate::TabletV3Diagnostics;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MacNativeEventKind {

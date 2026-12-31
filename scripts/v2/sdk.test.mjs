@@ -61,3 +61,42 @@ it('maps patch pixels through the export offset, crop and resampling exactly onc
   expect(patchToSource(source, image)).toEqual({ a: 0.25, b: 0, c: 0, d: 0.25, tx: 40, ty: 60 });
   expect(() => patchToSource({ ...source, d: 0 }, image)).toThrow();
 });
+
+import { checkPlacement } from '../../packages/contracts/snapshot.ts';
+it('revalidates the lease, outer target, plugin and device at publication', () => {
+  const lease = Object.freeze({
+    ...base,
+    snapshotId: 's',
+    pluginId: 'trusted',
+    generation: 1,
+    deviceEpoch: 4,
+    expiresAt: 100,
+  });
+  const request = {
+    snapshotId: 's',
+    target: { workspaceId: 'w', docId: 'a', documentEpoch: 1, expectedRevision: 3 },
+  };
+  const context = {
+    ...active,
+    docKind: 'canvas',
+    deviceLost: false,
+    deviceEpoch: 4,
+    pluginId: 'trusted',
+    generation: 1,
+  };
+  expect(checkPlacement(lease, request, context, 1)).toBe('OK');
+  for (const [change, code] of [
+    [{ writeState: 'committing' }, 'BUSY'],
+    [{ generation: 2 }, 'REVOKED'],
+    [{ pluginId: 'other' }, 'REVOKED'],
+    [{ deviceLost: true }, 'DEVICE_LOST'],
+    [{ deviceEpoch: 5 }, 'DEVICE_LOST'],
+    [{ docKind: 'skysphere' }, 'UNSUPPORTED_DOC_KIND'],
+    [{ selectionRevision: 3 }, 'STALE_SNAPSHOT'],
+  ])
+    expect(checkPlacement(lease, request, { ...context, ...change }, 2)).toBe(code);
+  expect(checkPlacement(lease, request, context, 100)).toBe('STALE_SNAPSHOT');
+  expect(
+    checkPlacement(lease, { ...request, target: { ...request.target, docId: 'b' } }, context, 2)
+  ).toBe('STALE_SNAPSHOT');
+});

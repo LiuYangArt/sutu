@@ -1,3 +1,4 @@
+import { registerCanvasHistory } from '@/commands/canvasHistory';
 import { waitForCanvasEdits } from './layerOperations/canvasEditOrder';
 import type { CanvasLayerPng } from '@/stores/fileCanvasExport';
 import { useEffect, useRef, type RefObject } from 'react';
@@ -325,8 +326,6 @@ export function useGlobalExports({
       __getFlattenedImageDataRaw?: () => Promise<ImageData | null>;
       __getThumbnail?: () => Promise<string | undefined>;
       __getThumbnailBytes?: () => Promise<number[] | undefined>;
-      __canvasUndo?: () => void;
-      __canvasRedo?: () => void;
       __canvasHistoryJumpTo?: (targetIndex: number) => Promise<boolean>;
       __canvasClearLayer?: () => void;
       __canvasDuplicateLayer?: (from: string, to: string) => void;
@@ -418,8 +417,7 @@ export function useGlobalExports({
 
     win.__canvasFillLayer = fillActiveLayer;
     win.__canvasClearSelection = handleClearSelection;
-    win.__canvasUndo = handleUndo;
-    win.__canvasRedo = handleRedo;
+    const unregisterHistory = registerCanvasHistory({ undo: handleUndo, redo: handleRedo });
     win.__canvasHistoryJumpTo = async (targetIndex: number) => {
       if (!Number.isInteger(targetIndex)) return false;
       return (await jumpToHistoryIndex?.(targetIndex)) ?? false;
@@ -956,8 +954,7 @@ export function useGlobalExports({
       delete win.__getFlattenedImageDataRaw;
       delete win.__getThumbnail;
       delete win.__getThumbnailBytes;
-      delete win.__canvasUndo;
-      delete win.__canvasRedo;
+      unregisterHistory();
       delete win.__canvasHistoryJumpTo;
       delete win.__canvasClearLayer;
       delete win.__canvasDuplicateLayer;

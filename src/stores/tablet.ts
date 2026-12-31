@@ -1,5 +1,7 @@
 import { create } from 'zustand';
-import { invoke, isTauriRuntime, listen, type UnlistenFn } from '@/platform/adapter';
+import { desktopInput, getRuntimeCapabilities } from '@/platform/runtime';
+import { requireBackend, subscribeDesktop } from '@/platform/desktopInput';
+import { invoke, listen, type UnlistenFn } from '@/platform/adapter';
 import { detectPlatformKind } from '@/utils/platform';
 import {
   getMostRecentTabletTrace,
@@ -8,7 +10,9 @@ import {
 } from '@/utils/tabletTrace';
 
 function resolveDefaultRequestedBackend(): BackendType {
-  if (!isTauriRuntime()) return 'pointerevent';
+  if (!getRuntimeCapabilities().tablet) return 'pointerevent';
+  const input = desktopInput();
+  if (input) return input.backend;
   const platformKind = detectPlatformKind();
   if (platformKind === 'windows') return 'wintab';
   if (platformKind === 'macos') return 'macnative';
@@ -568,6 +572,18 @@ export const useTabletStore = create<TabletState>((set, get) => ({
 
   init: async (options = {}) => {
     try {
+      const input = desktopInput();
+      if (input) {
+        const backend = requireBackend(input, options.backend);
+        set({
+          backend,
+          activeBackend: backend,
+          requestedBackend: backend,
+          status: 'Connected',
+          isInitialized: true,
+        });
+        return;
+      }
       const response = await invoke<TabletStatusResponse>('init_tablet', {
         backend: options.backend,
         pollingRate: options.pollingRate,
@@ -590,6 +606,7 @@ export const useTabletStore = create<TabletState>((set, get) => ({
   },
 
   switchBackend: async (backend, options = {}) => {
+    if (desktopInput()) return backend === get().activeBackend;
     const before = get();
     logTabletTrace('frontend.backend.switch.request', {
       requested_backend: backend,
@@ -665,7 +682,7 @@ export const useTabletStore = create<TabletState>((set, get) => ({
     };
 
     try {
-      unlistenV3 = await listen<TabletEventV3>('tablet-event-v3', (event) => {
+      const receive = (event: { payload: TabletEventV3 }) => {
         const payload = event.payload;
 
         if (typeof payload === 'object' && payload !== null && 'Input' in payload) {
@@ -777,8 +794,18 @@ export const useTabletStore = create<TabletState>((set, get) => ({
           });
           set({ status: payload.StatusChanged });
         }
-      });
-
+      };
+      const input = desktopInput();
+      if (input) {
+        unlistenV3 = subscribeDesktop(input, receive, () => {
+          clearPointBuffer();
+          set({ bufferEpoch: getPointBufferEpoch() });
+        });
+        set({ unlisten: cleanupListeners, isStreaming: true });
+        input.ready();
+        return;
+      }
+      unlistenV3 = await listen<TabletEventV3>('tablet-event-v3', receive);
       unlistenEmitterMetrics = await listen<TabletEmitterBatchMetricsV1>(
         'tablet-emitter-metrics-v1',
         (event) => {
@@ -846,13 +873,14 @@ export const useTabletStore = create<TabletState>((set, get) => ({
     });
 
     try {
-      await invoke('stop_tablet');
+      if (!desktopInput()) await invoke('stop_tablet');
     } catch (error) {
       console.error('[Tablet] Stop failed:', error);
     }
   },
 
   refresh: async () => {
+    if (desktopInput()) return;
     try {
       const response = await invoke<TabletStatusResponse>('get_tablet_status');
       set(toTabletStatusStatePatch(response));

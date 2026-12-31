@@ -1,6 +1,25 @@
-export type RuntimeKind = 'web' | 'tauri';
+export type RuntimeKind = 'web' | 'tauri' | 'electron';
+
+export interface DesktopInput {
+  readonly backend: 'macnative' | 'wintab';
+  subscribe(consume: (batch: Float64Array | null) => void): () => void;
+  onMoved(consume: () => void): () => void;
+  ready(): void;
+}
+declare global {
+  interface Window {
+    readonly sutuDesktop?: DesktopInput;
+  }
+}
+
+export function desktopInput() {
+  return typeof window === 'undefined' || isTauriRuntime() ? undefined : window.sutuDesktop;
+}
 
 export interface RuntimeCapabilityMap {
+  windowMovement: boolean;
+  tablet: boolean;
+  sessionHeartbeat: boolean;
   command: boolean;
   event: boolean;
   window: boolean;
@@ -13,7 +32,7 @@ export function isTauriRuntime(): boolean {
 }
 
 export function getRuntimeKind(): RuntimeKind {
-  return isTauriRuntime() ? 'tauri' : 'web';
+  return isTauriRuntime() ? 'tauri' : desktopInput() ? 'electron' : 'web';
 }
 
 export function getRuntimeCapabilities(
@@ -21,6 +40,9 @@ export function getRuntimeCapabilities(
 ): RuntimeCapabilityMap {
   if (runtime === 'tauri') {
     return {
+      windowMovement: true,
+      tablet: true,
+      sessionHeartbeat: true,
       command: true,
       event: true,
       window: true,
@@ -30,6 +52,9 @@ export function getRuntimeCapabilities(
   }
 
   return {
+    windowMovement: runtime === 'electron',
+    tablet: runtime === 'electron',
+    sessionHeartbeat: false,
     command: false,
     event: false,
     window: false,

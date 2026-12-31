@@ -4212,6 +4212,7 @@ dependencies = [
  "sha2",
  "shared_memory",
  "sutu-core-formats",
+ "sutu-input",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
@@ -4239,6 +4240,13 @@ dependencies = [
  "thiserror 1.0.69",
  "tracing",
  "zip",
+]
+
+[[package]]
+name = "sutu-input"
+version = "0.1.0"
+dependencies = [
+ "serde",
 ]
 
 [[package]]

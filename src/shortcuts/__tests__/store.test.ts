@@ -43,6 +43,7 @@ function stubLoadedFile(
 
 function restoreStore(): void {
   useShortcutStore.setState({
+    platform: initialState.platform,
     bindings: initialState.defaultBindings,
     bindingLabels: initialState.bindingLabels,
     commandIdsByBinding: initialState.commandIdsByBinding,
@@ -235,21 +236,28 @@ describe('shortcut label lookups', () => {
     vi.restoreAllMocks();
   });
 
-  it('derives labels from registry defaults before initialize and tracks rebinding/unbinding', () => {
-    const initialNewLabel = getShortcutLabel('file.new');
-    expect(initialNewLabel.length).toBeGreaterThan(0);
-    expect(getShortcutLabel('selection.feather')).toBe('');
+  it.each([
+    ['mac', 'Option+Shift+N'],
+    ['windows', 'Alt+Shift+N'],
+  ] as const)(
+    'derives labels before initialize and tracks rebinding/unbinding on %s',
+    (platform, label) => {
+      useShortcutStore.setState({ platform });
+      const initialNewLabel = getShortcutLabel('file.new');
+      expect(initialNewLabel.length).toBeGreaterThan(0);
+      expect(getShortcutLabel('selection.feather')).toBe('');
 
-    const rebindResult = useShortcutStore
-      .getState()
-      .setCommandBindings('file.new', [keyboard('Alt+Shift+N')]);
-    expect(rebindResult.ok).toBe(true);
-    expect(getShortcutLabel('file.new')).toBe('Alt+Shift+N');
+      const rebindResult = useShortcutStore
+        .getState()
+        .setCommandBindings('file.new', [keyboard('Alt+Shift+N')]);
+      expect(rebindResult.ok).toBe(true);
+      expect(getShortcutLabel('file.new')).toBe(label);
 
-    const unbindResult = useShortcutStore.getState().setCommandBindings('file.new', []);
-    expect(unbindResult.ok).toBe(true);
-    expect(getShortcutLabel('file.new')).toBe('');
-  });
+      const unbindResult = useShortcutStore.getState().setCommandBindings('file.new', []);
+      expect(unbindResult.ok).toBe(true);
+      expect(getShortcutLabel('file.new')).toBe('');
+    }
+  );
 
   it('rejects hardcoded fallback strings and unregistered command ids at compile time', () => {
     const useVerifyCompileTimeConstraints = () => {

@@ -1,0 +1,8 @@
+{
+  "name": "sutu-desktop-poc",
+  "private": true,
+  "main": "main.cjs",
+  "devDependencies": {
+    "electron": "45.8.2"
+  }
+}
