@@ -1,4 +1,6 @@
-import { useHistoryStore } from './history';
+import { createProjectLoader } from './projectActivation';
+import { prepareClearUndo } from '@/document/clearHistoryRecovery';
+import { capturePrevious, parkPrevious, parkedDocument, type Parked } from './parkedDocument';
 import {
   notifyWebDraftSaveIssue,
   notifyWebDraftRestoreFailure,
@@ -37,7 +39,6 @@ import {
   getCanvasLayerBitmapRevision,
   getCanvasLayerImageBytes,
   getCanvasThumbnailBytes,
-  loadCanvasLayerImagesWhenReady,
   prepareCanvasSnapshot,
 } from './fileCanvasExport';
 import {
@@ -63,20 +64,14 @@ import {
 } from './desktopWorkspaceState';
 import { loadPersistedWebCanvasDraft, persistWebCanvasDraft } from './webCanvasDraftPersistence';
 import { enqueueWebDraftSave, resetWebDraftSaveQueue } from './webDraftSaveQueue';
-import { useViewportStore } from './viewport';
 import { useArtboardStore } from './artboard';
 import {
   type OpenPathOptions,
-  resolveLoadedDocumentFilePath,
-  resolveLoadedDocumentFileFormat,
   ensureRequiredBytes,
   getDisplayNameFromPath,
   getReusableWebDraftRasterBytes,
-  hasLayerImagePayload,
   hasSamePathOrder,
-  layerDataV2ToLayer,
   layerToLayerDataV2,
-  layerV2ToLoadImagePayload,
   normalizeOpenPathOptions,
   resolveSaveTarget,
   resolveWebDraftFormatHint,
@@ -165,6 +160,7 @@ interface FileState {
   webDraftStrokeActive: boolean;
   save: (saveAs?: boolean) => Promise<boolean>;
   open: () => Promise<boolean>;
+  openPreviousCopy: () => Promise<boolean>;
   openPath: (path: string, options?: OpenPathOptions) => Promise<boolean>;
   pruneMissingRecentFiles: () => Promise<void>;
   runAutoSaveTick: (
@@ -341,127 +337,7 @@ function reserveOpen() {
     layers === useDocumentStore.getState().layers &&
     !isBackgroundAutosaveBlockedByEdit();
 }
-async function loadProjectDataIntoDocument(
-  filePath: string,
-  projectData: ProjectDataV2,
-  options: OpenPathOptions,
-  runtime: 'web' | 'tauri',
-  set: (partial: Partial<FileState>) => void
-): Promise<boolean> {
-  const loadedLayers = projectData.layers.map(layerDataV2ToLayer);
-  clearWebDraftLayerExportCache();
-  useDocumentStore.getState().reset();
-  useHistoryStore.getState().clear();
-  const loadEpoch = getDocumentSessionEpoch();
-  const activeLayerId = loadedLayers[loadedLayers.length - 1]?.id ?? null;
-  const resolvedFilePath = resolveLoadedDocumentFilePath(filePath, options);
-  const resolvedFileFormat = resolveLoadedDocumentFileFormat(filePath, options);
-
-  const recordCleanFileBaselineIfEligible = (): void => {
-    if (
-      runtime !== 'tauri' ||
-      options.asUntitled ||
-      options.markDocumentDirty ||
-      resolvedFilePath === null
-    ) {
-      return;
-    }
-    const currentDoc = useDocumentStore.getState();
-    if (
-      getDocumentSessionEpoch() !== loadEpoch ||
-      currentDoc.isDirty ||
-      currentDoc.filePath !== resolvedFilePath
-    ) {
-      return;
-    }
-    const cleanFingerprint = computeDesktopDocumentFingerprint(
-      toDesktopDocumentFingerprintInput(currentDoc),
-      loadEpoch
-    );
-    setLastCleanFileFingerprint(cleanFingerprint);
-  };
-
-  useDocumentStore.setState({
-    width: projectData.width,
-    height: projectData.height,
-    dpi: projectData.dpi,
-    metadata: { documentKind: projectData.metadata?.documentKind ?? 'canvas' },
-    layers: loadedLayers,
-    activeLayerId,
-    selectedLayerIds: activeLayerId ? [activeLayerId] : [],
-    layerSelectionAnchorId: activeLayerId,
-    filePath: resolvedFilePath,
-    fileFormat: resolvedFileFormat,
-    isDirty: options.markDocumentDirty,
-  });
-
-  set({ loadingPhase: 'preparing' });
-
-  useViewportStore.getState().requestFitOnNextLayoutIfNeeded(projectData.width, projectData.height);
-
-  // Hidden WebViews can suspend animation frames before the canvas mounts.
-  // This wait only yields to layout. Pixel hydration has its own readiness gate.
-  if (typeof document === 'undefined' || !document.hidden)
-    await new Promise<void>((resolve) => {
-      const timer = setTimeout(resolve, 500);
-      requestAnimationFrame(() =>
-        requestAnimationFrame(() => {
-          clearTimeout(timer);
-          resolve();
-        })
-      );
-    });
-  await new Promise<void>((resolve) => setTimeout(resolve, 100));
-
-  const stale = () => {
-    if (getDocumentSessionEpoch() === loadEpoch) return false;
-    set({ isLoading: false, loadingPhase: null });
-    return true;
-  };
-  if (stale()) return false;
-  let hydrationStatus: 'loaded' | 'deferred' | 'none' = 'none';
-  if (hasLayerImagePayload(projectData.layers)) {
-    set({ loadingPhase: 'rendering' });
-    hydrationStatus = await loadCanvasLayerImagesWhenReady(
-      projectData.layers.map(layerV2ToLoadImagePayload),
-      runtime === 'tauri' ? projectData.benchmark?.sessionId : undefined,
-      {
-        onDeferredHydrated: recordCleanFileBaselineIfEligible,
-        isCurrentDocument: () => getDocumentSessionEpoch() === loadEpoch,
-        // Startup must return before React can mount the canvas. Keep the deferred
-        // pixel upload in the queue so an immediate close cannot capture blank layers.
-        scheduleHydration:
-          runtime === 'tauri' ? (hydrate) => enqueueDesktopPersistTask('load', hydrate) : undefined,
-      }
-    );
-  }
-
-  if (stale()) return false;
-  set({ isLoading: false, loadingPhase: null });
-
-  if (runtime === 'tauri') {
-    if (hydrationStatus !== 'deferred') {
-      recordCleanFileBaselineIfEligible();
-    }
-
-    if (options.rememberAsLastSaved) {
-      await updateAutosaveSessionData((prev) => ({
-        ...prev,
-        lastSavedPath: filePath,
-        hasUnsavedTemp: options.clearUnsavedTemp ? false : prev.hasUnsavedTemp,
-      }));
-    } else if (options.clearUnsavedTemp) {
-      await updateAutosaveSessionData((prev) => ({ ...prev, hasUnsavedTemp: false }));
-    }
-
-    if (!options.asUntitled && options.trackRecent) {
-      useSettingsStore.getState().addRecentFile(filePath);
-    }
-  }
-
-  return true;
-}
-
+const loadProjectDataIntoDocument = createProjectLoader(clearWebDraftLayerExportCache);
 async function persistCurrentWebDraft(
   set: (partial: Partial<FileState>) => void,
   options?: { force?: boolean; trigger?: WebDraftSaveTrigger }
@@ -546,7 +422,8 @@ async function persistCurrentWebDraft(
 async function loadProjectIntoDocument(
   filePath: string,
   options: OpenPathOptions,
-  set: (partial: Partial<FileState>) => void
+  set: (partial: Partial<FileState>) => void,
+  copy?: Parked
 ): Promise<boolean> {
   const runtime = getRuntimeAdapterKind();
   if (runtime !== 'tauri') {
@@ -563,7 +440,8 @@ async function loadProjectIntoDocument(
     try {
       set({ loadingPhase: 'decoding' });
       const ipcStart = performance.now();
-      const projectData = await invoke<ProjectDataV2>('load_project_v2', { path: filePath });
+      const projectData =
+        copy?.project ?? (await invoke<ProjectDataV2>('load_project_v2', { path: filePath }));
       const ipcTransferMs = performance.now() - ipcStart;
       if (!owns()) {
         set({ isLoading: false, loadingPhase: null });
@@ -577,7 +455,21 @@ async function loadProjectIntoDocument(
           durationMs: ipcTransferMs,
         });
       }
-      return await loadProjectDataIntoDocument(filePath, projectData, options, 'tauri', set);
+      const previous = await capturePrevious(owns);
+      if (!owns() || (copy && parkedDocument() !== copy)) {
+        set({ isLoading: false, loadingPhase: null });
+        return false;
+      }
+      const opened = await loadProjectDataIntoDocument(
+        filePath,
+        projectData,
+        options,
+        'tauri',
+        set,
+        previous
+      );
+      if (opened) parkPrevious(previous);
+      return opened;
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
       markLoadFailure(errorMessage);
@@ -608,7 +500,8 @@ async function loadWorkspacePayloadIntoDocument(
     sourceFormatHint: ProjectFormat | null;
     project: ProjectDataV2;
   },
-  set: (partial: Partial<FileState>) => void
+  set: (partial: Partial<FileState>) => void,
+  restoreUndo?: Awaited<ReturnType<typeof prepareClearUndo>>
 ): Promise<boolean> {
   const descriptor = createWorkspaceDocumentDescriptor(payload);
   return await loadProjectDataIntoDocument(
@@ -625,7 +518,9 @@ async function loadWorkspacePayloadIntoDocument(
       fileFormatOverride: descriptor.fileFormat,
     },
     'tauri',
-    set
+    set,
+    undefined,
+    restoreUndo
   );
 }
 
@@ -892,6 +787,22 @@ export const useFileStore = create<FileState>((set, get) => ({
       rememberAsLastSaved: true,
       clearUnsavedTemp: true,
     });
+  },
+  openPreviousCopy: async () => {
+    const previous = parkedDocument();
+    if (!previous?.path || useDocumentStore.getState().isDirty) return false;
+    return loadProjectIntoDocument(
+      previous.path,
+      normalizeOpenPathOptions({
+        asUntitled: true,
+        markDocumentDirty: true,
+        trackRecent: false,
+        rememberAsLastSaved: false,
+        clearUnsavedTemp: false,
+      }),
+      set,
+      previous
+    );
   },
   openPath: async (path: string, options?: OpenPathOptions) => {
     const openOptions = normalizeOpenPathOptions(options);
@@ -1211,8 +1122,9 @@ export const useFileStore = create<FileState>((set, get) => ({
       const workspaceRecovery = await loadDesktopWorkspaceRecovery();
       if (workspaceRecovery) {
         observedRecoveryId = workspaceRecovery.checkpointId;
+        const restoreUndo = await prepareClearUndo(workspaceRecovery);
         return await enqueueDesktopPersistTask('load', async () =>
-          loadWorkspacePayloadIntoDocument(workspaceRecovery, set)
+          loadWorkspacePayloadIntoDocument(workspaceRecovery, set, restoreUndo)
         );
       }
     } catch (error) {

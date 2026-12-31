@@ -7,13 +7,6 @@ import type {
   FixedStrokeCaptureSaveResult,
 } from '@/test/strokeCaptureFixedFile';
 import type { GpuBrushCommitMetricsSnapshot, GpuBrushCommitReadbackMode } from '@/gpu';
-import type {
-  CurvesCommitRequest,
-  CurvesCommitResult,
-  CurvesPreviewPayload,
-  CurvesPreviewResult,
-  CurvesSessionInfo,
-} from '@/types/curves';
 import type { GpuTransformDiagEvent, GpuTransformDiagSnapshot } from '../transformGpuDiag';
 import type {
   MoveSelectionPerfDiagSnapshot,
@@ -236,17 +229,6 @@ declare global {
     }>;
     __brushTailTaperDebug?: () => StrokeFinalizeDebugSnapshot | null;
     __brushStrokeFinalizeDebug?: () => StrokeFinalizeDebugSnapshot | null;
-    __canvasCurvesBeginSession?: () => CurvesSessionInfo | null;
-    __canvasCurvesPreview?: (
-      sessionId: string,
-      payload: CurvesPreviewPayload
-    ) => CurvesPreviewResult;
-    __canvasCurvesCommit?: (
-      sessionId: string,
-      payload: CurvesPreviewPayload,
-      request?: CurvesCommitRequest
-    ) => Promise<CurvesCommitResult>;
-    __canvasCurvesCancel?: (sessionId: string) => void;
     __canvasOpenFreeTransform?: () => boolean | Promise<boolean>;
     __canvasOpenSelectionFeatherDialog?: () => void;
     __canvasCommitTransformBeforeLayerSwitch?: (nextLayerId: string) => Promise<boolean>;

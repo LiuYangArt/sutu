@@ -90,6 +90,7 @@ fn interrupted_multi_patch_recovery() {
         .expect("checkpoint")
         .checkpoint_id;
         let edit = |revision: u64, id: &str, x, width: u32, red| LayerRevision {
+            clear_before: None,
             schema: 3,
             checkpoint_id: checkpoint_id.clone(),
             doc_id: "test".into(),
@@ -110,8 +111,26 @@ fn interrupted_multi_patch_recovery() {
                 rgba: [red, 2, 3, 255].repeat(width as usize),
             }),
         };
-        assert_eq!(append(&db, edit(1, "layer_1", 0, 2, 11)), Ok(1));
+        let mut clear = edit(1, "layer_1", 0, 2, 11);
+        clear.clear_before = Some(vec![0; 7]);
+        assert!(append(&db, clear).is_err());
+        let mut clear = edit(1, "layer_1", 0, 2, 11);
+        clear.clear_before = Some(vec![0; 8]);
+        assert_eq!(append(&db, clear), Ok(1));
+        assert_eq!(
+            layer_recovery::read_clear_undo(&db, &checkpoint_id)
+                .unwrap()
+                .unwrap()
+                .clear_before,
+            Some(vec![0; 8])
+        );
+        assert!(layer_recovery::read_clear_undo(&db, "unknown")
+            .unwrap()
+            .is_none());
         assert_eq!(append(&db, edit(2, "second", 0, 1, 12)), Ok(2));
+        assert!(layer_recovery::read_clear_undo(&db, &checkpoint_id)
+            .unwrap()
+            .is_none());
         assert_eq!(append(&db, edit(3, "layer_1", 1, 1, 13)), Ok(3));
         assert_eq!(append(&db, edit(4, "second", 0, 1, 14)), Ok(4));
         assert_eq!(append(&db, edit(4, "second", 0, 1, 14)), Ok(4));
@@ -193,6 +212,7 @@ fn pixel_journal_reopens_and_rejects_shifted_or_truncated_patches() {
     .expect("checkpoint")
     .checkpoint_id;
     let revision = |n: u64, x: u32, rgba: Vec<u8>| LayerRevision {
+        clear_before: None,
         schema: 2,
         checkpoint_id: base.clone(),
         doc_id: "doc".into(),
@@ -254,6 +274,7 @@ fn layer_journal_reopens_replays_and_fences_writers() {
     };
     let base = save();
     let revision = |n: u64, opacity: f32| LayerRevision {
+        clear_before: None,
         schema: 1,
         pixel: None,
         checkpoint_id: base.clone(),

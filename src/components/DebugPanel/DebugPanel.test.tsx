@@ -1,3 +1,5 @@
+let releaseSurface: (() => void) | undefined;
+import { surfaceActions } from '@/document/surfaceActions';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -52,7 +54,7 @@ type TestWindow = Window & {
     error?: string;
   }>;
   __strokeCaptureReplay?: (capture?: unknown) => Promise<unknown>;
-  __canvasClearLayer?: () => void;
+
   __gpuM4ParityGate?: () => Promise<{
     passed: boolean;
     report: string;
@@ -244,7 +246,7 @@ describe('DebugPanel', () => {
     delete (window as TestWindow).__splineLabLoadLatest;
     delete (window as TestWindow).__splineLabReplayLatestAsSession;
     delete (window as TestWindow).__strokeCaptureReplay;
-    delete (window as TestWindow).__canvasClearLayer;
+    releaseSurface?.();
     delete (window as TestWindow).__gpuM4ParityGate;
     vi.restoreAllMocks();
   });
@@ -374,7 +376,7 @@ describe('DebugPanel', () => {
     const replaySpy = vi.fn(async () => ({ events: 100, durationMs: 1000 }));
     const resetSpy = vi.fn(() => true);
 
-    (window as TestWindow).__canvasClearLayer = clearLayerSpy;
+    releaseSurface = surfaceActions.register({ clear: clearLayerSpy, resize: vi.fn() });
     (window as TestWindow).__strokeCaptureReplay = replaySpy;
     (window as TestWindow).__gpuBrushDiagnosticsReset = resetSpy;
     (window as TestWindow).__gpuBrushDiagnostics = vi
@@ -450,7 +452,7 @@ describe('DebugPanel', () => {
   it('固定录制文件缺失时 Phase6A Auto Gate 失败并提示', async () => {
     const user = userEvent.setup();
     (window as TestWindow).__strokeCaptureLoadFixed = vi.fn(async () => null);
-    (window as TestWindow).__canvasClearLayer = vi.fn();
+    releaseSurface = surfaceActions.register({ clear: vi.fn(), resize: vi.fn() });
     (window as TestWindow).__strokeCaptureReplay = vi.fn(async () => ({
       events: 100,
       durationMs: 1,
@@ -595,7 +597,7 @@ describe('DebugPanel', () => {
       readbackBypassedCount: 0,
     }));
 
-    (window as TestWindow).__canvasClearLayer = clearLayerSpy;
+    releaseSurface = surfaceActions.register({ clear: clearLayerSpy, resize: vi.fn() });
     (window as TestWindow).__strokeCaptureReplay = replaySpy;
     (window as TestWindow).__gpuBrushDiagnosticsReset = resetDiagSpy;
     (window as TestWindow).__gpuBrushCommitMetricsReset = resetMetricsSpy;
@@ -657,7 +659,7 @@ describe('DebugPanel', () => {
       readbackBypassedCount: mode === 'enabled' ? 0 : 3,
     }));
 
-    (window as TestWindow).__canvasClearLayer = clearLayerSpy;
+    releaseSurface = surfaceActions.register({ clear: clearLayerSpy, resize: vi.fn() });
     (window as TestWindow).__strokeCaptureReplay = replaySpy;
     (window as TestWindow).__gpuBrushDiagnosticsReset = resetDiagSpy;
     (window as TestWindow).__gpuBrushCommitMetricsReset = resetMetricsSpy;
@@ -709,7 +711,7 @@ describe('DebugPanel', () => {
       mode = enabled ? 'disabled' : 'enabled';
       return true;
     });
-    (window as TestWindow).__canvasClearLayer = clearLayerSpy;
+    releaseSurface = surfaceActions.register({ clear: clearLayerSpy, resize: vi.fn() });
     (window as TestWindow).__strokeCaptureReplay = replaySpy;
     (window as TestWindow).__gpuBrushDiagnosticsReset = resetDiagSpy;
     (window as TestWindow).__gpuBrushCommitMetricsReset = resetMetricsSpy;
@@ -779,7 +781,7 @@ describe('DebugPanel', () => {
 
     (window as TestWindow).__gpuBrushNoReadbackPilot = getPilotSpy;
     (window as TestWindow).__gpuBrushNoReadbackPilotSet = setPilotSpy;
-    (window as TestWindow).__canvasClearLayer = clearLayerSpy;
+    releaseSurface = surfaceActions.register({ clear: clearLayerSpy, resize: vi.fn() });
     (window as TestWindow).__strokeCaptureReplay = replaySpy;
     (window as TestWindow).__gpuBrushDiagnosticsReset = vi.fn(() => true);
     (window as TestWindow).__gpuBrushCommitMetricsReset = vi.fn(() => true);

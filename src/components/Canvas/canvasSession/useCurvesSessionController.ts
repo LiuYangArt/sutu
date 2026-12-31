@@ -1,3 +1,14 @@
+import { curvesActions, pendingReadback } from '@/document/surfaceActions';
+import {
+  documentTarget,
+  prepareWrite,
+  documentWriteActive,
+  sameDocument,
+  committedSnapshotCurrent,
+  requireDocumentRecovery,
+} from '@/document/transactions';
+import { useHistoryStore } from '@/stores/history';
+import { requestRecoveryCheckpoint } from '@/document/layerRecovery';
 import { useCallback, useEffect, useRef } from 'react';
 import { createHistoryEntryId } from '@/stores/history';
 import { useSelectionStore } from '@/stores/selection';
@@ -16,6 +27,10 @@ import { computeHistogramsByChannel } from '@/utils/curvesRenderer';
 import { createCurvesRuntimeError } from './curvesSessionUtils';
 
 export interface CurvesSessionState {
+  origin: ReturnType<typeof documentTarget>;
+  owns: () => boolean;
+  ready: () => boolean;
+  committing: boolean;
   sessionId: string;
   layerId: string;
   renderMode: 'gpu' | 'cpu';
@@ -116,6 +131,10 @@ export function useCurvesSessionController({
       const session = curvesSessionRef.current;
       if (!session) return;
       cancelCurvesPreviewSchedule();
+      if (!sameDocument(session.origin)) {
+        curvesSessionRef.current = null;
+        return;
+      }
       if (options?.clearVisual !== false) {
         clearCurvesPreviewVisual();
       }
@@ -133,7 +152,7 @@ export function useCurvesSessionController({
 
   const runCurvesPreviewFrame = useCallback(() => {
     const session = curvesSessionRef.current;
-    if (!session) return;
+    if (!session || session.committing || !session.ready()) return;
 
     session.previewRafId = null;
     const payload = session.pendingPayload;
@@ -188,10 +207,11 @@ export function useCurvesSessionController({
   }, [renderCurvesPreviewCpu, renderCurvesPreviewGpu]);
 
   const beginCurvesSession = useCallback((): CurvesSessionInfo | null => {
+    if (documentWriteActive() || curvesSessionRef.current?.committing) return null;
     disposeCurvesSession();
 
     const renderer = layerRendererRef.current;
-    if (!renderer || !activeLayerId) return null;
+    if (!renderer || !activeLayerId || pendingReadback.get()?.(activeLayerId)) return null;
 
     const layerState = layers.find((layer) => layer.id === activeLayerId);
     if (!layerState || layerState.locked || !layerState.visible) return null;
@@ -212,11 +232,7 @@ export function useCurvesSessionController({
       );
     }
 
-    const baseImageData = new ImageData(
-      new Uint8ClampedArray(baseLayerImage.data),
-      baseLayerImage.width,
-      baseLayerImage.height
-    );
+    const baseImageData = baseLayerImage;
     const previewCanvas = document.createElement('canvas');
     previewCanvas.width = width;
     previewCanvas.height = height;
@@ -225,7 +241,22 @@ export function useCurvesSessionController({
     const histogramByChannel = computeHistogramsByChannel(baseImageData, selectionMaskSnapshot);
     const histogram = histogramByChannel.rgb;
 
+    const origin = documentTarget();
+    const owns = () =>
+      sameDocument(origin) &&
+      renderer === layerRendererRef.current &&
+      curvesSessionRef.current?.sessionId === sessionId &&
+      useDocumentStore.getState().activeLayerId === activeLayerId;
+    const ready = () =>
+      owns() &&
+      committedSnapshotCurrent(origin) &&
+      useSelectionStore.getState().revision === selectionState.revision &&
+      !pendingReadback.get()?.(activeLayerId);
     curvesSessionRef.current = {
+      origin,
+      owns,
+      ready,
+      committing: false,
       sessionId,
       layerId: activeLayerId,
       renderMode,
@@ -275,7 +306,7 @@ export function useCurvesSessionController({
   const previewCurvesSession = useCallback(
     (sessionId: string, payload: CurvesPreviewPayload): CurvesPreviewResult => {
       const session = curvesSessionRef.current;
-      if (!session || session.sessionId !== sessionId) {
+      if (!session || session.sessionId !== sessionId || session.committing || !session.ready()) {
         console.error('[CurvesGpuFailFast]', {
           stage: 'preview',
           code: 'SESSION_INVALID',
@@ -320,7 +351,7 @@ export function useCurvesSessionController({
       request?: CurvesCommitRequest
     ): Promise<CurvesCommitResult> => {
       const session = curvesSessionRef.current;
-      if (!session || session.sessionId !== sessionId) {
+      if (!session || session.sessionId !== sessionId || session.committing || !session.ready()) {
         console.error('[CurvesGpuFailFast]', {
           stage: 'commit',
           code: 'SESSION_INVALID',
@@ -330,51 +361,55 @@ export function useCurvesSessionController({
         return createCurvesSessionInvalidCommitResult();
       }
 
-      cancelCurvesPreviewSchedule();
-      clearCurvesPreviewVisual();
-      const forceCpu = request?.forceCpu === true;
-
-      if (session.renderMode === 'gpu' && !forceCpu) {
-        let gpuResult: CurvesCommitResult;
-        try {
-          gpuResult = await commitCurvesGpu(session, payload);
-        } catch (error) {
-          console.error('[CurvesGpuFailFast]', {
-            sessionId: session.sessionId,
-            layerId: session.layerId,
-            stage: 'commit',
-            code: 'GPU_COMMIT_FAILED',
-            error,
-          });
-          gpuResult = {
-            ok: false,
-            canForceCpuCommit: true,
-            error: createCurvesRuntimeError({
-              code: 'GPU_COMMIT_FAILED',
-              stage: 'commit',
-              message: 'GPU 曲线提交失败。',
-              error,
-            }),
-          };
+      const selection = useSelectionStore.getState(),
+        history = useHistoryStore.getState(),
+        doc = useDocumentStore.getState();
+      const tx = prepareWrite(
+        {
+          ...session.origin,
+          layerId: session.layerId,
+          selectionGeneration: selection.selectionMaskBuildId,
+          expectedSelectionRevision: selection.selectionMaskRevision,
+        },
+        session.owns
+      );
+      if (!tx) return createCurvesSessionInvalidCommitResult();
+      session.committing = true;
+      try {
+        cancelCurvesPreviewSchedule();
+        clearCurvesPreviewVisual();
+        const result = await (
+          session.renderMode === 'gpu' && !request?.forceCpu ? commitCurvesGpu : commitCurvesCpu
+        )(session, payload);
+        if (!session.owns()) return createCurvesSessionInvalidCommitResult();
+        if (!result.ok) {
+          const latest = useHistoryStore.getState();
+          const top = latest.undoStack.slice(-1)[0];
+          if (top?.type === 'stroke' && top.entryId === session.sessionId) {
+            useHistoryStore.setState({
+              undoStack: history.undoStack,
+              redoStack: history.redoStack,
+            });
+            useDocumentStore.setState({ isDirty: doc.isDirty });
+          }
+          session.gpuError = result.error ?? null;
+          session.previewHalted = true;
+          return result;
         }
-        if (gpuResult.ok) {
-          useDocumentStore.getState().setLayerSwitchLockedLayerId(null);
-          curvesSessionRef.current = null;
-          restoreGpuSelectionMaskFromStore();
-          return gpuResult;
+        const top = useHistoryStore.getState().undoStack.slice(-1)[0];
+        if (top?.type !== 'stroke' || top.entryId !== session.sessionId || !tx.finishHistory()) {
+          requireDocumentRecovery(session.origin);
+          return createCurvesSessionInvalidCommitResult();
         }
-        session.gpuError = gpuResult.error ?? null;
-        session.previewHalted = true;
-        return gpuResult;
-      }
-
-      const cpuResult = await commitCurvesCpu(session, payload);
-      if (cpuResult.ok) {
+        requestRecoveryCheckpoint();
         useDocumentStore.getState().setLayerSwitchLockedLayerId(null);
         curvesSessionRef.current = null;
         restoreGpuSelectionMaskFromStore();
+        return result;
+      } finally {
+        session.committing = false;
+        tx.abort();
       }
-      return cpuResult;
     },
     [
       cancelCurvesPreviewSchedule,
@@ -388,24 +423,22 @@ export function useCurvesSessionController({
   const cancelCurvesSession = useCallback(
     (sessionId: string): void => {
       const session = curvesSessionRef.current;
-      if (!session || session.sessionId !== sessionId) return;
+      if (!session || session.sessionId !== sessionId || session.committing) return;
       disposeCurvesSession();
     },
     [disposeCurvesSession]
   );
 
-  useEffect(() => {
-    window.__canvasCurvesBeginSession = beginCurvesSession;
-    window.__canvasCurvesPreview = previewCurvesSession;
-    window.__canvasCurvesCommit = commitCurvesSession;
-    window.__canvasCurvesCancel = cancelCurvesSession;
-    return () => {
-      delete window.__canvasCurvesBeginSession;
-      delete window.__canvasCurvesPreview;
-      delete window.__canvasCurvesCommit;
-      delete window.__canvasCurvesCancel;
-    };
-  }, [beginCurvesSession, cancelCurvesSession, commitCurvesSession, previewCurvesSession]);
+  useEffect(
+    () =>
+      curvesActions.register({
+        begin: beginCurvesSession,
+        preview: previewCurvesSession,
+        commit: commitCurvesSession,
+        cancel: cancelCurvesSession,
+      }),
+    [beginCurvesSession, previewCurvesSession, commitCurvesSession, cancelCurvesSession]
+  );
 
   useEffect(() => {
     return () => {

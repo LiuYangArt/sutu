@@ -176,3 +176,8 @@ export async function loadCanvasLayerImagesWhenReady(
   });
   return 'deferred';
 }
+
+export function canParkCanvas() {
+  const win = getCanvasExportWindow();
+  return !!win.__loadLayerImages && !!win.__getLayerImagePng;
+}

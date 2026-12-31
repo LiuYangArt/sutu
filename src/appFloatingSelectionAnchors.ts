@@ -19,11 +19,11 @@ export function withAppNewDocumentAnchor(
   };
 }
 
-export function withAppResizeCanvasAnchor(
-  resizeCanvas: (options: ResizeCanvasOptions) => void
-): (options: ResizeCanvasOptions) => void {
+export function withAppResizeCanvasAnchor<T>(
+  resizeCanvas: (options: ResizeCanvasOptions) => T
+): (options: ResizeCanvasOptions) => T {
   return (options) => {
     notifyBeforeAppResizeCanvas();
-    resizeCanvas(options);
+    return resizeCanvas(options);
   };
 }

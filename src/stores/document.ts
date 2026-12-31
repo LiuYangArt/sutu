@@ -1,3 +1,4 @@
+import { surfaceActions } from '@/document/surfaceActions';
 import { create } from 'zustand';
 import { immer } from 'zustand/middleware/immer';
 import { guardCanvasMutation } from './canvasMutationGuard';
@@ -119,7 +120,7 @@ interface DocumentState {
     metadata?: Partial<DocumentMetadata>;
   }) => void;
   reset: () => void;
-  resizeCanvas: (options: ResizeCanvasOptions) => void;
+  resizeCanvas: (options: ResizeCanvasOptions) => Promise<boolean>;
   setDocumentKind: (documentKind: DocumentKind) => void;
 
   // Layer actions
@@ -282,13 +283,10 @@ export const useDocumentStore = create<DocumentState>()(
       set(initialState);
     },
 
-    resizeCanvas: (options) => {
+    resizeCanvas: async (options) => {
       guardCanvasMutation('resize-canvas');
-      bumpDocumentSessionEpoch('resize');
-      const win = window as Window & {
-        __canvasResize?: (opts: ResizeCanvasOptions) => void;
-      };
-      win.__canvasResize?.(options);
+      const owner = surfaceActions.get();
+      return !!owner && (await owner.resize(options)) !== false;
     },
 
     setDocumentKind: (documentKind) =>

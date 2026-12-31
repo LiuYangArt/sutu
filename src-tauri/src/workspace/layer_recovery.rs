@@ -27,6 +27,8 @@ pub struct LayerRevision {
     pub properties: Vec<Property>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pixel: Option<PixelPatch>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clear_before: Option<Vec<u8>>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -39,6 +41,19 @@ struct Journal {
 
 fn valid_schema(r: &LayerRevision) -> bool {
     matches!((r.schema, r.pixel.is_some()), (1, false) | (2 | 3, true))
+        && match &r.clear_before {
+            None => true,
+            Some(before) => {
+                r.schema == 3
+                    && r.pixel.as_ref().is_some_and(|p| {
+                        p.x == 0
+                            && p.y == 0
+                            && !before.is_empty()
+                            && before.len() == p.rgba.len()
+                            && before.len() <= 65536 * 4
+                    })
+            }
+        }
 }
 
 impl Journal {
@@ -268,4 +283,28 @@ pub(super) fn replay(
     project.thumbnail_png_bytes = None;
     project.legacy_thumbnail_base64 = None;
     Ok(())
+}
+
+pub fn load_clear_undo(checkpoint_id: String) -> Result<Option<LayerRevision>, String> {
+    read_clear_undo(&resolve_workspace_db_path()?, &checkpoint_id)
+}
+
+pub(super) fn read_clear_undo(path: &Path, base: &str) -> Result<Option<LayerRevision>, String> {
+    let mut db = open_workspace_connection(path)?;
+    let tx = db.transaction().map_err(|e| e.to_string())?;
+    if get_head_checkpoint_id(&tx, HEAD_RECOVERABLE)?.as_deref() != Some(base)
+        || get_head_checkpoint_id(&tx, HEAD_ACTIVE)?.as_deref() != Some(base)
+    {
+        return Ok(None);
+    }
+    let Some(journal) = read(&tx, base)? else {
+        return Ok(None);
+    };
+    if journal.latest.clear_before.is_none() {
+        return Ok(None);
+    }
+    for patch in journal.patches() {
+        patch.check(&tx, base)?;
+    }
+    Ok(Some(journal.latest))
 }

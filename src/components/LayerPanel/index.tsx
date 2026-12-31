@@ -1,3 +1,4 @@
+import { surfaceActions } from '@/document/surfaceActions';
 import { guardCanvasMutation } from '@/stores/canvasMutationGuard';
 import { requestMerge } from '@/document/mergeActions';
 import { dispatchStackAction } from '@/document/stackActions';
@@ -635,10 +636,7 @@ export function LayerPanel(): JSX.Element {
   );
 
   function handleClearLayer(): void {
-    const win = window as Window & { __canvasClearLayer?: () => void };
-    if (win.__canvasClearLayer) {
-      win.__canvasClearLayer();
-    }
+    void surfaceActions.get()?.clear();
   }
 
   function handleAddLayer(): void {
@@ -959,6 +957,7 @@ export function LayerPanel(): JSX.Element {
           </button>
           <button
             className="toolbar-btn"
+            data-testid="layer-clear"
             onClick={handleClearLayer}
             title={t('layerPanel.toolbar.clearLayer')}
             disabled={!activeLayerId}

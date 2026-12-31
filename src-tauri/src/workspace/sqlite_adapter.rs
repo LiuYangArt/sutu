@@ -8,7 +8,7 @@ use super::schema::{
 use crate::app_meta::{APP_CONFIG_DIR_NAME, APP_DISPLAY_NAME, APP_IDENTIFIER, APP_LOG_TARGET};
 use crate::file::FileFormat;
 use hex::encode as hex_encode;
-pub use layer_recovery::{append_layer_revision, LayerRevision};
+pub use layer_recovery::{append_layer_revision, load_clear_undo, LayerRevision};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;

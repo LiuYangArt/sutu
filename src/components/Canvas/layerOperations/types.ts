@@ -153,6 +153,7 @@ export type LayerStrokeHistoryEntry = {
 export type ResizeCanvasHandler = (options: ResizeCanvasOptions) => void;
 
 export interface UseLayerHistoryNavigationParams {
+  resizeGpuCanvasAndUploadLayers?: UseLayerOperationsParams['resizeGpuCanvasAndUploadLayers'];
   clearRuntime?: UseLayerOperationsParams['clearRuntime'];
   hasPendingGpuCpuSyncTiles?: (id: string) => boolean;
   undo: ReturnType<typeof useHistoryStore.getState>['undo'];

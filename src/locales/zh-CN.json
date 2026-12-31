@@ -762,6 +762,7 @@
     "toolbar.menu.new": "新建",
     "toolbar.menu.noRecentFiles": "暂无最近文件",
     "toolbar.menu.open": "打开",
+    "toolbar.menu.openPreviousCopy": "打开上一文档的副本",
     "toolbar.menu.openRecent": "打开最近文件",
     "toolbar.menu.restoreCheckpoint": "恢复 Checkpoint",
     "toolbar.menu.noCheckpoints": "暂无 Checkpoint",

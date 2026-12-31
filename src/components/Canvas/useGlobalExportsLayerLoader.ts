@@ -1,3 +1,4 @@
+import { documentTarget, sameDocument } from '@/document/transactions';
 import type { MutableRefObject, RefObject } from 'react';
 import { invoke } from '@/platform/adapter';
 import { useDocumentStore } from '@/stores/document';
@@ -118,6 +119,10 @@ export function createLoadLayerImagesHandler(args: {
   } = args;
 
   return async (layersData, benchmarkSessionId) => {
+    const owner = documentTarget();
+    function check() {
+      if (!sameDocument(owner)) throw Error('STALE_HYDRATION');
+    }
     const docState = useDocumentStore.getState();
     const docWidth = docState.width;
     const docHeight = docState.height;
@@ -169,9 +174,11 @@ export function createLoadLayerImagesHandler(args: {
     }
 
     for (const layerData of layersData) {
+      check();
       let layer = layerRendererRef.current?.getLayer(layerData.id);
       if (!layer && (layerData.imageData || layerData.pngBytes || layerData.rgbaBytes)) {
         layer = await waitForRendererLayer(layerData.id);
+        check();
       }
       if (!layer) {
         if (layerData.imageData || layerData.pngBytes || layerData.rgbaBytes) {
@@ -254,6 +261,7 @@ export function createLoadLayerImagesHandler(args: {
             : Uint8Array.from(pngBytes);
         const bitmap = await createImageBitmap(new Blob([part], { type: 'image/png' }));
         try {
+          check();
           layer.ctx.clearRect(0, 0, layer.canvas.width, layer.canvas.height);
           drawImageSourceWithPlacement(layer.ctx, bitmap, offsetX, offsetY, drawWidth, drawHeight);
         } finally {
@@ -277,6 +285,10 @@ export function createLoadLayerImagesHandler(args: {
         }
         await new Promise<void>((resolve, reject) => {
           img.onload = () => {
+            if (!sameDocument(owner)) {
+              reject(Error('STALE_HYDRATION'));
+              return;
+            }
             layer.ctx.clearRect(0, 0, layer.canvas.width, layer.canvas.height);
             drawImageSourceWithPlacement(layer.ctx, img, offsetX, offsetY, drawWidth, drawHeight);
             if (!layerData.skipThumbnail) {
@@ -297,6 +309,7 @@ export function createLoadLayerImagesHandler(args: {
           const fetchStart = performance.now();
           const response = await fetch(url);
           const buffer = await response.arrayBuffer();
+          check();
           fetchTotal += performance.now() - fetchStart;
 
           const contentType = response.headers.get('Content-Type') || '';
@@ -361,6 +374,10 @@ export function createLoadLayerImagesHandler(args: {
             const renderStart = performance.now();
             const blob = new Blob([buffer], { type: contentType });
             const bitmap = await createImageBitmap(blob);
+            if (!sameDocument(owner)) {
+              bitmap.close();
+              check();
+            }
             layer.ctx.clearRect(0, 0, layer.canvas.width, layer.canvas.height);
             drawImageSourceWithPlacement(
               layer.ctx,
@@ -383,6 +400,7 @@ export function createLoadLayerImagesHandler(args: {
       }
     }
 
+    check();
     if (missingImageTargetLayerIds.length > 0) {
       throw new Error(
         `Layer renderer missing target layers: ${missingImageTargetLayerIds.join(', ')}`

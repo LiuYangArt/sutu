@@ -14,7 +14,7 @@ import { useCallback, useRef } from 'react';
 import { useSelectionStore, type SelectionSnapshot } from '@/stores/selection';
 import { useDocumentStore } from '@/stores/document';
 import { useHistoryStore, type HistoryEntry } from '@/stores/history';
-import { snapshotLayers } from './shared';
+import { replayResize } from './surfaceTransaction';
 import {
   scheduleHistoryThumbnail,
   type HistoryThumbnailDirection,
@@ -34,6 +34,7 @@ function describeHistoryEntry(entry: HistoryEntry | null): object | null {
 export function useLayerHistoryNavigation({
   clearRuntime,
   hasPendingGpuCpuSyncTiles,
+  resizeGpuCanvasAndUploadLayers,
   undo,
   redo,
   layers,
@@ -132,6 +133,19 @@ export function useLayerHistoryNavigation({
   const replay = useCallback(
     (direction: 'undo' | 'redo') => {
       if (documentWriteActive()) return Promise.resolve(false);
+      const resize = replayResize(
+        {
+          layerRendererRef,
+          markLayerDirty,
+          compositeAndRender,
+          updateThumbnailWithSize,
+          syncGpuLayerForHistory,
+          hasPendingGpuCpuSyncTiles,
+          resizeGpuCanvasAndUploadLayers,
+        },
+        direction
+      );
+      if (resize) return resize;
       const merge = replayMerge(
         { layerRendererRef, markLayerDirty, compositeAndRender, updateThumbnail },
         direction
@@ -166,6 +180,8 @@ export function useLayerHistoryNavigation({
     },
     [
       renderStableFrame,
+      resizeGpuCanvasAndUploadLayers,
+      updateThumbnailWithSize,
       layerRendererRef,
       clearRuntime,
       hasPendingGpuCpuSyncTiles,
@@ -309,30 +325,9 @@ export function useLayerHistoryNavigation({
             // Skipping an orphaned pixel step can expose a property step after the initial peek.
             if (!restorePoppedUndoEntry(entry)) return false;
             return replay('undo') ?? false;
-          case 'resizeCanvas': {
-            const docState = useDocumentStore.getState();
-            const afterLayers = snapshotLayers(renderer, docState.layers);
-            if (!afterLayers) return false;
-
-            entry.after = { width: docState.width, height: docState.height, layers: afterLayers };
-            renderer.resize(entry.beforeWidth, entry.beforeHeight);
-            for (const layer of entry.beforeLayers) {
-              renderer.setLayerImageData(layer.layerId, layer.imageData);
-            }
-
-            const beforeWidth = entry.beforeWidth;
-            const beforeHeight = entry.beforeHeight;
-            useDocumentStore.setState({ width: beforeWidth, height: beforeHeight });
-            useSelectionStore.getState().deselectAll();
-            renderStableFrame('undo');
-            markLayerDirty(docState.layers.map((layer) => layer.id));
-            for (const layer of docState.layers) {
-              queueThumbnail('undo', layer.id, () =>
-                updateThumbnailWithSize(layer.id, beforeWidth, beforeHeight)
-              );
-            }
-            break;
-          }
+          case 'resizeCanvas':
+            if (!restorePoppedUndoEntry(entry)) return false;
+            return replay('undo') ?? false;
           case 'addLayer': {
             const { removeLayer } = useDocumentStore.getState();
             renderer.removeLayer(entry.layerId);
@@ -524,27 +519,9 @@ export function useLayerHistoryNavigation({
           // Skipping an orphaned pixel step can expose a property step after the initial peek.
           if (!restorePoppedRedoEntry(entry)) return false;
           return replay('redo') ?? false;
-        case 'resizeCanvas': {
-          if (!entry.after) return false;
-          const after = entry.after;
-          renderer.resize(entry.after.width, entry.after.height);
-          for (const layer of after.layers) {
-            renderer.setLayerImageData(layer.layerId, layer.imageData);
-          }
-
-          useDocumentStore.setState({ width: after.width, height: after.height });
-          useSelectionStore.getState().deselectAll();
-
-          const docState = useDocumentStore.getState();
-          renderStableFrame('redo');
-          markLayerDirty(docState.layers.map((layer) => layer.id));
-          for (const layer of docState.layers) {
-            queueThumbnail('redo', layer.id, () =>
-              updateThumbnailWithSize(layer.id, after.width, after.height)
-            );
-          }
-          break;
-        }
+        case 'resizeCanvas':
+          if (!restorePoppedRedoEntry(entry)) return false;
+          return replay('redo') ?? false;
         case 'addLayer': {
           const addLayerEntry = entry;
           useDocumentStore.setState((state) => {

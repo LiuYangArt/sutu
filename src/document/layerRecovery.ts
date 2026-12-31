@@ -39,12 +39,13 @@ type Cursor = ReturnType<typeof snapshot> & {
   checkpointId: string;
   sequence: number;
   pixel?: Pixel;
+  clearBefore?: number[];
   footprints: Map<string, { id: string; pixels: number }>;
 };
 function metadata(layers: Cursor['layers']) {
   return JSON.stringify(layers, (key, value) => (key === 'thumbnail' ? undefined : value));
 }
-export function beginPixelEdit(id: string, region: Rect) {
+export function beginPixelEdit(id: string, region: Rect, clearBefore?: ImageData) {
   const base = cursor;
   if (!base) return;
   if (
@@ -69,6 +70,7 @@ export function beginPixelEdit(id: string, region: Rect) {
   return (image: ImageData) => {
     if (cursor !== base || image.width !== region.width || image.height !== region.height) return;
     base.footprints = footprints;
+    base.clearBefore = clearBefore ? Array.from(clearBefore.data) : undefined;
     base.pixel = { layerId: id, ...region, rgba: Array.from(image.data) };
     finish([id]);
   };
@@ -116,6 +118,7 @@ export function beginLayerEdit() {
     const request = {
       schema: base.pixel ? 3 : 1,
       pixel: base.pixel,
+      clearBefore: base.clearBefore,
       checkpointId: base.checkpointId,
       docId: base.target.docId,
       epoch: base.target.documentEpoch,
@@ -123,6 +126,7 @@ export function beginLayerEdit() {
       revision: base.sequence + 1,
       properties,
     };
+    base.clearBefore = undefined;
     Object.assign(base, next, { sequence: request.revision });
     // An undo back to the base must not skip a later autosave while a redo image exists.
     setLastRecoverableCheckpointFingerprint(null);

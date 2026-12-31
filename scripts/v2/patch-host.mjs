@@ -1,3 +1,5 @@
+import { exerciseSurface } from './surface-ui.mjs';
+import { parkedDocument } from '/src/stores/parkedDocument.ts';
 import { exerciseBands } from './band-ui.mjs';
 import { waitForPersistIdle } from '/src/appExitSaveWait.ts';
 import { exerciseStack, exerciseImport } from './stack-ui.mjs';
@@ -128,6 +130,7 @@ async function start() {
       await waitForPersistIdle();
       return true;
     }
+    if (selfTest && write && name === 'surface') return exerciseSurface(args.kind);
     if (selfTest && write && name === 'bands') return exerciseBands();
     if (selfTest && write && name === 'imageStack') return exerciseImport(args.merge);
     if (selfTest && write && name === 'stack') return exerciseStack();
@@ -261,7 +264,37 @@ async function start() {
           if ((await read()).some((v, i) => v !== expected[i]))
             throw Error('CROSS_DOCUMENT_PIXELS');
         }
-        return { sessions: sessions.size, checked: a.length + b.length, colors: [a[0], b[0]] };
+        const prior = parkedDocument();
+        if (!prior || prior.path !== savePath) throw Error('NO_PARKED_A_' + doc.getState().isDirty);
+        document.querySelector('.app-menu .menu-btn').click();
+        await wait(120);
+        const button = document.querySelector('[data-testid=open-previous-copy]');
+        if (!button || button.disabled) throw Error('NO_COPY_BUTTON');
+        button.click();
+        for (
+          let n = 0;
+          n < 80 && (doc.getState().filePath || useFileStore.getState().isLoading);
+          n++
+        )
+          await wait(50);
+        if (doc.getState().filePath) throw Error('CANNOT_RESUME_A');
+        await waitForPersistIdle();
+        if (doc.getState().filePath || (await read()).some((v, i) => v !== a[i]))
+          throw Error('STALE_PARKED_PIXELS');
+        await save(savePath);
+        const bad = parkedDocument();
+        if (!bad || bad.path !== second) throw Error('NO_PARKED_B');
+        bad.project.layers[0].layerPngBytes = new Uint8Array([1, 2, 3]);
+        if (await files.openPreviousCopy()) throw Error('CORRUPT_PNG_ACCEPTED');
+        await wait(450);
+        if (doc.getState().filePath !== savePath || (await read()).some((v, i) => v !== a[i]))
+          throw Error('ROLLBACK_FAILED');
+        return {
+          sessions: sessions.size,
+          checked: a.length * 3 + b.length,
+          colors: [a[0], b[0]],
+          restored: true,
+        };
       }
       if (name === 'roundtrip') {
         if (!restored || !savePath || !savePath.endsWith('/fixture.ora'))

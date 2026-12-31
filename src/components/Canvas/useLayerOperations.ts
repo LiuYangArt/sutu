@@ -1,3 +1,4 @@
+import { resizeSurface } from './layerOperations/surfaceTransaction';
 import { captureStrokeOwner } from './layerOperations/strokeWrite';
 import { registerStackActions } from '@/document/stackActions';
 import { editStack } from './layerOperations/stackTransaction';
@@ -27,7 +28,6 @@ import type {
 } from './layerOperations/types';
 import {
   resolveSelectionFillDirtyRect,
-  snapshotLayers,
   toPushStrokeParams,
   updateLayerThumbnailWithRenderer,
 } from './layerOperations/shared';
@@ -83,7 +83,7 @@ export function useLayerOperations({
     pushStroke,
     pushRemoveLayer,
     pushRemoveLayers,
-    pushResizeCanvas,
+
     patchAddLayerImage,
     undo,
     redo,
@@ -286,49 +286,28 @@ export function useLayerOperations({
 
   // Resize canvas with history support
   const handleResizeCanvas = useCallback(
-    (options: ResizeCanvasOptions) => {
-      void (async () => {
-        const renderer = layerRendererRef.current;
-        if (!renderer) return;
-
-        const docState = useDocumentStore.getState();
-        const beforeWidth = docState.width;
-        const beforeHeight = docState.height;
-
-        if (options.width === beforeWidth && options.height === beforeHeight) return;
-
-        await Promise.all(docState.layers.map((layer) => syncGpuLayerForHistory?.(layer.id)));
-
-        const beforeLayers = snapshotLayers(renderer, docState.layers);
-        if (!beforeLayers) return;
-
-        onBeforeCanvasMutation?.('resize-canvas');
-        pushResizeCanvas(beforeWidth, beforeHeight, beforeLayers);
-        useSelectionStore.getState().deselectAll();
-
-        renderer.resizeWithOptions(options);
-        const layerIds = docState.layers.map((layer) => layer.id);
-        useDocumentStore.setState({ width: options.width, height: options.height });
-        setDocumentDirty(true);
-        markLayerDirty(layerIds);
-        resizeGpuCanvasAndUploadLayers?.(options.width, options.height, layerIds);
-
-        for (const layer of docState.layers) {
-          updateThumbnailWithSize(layer.id, options.width, options.height);
-        }
-
-        compositeAndRender();
-      })();
-    },
+    (options: ResizeCanvasOptions) =>
+      resizeSurface(
+        {
+          layerRendererRef,
+          compositeAndRender,
+          markLayerDirty,
+          updateThumbnailWithSize,
+          onBeforeCanvasMutation,
+          syncGpuLayerForHistory,
+          hasPendingGpuCpuSyncTiles,
+          resizeGpuCanvasAndUploadLayers,
+        },
+        options
+      ),
     [
+      layerRendererRef,
       compositeAndRender,
       markLayerDirty,
-      layerRendererRef,
-      pushResizeCanvas,
       updateThumbnailWithSize,
       onBeforeCanvasMutation,
-      setDocumentDirty,
       syncGpuLayerForHistory,
+      hasPendingGpuCpuSyncTiles,
       resizeGpuCanvasAndUploadLayers,
     ]
   );
@@ -604,6 +583,7 @@ export function useLayerOperations({
     ]
   );
   const { handleUndo, handleRedo, jumpToHistoryIndex } = useLayerHistoryNavigation({
+    resizeGpuCanvasAndUploadLayers,
     clearRuntime,
     hasPendingGpuCpuSyncTiles,
     undo,
@@ -627,6 +607,7 @@ export function useLayerOperations({
     handleImportImageFiles,
     handleDuplicateActiveLayer,
   } = useLayerAssetOperations({
+    hasPendingGpuCpuSyncTiles,
     activeLayerId,
     width,
     height,

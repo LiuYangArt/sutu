@@ -1,3 +1,4 @@
+import { curvesActions } from '@/document/surfaceActions';
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { CurvesPanel } from '../index';
@@ -7,24 +8,7 @@ import type {
   CurvesPreviewResult,
 } from '@/types/curves';
 
-type TestWindow = Window & {
-  __canvasCurvesBeginSession?: () => {
-    sessionId: string;
-    layerId: string;
-    hasSelection: boolean;
-    histogram: number[];
-    histogramByChannel: CurvesHistogramByChannel;
-    renderMode: 'gpu' | 'cpu';
-  } | null;
-  __canvasCurvesPreview?: (sessionId: string, payload: unknown) => CurvesPreviewResult;
-  __canvasCurvesCommit?: (
-    sessionId: string,
-    payload: unknown,
-    request?: { forceCpu?: boolean }
-  ) => Promise<CurvesCommitResult>;
-  __canvasCurvesCancel?: (sessionId: string) => void;
-};
-
+let release: () => void;
 const sessionId = 'curves-session-test';
 const GRAPH_LEFT = -128;
 const GRAPH_TOP = -128;
@@ -100,10 +84,12 @@ describe('CurvesPanel', () => {
       canForceCpuCommit: false,
     });
 
-    (window as TestWindow).__canvasCurvesBeginSession = beginSpy;
-    (window as TestWindow).__canvasCurvesPreview = previewSpy;
-    (window as TestWindow).__canvasCurvesCommit = commitSpy;
-    (window as TestWindow).__canvasCurvesCancel = cancelSpy;
+    release = curvesActions.register({
+      begin: beginSpy,
+      preview: previewSpy,
+      commit: commitSpy,
+      cancel: cancelSpy,
+    });
     vi.stubGlobal('PointerEvent', MouseEvent as unknown as typeof PointerEvent);
 
     vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb: FrameRequestCallback) => {
@@ -127,10 +113,7 @@ describe('CurvesPanel', () => {
   });
 
   afterEach(() => {
-    delete (window as TestWindow).__canvasCurvesBeginSession;
-    delete (window as TestWindow).__canvasCurvesPreview;
-    delete (window as TestWindow).__canvasCurvesCommit;
-    delete (window as TestWindow).__canvasCurvesCancel;
+    release();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });

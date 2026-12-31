@@ -214,18 +214,10 @@ async function writeIssue237Artifacts(
 }
 
 async function resizeDocumentForIssue237Baseline(page: Page): Promise<void> {
-  await page.evaluate(() => {
-    const win = window as Window & {
-      __canvasResize?: (options: {
-        width: number;
-        height: number;
-        anchor: 'top-left';
-        scaleContent: boolean;
-        extensionColor: string;
-        resampleMode: 'nearest';
-      }) => void;
-    };
-    win.__canvasResize?.({
+  await page.evaluate(async () => {
+    const path = '/src/document/surfaceActions.ts';
+    const { surfaceActions } = await import(path);
+    await surfaceActions.get().resize({
       width: 4000,
       height: 4000,
       anchor: 'top-left',
@@ -265,9 +257,10 @@ async function prepareBlendMoveScene(page: Page): Promise<{ x: number; y: number
       throw Error('Move fixture fill rejected');
   });
   await newLayerBtn.click();
-  await page.evaluate(() => {
-    const win = window as Window & { __canvasClearLayer?: () => void };
-    win.__canvasClearLayer?.();
+  await page.evaluate(async () => {
+    const path = '/src/document/surfaceActions.ts';
+    const { surfaceActions } = await import(path);
+    if (!(await surfaceActions.get()?.clear())) throw Error('Clear rejected');
   });
 
   await page.keyboard.press('b');
@@ -497,18 +490,10 @@ async function resizeMoveRegressionDocument(page: Page): Promise<void> {
     const { dispatchDocumentAction } = await import(path);
     await dispatchDocumentAction({ type: 'selection.clear' });
   });
-  await page.evaluate(({ width, height }) => {
-    const win = window as Window & {
-      __canvasResize?: (options: {
-        width: number;
-        height: number;
-        anchor: 'top-left';
-        scaleContent: boolean;
-        extensionColor: string;
-        resampleMode: 'nearest';
-      }) => void;
-    };
-    win.__canvasResize?.({
+  await page.evaluate(async ({ width, height }) => {
+    const path = '/src/document/surfaceActions.ts';
+    const { surfaceActions } = await import(path);
+    await surfaceActions.get().resize({
       width,
       height,
       anchor: 'top-left',

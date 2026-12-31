@@ -1,3 +1,4 @@
+import { pendingReadback } from '@/document/surfaceActions';
 import { onDocumentRetired } from '@/stores/desktopWorkspaceState';
 import { documentTarget, requireDocumentRecovery, sameDocument } from '@/document/transactions';
 import { syncTransformBase } from './transformBaseSync';
@@ -300,6 +301,7 @@ export function useCanvasGpuSyncRuntime({
     [pendingGpuCpuSyncTilesRef]
   );
 
+  useEffect(() => pendingReadback.register(hasPendingGpuCpuSyncTiles), [hasPendingGpuCpuSyncTiles]);
   const syncGpuLayerTilesToCpu = useCallback(
     async (layerId: string, tiles: Array<{ x: number; y: number }>): Promise<boolean> => {
       return (

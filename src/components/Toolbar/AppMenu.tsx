@@ -1,3 +1,4 @@
+import { parkedDocument } from '@/stores/parkedDocument';
 import { useState, useRef, useEffect, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import {
   Undo2,
@@ -333,6 +334,21 @@ export function AppMenu(): JSX.Element {
             <span>{t('toolbar.menu.open')}</span>
             <span className="shortcut">{shortcutOpen}</span>
           </button>
+          {isDesktopRuntime && appMode === 'canvas-edit' && parkedDocument() && (
+            <button
+              type="button"
+              className="menu-item"
+              data-testid="open-previous-copy"
+              disabled={isLoading || isSaving || isDirty}
+              onClick={() => {
+                setIsOpen(false);
+                void useFileStore.getState().openPreviousCopy();
+              }}
+            >
+              <FolderOpen size={16} />
+              <span>{t('toolbar.menu.openPreviousCopy')}</span>
+            </button>
+          )}
 
           <div
             className="menu-item has-submenu"

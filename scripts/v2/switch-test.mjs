@@ -6,7 +6,7 @@ try {
   host = await host.interruptAndReopen();
   const result = await host.call('switch');
   console.log(result);
-  assert.deepEqual(result, { sessions: 3, checked: 524288, colors: [20, 204] });
+  assert.deepEqual(result, { sessions: 3, checked: 1048576, restored: true, colors: [20, 204] });
   console.log('TWO ORA SWITCH AND STALE SAVE PASS');
 } finally {
   await host.close();

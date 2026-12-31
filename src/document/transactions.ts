@@ -117,3 +117,14 @@ export function prepareWrite(target: WriteTarget, validate: () => boolean, mode?
     },
   };
 }
+
+// An activating document is not a committed source for save or edits.
+export function beginHydration() {
+  const s = current(),
+    key = Symbol();
+  if (s.writer) throw Error('DOCUMENT_BUSY');
+  s.writer = key;
+  return () => {
+    if (s.writer === key) s.writer = null;
+  };
+}

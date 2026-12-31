@@ -171,3 +171,14 @@ pub async fn append_layer_revision(
     .await
     .map_err(|e| e.to_string())?
 }
+
+#[tauri::command]
+pub async fn load_clear_undo(
+    checkpoint_id: String,
+) -> Result<Option<crate::workspace::sqlite_adapter::LayerRevision>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::workspace::sqlite_adapter::load_clear_undo(checkpoint_id)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}

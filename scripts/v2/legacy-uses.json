@@ -21,10 +21,6 @@
     "__canvasOpenColorQuickPanel": 1,
     "__canvasOpenColorQuickPanelAtLastPointer": 1,
     "__canvasClearLayer": 1,
-    "__canvasCurvesBeginSession": 1,
-    "__canvasCurvesPreview": 1,
-    "__canvasCurvesCommit": 1,
-    "__canvasCurvesCancel": 1,
     "__canvasOpenFreeTransform": 1,
     "__canvasOpenSelectionFeatherDialog": 1,
     "__canvasCommitTransformBeforeLayerSwitch": 1,
@@ -37,12 +33,6 @@
     "__canvasOpenFreeTransform": 2,
     "__canvasCommitTransformBeforeLayerSwitch": 2
   },
-  "src/components/Canvas/canvasSession/useCurvesSessionController.ts": {
-    "__canvasCurvesBeginSession": 2,
-    "__canvasCurvesPreview": 2,
-    "__canvasCurvesCommit": 2,
-    "__canvasCurvesCancel": 2
-  },
   "src/components/Canvas/canvasUi/CanvasSurface.tsx": {
     "__canvasOpenSelectionFeatherDialog": 2
   },
@@ -54,28 +44,20 @@
   "src/components/Canvas/useGlobalExports.ts": {
     "runtime probe": 1,
     "__canvasFillLayer": 3,
-    "__canvasClearLayer": 5,
+    "__canvasClearLayer": 3,
     "__canvasCopyImage": 3,
     "__canvasPreviewLayerBlendMode": 3,
     "__canvasClearLayerBlendModePreview": 3,
     "__canvasResize": 3
   },
-  "src/components/CurvesPanel/index.tsx": {
-    "__canvasCurvesBeginSession": 3,
-    "__canvasCurvesPreview": 3,
-    "__canvasCurvesCommit": 3,
-    "__canvasCurvesCancel": 2
-  },
   "src/components/DebugPanel/hooks/useDebugPanelController.ts": {
-    "runtime probe": 1,
-    "__canvasClearLayer": 8
+    "runtime probe": 1
   },
   "src/components/LayerPanel/index.tsx": {
     "__canvasClearLayerBlendModePreview": 2,
     "__canvasPreviewLayerBlendMode": 2,
     "__canvasLoadLayerAlphaSelection": 1,
-    "__canvasCommitTransformBeforeLayerSwitch": 2,
-    "__canvasClearLayer": 3
+    "__canvasCommitTransformBeforeLayerSwitch": 2
   },
   "src/components/SettingsPanel/BridgeSettings.tsx": {
     "runtime probe": 1
@@ -91,9 +73,6 @@
   },
   "src/shortcuts/persistence.ts": {
     "runtime probe": 2
-  },
-  "src/stores/document.ts": {
-    "__canvasResize": 2
   },
   "src/stores/toolSmoothingDefaults.ts": {
     "runtime probe": 1
@@ -148,10 +127,6 @@
   },
   "e2e/move-floating-large.spec.ts": {
     "__canvasResize": 2
-  },
-  "e2e/move-tool.spec.ts": {
-    "__canvasResize": 4,
-    "__canvasClearLayer": 2
   },
   "e2e/stroke-flicker.spec.ts": {
     "runtime probe": 1

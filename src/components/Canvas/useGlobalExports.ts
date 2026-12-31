@@ -1,3 +1,4 @@
+import { surfaceActions } from '@/document/surfaceActions';
 import type { WriteTarget } from '@/document/transactions';
 import { registerDocumentActions, registerLayerActions } from '@/document/actions';
 import { registerCanvasHistory } from '@/commands/canvasHistory';
@@ -415,7 +416,11 @@ export function useGlobalExports({
       redo: handleRedo,
       jump: jumpToHistoryIndex,
     });
-    win.__canvasClearLayer = handleClearLayer;
+    const releaseSurface = surfaceActions.register({
+      clear: handleClearLayer,
+      resize: handleResizeCanvas,
+    });
+    if (import.meta.env.DEV) win.__canvasClearLayer = handleClearLayer;
     if (handleCopyImage) {
       win.__canvasCopyImage = handleCopyImage;
     }
@@ -431,7 +436,7 @@ export function useGlobalExports({
         : (handleSetLayerBlendMode?.(action.ids, action.value) ?? 0)
     );
 
-    win.__canvasResize = handleResizeCanvas;
+    if (import.meta.env.DEV) win.__canvasResize = handleResizeCanvas;
     win.__tabletInputTraceGet = () => isTabletInputTraceEnabled();
     win.__tabletInputTraceSet = async (enabled) => {
       const requestedEnabled = !!enabled;
@@ -651,13 +656,7 @@ export function useGlobalExports({
             }
             return fn(capture, replayOptions);
           },
-          clearLayer: () => {
-            const fn = win.__canvasClearLayer;
-            if (typeof fn !== 'function') {
-              throw new Error('Missing API: window.__canvasClearLayer');
-            }
-            fn();
-          },
+          clearLayer: handleClearLayer,
           getFlattenedImage: async () => {
             const fn = win.__getFlattenedImage;
             if (typeof fn !== 'function') {
@@ -876,6 +875,7 @@ export function useGlobalExports({
 
     return () => {
       if (import.meta.env.DEV) delete win.__canvasFillLayer;
+      releaseSurface();
       unregisterClear();
       unregisterLayers();
       delete win.__getLayerImageData;
@@ -893,11 +893,11 @@ export function useGlobalExports({
       delete win.__getThumbnailBytes;
       unregisterHistory();
 
-      delete win.__canvasClearLayer;
+      if (import.meta.env.DEV) delete win.__canvasClearLayer;
       delete win.__canvasCopyImage;
       delete win.__canvasPreviewLayerBlendMode;
       delete win.__canvasClearLayerBlendModePreview;
-      delete win.__canvasResize;
+      if (import.meta.env.DEV) delete win.__canvasResize;
       delete win.__gpuM0Baseline;
       delete win.__gpuFormatCompare;
       delete win.__gpuTileSizeCompare;

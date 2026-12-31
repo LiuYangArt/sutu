@@ -1,3 +1,4 @@
+import { beginPixelEdit, requestRecoveryCheckpoint } from '@/document/layerRecovery';
 import { getHistoryOwner } from '@/stores/desktopWorkspaceState';
 import {
   documentTarget,
@@ -103,6 +104,20 @@ export function replayStroke(
   if (!tx) return Promise.resolve(false);
   return (async () => {
     try {
+      const clearImage =
+        entry.type === 'stroke' && entry.entryId.startsWith('clear-layer-')
+          ? direction === 'undo'
+            ? entry.beforeImage
+            : entry.afterImage
+          : undefined;
+      const journal =
+        entry.type === 'stroke' && clearImage
+          ? beginPixelEdit(
+              entry.layerId,
+              { x: 0, y: 0, width: clearImage.width, height: clearImage.height },
+              direction === 'redo' ? entry.beforeImage : undefined
+            )
+          : undefined;
       const success = await apply(current, entry);
       if (!success) return false;
       if (!current()) {
@@ -119,6 +134,12 @@ export function replayStroke(
         requireDocumentRecovery(target);
         throw Error('HISTORY_COMMIT_FAILED');
       }
+      if (clearImage) {
+        if (journal) journal(clearImage);
+        else requestRecoveryCheckpoint();
+      }
+      if (entry.type === 'transform' || entry.entryId.startsWith('curves-'))
+        requestRecoveryCheckpoint();
       return true;
     } finally {
       tx.abort();

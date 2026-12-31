@@ -762,6 +762,7 @@
     "toolbar.menu.new": "New",
     "toolbar.menu.noRecentFiles": "No recent files",
     "toolbar.menu.open": "Open",
+    "toolbar.menu.openPreviousCopy": "Open a Copy of the Previous Document",
     "toolbar.menu.openRecent": "Open Recent",
     "toolbar.menu.restoreCheckpoint": "Restore Checkpoint",
     "toolbar.menu.noCheckpoints": "No checkpoints",

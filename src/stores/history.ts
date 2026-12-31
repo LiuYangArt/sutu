@@ -172,6 +172,7 @@ interface ResizeCanvasLayerSnapshot {
 }
 
 interface ResizeCanvasEntry {
+  owner: number;
   type: 'resizeCanvas';
   beforeWidth: number;
   beforeHeight: number;
@@ -239,7 +240,8 @@ interface HistoryState {
   pushResizeCanvas: (
     beforeWidth: number,
     beforeHeight: number,
-    beforeLayers: ResizeCanvasLayerSnapshot[]
+    beforeLayers: ResizeCanvasLayerSnapshot[],
+    transfer?: boolean
   ) => void;
 
   // Push selection change operation (stores immutable snapshot references)
@@ -526,12 +528,13 @@ export const useHistoryStore = create<HistoryState>((set, get) => {
       });
     },
 
-    pushResizeCanvas: (beforeWidth, beforeHeight, beforeLayers) => {
+    pushResizeCanvas: (beforeWidth, beforeHeight, beforeLayers, transfer) => {
       pushEntry({
         type: 'resizeCanvas',
         beforeWidth,
         beforeHeight,
-        beforeLayers: cloneLayerSnapshots(beforeLayers),
+        owner: getHistoryOwner(),
+        beforeLayers: transfer ? beforeLayers : cloneLayerSnapshots(beforeLayers),
         timestamp: Date.now(),
       });
     },

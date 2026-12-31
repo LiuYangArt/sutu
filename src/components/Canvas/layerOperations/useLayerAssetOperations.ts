@@ -1,3 +1,4 @@
+import { clearWholeLayer } from './surfaceTransaction';
 import { editStack } from './stackTransaction';
 import { documentTarget, sameDocument } from '@/document/transactions';
 import { getCanvasEditCount } from '@/stores/canvasContentActivity';
@@ -27,6 +28,7 @@ import {
 import type { DecodedImageSource, ImportImageOptions, PasteImageOptions } from './types';
 
 interface UseLayerAssetOperationsParams {
+  hasPendingGpuCpuSyncTiles?: (id: string) => boolean;
   activeLayerId: string | null;
   width: number;
   height: number;
@@ -59,40 +61,39 @@ export function useLayerAssetOperations({
   onBeforeCanvasMutation,
   syncGpuLayerForHistory,
   setDocumentDirty,
-  captureBeforeImage,
-  saveStrokeToHistory,
+  hasPendingGpuCpuSyncTiles,
   patchAddLayerImage,
   pushToast,
   copiedImageBlobRef,
 }: UseLayerAssetOperationsParams) {
-  const handleClearLayer = useCallback(() => {
-    if (!activeLayerId) return;
-    void (async () => {
-      const renderer = layerRendererRef.current;
-      if (!renderer) return;
-
-      onBeforeCanvasMutation?.();
-      await captureBeforeImage(false, false, 'clear-layer');
-
-      const backgroundColor = useToolStore.getState().backgroundColor;
-      renderer.clearLayer(activeLayerId, backgroundColor);
-      setDocumentDirty(true);
-      compositeAndRender();
-      saveStrokeToHistory();
-      markLayerDirty(activeLayerId);
-      updateThumbnail(activeLayerId);
-    })();
-  }, [
-    activeLayerId,
-    captureBeforeImage,
-    saveStrokeToHistory,
-    compositeAndRender,
-    markLayerDirty,
-    updateThumbnail,
-    layerRendererRef,
-    onBeforeCanvasMutation,
-    setDocumentDirty,
-  ]);
+  const handleClearLayer = useCallback(
+    () =>
+      activeLayerId
+        ? clearWholeLayer(
+            {
+              layerRendererRef,
+              compositeAndRender,
+              markLayerDirty,
+              updateThumbnail,
+              onBeforeCanvasMutation,
+              syncGpuLayerForHistory,
+              hasPendingGpuCpuSyncTiles,
+            },
+            activeLayerId,
+            useToolStore.getState().backgroundColor
+          )
+        : Promise.resolve(false),
+    [
+      activeLayerId,
+      layerRendererRef,
+      compositeAndRender,
+      markLayerDirty,
+      updateThumbnail,
+      onBeforeCanvasMutation,
+      syncGpuLayerForHistory,
+      hasPendingGpuCpuSyncTiles,
+    ]
+  );
 
   const handleDuplicateLayer = useCallback(
     (fromId: string, toId: string, options?: { selectionOnly?: boolean }) => {

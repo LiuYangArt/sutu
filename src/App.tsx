@@ -1041,10 +1041,11 @@ function App() {
         setShowArtboardNewCanvasPanel={setShowArtboardNewCanvasPanel}
         showDebugPanel={showDebugPanel}
         setShowDebugPanel={setShowDebugPanel}
-        resizeCanvas={withAppResizeCanvasAnchor((options) => {
+        resizeCanvas={withAppResizeCanvasAnchor(async (options) => {
           const docState = useDocumentStore.getState();
+          if (!(await docState.resizeCanvas(options))) return false;
           useArtboardStore.getState().recordResizeSync(options, docState.width, docState.height);
-          docState.resizeCanvas(options);
+          return true;
         })}
         saveCurrentDocument={() => useFileStore.getState().save(false)}
         docDefaults={docDefaults}
