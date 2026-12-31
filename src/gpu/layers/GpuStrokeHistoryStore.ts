@@ -1,3 +1,4 @@
+import { transformPixelsChanged } from './gpuTransformHistory';
 import type { Rect } from '@/utils/strokeBuffer';
 import type { TileCoord } from './GpuLayerStore';
 
@@ -352,6 +353,24 @@ export class GpuStrokeHistoryStore {
       this.usedBytes = Math.max(0, this.usedBytes - this.bytesPerTileSnapshot);
     }
     (snapshot.tiles as MutableGpuStrokeHistoryTileSnapshotItem[]).length = 0;
+  }
+
+  async verifyTransform(entryId: string, tiles: TileCoord[]): Promise<boolean> {
+    const active = this.activeStrokes.get(entryId);
+    if (
+      !active ||
+      active.tiles.size !== tiles.length ||
+      !tiles.every((tile) => {
+        const pair = active.tiles.get(coordKey(tile));
+        return pair?.beforeCaptured && pair.afterCaptured;
+      })
+    )
+      throw new Error('Missing transform tile snapshots');
+    return transformPixelsChanged(
+      this.device,
+      this.buildApplyPayload(active, 'undo').tiles,
+      this.buildApplyPayload(active, 'redo').tiles
+    );
   }
 
   finalizeStroke(entryId: string): void {

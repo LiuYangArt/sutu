@@ -14,6 +14,7 @@ import {
 import { useDocumentStore } from '@/stores/document';
 import { useHistoryStore } from '@/stores/history';
 import { useSelectionStore } from '@/stores/selection';
+import { useTransformToolbarStore } from '@/stores/transformToolbar';
 
 type DuplicateCommandWindow = Window & {
   __canvasDuplicateActiveLayer?: () => void;
@@ -120,6 +121,20 @@ describe('command registry', () => {
     expect(beforeMutation).toHaveBeenCalledWith('selection-invert');
     expect(useSelectionStore.getState().bounds).toEqual({ x: 0, y: 0, width: 4, height: 3 });
     expect(useHistoryStore.getState().undoStack).toHaveLength(1);
+  });
+
+  it('routes Escape to the active transform without cancelling its original selection', () => {
+    const onCancel = vi.fn();
+    const cancel = vi.spyOn(useSelectionStore.getState(), 'cancelSelection');
+    try {
+      useTransformToolbarStore.setState({ isActive: true, onCancel });
+      getCommandDefinitionById('selection.cancel')!.run(commandRuntime);
+      expect(onCancel).toHaveBeenCalledOnce();
+      expect(cancel).not.toHaveBeenCalled();
+    } finally {
+      cancel.mockRestore();
+      useTransformToolbarStore.getState().reset();
+    }
   });
 
   it('routes Escape cancel without a second selection cancel when floating session exists', () => {

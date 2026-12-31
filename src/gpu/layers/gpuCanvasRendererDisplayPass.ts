@@ -241,7 +241,10 @@ export function executeLayerStackDisplayPass(
     }
   }
 
-  const aboveSteps = planAboveLayerStack(aboveLayers);
+  const group = params.transformPreview?.groupTransforms;
+  const aboveSteps = group
+    ? aboveLayers.map((layer) => ({ kind: 'single' as const, layer }))
+    : planAboveLayerStack(aboveLayers);
   const tilingPreviewCellOffsets = resolveTilingPreviewCellOffsets(params.tilingPreviewLayout);
 
   const encoder = ctx.device.createCommandEncoder();
@@ -307,7 +310,10 @@ export function executeLayerStackDisplayPass(
         }
       } else {
         const source = resolveLayerTileRef(ctx.compositeContext, step.layer.id, coord);
-        if (source.source !== 'transparent' && step.layer.opacity > 0) {
+        if (
+          (source.source !== 'transparent' || group?.some((t) => t.layerId === step.layer.id)) &&
+          step.layer.opacity > 0
+        ) {
           nonEmptyAboveDraws.push({ layer: step.layer, source });
         }
       }
@@ -363,11 +369,32 @@ export function executeLayerStackDisplayPass(
     for (let i = 0; i < nonEmptyAboveDraws.length; i += 1) {
       const item = nonEmptyAboveDraws[i]!;
       const isFinalStep = i === nonEmptyAboveDraws.length - 1;
+      const transformPreview = group?.find((t) => t.layerId === item.layer.id);
+      // Blend immediately before the shared tile scratch is reused for the next layer.
+      const source = transformPreview
+        ? ctx.resolveActiveLayerSource({
+            encoder,
+            coord,
+            tileRect: rect,
+            activeLayer: item.layer,
+            activeSource: item.source,
+            scratchView: null,
+            skipScratchComposite: true,
+            selectionView: params.selectionView,
+            strokeOpacity: 1,
+            compositeMode: params.compositeMode,
+            renderScale: params.renderScale,
+            gradientPreview: null,
+            curvesPreview: null,
+            transformPreview,
+            allocateCompositeUniformIndex: ctx.allocateCompositeUniformIndex,
+          })
+        : item.source;
       current = blendLayerIntoCurrent(ctx.compositeContext, {
         encoder,
         current,
         layer: item.layer,
-        source: item.source,
+        source,
         tileRect: rect,
         targetOverride: isFinalStep ? composedTargetRef : undefined,
       });

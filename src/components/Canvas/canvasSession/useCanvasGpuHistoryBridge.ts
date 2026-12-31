@@ -21,6 +21,9 @@ export function collectLiveGpuHistoryEntries(
     if (entry.snapshotMode !== 'gpu') continue;
     if (!entry.entryId) continue;
     liveIds.add(entry.entryId);
+    if (entry.type === 'transform')
+      for (const layer of entry.layers)
+        if (layer.gpuOnly && layer.historyId) liveIds.add(layer.historyId);
   }
 }
 

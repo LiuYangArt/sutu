@@ -138,10 +138,12 @@ describe('pixel write entry points', () => {
         .filter(([, count]) => count > 0)
     );
     expect(writers).toEqual({
-      '/src/gpu/layers/GpuCanvasRenderer.ts': 7,
+      '/src/gpu/layers/GpuCanvasRenderer.ts': 6,
+      '/src/gpu/layers/gpuTransformHistory.ts': 1,
       '/src/gpu/layers/gpuCanvasRendererColorEffects.ts': 6,
     });
 
+    expect(methodText(renderer, '  applyHistoryTiles(')).toContain('copyHistoryTiles(');
     const writeMethods = [
       'syncLayerFromCanvas(',
       'syncLayerTilesFromCanvas(',

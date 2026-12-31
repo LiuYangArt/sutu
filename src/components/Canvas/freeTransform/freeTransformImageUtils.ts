@@ -1,3 +1,13 @@
+import { createCompactSelectionMask } from '@/stores/compactSelectionMask';
+import {
+  getCompactSelectionMaskFromImageData as compactOf,
+  sampleCompactSelectionAlpha,
+} from '@/stores/compactSelectionMask';
+import {
+  createLazySelectionImageData,
+  trimCompactAlpha,
+  scanCompactAlpha,
+} from '@/stores/compactSelectionMask';
 import type { TransformBounds, TransformPoint, TransformSelectionProfile } from '@/types/transform';
 import {
   clampBoundsToCanvas,
@@ -61,6 +71,27 @@ export function offsetImageData(source: ImageData, offsetX: number, offsetY: num
 }
 
 export function computeAlphaBounds(imageData: ImageData): TransformBounds | null {
+  const plane = compactOf(imageData);
+  if (plane) {
+    const b = plane.bounds;
+    if (!b || plane.isFullCanvasSolid) return b;
+    // The compact rectangle can be conservative. A nonzero pixel on every side proves tightness.
+    const { alpha } = plane;
+    const { width: w, height: h } = b;
+    let top = false,
+      bottom = false,
+      left = false,
+      right = false;
+    for (let x = 0; x < w && !(top && bottom); x++) {
+      top ||= !!alpha[x];
+      bottom ||= !!alpha[(h - 1) * w + x];
+    }
+    for (let y = 0; y < h && !(left && right); y++) {
+      left ||= !!alpha[y * w];
+      right ||= !!alpha[(y + 1) * w - 1];
+    }
+    return top && bottom && left && right ? { ...b } : scanCompactAlpha(plane).bounds;
+  }
   const { width, height, data } = imageData;
   let minX = width;
   let minY = height;
@@ -97,9 +128,15 @@ function applyMaskClear(imageData: ImageData, selectionMask: ImageData | null): 
   if (!selectionMask) return;
   const width = Math.min(imageData.width, selectionMask.width);
   const height = Math.min(imageData.height, selectionMask.height);
-  for (let y = 0; y < height; y += 1) {
-    for (let x = 0; x < width; x += 1) {
-      const maskAlpha = selectionMask.data[(y * selectionMask.width + x) * 4 + 3] ?? 0;
+  const compact = compactOf(selectionMask);
+  const bounds = compact?.bounds;
+  const right = bounds ? Math.min(width, bounds.x + bounds.width) : compact ? 0 : width;
+  const bottom = bounds ? Math.min(height, bounds.y + bounds.height) : compact ? 0 : height;
+  for (let y = bounds?.y ?? 0; y < bottom; y++) {
+    for (let x = bounds?.x ?? 0; x < right; x++) {
+      const maskAlpha = compact
+        ? sampleCompactSelectionAlpha(compact, x, y)
+        : (selectionMask.data[(y * selectionMask.width + x) * 4 + 3] ?? 0);
       if (maskAlpha <= 0) continue;
       const i = (y * imageData.width + x) * 4;
       const remain = (255 - maskAlpha) / 255;
@@ -135,17 +172,26 @@ export function buildProjectiveBaseImage(
 
 export function splitImageBySelectionMask(
   sourceImage: ImageData,
-  selectionMask: ImageData
+  selectionMask: ImageData,
+  region?: TransformBounds
 ): { baseImage: ImageData; floatingImage: ImageData } {
   const baseImage = cloneImageData(sourceImage);
-  const floatingImage = new ImageData(sourceImage.width, sourceImage.height);
+  const floatingImage = new ImageData(
+    region?.width ?? sourceImage.width,
+    region?.height ?? sourceImage.height
+  );
   const width = Math.min(sourceImage.width, selectionMask.width);
   const height = Math.min(sourceImage.height, selectionMask.height);
-
-  for (let y = 0; y < height; y += 1) {
-    for (let x = 0; x < width; x += 1) {
+  const compact = compactOf(selectionMask);
+  const bounds = region ?? compact?.bounds;
+  const right = bounds ? Math.min(width, bounds.x + bounds.width) : compact ? 0 : width;
+  const bottom = bounds ? Math.min(height, bounds.y + bounds.height) : compact ? 0 : height;
+  for (let y = bounds?.y ?? 0; y < bottom; y++) {
+    for (let x = bounds?.x ?? 0; x < right; x++) {
       const i = (y * sourceImage.width + x) * 4;
-      const maskAlpha = selectionMask.data[(y * selectionMask.width + x) * 4 + 3] ?? 0;
+      const maskAlpha = compact
+        ? sampleCompactSelectionAlpha(compact, x, y)
+        : (selectionMask.data[(y * selectionMask.width + x) * 4 + 3] ?? 0);
       if (maskAlpha <= 0) continue;
       const maskFactor = maskAlpha / 255;
       const remainFactor = 1 - maskFactor;
@@ -153,10 +199,11 @@ export function splitImageBySelectionMask(
 
       baseImage.data[i + 3] = Math.round(sourceAlpha * remainFactor);
 
-      floatingImage.data[i] = sourceImage.data[i] ?? 0;
-      floatingImage.data[i + 1] = sourceImage.data[i + 1] ?? 0;
-      floatingImage.data[i + 2] = sourceImage.data[i + 2] ?? 0;
-      floatingImage.data[i + 3] = Math.round(sourceAlpha * maskFactor);
+      const local = region ? ((y - region.y) * region.width + x - region.x) * 4 : i;
+      floatingImage.data[local] = sourceImage.data[i] ?? 0;
+      floatingImage.data[local + 1] = sourceImage.data[i + 1] ?? 0;
+      floatingImage.data[local + 2] = sourceImage.data[i + 2] ?? 0;
+      floatingImage.data[local + 3] = Math.round(sourceAlpha * maskFactor);
     }
   }
 
@@ -164,6 +211,7 @@ export function splitImageBySelectionMask(
 }
 
 export function createLocalFloatingSelectionOwner(args: {
+  localSource?: boolean;
   sourceImage: ImageData;
   selectionMask: ImageData;
   sourceBounds: TransformBounds;
@@ -175,19 +223,74 @@ export function createLocalFloatingSelectionOwner(args: {
   const mask = new ImageData(width, height);
   const floating = new ImageData(width, height);
 
+  const compact = compactOf(args.selectionMask);
+  const region = compact?.bounds;
+  if (
+    args.localSource &&
+    region &&
+    !compact.isFullCanvasSolid &&
+    region.x === left &&
+    region.y === top &&
+    region.width === width &&
+    region.height === height &&
+    args.sourceImage.width === width &&
+    args.sourceImage.height === height
+  ) {
+    const pixels = floating.data;
+    pixels.set(args.sourceImage.data);
+    const rgba = mask.data;
+    const alpha = compact.alpha;
+    for (let i = 0; i < alpha.length; i++) {
+      const a = alpha[i]!,
+        p = i * 4;
+      if (a) {
+        rgba[p] = rgba[p + 1] = rgba[p + 2] = 255;
+        rgba[p + 3] = a;
+      }
+      pixels[p + 3] = Math.round((pixels[p + 3]! * a) / 255);
+    }
+    const floatingCanvas = createCanvasFromImageData(floating);
+    if (!floatingCanvas) throw new Error('Failed to create floating selection canvas');
+    return { mask, floatingCanvas };
+  }
   for (let y = 0; y < height; y += 1) {
     const sourceY = top + y;
-    if (sourceY >= args.sourceImage.height || sourceY >= args.selectionMask.height) continue;
+    if (
+      (args.localSource ? y : sourceY) >= args.sourceImage.height ||
+      sourceY >= args.selectionMask.height
+    )
+      continue;
     for (let x = 0; x < width; x += 1) {
       const sourceX = left + x;
-      if (sourceX >= args.sourceImage.width || sourceX >= args.selectionMask.width) continue;
-      const sourceIndex = (sourceY * args.sourceImage.width + sourceX) * 4;
+      if (
+        (args.localSource ? x : sourceX) >= args.sourceImage.width ||
+        sourceX >= args.selectionMask.width
+      )
+        continue;
+      const sourceIndex = args.localSource
+        ? (y * args.sourceImage.width + x) * 4
+        : (sourceY * args.sourceImage.width + sourceX) * 4;
+
       const maskIndex = (sourceY * args.selectionMask.width + sourceX) * 4;
       const localIndex = (y * width + x) * 4;
-      const maskAlpha = args.selectionMask.data[maskIndex + 3] ?? 0;
-      mask.data[localIndex] = args.selectionMask.data[maskIndex] ?? 0;
-      mask.data[localIndex + 1] = args.selectionMask.data[maskIndex + 1] ?? 0;
-      mask.data[localIndex + 2] = args.selectionMask.data[maskIndex + 2] ?? 0;
+      const maskAlpha = compact
+        ? sampleCompactSelectionAlpha(compact, sourceX, sourceY)
+        : (args.selectionMask.data[maskIndex + 3] ?? 0);
+      mask.data[localIndex] = compact
+        ? maskAlpha
+          ? 255
+          : 0
+        : (args.selectionMask.data[maskIndex] ?? 0);
+      mask.data[localIndex + 1] = compact
+        ? maskAlpha
+          ? 255
+          : 0
+        : (args.selectionMask.data[maskIndex + 1] ?? 0);
+      mask.data[localIndex + 2] = compact
+        ? maskAlpha
+          ? 255
+          : 0
+        : (args.selectionMask.data[maskIndex + 2] ?? 0);
       mask.data[localIndex + 3] = maskAlpha;
       floating.data[localIndex] = args.sourceImage.data[sourceIndex] ?? 0;
       floating.data[localIndex + 1] = args.sourceImage.data[sourceIndex + 1] ?? 0;
@@ -228,6 +331,8 @@ export function materializeFloatingSessionCanvas(args: {
   return canvas;
 }
 export function normalizeMaskToBinary(mask: ImageData, threshold = 127): ImageData {
+  const compact = compactOf(mask);
+  if (compact) return createLazySelectionImageData(trimCompactAlpha(compact, threshold));
   const output = new ImageData(mask.width, mask.height);
   for (let i = 0; i < mask.data.length; i += 4) {
     const alpha = mask.data[i + 3] ?? 0;
@@ -257,11 +362,15 @@ function sampleBilinearAlpha(imageData: ImageData, x: number, y: number): number
   const y1 = Math.max(0, Math.min(height - 1, y0 + 1));
   const tx = x - x0;
   const ty = y - y0;
-  const idx = (xx: number, yy: number) => (yy * width + xx) * 4 + 3;
-  const a00 = imageData.data[idx(x0, y0)] ?? 0;
-  const a10 = imageData.data[idx(x1, y0)] ?? 0;
-  const a01 = imageData.data[idx(x0, y1)] ?? 0;
-  const a11 = imageData.data[idx(x1, y1)] ?? 0;
+  const compact = compactOf(imageData);
+  const read = (xx: number, yy: number) =>
+    compact
+      ? sampleCompactSelectionAlpha(compact, xx, yy)
+      : (imageData.data[(yy * width + xx) * 4 + 3] ?? 0);
+  const a00 = read(x0, y0);
+  const a10 = read(x1, y0);
+  const a01 = read(x0, y1);
+  const a11 = read(x1, y1);
   const a0 = a00 * (1 - tx) + a10 * tx;
   const a1 = a01 * (1 - tx) + a11 * tx;
   return a0 * (1 - ty) + a1 * ty;
@@ -418,6 +527,7 @@ function sampleProjectivePixel(args: {
   dstX: number;
   dstY: number;
   sourceImage: ImageData;
+  sourceOrigin?: TransformBounds;
   sourceBounds: TransformBounds;
   srcRight: number;
   srcBottom: number;
@@ -425,12 +535,14 @@ function sampleProjectivePixel(args: {
   sourceEdgePadding: number;
   clampSourceSamplingToBounds: boolean;
 }): [number, number, number, number] {
+  const ox = args.sourceOrigin?.x ?? 0,
+    oy = args.sourceOrigin?.y ?? 0;
   const samplingBounds = args.clampSourceSamplingToBounds
     ? {
-        minX: args.sourceBounds.x,
-        minY: args.sourceBounds.y,
-        maxX: args.srcRight,
-        maxY: args.srcBottom,
+        minX: args.sourceBounds.x - ox,
+        minY: args.sourceBounds.y - oy,
+        maxX: args.srcRight - ox,
+        maxY: args.srcBottom - oy,
       }
     : null;
   const centerProjected = projectPointByHomography(args.inverse, {
@@ -453,8 +565,8 @@ function sampleProjectivePixel(args: {
     if (maskAlpha <= 0) return [0, 0, 0, 0];
     const [r, g, b, a] = sampleBilinearRgba(
       args.sourceImage,
-      centerProjected.x,
-      centerProjected.y,
+      centerProjected.x - ox,
+      centerProjected.y - oy,
       samplingBounds
     );
     const mixedAlpha = a * (maskAlpha / 255);
@@ -491,8 +603,8 @@ function sampleProjectivePixel(args: {
 
     const [r, g, b, a] = sampleBilinearRgba(
       args.sourceImage,
-      projected.x,
-      projected.y,
+      projected.x - ox,
+      projected.y - oy,
       samplingBounds
     );
     const mixedAlpha = a * (maskAlpha / 255);
@@ -524,6 +636,7 @@ function sampleProjectivePixel(args: {
 
 export function renderProjectiveTransformedImage(args: {
   sourceImage: ImageData;
+  sourceOrigin?: TransformBounds;
   sourceBounds: TransformBounds;
   quad: TransformPoint[];
   selectionMask: ImageData | null;
@@ -577,6 +690,7 @@ export function renderProjectiveTransformedImage(args: {
         dstX: x,
         dstY: y,
         sourceImage: args.sourceImage,
+        sourceOrigin: args.sourceOrigin,
         sourceBounds: args.sourceBounds,
         srcRight,
         srcBottom,
@@ -614,6 +728,7 @@ export function transformSelectionMaskProjective(args: {
       return Math.abs(point.x - src.x) <= 1e-6 && Math.abs(point.y - src.y) <= 1e-6;
     });
   if (isIdentity) {
+    if (compactOf(args.selectionMask)) return args.selectionMask;
     return new ImageData(
       new Uint8ClampedArray(args.selectionMask.data),
       args.selectionMask.width,
@@ -621,11 +736,11 @@ export function transformSelectionMaskProjective(args: {
     );
   }
 
-  const output = new ImageData(args.selectionMask.width, args.selectionMask.height);
+  const { width, height } = args.selectionMask;
   const forward = solveHomography(sourceQuad, args.quad);
   const inverse = forward ? invertHomography(forward) : null;
   if (!inverse) {
-    return output;
+    throw new Error('Singular transform geometry');
   }
 
   const dstBounds = clampBoundsToCanvas(
@@ -639,9 +754,10 @@ export function transformSelectionMaskProjective(args: {
         Math.ceil(Math.max(...args.quad.map((point) => point.y))) -
         Math.floor(Math.min(...args.quad.map((point) => point.y))),
     },
-    output.width,
-    output.height
+    width,
+    height
   );
+  const plane = new Uint8Array(dstBounds.width * dstBounds.height);
   const srcRight = args.sourceBounds.x + args.sourceBounds.width - 1;
   const srcBottom = args.sourceBounds.y + args.sourceBounds.height - 1;
   const dstRight = dstBounds.x + dstBounds.width;
@@ -661,15 +777,12 @@ export function transformSelectionMaskProjective(args: {
       }
       const alpha = sampleBilinearAlpha(args.selectionMask, projected.x, projected.y);
       if (alpha <= 0) continue;
-      const outIndex = (y * output.width + x) * 4;
-      const nextAlpha = Math.max(output.data[outIndex + 3] ?? 0, Math.round(alpha));
-      output.data[outIndex] = 0;
-      output.data[outIndex + 1] = 0;
-      output.data[outIndex + 2] = 0;
-      output.data[outIndex + 3] = nextAlpha;
+      plane[(y - dstBounds.y) * dstBounds.width + x - dstBounds.x] = Math.round(alpha);
     }
   }
-  return output;
+  return createLazySelectionImageData(
+    trimCompactAlpha(createCompactSelectionMask(width, height, dstBounds, plane))
+  );
 }
 
 export function maskBounds(mask: ImageData): TransformBounds | null {

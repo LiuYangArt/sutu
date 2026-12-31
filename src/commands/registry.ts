@@ -10,6 +10,7 @@ import { hasFloatingSelectionSession } from '@/stores/floatingSelectionSession';
 import { useSettingsStore } from '@/stores/settings';
 import { useToolStore, type ToolType } from '@/stores/tool';
 import { useViewportStore } from '@/stores/viewport';
+import { useTransformToolbarStore } from '@/stores/transformToolbar';
 import { t } from '@/i18n';
 import { stepBrushSizeBySliderProgress } from '@/utils/sliderScales';
 import { getNextAutoLayerName } from '@/utils/layerName';
@@ -593,6 +594,11 @@ const commandDefinitions = [
     visibility: 'user',
     defaultBindings: { windows: ['Escape'], mac: ['Escape'] },
     run: () => {
+      const transform = useTransformToolbarStore.getState();
+      if (transform.isActive) {
+        transform.onCancel();
+        return;
+      }
       const skipSelectionCancel = hasFloatingSelectionSession();
       notifyBeforeSelectionMutation('cancel');
       if (skipSelectionCancel) return;

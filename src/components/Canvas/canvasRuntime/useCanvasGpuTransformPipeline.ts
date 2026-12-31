@@ -1,3 +1,12 @@
+import { StaleTransformSource } from '../freeTransform/transformSourceLease';
+import { syncTransformBase, forgetTransformBase } from './transformBaseSync';
+import {
+  commitOwnedTransform,
+  commitTransformGroup,
+  type TransformSync,
+} from './gpuTransformTransaction';
+import { syncStoreSelectionMaskToGpu, syncTransformMask } from './useCanvasGpuSelectionSync';
+import { floatingEditSessionStore } from '../floatingEdit/public';
 import { useCallback, type MutableRefObject, type RefObject } from 'react';
 import type { Layer } from '@/stores/document';
 import type { Rect } from '@/utils/strokeBuffer';
@@ -90,7 +99,7 @@ function buildTransformCanvasDiag(
     baseLayerCanvas: summarizeCanvasAlpha(transform.baseLayerCanvas),
   };
 }
-interface UseCanvasGpuTransformPipelineParams {
+interface UseCanvasGpuTransformPipelineParams extends TransformSync {
   width: number;
   height: number;
   layers: Layer[];
@@ -103,6 +112,7 @@ interface UseCanvasGpuTransformPipelineParams {
   activeGpuTransformPreviewRef: MutableRefObject<FreeTransformGpuPreviewPayload | null>;
   gpuCanvasClearedForCpuRef: MutableRefObject<boolean>;
   gpuTransformMetricsRef: MutableRefObject<GpuTransformMetricsSnapshot>;
+  hasPendingGpuCpuSyncTiles?: (id: string) => boolean;
   getVisibleGpuRenderableLayers: () => GpuRenderableLayer[];
   resolveGpuTilingPreviewEnabled: () => boolean;
   tilingPreviewLayout: TilingPreviewLayout;
@@ -123,6 +133,10 @@ export function useCanvasGpuTransformPipeline({
   activeGpuTransformPreviewRef,
   gpuCanvasClearedForCpuRef,
   gpuTransformMetricsRef,
+  gpuHistoryEnabled,
+  trackPendingGpuCpuSyncTiles,
+  schedulePendingGpuCpuSync,
+  hasPendingGpuCpuSyncTiles,
   getVisibleGpuRenderableLayers,
   resolveGpuTilingPreviewEnabled,
   tilingPreviewLayout,
@@ -183,7 +197,8 @@ export function useCanvasGpuTransformPipeline({
       const gpuRenderer = gpuRendererRef.current;
       const renderer = layerRendererRef.current;
       if (!gpuRenderer || !renderer) return fail('renderer-unavailable');
-      if (payload.transforms.length !== 1) return fail('unsupported-transform-count');
+      if (payload.transforms.length !== 1 && !payload.transforms.every((t) => t.ownedGpuSource))
+        return fail('unsupported-transform-count');
       const transform = payload.transforms[0];
       if (!transform) return fail('missing-transform');
       if (!transform.baseLayerCanvas && !transform.preserveExistingBase) {
@@ -198,12 +213,28 @@ export function useCanvasGpuTransformPipeline({
       }
       const startMs = performance.now();
       try {
-        gpuRenderer.setSelectionMask(payload.selectionMask ?? null);
+        syncTransformMask(gpuRenderer, payload.selectionMask ?? null);
         const visibleGpuLayers = getVisibleGpuRenderableLayers();
+        if (!payload.transforms.every((t) => visibleGpuLayers.some((l) => l.id === t.layerId)))
+          return fail('target-layer-missing');
         for (const visibleLayer of visibleGpuLayers) {
-          if (visibleLayer.id === transform.layerId) {
+          const transform = payload.transforms.find((t) => t.layerId === visibleLayer.id);
+          if (transform) {
+            if (transform.ownedGpuSource) {
+              const layer = renderer.getLayer(visibleLayer.id);
+              if (!layer) return fail('source-layer-missing');
+              if (
+                !hasPendingGpuCpuSyncTiles?.(visibleLayer.id) &&
+                !activeGpuTransformPreviewRef.current?.transforms.some(
+                  (t) => t.sourceId === transform.sourceId
+                )
+              )
+                syncLayerCanvasToGpu(gpuRenderer, layer, visibleLayer.revision, visibleLayer.id);
+              if (!gpuRenderer.ensureTransformSource(transform)) return fail('capture-failed');
+            }
             if (transform.baseLayerCanvas && !transform.preserveExistingBase) {
-              gpuRenderer.syncLayerTilesFromCanvas(
+              syncTransformBase(
+                gpuRenderer,
                 visibleLayer.id,
                 transform.baseLayerCanvas,
                 resolveTransformDirtyTiles(transform.dirtyRect, transform.sourceEdgePaddingPx)
@@ -211,6 +242,7 @@ export function useCanvasGpuTransformPipeline({
             }
             continue;
           }
+          if (hasPendingGpuCpuSyncTiles?.(visibleLayer.id)) continue;
           const sourceLayer = renderer.getLayer(visibleLayer.id);
           if (!sourceLayer) continue;
           syncLayerCanvasToGpu(gpuRenderer, sourceLayer, visibleLayer.revision, visibleLayer.id);
@@ -222,16 +254,20 @@ export function useCanvasGpuTransformPipeline({
           tilingPreviewEnabled: resolveGpuTilingPreviewEnabled(),
           tilingPreviewLayout,
         });
+        const needsClear =
+          !activeGpuTransformPreviewRef.current || gpuCanvasClearedForCpuRef.current;
         activeGpuTransformPreviewRef.current = payload;
         floatingEditPresentationOwner.beginTransform(payload);
         const ctx = canvasRef.current?.getContext('2d');
-        ctx?.clearRect(0, 0, width, height);
+        if (needsClear) ctx?.clearRect(0, 0, width, height);
         gpuCanvasClearedForCpuRef.current = false;
         const metrics = gpuTransformMetricsRef.current;
         metrics.previewFrames += 1;
         metrics.previewTotalMs += performance.now() - startMs;
         logGpuTransformDiag('Canvas', 'renderGpuTransformPreview:success', {
           layerId: transform.layerId,
+          ownedGpuSource: !!transform.ownedGpuSource,
+          mesh: !!transform.mesh,
           quality: transform.quality,
           dirtyRect: transform.dirtyRect,
           durationMs: performance.now() - startMs,
@@ -250,6 +286,7 @@ export function useCanvasGpuTransformPipeline({
     [
       activeGpuTransformPreviewRef,
       canvasRef,
+      hasPendingGpuCpuSyncTiles,
       getVisibleGpuRenderableLayers,
       gpuCanvasClearedForCpuRef,
       gpuDisplayActive,
@@ -259,6 +296,7 @@ export function useCanvasGpuTransformPipeline({
       height,
       layerRendererRef,
       resolveGpuTilingPreviewEnabled,
+      tilingPreviewLayout,
       resolveTransformDirtyTiles,
       width,
     ]
@@ -273,6 +311,13 @@ export function useCanvasGpuTransformPipeline({
       });
       const gpuRenderer = gpuRendererRef.current;
       if (gpuRenderer) {
+        if (
+          activeGpuTransformPreviewRef.current &&
+          floatingEditSessionStore.peek()?.ownerTool !== 'move'
+        ) {
+          syncStoreSelectionMaskToGpu(gpuRenderer);
+        }
+        forgetTransformBase(gpuRenderer);
         gpuRenderer.releaseTransformSources(sourceIds);
       }
       activeGpuTransformPreviewRef.current = null;
@@ -314,7 +359,7 @@ export function useCanvasGpuTransformPipeline({
       }
       const startMs = performance.now();
       try {
-        gpuRenderer.setSelectionMask(params.selectionMask ?? null);
+        syncTransformMask(gpuRenderer, params.selectionMask ?? null);
         const visibleGpuLayers = getVisibleGpuRenderableLayers();
         const transformTiles = resolveTransformDirtyTiles(
           params.transform.dirtyRect,
@@ -325,9 +370,11 @@ export function useCanvasGpuTransformPipeline({
           : [];
         const baseSyncedTiles = params.transform.preserveExistingBase ? [] : transformTiles;
         for (const visibleLayer of visibleGpuLayers) {
+          if (params.group?.some((t) => t.layerId === visibleLayer.id)) continue;
           if (visibleLayer.id === params.layerId) {
             if (params.baseLayerCanvas && !params.transform.preserveExistingBase) {
-              gpuRenderer.syncLayerTilesFromCanvas(
+              syncTransformBase(
+                gpuRenderer,
                 visibleLayer.id,
                 params.baseLayerCanvas,
                 baseSyncedTiles
@@ -335,13 +382,91 @@ export function useCanvasGpuTransformPipeline({
             }
             continue;
           }
+          if (hasPendingGpuCpuSyncTiles?.(visibleLayer.id)) continue;
           const sourceLayer = renderer.getLayer(visibleLayer.id);
           if (!sourceLayer) continue;
           syncLayerCanvasToGpu(gpuRenderer, sourceLayer, visibleLayer.revision, visibleLayer.id);
         }
+        if (params.transform.ownedGpuSource && !gpuRenderer.ensureTransformSource(params.transform))
+          return fail('source-invalid');
         const historyStore = gpuStrokeHistoryStoreRef.current;
+        if (params.transaction) {
+          const tx = params.transaction;
+          const originalCheck = tx.isCurrent;
+          const prepareCpu = tx.prepareCpu;
+          tx.prepareCpu = () => {
+            if (!tx.isCurrent?.())
+              throw new StaleTransformSource('Transform fallback became stale');
+            prepareCpu();
+          };
+          tx.isCurrent = () =>
+            gpuRendererRef.current === gpuRenderer &&
+            layerRendererRef.current === renderer &&
+            (!originalCheck || originalCheck()) &&
+            ![...(tx.leases?.keys() ?? [])].some((id) => hasPendingGpuCpuSyncTiles?.(id));
+          const sync = {
+            gpuHistoryEnabled,
+            trackPendingGpuCpuSyncTiles,
+            schedulePendingGpuCpuSync,
+          };
+          const mode = params.group
+            ? await commitTransformGroup(
+                params,
+                gpuRenderer,
+                historyStore,
+                (id) =>
+                  layers.some((l) => l.id === id && l.visible && !l.locked && l.type === 'raster')
+                    ? renderer.getLayer(id)?.ctx
+                    : undefined,
+                sync
+              )
+            : await commitOwnedTransform(params, gpuRenderer, historyStore, layer.ctx, {
+                gpuHistoryEnabled,
+                trackPendingGpuCpuSyncTiles,
+                schedulePendingGpuCpuSync,
+              });
+          if (mode === 'noop') return fail('gpu-transform-commit-noop-fallback');
+          if (mode === 'gpu') {
+            activeGpuTransformPreviewRef.current = null;
+            floatingEditPresentationOwner.clear('transform');
+            const metrics = gpuTransformMetricsRef.current;
+            metrics.commitCount++;
+            metrics.commitTotalMs += performance.now() - startMs;
+            logGpuTransformDiag('Canvas', 'commitGpuTransformWithReadback:success', {
+              mode,
+              ...params.transaction.metrics,
+              baseSyncedTiles: 0,
+              renderedTiles: params.transaction.result!.tiles.length,
+              durationMs: performance.now() - startMs,
+            });
+            return true;
+          }
+          if (params.group) return fail('group-compatibility');
+          params.transaction.prepareCpu();
+        }
         const captureGpuHistory =
           !!params.historyEntryId && params.historySnapshotMode !== 'cpu' && !!historyStore;
+        if (params.checkpoint && historyStore && params.transform.dirtyRect) {
+          const checkpoint = params.checkpoint;
+          const snapshot = gpuRenderer.captureLayerTileSnapshot({
+            layerId: params.layerId,
+            dirtyRect: params.transform.dirtyRect,
+            historyStore,
+          });
+          if (!snapshot) return fail('move-checkpoint-missing');
+          checkpoint.release = () => historyStore.destroyTileSnapshot(snapshot);
+          checkpoint.rollback = async () => {
+            const restored = gpuRenderer.applyHistoryTiles(snapshot);
+            if (restored.length !== snapshot.tiles.length)
+              throw new Error('Failed to restore pending Move');
+            await gpuRenderer.readbackTilesToLayer({
+              layerId: params.layerId,
+              tiles: restored,
+              targetCtx: layer.ctx,
+            });
+            checkpoint.release?.();
+          };
+        }
         const renderedTiles = gpuRenderer.commitTransform({
           layerId: params.layerId,
           transform: params.transform,
@@ -356,11 +481,16 @@ export function useCanvasGpuTransformPipeline({
         );
         if (affectedTiles.length <= 0) return fail('no-tiles-affected');
         trackCanvasDirtyTiles(params.layerId, affectedTiles, GPU_TILE_SIZE);
+        // Dirty-tile tracking also increments the content version.
+        params.transaction?.leases?.get(params.layerId)?.acceptOwnWrite();
         await gpuRenderer.readbackTilesToLayer({
           layerId: params.layerId,
           tiles: affectedTiles,
           targetCtx: layer.ctx,
+          ...(params.transaction ? { shouldAbort: () => !params.transaction?.isCurrent?.() } : {}),
         });
+        if (params.transaction && !params.transaction.isCurrent?.())
+          throw new StaleTransformSource('Transform target changed while reading back');
         if (captureGpuHistory && params.finalizeHistoryEntry && params.historyEntryId) {
           gpuRenderer.captureLayerHistoryTiles({
             entryId: params.historyEntryId,
@@ -369,13 +499,19 @@ export function useCanvasGpuTransformPipeline({
               params.transform.dirtyRect ?? { left: 0, top: 0, right: width, bottom: height },
             historyStore,
             phase: 'after',
-            committedEntry: true,
+            committedEntry: !historyStore.hasActiveStroke?.(params.historyEntryId, params.layerId),
+            overwrite: true,
             tiles: affectedTiles,
           });
-          historyStore.finalizeStroke(params.historyEntryId);
+          const finalize = () => historyStore.finalizeStroke(params.historyEntryId!);
+          if (params.checkpoint) params.checkpoint.publish = finalize;
+          else finalize();
         }
+        activeGpuTransformPreviewRef.current = null;
+        floatingEditPresentationOwner.clear('transform');
         markLayerDirty(params.layerId);
         compositeAndRender();
+        params.transaction?.leases?.get(params.layerId)?.acceptOwnWrite();
         const metrics = gpuTransformMetricsRef.current;
         metrics.commitCount += 1;
         metrics.commitTotalMs += performance.now() - startMs;
@@ -388,6 +524,7 @@ export function useCanvasGpuTransformPipeline({
         });
         return true;
       } catch (error) {
+        if (params.transaction) throw error;
         console.warn('[TransformGpuCommit] Failed to commit transform', {
           layerId: params.layerId,
           error,
@@ -402,6 +539,14 @@ export function useCanvasGpuTransformPipeline({
     },
     [
       compositeAndRender,
+      activeGpuTransformPreviewRef,
+      gpuStrokeHistoryStoreRef,
+      width,
+      height,
+      gpuHistoryEnabled,
+      trackPendingGpuCpuSyncTiles,
+      schedulePendingGpuCpuSync,
+      hasPendingGpuCpuSyncTiles,
       getVisibleGpuRenderableLayers,
       gpuDisplayActive,
       gpuRendererRef,

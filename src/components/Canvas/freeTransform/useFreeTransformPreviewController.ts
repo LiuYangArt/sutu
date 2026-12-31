@@ -1,3 +1,4 @@
+import { isNoOpTransformSession } from './freeTransformSessionUtils';
 import { useCallback } from 'react';
 import type { MutableRefObject, RefObject } from 'react';
 import type { GpuTransformRenderParams, GpuTransformQuality } from '@/gpu';
@@ -38,6 +39,7 @@ export function resolveFreeTransformGpuSourceId(
 }
 
 interface UseFreeTransformPreviewControllerParams {
+  preparePendingSource?: (id: string) => Promise<void> | void;
   width: number;
   height: number;
   gpuDisplayActive: boolean;
@@ -74,6 +76,7 @@ interface UseFreeTransformPreviewControllerParams {
 }
 
 export function useFreeTransformPreviewController({
+  preparePendingSource,
   width,
   height,
   gpuDisplayActive,
@@ -145,9 +148,10 @@ export function useFreeTransformPreviewController({
       }
       const releasable = sourceIds.filter((id) => !borrowed.has(id));
       clearGpuTransformPreview?.(releasable, reason);
-      for (const id of releasable) gpuTransformSourceIdsRef.current.delete(id);
+      // Borrowed Move IDs must not survive into the following transform's release list.
+      gpuTransformSourceIdsRef.current.clear();
     },
-    [clearGpuTransformPreview, gpuTransformSourceIdsRef]
+    [clearGpuTransformPreview, gpuTransformSourceIdsRef, sourceMapRef]
   );
 
   const notifyGpuFallback = useCallback(
@@ -179,11 +183,16 @@ export function useFreeTransformPreviewController({
         });
         return false;
       };
+      if (sourceMapRef.current.get(target.targetLayerIds[0]!)?.cpuOnly) return fail('cpu-fallback');
       if (!gpuTransformPipelineV1Enabled) return fail('pipeline-disabled');
       if (!gpuDisplayActive) return fail('gpu-display-inactive');
       const useWarp = shouldUseWarpRender(target);
       if (useWarp && !gpuTransformWarpV1Enabled) return fail('warp-gpu-disabled');
-      if (target.targetLayerIds.length !== 1) return fail('layer-count-not-supported');
+      if (
+        target.targetLayerIds.length !== 1 &&
+        !target.targetLayerIds.every((id) => sourceMapRef.current.get(id)?.readOnly)
+      )
+        return fail('layer-count-not-supported');
       if (!renderGpuTransformPreview || !clearGpuTransformPreview) {
         return fail('preview-api-missing');
       }
@@ -197,6 +206,7 @@ export function useFreeTransformPreviewController({
     [
       buildGpuTransformSessionDiagPayload,
       clearGpuTransformPreview,
+      sourceMapRef,
       commitGpuTransform,
       gpuDisplayActive,
       gpuTransformPipelineV1Enabled,
@@ -226,7 +236,8 @@ export function useFreeTransformPreviewController({
       }
 
       const hasSelectionSource =
-        !!target.selectionBefore?.hasSelection && !!sourceEntry.gpuSourceCanvas;
+        !!target.selectionBefore?.hasSelection &&
+        (!!sourceEntry.gpuSourceCanvas || !!sourceEntry.readOnly);
       const borrowedMoveSourceId = sourceEntry.transformHandoff?.sourceId ?? null;
       const useWarp = shouldUseWarpRender(target);
       const previewMaxSubdivisions =
@@ -243,12 +254,12 @@ export function useFreeTransformPreviewController({
           : HARD_RECT_PROJECTIVE_SOURCE_EDGE_PADDING_PX
         : 0;
 
-      if (!sourceEntry.gpuSourceCanvas) {
+      if (!sourceEntry.gpuSourceCanvas && !sourceEntry.readOnly) {
         sourceEntry.gpuSourceCanvas = createGpuCanvasFromImageData(sourceEntry.beforeImage);
         sourceEntry.gpuSourceTextureOrigin = [0, 0];
       }
 
-      const preserveExistingBase = !!sourceEntry.transformHandoff;
+      const preserveExistingBase = !!sourceEntry.transformHandoff || !!sourceEntry.readOnly;
       if (!preserveExistingBase) {
         if (!sourceEntry.gpuBaseImage) {
           const selectionMask = target.selectionBefore?.hasSelection
@@ -256,7 +267,11 @@ export function useFreeTransformPreviewController({
             : null;
           if (selectionMask) {
             if (!sourceEntry.baseImage || !sourceEntry.floatingImage) {
-              const split = splitImageBySelectionMask(sourceEntry.beforeImage, selectionMask);
+              const split = splitImageBySelectionMask(
+                sourceEntry.beforeImage,
+                selectionMask,
+                target.sourceBounds
+              );
               sourceEntry.baseImage = split.baseImage;
               sourceEntry.floatingImage = split.floatingImage;
             }
@@ -291,6 +306,7 @@ export function useFreeTransformPreviewController({
         borrowedMoveSourceId
       );
       gpuTransformSourceIdsRef.current.add(sourceId);
+      const start = performance.now();
       const transform = useWarp
         ? buildWarpGpuTransformParams({
             layerId,
@@ -321,6 +337,7 @@ export function useFreeTransformPreviewController({
             canvasWidth: width,
             canvasHeight: height,
           });
+      logGpuTransformDiag('FreeTransform', 'geometry', { durationMs: performance.now() - start });
       if (!transform) {
         logGpuTransformDiag('FreeTransform', 'resolveGpuTransformLayerPayload:fail', {
           reason: useWarp ? 'build-warp-transform-failed' : 'build-projective-transform-failed',
@@ -338,6 +355,11 @@ export function useFreeTransformPreviewController({
         transform.sampleSelectionMaskAtSource = true;
       }
       transform.preserveExistingBase = preserveExistingBase;
+      if (sourceEntry.readOnly) {
+        transform.ownedGpuSource = true;
+        transform.moveSourceSelectionAndHole = !isNoOpTransformSession(target);
+        transform.skipDestinationPaste = !transform.moveSourceSelectionAndHole;
+      }
       logGpuTransformDiag('FreeTransform', 'resolveGpuTransformLayerPayload:success', {
         layerId,
         quality,
@@ -476,9 +498,35 @@ export function useFreeTransformPreviewController({
         ...buildGpuTransformSessionDiagPayload(target),
       });
 
+      const entries = target.targetLayerIds.map((id) => sourceMapRef.current.get(id));
+      if (entries.some((entry) => entry?.lease && !entry.lease.current())) return false;
+      const waiting = target.targetLayerIds.flatMap((id, i) => {
+        const preparation = entries[i]?.readOnly ? preparePendingSource?.(id) : undefined;
+        return preparation ? [preparation] : [];
+      });
+      if (waiting.length) {
+        if (quality === 'commit') throw new Error('CPU commit source unavailable');
+        void Promise.all(waiting)
+          .then(() => {
+            if (
+              sessionRef.current === target &&
+              entries.every(
+                (source, i) => sourceMapRef.current.get(target.targetLayerIds[i]!) === source
+              )
+            )
+              applyPreviewCpu(target, quality);
+          })
+          .catch((error) => notifyGpuFallback('gpu-transform-prepare-cpu', error));
+        return false;
+      }
+      const staged = new Map<string, ImageData>();
       for (const layerId of target.targetLayerIds) {
         const sourceEntry = sourceMapRef.current.get(layerId);
-        if (!sourceEntry) continue;
+        if (!sourceEntry) throw new Error('Transform source missing');
+        if (sourceEntry.readOnly) {
+          sourceEntry.cpuOnly = true;
+        }
+        sourceEntry.readOnly = false;
         const reuseWarpPreview = quality === 'preview' && useWarp;
         const dirtyRect = reuseWarpPreview
           ? (unionTransformBounds(currentWarpDirtyRect, sourceEntry.cpuWarpPreviewDirtyRect) ??
@@ -488,7 +536,11 @@ export function useFreeTransformPreviewController({
           ? (sourceEntry.cpuWarpPreviewImage ?? undefined)
           : undefined;
         if (hasSelection && (!sourceEntry.baseImage || !sourceEntry.floatingImage)) {
-          const split = splitImageBySelectionMask(sourceEntry.beforeImage, selectionMask);
+          const split = splitImageBySelectionMask(
+            sourceEntry.beforeImage,
+            selectionMask,
+            target.sourceBounds
+          );
           sourceEntry.baseImage = split.baseImage;
           sourceEntry.floatingImage = split.floatingImage;
         }
@@ -499,6 +551,7 @@ export function useFreeTransformPreviewController({
           } else if (useWarp) {
             nextImage = renderWarpTransformedImage({
               sourceImage: sourceEntry.floatingImage,
+              sourceOrigin: target.sourceBounds,
               sourceBounds: target.sourceBounds,
               warp: target.warp,
               selectionMask: null,
@@ -513,6 +566,7 @@ export function useFreeTransformPreviewController({
           } else {
             nextImage = renderProjectiveTransformedImage({
               sourceImage: sourceEntry.floatingImage,
+              sourceOrigin: target.sourceBounds,
               sourceBounds: target.sourceBounds,
               quad: target.quad,
               selectionMask: null,
@@ -550,10 +604,22 @@ export function useFreeTransformPreviewController({
           sourceEntry.cpuWarpPreviewImage = null;
           sourceEntry.cpuWarpPreviewDirtyRect = null;
         }
-        renderer.setLayerImageData(layerId, nextImage);
+        staged.set(layerId, nextImage);
+      }
+      const written: string[] = [];
+      try {
+        for (const [id, pixels] of staged) {
+          renderer.setLayerImageData(id, pixels);
+          written.push(id);
+        }
+      } catch (error) {
+        for (const id of written)
+          renderer.setLayerImageData(id, sourceMapRef.current.get(id)!.beforeImage);
+        throw error;
       }
       markLayerDirty(target.targetLayerIds);
       compositeAndRender();
+      for (const source of entries) source?.lease?.acceptOwnWrite();
       logGpuTransformDiag('FreeTransform', 'applyPreviewCpu:success', {
         quality,
         useWarp,
@@ -563,6 +629,9 @@ export function useFreeTransformPreviewController({
     },
     [
       buildGpuTransformSessionDiagPayload,
+      notifyGpuFallback,
+      preparePendingSource,
+      sessionRef,
       compositeAndRender,
       height,
       layerRendererRef,
@@ -712,10 +781,13 @@ export function useFreeTransformPreviewController({
     for (const layerId of current.targetLayerIds) {
       const sourceEntry = sourceMapRef.current.get(layerId);
       if (hasHandoff && sourceEntry?.transformHandoff) continue;
+      if (sourceEntry?.readOnly || (sourceEntry?.lease && !sourceEntry.lease.ownsPixels()))
+        continue;
       if (!sourceEntry?.beforeImage) continue;
       renderer.setLayerImageData(layerId, sourceEntry.beforeImage);
     }
-    markLayerDirty(current.targetLayerIds);
+    const writable = current.targetLayerIds.filter((id) => !sourceMapRef.current.get(id)?.readOnly);
+    if (writable.length) markLayerDirty(writable);
     compositeAndRender();
   }, [
     buildGpuTransformSessionDiagPayload,

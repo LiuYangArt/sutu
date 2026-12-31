@@ -550,6 +550,7 @@ export function Canvas() {
     height,
     compositeAndRender,
     markLayerDirty,
+    hasPendingGpuCpuSyncTiles,
     syncGpuLayerForHistory: syncGpuLayerToCpu,
     resizeGpuCanvasAndUploadLayers,
     gpuHistoryEnabled,
@@ -577,6 +578,10 @@ export function Canvas() {
     commitGpuTransformWithReadback,
     transformGpuSelectionMask,
   } = useCanvasGpuTransformPipeline({
+    gpuHistoryEnabled,
+    trackPendingGpuCpuSyncTiles,
+    schedulePendingGpuCpuSync,
+    hasPendingGpuCpuSyncTiles,
     width,
     height,
     layers,

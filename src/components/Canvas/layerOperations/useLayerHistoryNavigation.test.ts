@@ -45,6 +45,53 @@ describe('useLayerHistoryNavigation GPU history', () => {
     resetHistoryThumbnailSchedulerForTest();
   });
 
+  it.each([
+    ['undo', false],
+    ['redo', false],
+    ['undo', true],
+    ['redo', true],
+  ] as const)('preserves rejected GPU-only %s, grouped=%s', async (direction, grouped) => {
+    const before = selectionAt(1),
+      after = selectionAt(5);
+    const history = useHistoryStore.getState();
+    history.pushTransform({
+      entryId: 'gpu-transform',
+      layers: grouped
+        ? [
+            { layerId: layer.id, gpuOnly: true, historyId: 'doc/0' },
+            { layerId: 'layer-b', gpuOnly: true, historyId: 'doc/1' },
+          ]
+        : [{ layerId: layer.id, gpuOnly: true }],
+      snapshotMode: 'gpu',
+      selectionBefore: before,
+      selectionAfter: after,
+    });
+    if (direction === 'redo') history.undo();
+    const selection = direction === 'undo' ? after : before;
+    useSelectionStore.getState().applySnapshot(selection);
+    const renderer = createRenderer();
+    const { result } = renderHook(() =>
+      useLayerHistoryNavigation({
+        undo: history.undo,
+        redo: history.redo,
+        layers: [layer, { ...layer, id: 'layer-b' }],
+        layerRendererRef: { current: renderer } as never,
+        applyGpuStrokeHistory: vi.fn().mockResolvedValue(false),
+        markLayerDirty: vi.fn(),
+        compositeAndRender: vi.fn(),
+        updateThumbnail: vi.fn(),
+        updateThumbnailWithSize: vi.fn(),
+      })
+    );
+    await act(async () => {
+      expect(await result.current.jumpToHistoryIndex(direction === 'undo' ? -1 : 0)).toBe(false);
+    });
+    expect(
+      useHistoryStore.getState()[direction === 'undo' ? 'undoStack' : 'redoStack']
+    ).toHaveLength(1);
+    expect(useSelectionStore.getState().bounds).toEqual(selection.bounds);
+    expect(renderer.setLayerImageData).not.toHaveBeenCalled();
+  });
   it('applies GPU undo without CPU layer read/write and restores selection', async () => {
     const before = selectionAt(1);
     const after = selectionAt(5);

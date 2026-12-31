@@ -1,5 +1,5 @@
 import type { TransformBounds, TransformPoint, WarpState } from '@/types/transform';
-import { evaluateWarpSurface } from './warpSurface';
+import { createWarpGridEvaluator, evaluateWarpSurface } from './warpSurface';
 
 export interface WarpMeshVertex {
   u: number;
@@ -63,10 +63,14 @@ export function buildWarpMesh(args: {
   sourceBounds: TransformBounds;
   subdivisionsX: number;
   subdivisionsY: number;
+  verticesOnly?: boolean;
+  cacheBoundaries?: boolean;
 }): WarpMesh {
   const columns = clampSubdivisions(args.subdivisionsX);
   const rows = clampSubdivisions(args.subdivisionsY);
 
+  const evaluate =
+    args.cacheBoundaries === false ? null : createWarpGridEvaluator(args.warp, columns, rows);
   const vertices: WarpMeshVertex[] = [];
   const grid: WarpMeshVertex[][] = [];
 
@@ -84,7 +88,7 @@ export function buildWarpMesh(args: {
         x: srcLeft + srcWidth * u,
         y: srcTop + srcHeight * v,
       };
-      const destination = evaluateWarpSurface(args.warp, u, v);
+      const destination = evaluate ? evaluate(col, row) : evaluateWarpSurface(args.warp, u, v);
       const vertex: WarpMeshVertex = {
         u,
         v,
@@ -98,35 +102,36 @@ export function buildWarpMesh(args: {
   }
 
   const triangles: WarpMeshTriangle[] = [];
-  for (let row = 0; row < rows; row += 1) {
-    for (let col = 0; col < columns; col += 1) {
-      const tl = grid[row]?.[col];
-      const tr = grid[row]?.[col + 1];
-      const bl = grid[row + 1]?.[col];
-      const br = grid[row + 1]?.[col + 1];
-      if (!tl || !tr || !bl || !br) continue;
+  if (!args.verticesOnly)
+    for (let row = 0; row < rows; row += 1) {
+      for (let col = 0; col < columns; col += 1) {
+        const tl = grid[row]?.[col];
+        const tr = grid[row]?.[col + 1];
+        const bl = grid[row + 1]?.[col];
+        const br = grid[row + 1]?.[col + 1];
+        if (!tl || !tr || !bl || !br) continue;
 
-      const triA: WarpMeshTriangle = {
-        source: [clonePoint(tl.source), clonePoint(tr.source), clonePoint(bl.source)],
-        destination: [
-          clonePoint(tl.destination),
-          clonePoint(tr.destination),
-          clonePoint(bl.destination),
-        ],
-        bounds: computeTriangleBounds([tl.destination, tr.destination, bl.destination]),
-      };
-      const triB: WarpMeshTriangle = {
-        source: [clonePoint(tr.source), clonePoint(br.source), clonePoint(bl.source)],
-        destination: [
-          clonePoint(tr.destination),
-          clonePoint(br.destination),
-          clonePoint(bl.destination),
-        ],
-        bounds: computeTriangleBounds([tr.destination, br.destination, bl.destination]),
-      };
-      triangles.push(triA, triB);
+        const triA: WarpMeshTriangle = {
+          source: [clonePoint(tl.source), clonePoint(tr.source), clonePoint(bl.source)],
+          destination: [
+            clonePoint(tl.destination),
+            clonePoint(tr.destination),
+            clonePoint(bl.destination),
+          ],
+          bounds: computeTriangleBounds([tl.destination, tr.destination, bl.destination]),
+        };
+        const triB: WarpMeshTriangle = {
+          source: [clonePoint(tr.source), clonePoint(br.source), clonePoint(bl.source)],
+          destination: [
+            clonePoint(tr.destination),
+            clonePoint(br.destination),
+            clonePoint(bl.destination),
+          ],
+          bounds: computeTriangleBounds([tr.destination, br.destination, bl.destination]),
+        };
+        triangles.push(triA, triB);
+      }
     }
-  }
 
   const bounds = computeTriangleBounds(vertices.map((vertex) => vertex.destination));
   return {

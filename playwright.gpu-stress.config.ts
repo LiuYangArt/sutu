@@ -3,7 +3,12 @@ import baseConfig from './playwright.config';
 
 export default defineConfig({
   ...baseConfig,
-  testMatch: ['move-floating-large.spec.ts', 'stroke-flicker.spec.ts'],
+  testMatch: [
+    'transform-warp-pixels.spec.ts',
+    'transform-large.spec.ts',
+    'move-floating-large.spec.ts',
+    'stroke-flicker.spec.ts',
+  ],
   projects: baseConfig.projects?.map((project) => ({
     ...project,
     use: {

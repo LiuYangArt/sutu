@@ -25,6 +25,7 @@ const history: GpuTransformDiagEvent[] = [];
 
 interface TransformDiagWindow {
   __gpuTransformDiagEnabled?: boolean;
+  __gpuTransformTiming?: boolean;
 }
 
 function getWindowRef(): (Window & TransformDiagWindow) | null {
@@ -47,7 +48,7 @@ function getStringPayloadField(payload: unknown, key: string): string | null {
 }
 
 export function isGpuTransformDiagEnabled(): boolean {
-  return syncEnabledFromWindow();
+  return !getWindowRef()?.__gpuTransformTiming && syncEnabledFromWindow();
 }
 
 export function setGpuTransformDiagEnabled(next: boolean): boolean {
@@ -60,7 +61,15 @@ export function setGpuTransformDiagEnabled(next: boolean): boolean {
 }
 
 export function logGpuTransformDiag(scope: string, event: string, payload?: unknown): void {
-  if (!syncEnabledFromWindow()) return;
+  const timing = getWindowRef()?.__gpuTransformTiming;
+  if (
+    timing &&
+    !/react:session-commit|geometry|handlePointerDown:captured|openSession|commitSession|renderGpuTransformPreview|commitGpuTransformWithReadback|Fallback|applyPreviewCpu/.test(
+      event
+    )
+  )
+    return;
+  if (!timing && !syncEnabledFromWindow()) return;
   const entry: GpuTransformDiagEvent = {
     seq,
     atMs: performance.now(),
@@ -70,9 +79,11 @@ export function logGpuTransformDiag(scope: string, event: string, payload?: unkn
   };
   seq += 1;
   history.push(entry);
-  if (history.length > DIAG_HISTORY_LIMIT) {
-    history.splice(0, history.length - DIAG_HISTORY_LIMIT);
+  const limit = timing ? 5000 : DIAG_HISTORY_LIMIT;
+  if (history.length > limit) {
+    history.splice(0, history.length - limit);
   }
+  if (timing) return;
   if (payload === undefined) {
     console.info('[GpuTransformDiag]', entry);
   } else {

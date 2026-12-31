@@ -731,8 +731,8 @@ describe('useFreeTransformTool', () => {
     const transform = renderGpuTransformPreview.mock.calls[0]?.[0].transforms[0];
     expect(transform?.useSelectionMask).toBe(false);
     expect(transform?.sourceTextureOrigin).toEqual([selectionBounds.x, selectionBounds.y]);
-    expect(transform?.sourceCanvas.width).toBe(selectionBounds.width);
-    expect(transform?.sourceCanvas.height).toBe(selectionBounds.height);
+    expect(transform?.sourceCanvas?.width).toBe(selectionBounds.width);
+    expect(transform?.sourceCanvas?.height).toBe(selectionBounds.height);
   });
 
   it('keeps selected pixels visible when CPU transform preview moves a selection', () => {
@@ -1113,7 +1113,8 @@ describe('useFreeTransformTool', () => {
     const historyEntry = useHistoryStore.getState().undoStack[0];
     expect(historyEntry?.type).toBe('transform');
     if (historyEntry?.type === 'transform') {
-      expect(historyEntry.layers[0]?.beforeImage.data).not.toEqual(beforeMoveImage.data);
+      expect(historyEntry.layers[0]?.beforeImage).toBeDefined();
+      expect(historyEntry.layers[0]?.beforeImage!.data).not.toEqual(beforeMoveImage.data);
     }
   });
 

@@ -183,6 +183,14 @@ fn within_cell_quad(canvas_xy: vec2<f32>) -> bool {
   return point_in_triangle(canvas_xy, q0, q1, q3) || point_in_triangle(canvas_xy, q1, q2, q3);
 }
 
+fn load_transform_texel(pos: vec2<i32>) -> vec4<f32> {
+  let pixel = textureLoad(source_tex, pos, 0);
+  if (!has_sampling_flag(32u)) { return pixel; }
+  let origin = vec2<f32>(uniforms.dst_to_src_row0.w, uniforms.dst_to_src_row1.w);
+  let alpha = floor(pixel.a * sample_selection_alpha(origin + vec2<f32>(pos)) * 255.0 + 0.5) / 255.0;
+  return vec4<f32>(pixel.rgb, alpha);
+}
+
 fn sample_bilinear_premul(src_xy: vec2<f32>) -> vec4<f32> {
   let dims = textureDimensions(source_tex);
   if (dims.x == 0u || dims.y == 0u) {
@@ -200,10 +208,10 @@ fn sample_bilinear_premul(src_xy: vec2<f32>) -> vec4<f32> {
   let tx = sample_x - f32(x0);
   let ty = sample_y - f32(y0);
 
-  let c00 = textureLoad(source_tex, vec2<i32>(i32(x0), i32(y0)), 0);
-  let c10 = textureLoad(source_tex, vec2<i32>(i32(x1), i32(y0)), 0);
-  let c01 = textureLoad(source_tex, vec2<i32>(i32(x0), i32(y1)), 0);
-  let c11 = textureLoad(source_tex, vec2<i32>(i32(x1), i32(y1)), 0);
+  let c00 = load_transform_texel(vec2<i32>(i32(x0), i32(y0)));
+  let c10 = load_transform_texel(vec2<i32>(i32(x1), i32(y0)));
+  let c01 = load_transform_texel(vec2<i32>(i32(x0), i32(y1)));
+  let c11 = load_transform_texel(vec2<i32>(i32(x1), i32(y1)));
 
   let a0 = mix(c00.a, c10.a, tx);
   let a1 = mix(c01.a, c11.a, tx);

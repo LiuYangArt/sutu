@@ -74,6 +74,7 @@ export interface TransformUniformWriteArgs extends SelectionUniformBindingArgs {
   sourceEdgePaddingPx: number;
   clampSourceSamplingToBounds: boolean;
   useSelectionMask: boolean;
+  ownedGpuSource?: boolean;
   moveSourceSelectionAndHole: boolean;
   sampleSelectionMaskAtSource: boolean;
   skipDestinationPaste: boolean;
@@ -366,7 +367,8 @@ function writeTransformUniformData(
     (toUintFlag(data.moveSourceSelectionAndHole) << 1) |
     (toUintFlag(data.sampleSelectionMaskAtSource) << 2) |
     (toUintFlag(data.skipDestinationPaste) << 3) |
-    (toUintFlag(data.useSelectionMask) << 4);
+    (toUintFlag(data.useSelectionMask) << 4) |
+    (toUintFlag(!!data.ownedGpuSource) << 5);
   view.setUint32(byteOffset + 124, samplingFlags, true);
   view.setUint32(byteOffset + 128, (data.selectionOriginX ?? 0) >>> 0, true);
   view.setUint32(byteOffset + 132, (data.selectionOriginY ?? 0) >>> 0, true);

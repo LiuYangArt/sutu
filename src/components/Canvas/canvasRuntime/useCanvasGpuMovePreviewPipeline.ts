@@ -37,6 +37,7 @@ interface MoveGpuPreviewSession {
   sourceCanvas: HTMLCanvasElement;
   selectionMask: ImageData;
   selectionMaskBounds: Rect;
+  maskGeneration?: number;
   sourceBounds: TransformBounds;
   previousDx: number;
   previousDy: number;
@@ -136,6 +137,19 @@ interface UseCanvasGpuMovePreviewPipelineParams {
   tilingPreviewLayout: TilingPreviewLayout;
 }
 
+function bindMoveMask(renderer: GpuCanvasRenderer, session: MoveGpuPreviewSession) {
+  const { selectionMask: mask, sourceBounds: b } = session;
+  const local = mask.width === b.width && mask.height === b.height;
+  syncSelectionMaskSnapshotToGpu(
+    renderer,
+    mask,
+    local
+      ? { left: 0, top: 0, right: mask.width, bottom: mask.height }
+      : session.selectionMaskBounds
+  );
+  session.maskGeneration = renderer.getSelectionGeneration?.();
+}
+
 export function useCanvasGpuMovePreviewPipeline({
   width,
   height,
@@ -160,14 +174,14 @@ export function useCanvasGpuMovePreviewPipeline({
       const layerRenderer = layerRendererRef.current;
       if (!gpuRenderer || !layerRenderer) return false;
       for (const layer of visibleLayers) {
-        if (layer.id === activeLayerId) continue;
+        if (layer.id === activeLayerId || hasPendingGpuCpuSyncTiles?.(layer.id)) continue;
         const sourceLayer = layerRenderer.getLayer(layer.id);
         if (!sourceLayer) continue;
         syncLayerCanvasToGpu(gpuRenderer, sourceLayer, layer.revision, layer.id);
       }
       return true;
     },
-    [gpuRendererRef, layerRendererRef]
+    [gpuRendererRef, layerRendererRef, hasPendingGpuCpuSyncTiles]
   );
 
   const renderTransform = useCallback(
@@ -176,6 +190,8 @@ export function useCanvasGpuMovePreviewPipeline({
       if (!gpuRenderer) return false;
       const visibleLayers = getVisibleGpuRenderableLayers();
       if (!syncNonActiveLayers(session.layerId, visibleLayers)) return false;
+      if (session.maskGeneration !== gpuRenderer.getSelectionGeneration?.())
+        bindMoveMask(gpuRenderer, session);
       gpuRenderer.renderLayerStackFrameWithTransformPreview({
         layers: visibleLayers,
         activeLayerId: session.layerId,
@@ -294,11 +310,7 @@ export function useCanvasGpuMovePreviewPipeline({
             );
           }
         }
-        syncSelectionMaskSnapshotToGpu(
-          gpuRenderer,
-          session.selectionMask,
-          session.selectionMaskBounds
-        );
+        bindMoveMask(gpuRenderer, session);
         logMoveSelectionPerfDiag('gpu-preview-mask-mode', {
           sessionId: session.sessionId,
           layerId: session.layerId,
@@ -383,11 +395,7 @@ export function useCanvasGpuMovePreviewPipeline({
           trackPendingGpuCpuSyncTiles(session.layerId, committedTiles);
           session.historyEntryId = entryId;
           session.initialPlacementCommitted = true;
-          syncSelectionMaskSnapshotToGpu(
-            gpuRenderer,
-            session.selectionMask,
-            session.selectionMaskBounds
-          );
+          bindMoveMask(gpuRenderer, session);
         }
 
         if (!renderTransform(session, transform)) {
@@ -507,11 +515,7 @@ export function useCanvasGpuMovePreviewPipeline({
         });
       }
       try {
-        syncSelectionMaskSnapshotToGpu(
-          gpuRenderer,
-          session.selectionMask,
-          session.selectionMaskBounds
-        );
+        bindMoveMask(gpuRenderer, session);
         const committedTiles = anchorGpuMoveInitialPlacement({
           gpuRenderer,
           historyStore,

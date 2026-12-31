@@ -5,6 +5,9 @@ import type { TransformHandleKind } from '../transformMath';
 import type { PreviewSelectionPaths } from './freeTransformSessionUtils';
 
 export interface TransformLayerSource {
+  cpuOnly?: boolean;
+  lease?: import('./transformSourceLease').SourceLease;
+  readOnly?: boolean;
   beforeImage: ImageData;
   baseImage: ImageData | null;
   floatingImage: ImageData | null;
@@ -44,7 +47,30 @@ export interface FreeTransformGpuPreviewPayload {
   selectionMask?: ImageData | null;
 }
 
+export interface TransformCommitTransaction {
+  leases?: Map<string, import('./transformSourceLease').SourceLease | undefined>;
+  isCurrent?: () => boolean;
+  metrics?: { historyBytes: number; foreground: number; background: number };
+  entryId: string;
+  prepareCpu: () => void;
+  result?: {
+    mode: 'gpu';
+    tiles: { x: number; y: number }[];
+    publish: () => void;
+    track: () => void;
+    rollback: () => Promise<void>;
+  };
+  selectionBounds?: TransformBounds | null;
+}
+export interface HandoffCheckpoint {
+  rollback?: () => Promise<void>;
+  publish?: () => void;
+  release?: () => void;
+}
 export interface FreeTransformGpuCommitPayload {
+  checkpoint?: HandoffCheckpoint;
+  transaction?: TransformCommitTransaction;
+  group?: GpuTransformRenderParams[];
   layerId: string;
   transform: GpuTransformRenderParams;
   baseLayerCanvas: HTMLCanvasElement | null;

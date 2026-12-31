@@ -102,22 +102,14 @@ export function resolveSelectionTransformProfile(selectionState: {
   return 'soft-irregular';
 }
 
-function shouldUseHardMaskForTransformState(selectionState: TransformSelectionState): boolean {
-  if (selectionState.selectionPath.length > 0) {
-    return shouldUseHardMaskForTransform(selectionState.selectionPath);
-  }
-  return (
-    selectionState.selectionMask !== null && isMaskThresholdFilledRect(selectionState.selectionMask)
-  );
-}
-
 export function resolveTransformSelectionMask(
-  selectionState: TransformSelectionState
+  selectionState: TransformSelectionState,
+  profile = resolveSelectionTransformProfile(selectionState)
 ): ImageData | null {
   if (!selectionState.hasSelection || !selectionState.selectionMask) {
     return null;
   }
-  if (!shouldUseHardMaskForTransformState(selectionState)) {
+  if (profile !== 'hard-rect') {
     return selectionState.selectionMask;
   }
   return normalizeMaskToBinary(selectionState.selectionMask);

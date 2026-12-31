@@ -50,9 +50,9 @@ describe('HistoryStore - transform entry', () => {
     const entry = useHistoryStore.getState().undoStack[0];
     expect(entry?.type).toBe('transform');
     if (!entry || entry.type !== 'transform') return;
-    expect(entry.layers[0]?.beforeImage.data[0]).toBe(1);
+    expect(entry.layers[0]?.beforeImage?.data[0]).toBe(1);
     expect(entry.layers[0]?.afterImage?.data[0]).toBe(9);
-    expect(entry.layers[1]?.beforeImage.data[0]).toBe(4);
+    expect(entry.layers[1]?.beforeImage?.data[0]).toBe(4);
     expect(entry.selectionBefore).toBe(selectionBefore);
     expect(entry.selectionAfter).toBe(selectionAfter);
   });
@@ -81,4 +81,21 @@ describe('HistoryStore - transform entry', () => {
     expect(useHistoryStore.getState().undoStack).toHaveLength(1);
     expect(useHistoryStore.getState().redoStack).toHaveLength(0);
   });
+});
+
+it('evicts a transform as one entry when any member is evicted', () => {
+  const state = useHistoryStore.getState();
+  state.clear();
+  state.pushTransform({
+    entryId: 'doc',
+    snapshotMode: 'gpu',
+    layers: [
+      { layerId: 'a', gpuOnly: true, historyId: 'doc/0' },
+      { layerId: 'b', gpuOnly: true, historyId: 'doc/1' },
+    ],
+  });
+  state.undo();
+  expect(useHistoryStore.getState().redoStack).toHaveLength(1);
+  state.removeEntriesById(['doc/1']);
+  expect(useHistoryStore.getState().redoStack).toHaveLength(0);
 });

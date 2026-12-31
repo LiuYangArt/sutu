@@ -1,3 +1,7 @@
+import {
+  getCompactSelectionMaskFromImageData,
+  buildSelectionGpuR8FromCompactMask,
+} from '@/stores/compactSelectionMask';
 import type { SelectionSnapshot } from '@/stores/selection';
 import type { TransformSessionState } from '@/types/transform';
 import { cloneImageData } from './freeTransformImageUtils';
@@ -18,9 +22,17 @@ export function buildGpuTransformSessionDiagPayload(
 }
 
 export function cloneSelectionSnapshot(snapshot: SelectionSnapshot): SelectionSnapshot {
+  const compact =
+    snapshot.compactSelectionMask ?? getCompactSelectionMaskFromImageData(snapshot.selectionMask);
   return {
+    compactSelectionMask: compact,
+    gpuMaskR8: snapshot.gpuMaskR8 ?? buildSelectionGpuR8FromCompactMask(compact),
     hasSelection: snapshot.hasSelection,
-    selectionMask: snapshot.selectionMask ? cloneImageData(snapshot.selectionMask) : null,
+    selectionMask: compact
+      ? snapshot.selectionMask
+      : snapshot.selectionMask
+        ? cloneImageData(snapshot.selectionMask)
+        : null,
     selectionMaskPending: snapshot.selectionMaskPending,
     selectionPath: snapshot.selectionPath.map((path) =>
       path.map((point) => ({ x: point.x, y: point.y }))

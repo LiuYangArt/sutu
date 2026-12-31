@@ -43,11 +43,14 @@ export interface PushStrokeParams {
   selectionAfter?: SelectionSnapshot;
 }
 
-export interface TransformLayerSnapshot {
-  layerId: string;
-  beforeImage: ImageData;
-  afterImage?: ImageData;
-}
+export type TransformLayerSnapshot =
+  | {
+      layerId: string;
+      beforeImage: ImageData;
+      afterImage?: ImageData;
+      gpuOnly?: false;
+    }
+  | { layerId: string; gpuOnly: true; historyId?: string; beforeImage?: never; afterImage?: never };
 
 export interface TransformEntry {
   type: 'transform';
@@ -254,6 +257,7 @@ function cloneLayerPropsChange(change: LayerPropsChange): LayerPropsChange {
 }
 
 function cloneTransformLayerSnapshot(layer: TransformLayerSnapshot): TransformLayerSnapshot {
+  if (layer.gpuOnly) return { ...layer };
   return {
     layerId: layer.layerId,
     beforeImage: cloneImageData(layer.beforeImage),
@@ -492,6 +496,12 @@ export const useHistoryStore = create<HistoryState>((set, get) => {
 
     pushTransform: ({ entryId, snapshotMode, layers, selectionBefore, selectionAfter }) => {
       if (layers.length <= 0) return;
+      if (
+        layers.some((layer) => layer.gpuOnly) &&
+        (snapshotMode !== 'gpu' ||
+          !layers.every((layer) => layer.gpuOnly && (layers.length === 1 || layer.historyId)))
+      )
+        throw new Error('Invalid GPU transform history');
       pushEntry({
         type: 'transform',
         entryId,
@@ -538,7 +548,14 @@ export const useHistoryStore = create<HistoryState>((set, get) => {
       if (entryIds.length === 0) return;
       const ids = new Set(entryIds);
       const keepEntry = (entry: HistoryEntry): boolean =>
-        (entry.type !== 'stroke' && entry.type !== 'transform') || !ids.has(entry.entryId);
+        (entry.type !== 'stroke' && entry.type !== 'transform') ||
+        (!ids.has(entry.entryId) &&
+          !(
+            entry.type === 'transform' &&
+            entry.layers.some(
+              (layer) => layer.gpuOnly && layer.historyId && ids.has(layer.historyId)
+            )
+          ));
       set((state) => ({
         undoStack: state.undoStack.filter(keepEntry),
         redoStack: state.redoStack.filter(keepEntry),

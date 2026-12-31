@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useRef, useEffect } from 'react';
 import type { MutableRefObject } from 'react';
 import type {
   TransformMode,
@@ -40,6 +40,13 @@ export function useFreeTransformHistoryController({
   scheduleGpuPreview,
   historyLimit,
 }: UseFreeTransformHistoryControllerParams) {
+  const uiFrame = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (uiFrame.current !== null) cancelAnimationFrame(uiFrame.current);
+    },
+    []
+  );
   const applySnapshot = useCallback(
     (
       quad: TransformPoint[],
@@ -63,7 +70,7 @@ export function useFreeTransformHistoryController({
       }
 
       const nextWarpControlPoints = clonePoints(nextWarp.anchors);
-      const undoStack = [...current.undoStack];
+      const undoStack = pushUndo ? [...current.undoStack] : current.undoStack;
       if (pushUndo) {
         undoStack.push(
           createTransformSnapshot({
@@ -86,7 +93,20 @@ export function useFreeTransformHistoryController({
         redoStack: pushUndo ? [] : current.redoStack,
       };
       sessionRef.current = nextSession;
-      setSession(nextSession);
+      const pivotOnly =
+        quad.every((p, i) => p.x === current.quad[i]?.x && p.y === current.quad[i]?.y) &&
+        (pivot.x !== current.pivot.x || pivot.y !== current.pivot.y);
+      if (pushUndo || pivotOnly || typeof requestAnimationFrame === 'undefined') {
+        if (uiFrame.current !== null) cancelAnimationFrame(uiFrame.current);
+        uiFrame.current = null;
+        setSession(nextSession);
+      } else if (uiFrame.current === null) {
+        uiFrame.current = requestAnimationFrame(() => {
+          uiFrame.current = null;
+          const latest = sessionRef.current;
+          if (latest?.sessionId === current.sessionId) setSession(latest);
+        });
+      }
       logGpuTransformDiag('FreeTransform', 'applySnapshot', {
         pushUndo,
         undoDepth: nextSession.undoStack.length,

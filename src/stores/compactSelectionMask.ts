@@ -633,3 +633,50 @@ export function translateSelectionMaskState(args: {
     bounds,
   };
 }
+
+export function scanCompactAlpha(mask: CompactSelectionMask, threshold = 0) {
+  const { bounds, alpha } = mask;
+  if (!bounds || threshold >= 255) return { bounds: null, count: 0 };
+  if (mask.isFullCanvasSolid) return { bounds, count: bounds.width * bounds.height };
+  let x0 = bounds.width,
+    y0 = bounds.height,
+    x1 = -1,
+    y1 = -1,
+    count = 0;
+  for (let y = 0; y < bounds.height; y++) {
+    for (let x = 0; x < bounds.width; x++) {
+      if ((alpha[y * bounds.width + x] ?? 0) <= threshold) continue;
+      count++;
+      x0 = Math.min(x0, x);
+      y0 = Math.min(y0, y);
+      x1 = Math.max(x1, x);
+      y1 = Math.max(y1, y);
+    }
+  }
+  return {
+    count,
+    bounds: count
+      ? { x: bounds.x + x0, y: bounds.y + y0, width: x1 - x0 + 1, height: y1 - y0 + 1 }
+      : null,
+  };
+}
+
+export function trimCompactAlpha(
+  mask: CompactSelectionMask,
+  threshold?: number
+): CompactSelectionMask {
+  const { docWidth, docHeight, bounds, alpha } = mask;
+  const tight = scanCompactAlpha(mask, threshold).bounds;
+  if (!tight || !bounds) return createEmptyCompactSelectionMask(docWidth, docHeight);
+  if (mask.isFullCanvasSolid) return mask;
+  if (threshold === undefined && tight.width === bounds.width && tight.height === bounds.height)
+    return mask;
+  const plane = new Uint8Array(tight.width * tight.height);
+  for (let y = 0; y < tight.height; y++) {
+    const start = (tight.y - bounds.y + y) * bounds.width + tight.x - bounds.x;
+    plane.set(alpha.subarray(start, start + tight.width), y * tight.width);
+  }
+  if (threshold !== undefined)
+    for (let i = 0; i < plane.length; i++) plane[i] = plane[i]! > threshold ? 255 : 0;
+  return createCompactSelectionMask(docWidth, docHeight, tight, plane);
+}

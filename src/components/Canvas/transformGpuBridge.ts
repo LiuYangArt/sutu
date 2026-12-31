@@ -229,7 +229,7 @@ const MOVE_TRANSLATION_DIRTY_PADDING_PX = 4;
 export interface BuildTranslationGpuTransformParamsArgs {
   layerId: string;
   sourceId: string;
-  sourceCanvas: HTMLCanvasElement;
+  sourceCanvas: HTMLCanvasElement | null;
   baseLayerCanvas?: HTMLCanvasElement;
   sourceTextureOrigin?: readonly [number, number];
   sourceBounds: TransformBounds;
@@ -324,7 +324,7 @@ export function buildTranslationGpuTransformParams(
 export interface BuildProjectiveGpuTransformParamsArgs {
   layerId: string;
   sourceId: string;
-  sourceCanvas: HTMLCanvasElement;
+  sourceCanvas: HTMLCanvasElement | null;
   sourceTextureOrigin?: readonly [number, number];
   sourceBounds: TransformBounds;
   quad: readonly TransformPoint[];
@@ -339,7 +339,7 @@ export interface BuildProjectiveGpuTransformParamsArgs {
 export interface BuildWarpGpuTransformParamsArgs {
   layerId: string;
   sourceId: string;
-  sourceCanvas: HTMLCanvasElement;
+  sourceCanvas: HTMLCanvasElement | null;
   sourceTextureOrigin?: readonly [number, number];
   sourceBounds: TransformBounds;
   warp: WarpState;
@@ -478,6 +478,7 @@ export function buildWarpGpuTransformParams(
     args.previewMaxSubdivisions
   );
   const mesh = buildWarpMesh({
+    verticesOnly: true,
     warp: args.warp,
     sourceBounds: args.sourceBounds,
     subdivisionsX,
@@ -509,6 +510,41 @@ export function buildWarpGpuTransformParams(
   if (!dirtyRect) return null;
 
   const cells: GpuTransformRenderParams['cells'] = [];
+  if (
+    args.quality === 'preview' &&
+    !args.sourceCanvas &&
+    typeof window !== 'undefined' &&
+    Reflect.get(window, '__experimentalWarpMesh') === true
+  ) {
+    const vertices = new Float32Array(mesh.vertices.length * 4);
+    mesh.vertices.forEach(({ destination, source }, i) => {
+      vertices[4 * i] = destination.x;
+      vertices[4 * i + 1] = destination.y;
+      vertices[4 * i + 2] = source.x;
+      vertices[4 * i + 3] = source.y;
+    });
+    const { x, y, width, height } = mesh.bounds;
+    return {
+      layerId: args.layerId,
+      sourceId: args.sourceId,
+      sourceCanvas: null,
+      sourceTextureOrigin: args.sourceTextureOrigin ?? [0, 0],
+      useSelectionMask: false,
+      ...sourceSampling,
+      sourceBounds: sourceBoundsRect,
+      sourceBoundsSpace: 'canvas',
+      quad: flattenQuad(resolveWarpOuterQuad(args.warp)),
+      cells,
+      mesh: {
+        columns,
+        rows,
+        vertices,
+        bounds: { left: x, top: y, right: x + width, bottom: y + height },
+      },
+      dirtyRect,
+      quality: args.quality,
+    };
+  }
   for (let row = 0; row < rows; row += 1) {
     for (let col = 0; col < columns; col += 1) {
       const tl = mesh.vertices[row * verticesPerRow + col];

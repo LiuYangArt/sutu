@@ -90,6 +90,8 @@ interface UseFreeTransformToolParams {
   compositeAndRender: (options?: { forceCpu?: boolean }) => void;
   markLayerDirty: (layerIds?: string | string[]) => void;
   updateThumbnail: (layerId: string) => void;
+  preparePendingSource?: (id: string) => Promise<void> | void;
+  readOnlyPreview?: boolean;
   gpuTransformPipelineV1Enabled?: boolean;
   gpuTransformWarpV1Enabled?: boolean;
   renderGpuTransformPreview?: (params: FreeTransformGpuPreviewPayload) => boolean;
@@ -126,6 +128,8 @@ export function useFreeTransformTool({
   compositeAndRender,
   markLayerDirty,
   updateThumbnail,
+  preparePendingSource,
+  readOnlyPreview = false,
   gpuTransformPipelineV1Enabled = false,
   gpuTransformWarpV1Enabled = false,
   renderGpuTransformPreview,
@@ -162,7 +166,10 @@ export function useFreeTransformTool({
   const warpPreviewMaxSubdivisionsRef = useRef<number | null>(null);
 
   useEffect(() => {
-    sessionRef.current = session;
+    if (session)
+      logGpuTransformDiag('FreeTransform', 'react:session-commit', {
+        sessionId: session.sessionId,
+      });
   }, [session]);
 
   useEffect(() => {
@@ -183,6 +190,7 @@ export function useFreeTransformTool({
     scheduleGpuPreview,
     setHoverHandleIfChanged,
   } = useFreeTransformPreviewController({
+    preparePendingSource,
     width,
     height,
     gpuDisplayActive,
@@ -225,14 +233,36 @@ export function useFreeTransformTool({
     };
   }, [clearSession, restoreSource]);
 
-  const resolveTargets = useCallback((): EditableTarget[] => {
-    return resolveEditableTargets({
+  const resolveTargets = useCallback(
+    (selected = false): EditableTarget[] => {
+      return resolveEditableTargets({
+        lazy:
+          selected &&
+          readOnlyPreview &&
+          gpuTransformPipelineV1Enabled &&
+          gpuTransformWarpV1Enabled &&
+          !!renderGpuTransformPreview &&
+          !!clearGpuTransformPreview &&
+          !!commitGpuTransform,
+        layers,
+        selectedLayerIds,
+        activeLayerId,
+        renderer: layerRendererRef.current,
+      });
+    },
+    [
+      activeLayerId,
+      layerRendererRef,
       layers,
       selectedLayerIds,
-      activeLayerId,
-      renderer: layerRendererRef.current,
-    });
-  }, [activeLayerId, layerRendererRef, layers, selectedLayerIds]);
+      readOnlyPreview,
+      gpuTransformPipelineV1Enabled,
+      gpuTransformWarpV1Enabled,
+      renderGpuTransformPreview,
+      clearGpuTransformPreview,
+      commitGpuTransform,
+    ]
+  );
 
   const { openSession, commitSession, cancelSession } = useFreeTransformSessionController({
     currentTool,
@@ -270,6 +300,7 @@ export function useFreeTransformTool({
     restoreFloatingSelectionSession,
     releaseFloatingSelectionSession,
     renderFloatingSelectionSession,
+    preparePendingSource,
     resolveTargets,
   });
   const cancelSessionRef = useRef(cancelSession);
@@ -783,24 +814,14 @@ export function useFreeTransformTool({
           finalWarpAlreadyCloned = true;
         }
       }
+      cancelScheduledCpuPreview();
+      cancelScheduledGpuPreview();
+      warpPreviewMaxSubdivisionsRef.current = null;
       applySnapshot(current.quad, current.pivot, true, finalWarp, {
         warpAlreadyCloned: finalWarpAlreadyCloned,
       });
-      warpPreviewMaxSubdivisionsRef.current = null;
-      const persisted = sessionRef.current;
-      if (persisted && canUseGpuProjectivePath(persisted, false)) {
-        logGpuTransformDiag('FreeTransform', 'handlePointerUp:schedule-post-up-preview', {
-          ...buildGpuTransformSessionDiagPayload(persisted),
-        });
-        scheduleGpuPreview(persisted);
-      } else {
-        logGpuTransformDiag('FreeTransform', 'handlePointerUp:no-post-up-gpu-preview', {
-          hasPersisted: !!persisted,
-          ...buildGpuTransformSessionDiagPayload(current),
-        });
-      }
     },
-    [applySnapshot, canUseGpuProjectivePath, scheduleGpuPreview]
+    [applySnapshot, cancelScheduledCpuPreview, cancelScheduledGpuPreview]
   );
 
   const handleDoubleClick = useCallback(() => {
@@ -820,14 +841,10 @@ export function useFreeTransformTool({
         event.preventDefault();
         void commitSession({ restorePreviousTool: true });
       }
-      if (event.code === 'Escape') {
-        event.preventDefault();
-        cancelSession({ restorePreviousTool: true });
-      }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [cancelSession, commitSession, session]);
+  }, [commitSession, session]);
 
   useEffect(() => {
     const prevTool = prevObservedToolRef.current;
@@ -889,9 +906,7 @@ export function useFreeTransformTool({
       return null;
     }
     if (dragState?.startSelectionPreviewPaths) {
-      return dragState.startSelectionPreviewPaths.map((path) =>
-        path.map((point) => ({ x: point.x, y: point.y }))
-      );
+      return dragState.startSelectionPreviewPaths;
     }
     return resolveSelectionPreviewPaths(session);
   }, [dragState, session]);

@@ -93,6 +93,7 @@ export interface TransformSessionState {
   undoStack: TransformSnapshot[];
   redoStack: TransformSnapshot[];
   selectionProfile: TransformSelectionProfile;
+  originalSelection?: SelectionSnapshot;
   selectionBefore: SelectionSnapshot | null;
   entryTool: string | null;
 }

@@ -84,6 +84,7 @@ export function isGpuHistoryPathAvailable(args: {
   return (
     gpuDisplayActive &&
     (isStrokeTool(currentTool) ||
+      currentTool === 'transform' ||
       currentTool === 'gradient' ||
       currentTool === 'lasso' ||
       currentTool === 'texture-lasso')

@@ -1,3 +1,7 @@
+import {
+  getCompactSelectionMaskFromImageData as compactOf,
+  scanCompactAlpha,
+} from '@/stores/compactSelectionMask';
 import { SelectionMode, SelectionPoint } from '@/stores/selection';
 
 /**
@@ -83,6 +87,11 @@ export function analyzeLayerAlphaMask(
  * relying on display contours.
  */
 export function isMaskThresholdFilledRect(mask: ImageData): boolean {
+  const compact = compactOf(mask);
+  if (compact) {
+    const { bounds, count } = scanCompactAlpha(compact, MARCHING_ANTS_ALPHA_THRESHOLD);
+    return !!bounds && count === bounds.width * bounds.height;
+  }
   const width = mask.width;
   const height = mask.height;
   const data = mask.data;

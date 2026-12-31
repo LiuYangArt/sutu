@@ -30,7 +30,8 @@ interface UseLayerHistoryNavigationParams {
   applyGpuStrokeHistory?: (
     entryId: string,
     direction: 'undo' | 'redo',
-    layerId: string
+    layerId: string,
+    group?: { layerId: string; entryId: string }[]
   ) => Promise<boolean>;
   markLayerDirty: (layerIds?: string | string[]) => void;
   compositeAndRender: (options?: { forceCpu?: boolean }) => void;
@@ -230,23 +231,48 @@ export function useLayerHistoryNavigation({
           break;
         }
         case 'transform': {
-          const gpuLayer = entry.layers.length === 1 ? entry.layers[0] : null;
-          const gpuApplied =
-            entry.snapshotMode === 'gpu' &&
-            !!gpuLayer &&
-            (await applyGpuStrokeHistory?.(entry.entryId, 'undo', gpuLayer.layerId));
+          const gpuLayer =
+            entry.layers.length === 1 || entry.layers.every((l) => l.gpuOnly)
+              ? entry.layers[0]
+              : null;
+          const group =
+            entry.layers.length > 1 && gpuLayer
+              ? entry.layers.map((l) => ({
+                  layerId: l.layerId,
+                  entryId: l.gpuOnly ? l.historyId! : '',
+                }))
+              : null;
+          let gpuApplied = false;
+          try {
+            gpuApplied =
+              entry.snapshotMode === 'gpu' &&
+              !!gpuLayer &&
+              (group
+                ? group.every((l) => layers.some((existing) => existing.id === l.layerId)) &&
+                  !!(await applyGpuStrokeHistory?.(entry.entryId, 'undo', gpuLayer.layerId, group))
+                : !!(await applyGpuStrokeHistory?.(entry.entryId, 'undo', gpuLayer.layerId)));
+          } catch (error) {
+            restorePoppedUndoEntry(entry);
+            throw error;
+          }
+          if (!gpuApplied && gpuLayer?.gpuOnly) {
+            restorePoppedUndoEntry(entry);
+            console.error('GPU transform history unavailable', entry.entryId);
+            return false;
+          }
           if (gpuApplied && gpuLayer) {
             if (entry.selectionBefore) {
               entry.selectionAfter = useSelectionStore.getState().createSnapshot();
               applySelectionSnapshot('undo', entry.selectionBefore);
             }
             renderStableFrame('undo');
-            queueThumbnail('undo', gpuLayer.layerId);
+            for (const item of entry.layers) queueThumbnail('undo', item.layerId);
             break;
           }
           const restoredLayerIds: string[] = [];
           for (const layer of entry.layers) {
             if (!layers.some((candidate) => candidate.id === layer.layerId)) continue;
+            if (layer.gpuOnly) throw new Error('Unexpected GPU-only transform');
             const currentImageData = renderer.getLayerImageData(layer.layerId);
             if (currentImageData && !layer.afterImage) {
               layer.afterImage = cloneImageData(currentImageData);
@@ -549,17 +575,41 @@ export function useLayerHistoryNavigation({
         break;
       }
       case 'transform': {
-        const gpuLayer = entry.layers.length === 1 ? entry.layers[0] : null;
-        const gpuApplied =
-          entry.snapshotMode === 'gpu' &&
-          !!gpuLayer &&
-          (await applyGpuStrokeHistory?.(entry.entryId, 'redo', gpuLayer.layerId));
+        const gpuLayer =
+          entry.layers.length === 1 || entry.layers.every((l) => l.gpuOnly)
+            ? entry.layers[0]
+            : null;
+        const group =
+          entry.layers.length > 1 && gpuLayer
+            ? entry.layers.map((l) => ({
+                layerId: l.layerId,
+                entryId: l.gpuOnly ? l.historyId! : '',
+              }))
+            : null;
+        let gpuApplied = false;
+        try {
+          gpuApplied =
+            entry.snapshotMode === 'gpu' &&
+            !!gpuLayer &&
+            (group
+              ? group.every((l) => layers.some((existing) => existing.id === l.layerId)) &&
+                !!(await applyGpuStrokeHistory?.(entry.entryId, 'redo', gpuLayer.layerId, group))
+              : !!(await applyGpuStrokeHistory?.(entry.entryId, 'redo', gpuLayer.layerId)));
+        } catch (error) {
+          restorePoppedRedoEntry(entry);
+          throw error;
+        }
+        if (!gpuApplied && gpuLayer?.gpuOnly) {
+          restorePoppedRedoEntry(entry);
+          console.error('GPU transform history unavailable', entry.entryId);
+          return false;
+        }
         if (gpuApplied && gpuLayer) {
           if (entry.selectionAfter) {
             applySelectionSnapshot('redo', entry.selectionAfter);
           }
           renderStableFrame('redo');
-          queueThumbnail('redo', gpuLayer.layerId);
+          for (const item of entry.layers) queueThumbnail('redo', item.layerId);
           break;
         }
         const appliedLayerIds: string[] = [];

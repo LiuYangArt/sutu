@@ -201,7 +201,10 @@ export interface GpuTransformCell {
 export interface GpuTransformRenderParams {
   layerId: string;
   sourceId: string;
-  sourceCanvas: HTMLCanvasElement;
+  groupTransforms?: readonly GpuTransformRenderParams[];
+  ownedGpuSource?: boolean;
+  mesh?: { columns: number; rows: number; vertices: Float32Array; bounds: Rect };
+  sourceCanvas: HTMLCanvasElement | null;
   baseLayerCanvas?: HTMLCanvasElement;
   preserveExistingBase?: boolean;
   sourceTextureOrigin?: readonly [number, number];

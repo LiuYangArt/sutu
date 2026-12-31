@@ -2,6 +2,17 @@ import { expect, test, type Page, type TestInfo } from '@playwright/test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
+test.use({
+  launchOptions: {
+    channel: 'chromium',
+    args: [
+      '--enable-unsafe-webgpu',
+      '--enable-gpu',
+      ...(process.platform === 'win32' ? ['--use-angle=d3d11'] : []),
+    ],
+  },
+});
+
 type LogicalPoint = { x: number; y: number };
 type RgbaPixel = { r: number; g: number; b: number; a: number };
 
@@ -82,10 +93,10 @@ async function prepareScene(page: Page): Promise<void> {
   await page.waitForTimeout(100);
 }
 
-async function moveSelection(page: Page): Promise<void> {
+async function moveSelection(page: Page, continued = false): Promise<void> {
   await page.keyboard.press('v');
-  const from = await canvasPoint(page, { x: 62, y: 52 });
-  const to = await canvasPoint(page, { x: 96, y: 64 });
+  const from = await canvasPoint(page, continued ? { x: 96, y: 64 } : { x: 62, y: 52 });
+  const to = await canvasPoint(page, continued ? { x: 130, y: 76 } : { x: 96, y: 64 });
   await page.mouse.move(from.x, from.y);
   await page.mouse.down();
   await page.mouse.move(to.x, to.y, { steps: 8 });
@@ -128,26 +139,18 @@ async function samplePixel(
   point: LogicalPoint,
   source: 'presented' | 'authoritative'
 ): Promise<RgbaPixel> {
+  // A WebGPU swap chain can discard its pixels before toDataURL.
+  const position = source === 'presented' ? await canvasPoint(page, point) : point;
+  const screen =
+    source === 'presented' ? (await page.screenshot({ scale: 'css' })).toString('base64') : null;
   return page.evaluate(
-    async ({ point: requestedPoint, source: requestedSource }) => {
-      let dataUrl: string | undefined;
-      let isViewportPresented = false;
-      let gpu: HTMLCanvasElement | null = null;
-      if (requestedSource === 'authoritative') {
-        const win = window as Window & { __getFlattenedImage?: () => Promise<string | undefined> };
-        dataUrl = await win.__getFlattenedImage?.();
-      } else {
-        gpu = document.querySelector(
-          '[data-testid="gpu-canvas"]'
-        ) as HTMLCanvasElement | null;
-        const main = document.querySelector(
-          '[data-testid="main-canvas"]'
-        ) as HTMLCanvasElement | null;
-        const useGpu = Boolean(gpu && window.getComputedStyle(gpu).display !== 'none');
-        isViewportPresented = useGpu && gpu?.dataset.presentationMode === 'viewport';
-        dataUrl = useGpu ? gpu?.toDataURL('image/png') : main?.toDataURL('image/png');
-      }
-      if (!dataUrl) throw new Error(`Missing ${requestedSource} canvas image`);
+    async ({ point: requestedPoint, screen }) => {
+      const win = window as Window & { __getFlattenedImage?: () => Promise<string | undefined> };
+      const dataUrl = screen
+        ? 'data:image/png;base64,' + screen
+        : await win.__getFlattenedImage?.();
+      if (!dataUrl)
+        throw new Error(`Missing ${screen ? 'presented' : 'authoritative'} canvas image`);
       const image = new Image();
       image.src = dataUrl;
       await image.decode();
@@ -157,28 +160,8 @@ async function samplePixel(
       const context = canvas.getContext('2d');
       if (!context) throw new Error('2D context unavailable');
       context.drawImage(image, 0, 0);
-      let sampleX = Math.round(requestedPoint.x);
-      let sampleY = Math.round(requestedPoint.y);
-      if (isViewportPresented && gpu) {
-        const offsetX = Number.parseFloat(gpu.dataset.viewportOffsetX ?? '0');
-        const offsetY = Number.parseFloat(gpu.dataset.viewportOffsetY ?? '0');
-        const scale = Number.parseFloat(gpu.dataset.viewportScale ?? '1');
-        const dpr = Number.parseFloat(
-          gpu.dataset.viewportDpr ?? String(window.devicePixelRatio || 1)
-        );
-        const viewportWidth = Number.parseFloat(gpu.dataset.viewportWidth ?? '0');
-        const viewportHeight = Number.parseFloat(gpu.dataset.viewportHeight ?? '0');
-        const cssX = offsetX + (requestedPoint.x + 0.5) * scale;
-        const cssY = offsetY + (requestedPoint.y + 0.5) * scale;
-        sampleX =
-          viewportWidth > 0
-            ? Math.floor((cssX / viewportWidth) * canvas.width)
-            : Math.floor(cssX * dpr);
-        sampleY =
-          viewportHeight > 0
-            ? Math.floor((cssY / viewportHeight) * canvas.height)
-            : Math.floor(cssY * dpr);
-      }
+      const sampleX = Math.round(requestedPoint.x);
+      const sampleY = Math.round(requestedPoint.y);
       const data = context.getImageData(
         Math.max(0, Math.min(canvas.width - 1, sampleX)),
         Math.max(0, Math.min(canvas.height - 1, sampleY)),
@@ -187,7 +170,7 @@ async function samplePixel(
       ).data;
       return { r: data[0] ?? 0, g: data[1] ?? 0, b: data[2] ?? 0, a: data[3] ?? 0 };
     },
-    { point, source }
+    { point: position, screen }
   );
 }
 
@@ -220,7 +203,7 @@ test.describe('Free Transform floating edit session', () => {
       () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
     );
     await screenshotPresented(page, testInfo, 'first-frame');
-    expectPixel(await samplePixel(page, { x: 96, y: 64 }, 'presented'), RED);
+    expectPixel(await samplePixel(page, { x: 112, y: 59 }, 'presented'), RED);
 
     await page.getByRole('button', { name: 'Commit' }).click();
     await expect(page.getByTestId('transform-toolbar')).not.toBeVisible();
@@ -242,7 +225,11 @@ test.describe('Free Transform floating edit session', () => {
     await moveSelection(page);
     const before = await page.evaluate(async () => {
       const module = await import('/src/stores/floatingSelectionSession.ts');
-      return module.peekFloatingSelectionSession();
+      const session = module.peekFloatingSelectionSession();
+      if (!session) return null;
+      const { sessionId, sourceId, historyEntryId, offsetX, offsetY, status, sourceBounds } =
+        session;
+      return { sessionId, sourceId, historyEntryId, offsetX, offsetY, status, sourceBounds };
     });
     await page.keyboard.press('Control+t');
     await expect(page.getByTestId('transform-toolbar')).toBeVisible();
@@ -250,8 +237,15 @@ test.describe('Free Transform floating edit session', () => {
     await expect(page.getByTestId('transform-toolbar')).not.toBeVisible();
     const after = await page.evaluate(async () => {
       const module = await import('/src/stores/floatingSelectionSession.ts');
-      return module.peekFloatingSelectionSession();
+      const session = module.peekFloatingSelectionSession();
+      if (!session) return null;
+      const { sessionId, sourceId, historyEntryId, offsetX, offsetY, status, sourceBounds } =
+        session;
+      return { sessionId, sourceId, historyEntryId, offsetX, offsetY, status, sourceBounds };
     });
+    expect(after?.status).toBe('active');
+    expect(before?.sourceId).toBeTruthy();
+    await page.screenshot({ path: 'artifacts/free-transform-floating-session/cancel.png' });
     expect(after).toMatchObject({
       sessionId: before?.sessionId,
       sourceId: before?.sourceId,
@@ -259,8 +253,8 @@ test.describe('Free Transform floating edit session', () => {
       offsetX: before?.offsetX,
       offsetY: before?.offsetY,
     });
-    expectPixel(await samplePixel(page, { x: 96, y: 64 }, 'presented'), RED);
-    await moveSelection(page);
-    expectPixel(await samplePixel(page, { x: 118, y: 76 }, 'presented'), RED);
+    expectPixel(await samplePixel(page, { x: 112, y: 59 }, 'presented'), RED);
+    await moveSelection(page, true);
+    expectPixel(await samplePixel(page, { x: 130, y: 76 }, 'presented'), RED);
   });
 });

@@ -1,3 +1,5 @@
+import { getLayerContentVersion } from '@/stores/canvasContentActivity';
+import { logGpuTransformDiag } from '../transformGpuDiag';
 import type { MutableRefObject, RefObject } from 'react';
 import type { GpuCanvasRenderer } from '@/gpu';
 import type { LayerRenderer } from '@/utils/layerRenderer';
@@ -95,14 +97,36 @@ export class GpuBackgroundSyncController {
     if (!layer) return false;
 
     const cooperative = options.cooperative === true;
+    const pendingMap = this.deps.pendingGpuCpuSyncTilesRef.current;
+    const epoch = layerEpochs.get(pendingMap)?.get(layerId);
+    const tracked = pendingMap.get(layerId);
+    const version = tracked && pendingVersions.get(tracked);
+    const stale = () => {
+      const active = this.deps.pendingGpuCpuSyncTilesRef.current.get(layerId);
+      return (
+        this.disposed ||
+        this.deps.pendingGpuCpuSyncTilesRef.current !== pendingMap ||
+        layerEpochs.get(pendingMap)?.get(layerId) !== epoch ||
+        this.deps.gpuRendererRef.current !== gpuRenderer ||
+        this.deps.layerRendererRef.current !== renderer ||
+        (layer.id !== undefined && renderer.getLayer(layerId) !== layer) ||
+        (!!tracked && pendingVersions.get(tracked) !== version) ||
+        (active !== tracked && (active !== undefined || !!tracked?.size))
+      );
+    };
     let wroteAny = false;
     const onTileWritten = (coord: { x: number; y: number }) => {
+      if (stale()) return;
       wroteAny = true;
       const trackedTileKeys = this.deps.pendingGpuCpuSyncTilesRef.current.get(layerId);
       if (trackedTileKeys) {
         trackedTileKeys.delete(tileCoordKey(coord.x, coord.y));
         if (trackedTileKeys.size === 0) {
           this.deps.pendingGpuCpuSyncTilesRef.current.delete(layerId);
+          logGpuTransformDiag('Canvas', 'commitSession:layer-synced', { layerId, cooperative });
+          const refresh = deferredThumbnails.get(layer);
+          deferredThumbnails.delete(layer);
+          if (refresh) queueMicrotask(refresh);
         }
       }
     };
@@ -113,12 +137,11 @@ export class GpuBackgroundSyncController {
         tiles,
         targetCtx: layer.ctx,
         chunkTileCount: this.chunkTileCount,
-        shouldAbort: cooperative
-          ? () => this.deps.isDrawingRef.current || this.disposed
-          : undefined,
+        shouldAbort: () => stale() || (cooperative && this.deps.isDrawingRef.current),
         maxPutImageDataMsPerSlice: cooperative ? this.maxPutImageDataMsPerSlice : undefined,
         onTileWritten,
       });
+      if (stale()) return false;
       if (!cooperative && !wroteAny) {
         // Handle mock readbackTilesToLayer implementations in tests that don't invoke onTileWritten.
         const trackedTileKeys = this.deps.pendingGpuCpuSyncTilesRef.current.get(layerId);
@@ -140,7 +163,24 @@ export class GpuBackgroundSyncController {
   }
 
   async syncLayerToCpuForced(layerId: string): Promise<boolean> {
+    // A foreground consumer of one layer must not cancel the debounce for other layers.
     this.cancelPendingTimers();
+    try {
+      return await this.flushLayer(layerId);
+    } finally {
+      const pending = this.pickNextPendingLayerId();
+      if (
+        pending &&
+        !this.disposed &&
+        !this.inFlightSlice &&
+        this.debounceTimerId === null &&
+        this.deps.pendingGpuCpuSyncRafRef.current === null
+      )
+        this.schedule(pending);
+    }
+  }
+
+  private async flushLayer(layerId: string): Promise<boolean> {
     await this.waitForInFlightSlice();
 
     const floatingSession = floatingEditSessionStore.peek();
@@ -159,7 +199,8 @@ export class GpuBackgroundSyncController {
       this.deps.pendingGpuCpuSyncTilesRef.current.delete(layerId);
       return false;
     }
-    return this.syncLayerTilesToCpu(layerId, tiles, { cooperative: false });
+    const synced = await this.syncLayerTilesToCpu(layerId, tiles, { cooperative: false });
+    return synced && !this.deps.pendingGpuCpuSyncTilesRef.current.get(layerId)?.size;
   }
 
   private pickNextPendingLayerId(): string | null {
@@ -232,4 +273,48 @@ export class GpuBackgroundSyncController {
       void this.runBackgroundSlice();
     });
   }
+}
+
+// A set may be re-used for later writes at exactly the same coordinates.
+const pendingVersions = new WeakMap<Set<string>, number>();
+type PendingMap = Map<string, Set<string>>;
+const layerEpochs = new WeakMap<PendingMap, Map<string, number>>();
+export function advancePendingVersion(keys: Set<string>, pending?: PendingMap, id?: string) {
+  if (pending && id) {
+    let epochs = layerEpochs.get(pending);
+    if (!epochs) {
+      epochs = new Map();
+      layerEpochs.set(pending, epochs);
+    }
+    epochs.set(id, (epochs.get(id) ?? 0) + 1);
+  }
+  pendingVersions.set(keys, (pendingVersions.get(keys) ?? 0) + 1);
+}
+
+const deferredThumbnails = new WeakMap<object, () => void>();
+export function afterLayerSync(layer: object, refresh: () => void) {
+  deferredThumbnails.set(layer, refresh);
+}
+
+export function updateWhenLayerReady(
+  layerRendererRef: RefObject<LayerRenderer | null>,
+  id: string,
+  hasPendingGpuCpuSyncTiles: ((id: string) => boolean) | undefined,
+  updateThumbnail: (id: string) => void
+) {
+  if (!hasPendingGpuCpuSyncTiles?.(id)) {
+    updateThumbnail(id);
+    return;
+  }
+  const layer = layerRendererRef.current?.getLayer(id);
+  if (!layer) return;
+  const version = getLayerContentVersion(id);
+  afterLayerSync(layer, () => {
+    if (
+      layerRendererRef.current?.getLayer(id) === layer &&
+      !hasPendingGpuCpuSyncTiles(id) &&
+      getLayerContentVersion(id) === version
+    )
+      updateThumbnail(id);
+  });
 }

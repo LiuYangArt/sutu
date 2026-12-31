@@ -512,14 +512,39 @@ function getLeftBoundary(warp: WarpState, v: number): TransformPoint {
   );
 }
 
-function getCoonsBasePoint(warp: WarpState, u: number, v: number): TransformPoint {
+type Pair = readonly [TransformPoint, TransformPoint];
+export function createWarpGridEvaluator(warp: WarpState, columns: number, rows: number) {
+  const horizontal = Array.from(
+    { length: columns + 1 },
+    (_, i): Pair => [getTopBoundary(warp, i / columns), getBottomBoundary(warp, i / columns)]
+  );
+  const vertical = Array.from(
+    { length: rows + 1 },
+    (_, i): Pair => [getLeftBoundary(warp, i / rows), getRightBoundary(warp, i / rows)]
+  );
+  return (col: number, row: number) => {
+    const u = col / columns,
+      v = row / rows;
+    return addPoint(
+      getCoonsBasePoint(warp, u, v, horizontal[col], vertical[row]),
+      evaluateWarpResidualContinuous(warp, u, v)
+    );
+  };
+}
+function getCoonsBasePoint(
+  warp: WarpState,
+  u: number,
+  v: number,
+  horizontal?: Pair,
+  vertical?: Pair
+): TransformPoint {
   const uu = clamp01(u);
   const vv = clamp01(v);
 
-  const top = getTopBoundary(warp, uu);
-  const right = getRightBoundary(warp, vv);
-  const bottom = getBottomBoundary(warp, uu);
-  const left = getLeftBoundary(warp, vv);
+  const top = horizontal?.[0] ?? getTopBoundary(warp, uu);
+  const right = vertical?.[1] ?? getRightBoundary(warp, vv);
+  const bottom = horizontal?.[1] ?? getBottomBoundary(warp, uu);
+  const left = vertical?.[0] ?? getLeftBoundary(warp, vv);
 
   const p00 = warp.corners.tl.anchor;
   const p10 = warp.corners.tr.anchor;

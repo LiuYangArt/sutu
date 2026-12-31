@@ -20,3 +20,23 @@ describe('collectLiveGpuHistoryEntries', () => {
     expect(liveIds).toEqual(new Set(['move-transform']));
   });
 });
+
+it('retains every tile history of a grouped transform', () => {
+  const live = new Set<string>();
+  collectLiveGpuHistoryEntries(
+    [
+      {
+        type: 'transform',
+        entryId: 'doc',
+        snapshotMode: 'gpu',
+        timestamp: 0,
+        layers: [
+          { layerId: 'a', gpuOnly: true, historyId: 'doc/0' },
+          { layerId: 'b', gpuOnly: true, historyId: 'doc/1' },
+        ],
+      },
+    ],
+    live
+  );
+  expect(live).toEqual(new Set(['doc', 'doc/0', 'doc/1']));
+});

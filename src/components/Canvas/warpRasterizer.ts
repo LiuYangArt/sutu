@@ -1,3 +1,12 @@
+import {
+  createCompactSelectionMask,
+  createLazySelectionImageData,
+  trimCompactAlpha,
+} from '@/stores/compactSelectionMask';
+import {
+  getCompactSelectionMaskFromImageData as compactOf,
+  sampleCompactSelectionAlpha,
+} from '@/stores/compactSelectionMask';
 import type {
   TransformBounds,
   TransformPoint,
@@ -147,12 +156,16 @@ function sampleBilinearAlpha(imageData: ImageData, x: number, y: number): number
   const y1 = Math.max(0, Math.min(height - 1, y0 + 1));
   const tx = x - x0;
   const ty = y - y0;
-  const idx = (xx: number, yy: number) => (yy * width + xx) * 4 + 3;
+  const compact = compactOf(imageData);
+  const read = (xx: number, yy: number) =>
+    compact
+      ? sampleCompactSelectionAlpha(compact, xx, yy)
+      : (imageData.data[(yy * width + xx) * 4 + 3] ?? 0);
 
-  const a00 = imageData.data[idx(x0, y0)] ?? 0;
-  const a10 = imageData.data[idx(x1, y0)] ?? 0;
-  const a01 = imageData.data[idx(x0, y1)] ?? 0;
-  const a11 = imageData.data[idx(x1, y1)] ?? 0;
+  const a00 = read(x0, y0);
+  const a10 = read(x1, y0);
+  const a01 = read(x0, y1);
+  const a11 = read(x1, y1);
 
   const a0 = a00 * (1 - tx) + a10 * tx;
   const a1 = a01 * (1 - tx) + a11 * tx;
@@ -375,6 +388,7 @@ function sampleTrianglePixel(args: {
     destination: readonly [TransformPoint, TransformPoint, TransformPoint];
   };
   sourceImage: ImageData;
+  sourceOrigin?: TransformBounds;
   sourceBounds: TransformBounds;
   srcRight: number;
   srcBottom: number;
@@ -382,7 +396,11 @@ function sampleTrianglePixel(args: {
   clampSourceSamplingToBounds: boolean;
   selectionMask: ImageData | null;
 }): [number, number, number, number] {
-  const samplingBounds = args.clampSourceSamplingToBounds ? args.sourceBounds : null;
+  const ox = args.sourceOrigin?.x ?? 0,
+    oy = args.sourceOrigin?.y ?? 0;
+  const samplingBounds = args.clampSourceSamplingToBounds
+    ? { ...args.sourceBounds, x: args.sourceBounds.x - ox, y: args.sourceBounds.y - oy }
+    : null;
   const source0 = args.triangle.source[0];
   const source1 = args.triangle.source[1];
   const source2 = args.triangle.source[2];
@@ -406,8 +424,8 @@ function sampleTrianglePixel(args: {
 
     const [r, g, b, a] = sampleBilinearRgba(
       args.sourceImage,
-      centerSourceX,
-      centerSourceY,
+      centerSourceX - ox,
+      centerSourceY - oy,
       samplingBounds
     );
     const mixedAlpha = a * (maskAlpha / 255);
@@ -441,8 +459,8 @@ function sampleTrianglePixel(args: {
 
     const [r, g, b, a] = sampleBilinearRgba(
       args.sourceImage,
-      sourcePoint.x,
-      sourcePoint.y,
+      sourcePoint.x - ox,
+      sourcePoint.y - oy,
       samplingBounds
     );
     const mixedAlpha = a * (maskAlpha / 255);
@@ -532,6 +550,7 @@ function sampleTriangleMaskAlpha(args: {
 
 export function renderWarpTransformedImage(args: {
   sourceImage: ImageData;
+  sourceOrigin?: TransformBounds;
   sourceBounds: TransformBounds;
   warp: WarpState;
   selectionMask: ImageData | null;
@@ -608,6 +627,7 @@ export function renderWarpTransformedImage(args: {
             centerW2: w2,
             triangle,
             sourceImage: args.sourceImage,
+            sourceOrigin: args.sourceOrigin,
             sourceBounds: args.sourceBounds,
             srcRight,
             srcBottom,
@@ -647,13 +667,12 @@ export function transformSelectionMaskWarp(args: {
   reusableOutput?: ImageData;
   precomputedMesh?: WarpMesh;
 }): ImageData {
+  const { width, height } = args.selectionMask;
   const output =
-    args.reusableOutput &&
-    args.reusableOutput.width === args.selectionMask.width &&
-    args.reusableOutput.height === args.selectionMask.height
+    args.reusableOutput?.width === width && args.reusableOutput.height === height
       ? args.reusableOutput
-      : new ImageData(args.selectionMask.width, args.selectionMask.height);
-  clearImageRows(output, clampRasterClip(undefined, output.width, output.height));
+      : null;
+  if (output) clearImageRows(output, clampRasterClip(undefined, width, height));
   const mesh =
     args.precomputedMesh ??
     buildWarpMesh({
@@ -662,6 +681,16 @@ export function transformSelectionMaskWarp(args: {
       subdivisionsX: args.subdivisionsX,
       subdivisionsY: args.subdivisionsY,
     });
+  const clip = clampRasterClip(mesh.bounds, width, height);
+  const bounds = clip
+    ? {
+        x: clip.minX,
+        y: clip.minY,
+        width: clip.maxX - clip.minX + 1,
+        height: clip.maxY - clip.minY + 1,
+      }
+    : null;
+  const plane = new Uint8Array(bounds ? bounds.width * bounds.height : 0);
   const srcRight = args.sourceBounds.x + args.sourceBounds.width - 1;
   const srcBottom = args.sourceBounds.y + args.sourceBounds.height - 1;
   const sourceEdgePadding = 0;
@@ -669,8 +698,8 @@ export function transformSelectionMaskWarp(args: {
   for (const triangle of mesh.triangles) {
     const minX = Math.max(0, Math.floor(triangle.bounds.x));
     const minY = Math.max(0, Math.floor(triangle.bounds.y));
-    const maxX = Math.min(output.width - 1, Math.ceil(triangle.bounds.x + triangle.bounds.width));
-    const maxY = Math.min(output.height - 1, Math.ceil(triangle.bounds.y + triangle.bounds.height));
+    const maxX = Math.min(width - 1, Math.ceil(triangle.bounds.x + triangle.bounds.width));
+    const maxY = Math.min(height - 1, Math.ceil(triangle.bounds.y + triangle.bounds.height));
     if (maxX < minX || maxY < minY) continue;
 
     const aPoint = triangle.destination[0];
@@ -710,12 +739,11 @@ export function transformSelectionMaskWarp(args: {
             selectionMask: args.selectionMask,
           });
           if (alpha > 0) {
-            const outIndex = (y * output.width + x) * 4;
-            const nextAlpha = Math.max(output.data[outIndex + 3] ?? 0, clampByte(alpha));
-            output.data[outIndex] = 0;
-            output.data[outIndex + 1] = 0;
-            output.data[outIndex + 2] = 0;
-            output.data[outIndex + 3] = nextAlpha;
+            if (bounds) {
+              const index = (y - bounds.y) * bounds.width + x - bounds.x;
+              plane[index] = Math.max(plane[index]!, clampByte(alpha));
+              if (output) output.data[(y * width + x) * 4 + 3] = plane[index]!;
+            }
           }
         }
         w1 += w1StepX;
@@ -726,5 +754,10 @@ export function transformSelectionMaskWarp(args: {
     }
   }
 
-  return output;
+  return (
+    output ??
+    createLazySelectionImageData(
+      trimCompactAlpha(createCompactSelectionMask(width, height, bounds, plane))
+    )
+  );
 }

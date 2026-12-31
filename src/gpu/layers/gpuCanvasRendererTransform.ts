@@ -1,3 +1,10 @@
+import { getCompactSelectionMaskFromImageData } from '@/stores/compactSelectionMask';
+import { drawWarpMesh } from './gpuWarpMeshRenderer';
+import {
+  createCompactSelectionMask,
+  createLazySelectionImageData,
+  trimCompactAlpha,
+} from '@/stores/compactSelectionMask';
 import { alignTo } from '../utils/textureCopyRect';
 import { deferGpuResourceDestroy } from '../utils/deferGpuResourceDestroy';
 import type { Rect } from '@/utils/strokeBuffer';
@@ -14,6 +21,8 @@ import type { TileCoord, TileRect } from './GpuLayerStore';
 const IDENTITY_TRANSFORM_MATRIX = [1, 0, 0, 0, 1, 0, 0, 0, 1] as const;
 
 export interface TransformSourceTextureEntry {
+  version?: number;
+  layerId?: string;
   texture: GPUTexture;
   view: GPUTextureView;
   width: number;
@@ -137,6 +146,7 @@ export interface TransformUniformWriteArgs {
   sourceEdgePaddingPx: number;
   clampSourceSamplingToBounds: boolean;
   useSelectionMask: boolean;
+  ownedGpuSource?: boolean;
   moveSourceSelectionAndHole: boolean;
   sampleSelectionMaskAtSource: boolean;
   skipDestinationPaste: boolean;
@@ -236,6 +246,19 @@ export function resolveTransformSourceView(args: {
   transformSourceTextures: TransformSourceTextureCache;
 }): GPUTextureView | null {
   const { device, layerFormat, transform, transformSourceTextures } = args;
+  if (transform.ownedGpuSource) {
+    const entry = transformSourceTextures.get(transform.sourceId),
+      b = transform.sourceBounds;
+    if (
+      !entry ||
+      !b ||
+      entry.layerId !== transform.layerId ||
+      entry.width !== b.right - b.left ||
+      entry.height !== b.bottom - b.top
+    )
+      throw new Error('Missing GPU transform source');
+    return entry.view;
+  }
   const sourceCanvas = transform.sourceCanvas;
   if (!sourceCanvas || sourceCanvas.width <= 0 || sourceCanvas.height <= 0) {
     return null;
@@ -247,7 +270,7 @@ export function resolveTransformSourceView(args: {
   }
 
   if (cached) {
-    cached.texture.destroy();
+    deferGpuResourceDestroy(device, cached.texture);
     transformSourceTextures.delete(transform.sourceId);
   }
 
@@ -397,6 +420,26 @@ export function bucketTransformCellsByTiles(args: {
     return buckets;
   }
 
+  if (transform.mesh) {
+    const b = transform.mesh.bounds;
+    const coverage: GpuTransformCell = {
+      row: 0,
+      col: 0,
+      inverseMatrix: IDENTITY_TRANSFORM_MATRIX,
+      destinationQuad: [b.left, b.top, b.right, b.top, b.right, b.bottom, b.left, b.bottom],
+    };
+    for (const tile of tiles) {
+      const x = tile.x * tileSize,
+        y = tile.y * tileSize;
+      if (
+        [b, transform.sourceBounds].some(
+          (r) => r && x < r.right && y < r.bottom && x + tileSize > r.left && y + tileSize > r.top
+        )
+      )
+        buckets.set(tile.x + '_' + tile.y, [coverage]);
+    }
+    return buckets;
+  }
   let minTileX = Number.POSITIVE_INFINITY;
   let minTileY = Number.POSITIVE_INFINITY;
   let maxTileX = Number.NEGATIVE_INFINITY;
@@ -419,7 +462,10 @@ export function bucketTransformCellsByTiles(args: {
 
   for (const cell of getTransformCells({ transform })) {
     const destinationBounds = getQuadBounds(cell.destinationQuad);
-    const sourceBounds = transform.moveSourceSelectionAndHole ? transform.sourceBounds : null;
+    const sourceBounds =
+      transform.moveSourceSelectionAndHole && !transform.ownedGpuSource
+        ? transform.sourceBounds
+        : null;
     const minX = sourceBounds
       ? Math.min(destinationBounds.minX, sourceBounds.left)
       : destinationBounds.minX;
@@ -460,6 +506,20 @@ export function bucketTransformCellsByTiles(args: {
     }
   }
 
+  const source = transform.sourceBounds;
+  if (transform.ownedGpuSource && source && transform.cells[0]) {
+    for (const { x, y } of tiles) {
+      if (
+        x * tileSize >= source.right ||
+        y * tileSize >= source.bottom ||
+        (x + 1) * tileSize <= source.left ||
+        (y + 1) * tileSize <= source.top
+      )
+        continue;
+      const key = x + '_' + y;
+      if (!buckets.has(key)) buckets.set(key, [transform.cells[0]]);
+    }
+  }
   return buckets;
 }
 
@@ -531,19 +591,16 @@ export function renderTransformCompositePass(args: {
     viewport: TileDrawRegion;
   }> = [];
   for (const cell of getTransformCells({ transform, candidateCells })) {
-    const drawQuad =
-      transform.moveSourceSelectionAndHole && transform.sourceBounds
-        ? ([
-            Math.min(cell.destinationQuad[0], transform.sourceBounds.left),
-            Math.min(cell.destinationQuad[1], transform.sourceBounds.top),
-            Math.max(cell.destinationQuad[2], transform.sourceBounds.right),
-            Math.min(cell.destinationQuad[3], transform.sourceBounds.top),
-            Math.max(cell.destinationQuad[4], transform.sourceBounds.right),
-            Math.max(cell.destinationQuad[5], transform.sourceBounds.bottom),
-            Math.min(cell.destinationQuad[6], transform.sourceBounds.left),
-            Math.max(cell.destinationQuad[7], transform.sourceBounds.bottom),
-          ] as const)
-        : cell.destinationQuad;
+    const needsHole = transform.moveSourceSelectionAndHole && transform.sourceBounds;
+    let drawQuad = cell.destinationQuad;
+    if (needsHole && (!transform.ownedGpuSource || cellRenderQueue.length === 0)) {
+      const dst = getQuadBounds(drawQuad);
+      const left = Math.min(dst.minX, needsHole.left),
+        top = Math.min(dst.minY, needsHole.top);
+      const right = Math.max(dst.maxX, needsHole.right),
+        bottom = Math.max(dst.maxY, needsHole.bottom);
+      drawQuad = [left, top, right, top, right, bottom, left, bottom];
+    }
     const viewport = resolveTransformCellDrawRegion({
       tileRect,
       baseDrawRegion: drawRegion,
@@ -569,6 +626,7 @@ export function renderTransformCompositePass(args: {
       sourceBounds: transform.sourceBounds,
       sourceEdgePaddingPx: transform.sourceEdgePaddingPx,
       clampSourceSamplingToBounds: transform.clampSourceSamplingToBounds,
+      ownedGpuSource: transform.ownedGpuSource,
       useSelectionMask: transform.useSelectionMask,
       moveSourceSelectionAndHole: transform.moveSourceSelectionAndHole ?? false,
       sampleSelectionMaskAtSource: transform.sampleSelectionMaskAtSource ?? false,
@@ -604,7 +662,7 @@ export function renderTransformCompositePass(args: {
       ],
     });
 
-  if (cellRenderQueue.length === 1) {
+  if (cellRenderQueue.length === 1 && !transform.mesh) {
     const entry = cellRenderQueue[0];
     const uniformOffset = uniformOffsets[0];
     if (!entry || uniformOffset === undefined) return false;
@@ -651,27 +709,42 @@ export function renderTransformCompositePass(args: {
       },
     ],
   });
-  samplePass.setPipeline(transformCellSamplePipeline);
-  for (let i = 0; i < cellRenderQueue.length; i += 1) {
-    const entry = cellRenderQueue[i];
-    const uniformOffset = uniformOffsets[i];
-    if (!entry || uniformOffset === undefined) continue;
-    samplePass.setBindGroup(0, sampleBindGroup, [uniformOffset]);
-    samplePass.setViewport(
-      entry.viewport.x,
-      entry.viewport.y,
-      entry.viewport.width,
-      entry.viewport.height,
-      0,
-      1
-    );
-    samplePass.setScissorRect(
-      entry.viewport.x,
-      entry.viewport.y,
-      entry.viewport.width,
-      entry.viewport.height
-    );
-    samplePass.draw(3, 1, 0, 0);
+  if (transform.mesh) {
+    if (!transform.skipDestinationPaste)
+      drawWarpMesh(
+        device,
+        transformBindGroupLayout,
+        args.transformCellPingTexture,
+        samplePass,
+        transform.mesh,
+        tileRect,
+        cellRenderQueue[0]!.viewport,
+        sampleBindGroup,
+        uniformOffsets[0]!
+      );
+  } else {
+    samplePass.setPipeline(transformCellSamplePipeline);
+    for (let i = 0; i < cellRenderQueue.length; i += 1) {
+      const entry = cellRenderQueue[i];
+      const uniformOffset = uniformOffsets[i];
+      if (!entry || uniformOffset === undefined) continue;
+      samplePass.setBindGroup(0, sampleBindGroup, [uniformOffset]);
+      samplePass.setViewport(
+        entry.viewport.x,
+        entry.viewport.y,
+        entry.viewport.width,
+        entry.viewport.height,
+        0,
+        1
+      );
+      samplePass.setScissorRect(
+        entry.viewport.x,
+        entry.viewport.y,
+        entry.viewport.width,
+        entry.viewport.height
+      );
+      samplePass.draw(3, 1, 0, 0);
+    }
   }
   samplePass.end();
 
@@ -724,23 +797,20 @@ export function transformSelectionMaskByCells(params: {
   transform: GpuTransformRenderParams;
 }): ImageData {
   const { selectionMask, transform } = params;
-  const output = new ImageData(selectionMask.width, selectionMask.height);
+  const { width, height } = selectionMask;
   const sourceBounds = transform.sourceBounds;
-  if (!sourceBounds || transform.cells.length <= 0) {
-    return output;
-  }
-
-  const dirtyRect = transform.dirtyRect ?? {
-    left: 0,
-    top: 0,
-    right: output.width,
-    bottom: output.height,
-  };
-  const left = Math.max(0, Math.floor(dirtyRect.left));
-  const top = Math.max(0, Math.floor(dirtyRect.top));
-  const right = Math.min(output.width, Math.ceil(dirtyRect.right));
-  const bottom = Math.min(output.height, Math.ceil(dirtyRect.bottom));
-
+  if (!sourceBounds || !transform.cells.length) throw new Error('Missing transform geometry');
+  const bounds = transformMaskRegion(transform, width, height);
+  const { x: left, y: top } = bounds;
+  const right = left + bounds.width,
+    bottom = top + bounds.height;
+  const plane = new Uint8Array(bounds.width * bounds.height);
+  const compact = getCompactSelectionMaskFromImageData(selectionMask);
+  const region = compact?.bounds;
+  const data = compact?.alpha;
+  const solid = compact?.isFullCanvasSolid || (region && data && data.every((a) => a === 255));
+  const endX = region ? region.x + region.width - 1 : 0;
+  const endY = region ? region.y + region.height - 1 : 0;
   for (const cell of transform.cells) {
     const quad = cell.destinationQuad;
     const minX = Math.min(quad[0] ?? 0, quad[2] ?? 0, quad[4] ?? 0, quad[6] ?? 0);
@@ -766,17 +836,106 @@ export function transformSelectionMaskByCells(params: {
         ) {
           continue;
         }
-        const alpha = sampleBilinearMaskAlpha(selectionMask, projected.x, projected.y);
+        let alpha: number;
+        const px = projected.x,
+          py = projected.y;
+        if (region && data && px >= region.x && py >= region.y && px < endX && py < endY) {
+          if (solid) alpha = 255;
+          else {
+            const x0 = Math.floor(px),
+              y0 = Math.floor(py);
+            const i = (y0 - region.y) * region.width + x0 - region.x;
+            const j = i + region.width;
+            const upper = data[i]! + (data[i + 1]! - data[i]!) * (px - x0);
+            const lower = data[j]! + (data[j + 1]! - data[j]!) * (px - x0);
+            alpha = upper + (lower - upper) * (py - y0);
+          }
+        } else alpha = sampleBilinearMaskAlpha(selectionMask, px, py);
         if (alpha <= 0) continue;
-        const outIndex = (y * output.width + x) * 4;
-        const existingAlpha = output.data[outIndex + 3] ?? 0;
-        const nextAlpha = Math.max(existingAlpha, Math.round(Math.max(0, Math.min(255, alpha))));
-        output.data[outIndex] = 0;
-        output.data[outIndex + 1] = 0;
-        output.data[outIndex + 2] = 0;
-        output.data[outIndex + 3] = nextAlpha;
+        const index = (y - top) * bounds.width + x - left;
+        plane[index] = Math.max(plane[index]!, Math.round(Math.min(255, alpha)));
       }
     }
   }
-  return output;
+  return createLazySelectionImageData(
+    trimCompactAlpha(createCompactSelectionMask(width, height, bounds, plane))
+  );
+}
+
+interface TransformRenderer {
+  device: GPUDevice;
+  transformSourceTextures: TransformSourceTextureCache;
+  generation: number;
+  captureLayerTransformSource: (args: CaptureLayerTransformSourceParams) => boolean;
+  releaseTransformSources: (ids: string[]) => void;
+}
+export function ensureTransformSource(
+  renderer: TransformRenderer,
+  transform: GpuTransformRenderParams
+): boolean {
+  const bounds = transform.sourceBounds;
+  if (!bounds) return false;
+  const { sourceId, layerId } = transform;
+  const width = bounds.right - bounds.left,
+    height = bounds.bottom - bounds.top;
+  const limit = renderer.device.limits.maxTextureDimension2D;
+  if (width > limit || height > limit || width * height * 4 > renderer.device.limits.maxBufferSize)
+    return false;
+  const previous = renderer.transformSourceTextures.get(sourceId);
+  if (previous)
+    return (
+      previous.width === width &&
+      previous.height === height &&
+      previous.layerId === layerId &&
+      previous.version === renderer.generation
+    );
+  if (!renderer.captureLayerTransformSource({ sourceId, layerId, bounds })) {
+    renderer.releaseTransformSources([sourceId]);
+    return false;
+  }
+  const entry = renderer.transformSourceTextures.get(sourceId)!;
+  entry.version = renderer.generation;
+  entry.layerId = layerId;
+  return true;
+}
+export function estimateTransformUniformSlotsForTiles(
+  tileCount: number,
+  transform: GpuTransformRenderParams
+): number {
+  const normalizedTileCount = Math.max(1, tileCount);
+  const perTilePassCount = Math.max(1, transform.cells.length);
+  return normalizedTileCount * perTilePassCount;
+}
+
+export function transformMaskRegion(
+  transform: GpuTransformRenderParams,
+  width: number,
+  height: number
+) {
+  let left = width,
+    top = height,
+    right = 0,
+    bottom = 0;
+  for (const { destinationQuad: q, inverseMatrix } of transform.cells) {
+    if (!q.every(Number.isFinite) || !inverseMatrix.every(Number.isFinite))
+      throw new Error('Invalid transform geometry');
+    for (let i = 0; i < 8; i += 2) {
+      left = Math.min(left, Math.floor(q[i]!));
+      top = Math.min(top, Math.floor(q[i + 1]!));
+      right = Math.max(right, Math.ceil(q[i]!) + 1);
+      bottom = Math.max(bottom, Math.ceil(q[i + 1]!) + 1);
+    }
+  }
+  const dirty = transform.dirtyRect;
+  left = Math.max(0, left, Math.floor(dirty?.left ?? 0));
+  top = Math.max(0, top, Math.floor(dirty?.top ?? 0));
+  right = Math.min(width, right, Math.ceil(dirty?.right ?? width));
+  bottom = Math.min(height, bottom, Math.ceil(dirty?.bottom ?? height));
+  const bounds = {
+    x: left,
+    y: top,
+    width: Math.max(0, right - left),
+    height: Math.max(0, bottom - top),
+  };
+  return bounds;
 }

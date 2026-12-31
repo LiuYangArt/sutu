@@ -1,3 +1,5 @@
+import { syncTransformBase } from './transformBaseSync';
+import { advancePendingVersion } from './gpuBackgroundSyncScheduler';
 import { markLayerContentChanged } from '@/stores/canvasContentActivity';
 import { useCallback, useEffect, useRef, type MutableRefObject, type RefObject } from 'react';
 import { createHistoryEntryId, useHistoryStore } from '@/stores/history';
@@ -21,7 +23,7 @@ import {
   logMoveSelectionPerfPhaseEnd,
 } from '../moveTool/moveSelectionPerfTracking';
 import { buildIdleMoveTransformPreview } from './gpuIdleTransformPreview';
-import { selectionBoundsToRect, syncSelectionMaskSnapshotToGpu } from './useCanvasGpuSelectionSync';
+import { syncSelectionMaskSnapshotToGpu, syncTransformMask } from './useCanvasGpuSelectionSync';
 import { getAllocatedOrFilledLayerCanvas, syncLayerCanvasToGpu } from './syncLayerToGpu';
 import {
   toGpuGradientRenderParams,
@@ -149,8 +151,8 @@ export function useCanvasGpuSyncRuntime({
   }, [needsRenderRef]);
 
   const backgroundSyncControllerRef = useRef<GpuBackgroundSyncController | null>(null);
-  if (!backgroundSyncControllerRef.current) {
-    backgroundSyncControllerRef.current = new GpuBackgroundSyncController({
+  useEffect(() => {
+    const controller = new GpuBackgroundSyncController({
       pendingGpuCpuSyncTilesRef,
       pendingGpuCpuSyncLayerRef,
       pendingGpuCpuSyncRafRef,
@@ -158,7 +160,19 @@ export function useCanvasGpuSyncRuntime({
       layerRendererRef,
       gpuRendererRef,
     });
-  }
+    backgroundSyncControllerRef.current = controller;
+    return () => {
+      controller.dispose();
+      backgroundSyncControllerRef.current = null;
+    };
+  }, [
+    pendingGpuCpuSyncTilesRef,
+    pendingGpuCpuSyncLayerRef,
+    pendingGpuCpuSyncRafRef,
+    isDrawingRef,
+    layerRendererRef,
+    gpuRendererRef,
+  ]);
 
   useEffect(() => {
     const liveIds = new Set(layers.map((layer) => layer.id));
@@ -250,6 +264,7 @@ export function useCanvasGpuSyncRuntime({
         layerTiles = new Set<string>();
         pendingGpuCpuSyncTilesRef.current.set(layerId, layerTiles);
       }
+      advancePendingVersion(layerTiles, pendingGpuCpuSyncTilesRef.current, layerId);
       for (const tile of tiles) {
         layerTiles.add(tileCoordKey(tile.x, tile.y));
       }
@@ -274,9 +289,20 @@ export function useCanvasGpuSyncRuntime({
     []
   );
 
-  const syncGpuLayerToCpu = useCallback(async (layerId: string): Promise<boolean> => {
-    return backgroundSyncControllerRef.current?.syncLayerToCpuForced(layerId) ?? false;
-  }, []);
+  const syncGpuLayerToCpu = useCallback(
+    async (layerId: string): Promise<boolean> => {
+      const synced = await backgroundSyncControllerRef.current?.syncLayerToCpuForced(layerId);
+      const floating = floatingEditSessionStore.peek();
+      if (
+        hasPendingGpuCpuSyncTiles(layerId) &&
+        !(floating?.ownerTool === 'move' && floating.layerId === layerId)
+      ) {
+        throw new Error('GPU layer synchronization incomplete: ' + layerId);
+      }
+      return synced ?? false;
+    },
+    [hasPendingGpuCpuSyncTiles]
+  );
 
   const syncAllPendingGpuLayersToCpu = useCallback(async (): Promise<number> => {
     if (syncPendingGpuCpuPromiseRef.current) {
@@ -291,6 +317,8 @@ export function useCanvasGpuSyncRuntime({
           synced += 1;
         }
       }
+      if (Array.from(pendingGpuCpuSyncTilesRef.current.values()).some((keys) => keys.size))
+        throw new Error('GPU export synchronization incomplete');
       return synced;
     })().finally(() => {
       if (syncPendingGpuCpuPromiseRef.current === pending) {
@@ -303,13 +331,6 @@ export function useCanvasGpuSyncRuntime({
 
   const schedulePendingGpuCpuSync = useCallback((layerId: string) => {
     backgroundSyncControllerRef.current?.schedule(layerId);
-  }, []);
-
-  useEffect(() => {
-    const controller = backgroundSyncControllerRef.current;
-    return () => {
-      controller?.dispose();
-    };
   }, []);
 
   const getGpuBrushNoReadbackPilot = useCallback((): boolean => {
@@ -430,7 +451,7 @@ export function useCanvasGpuSyncRuntime({
             activeTransformPreview?.transforms ??
             (idleMoveTransformPreview ? [idleMoveTransformPreview] : []);
           const canRenderTransformPreview =
-            transformPreviewTransforms.length === 1 &&
+            transformPreviewTransforms.length > 0 &&
             !!transformPreviewActiveLayerId &&
             !!transformPreviewCandidate &&
             transformPreviewCandidate.layerId === transformPreviewActiveLayerId;
@@ -472,15 +493,21 @@ export function useCanvasGpuSyncRuntime({
           }
           if (canRenderTransformPreview && transformPreviewCandidate) {
             const transform = transformPreviewCandidate;
+            if (activeGpuTransformPreviewRef.current)
+              syncTransformMask(
+                gpuRenderer,
+                activeGpuTransformPreviewRef.current.selectionMask ?? null
+              );
             logGpuTransformDiag('Canvas', 'compositeAndRender:transform-preview-hit', {
               layerId: transform.layerId,
               quality: transform.quality,
               dirtyRect: transform.dirtyRect,
             });
             for (const visibleLayer of visibleGpuLayers) {
-              if (visibleLayer.id === transform.layerId) {
+              if (transformPreviewTransforms.some((t) => t.layerId === visibleLayer.id)) {
                 if (transform.baseLayerCanvas) {
-                  gpuRenderer.syncLayerTilesFromCanvas(
+                  syncTransformBase(
+                    gpuRenderer,
                     visibleLayer.id,
                     transform.baseLayerCanvas,
                     resolveTileCoordsForRectWithFallback(
@@ -493,6 +520,7 @@ export function useCanvasGpuSyncRuntime({
                 }
                 continue;
               }
+              if (hasPendingGpuCpuSyncTiles(visibleLayer.id)) continue;
               const sourceLayer = renderer.getLayer(visibleLayer.id);
               if (!sourceLayer) continue;
               syncLayerCanvasToGpu(
@@ -504,11 +532,12 @@ export function useCanvasGpuSyncRuntime({
             }
             pendingMovePreviewRestoreRef.current = null;
             if (idleMoveTransformPreview && floatingSession?.ownerTool === 'move') {
-              syncSelectionMaskSnapshotToGpu(
-                gpuRenderer,
-                floatingSession.mask,
-                selectionBoundsToRect(floatingSession.sourceBounds)
-              );
+              syncSelectionMaskSnapshotToGpu(gpuRenderer, floatingSession.mask, {
+                left: 0,
+                top: 0,
+                right: floatingSession.mask.width,
+                bottom: floatingSession.mask.height,
+              });
             }
             gpuRenderer.renderLayerStackFrameWithTransformPreview({
               layers: visibleGpuLayers,
@@ -761,10 +790,31 @@ export function useCanvasGpuSyncRuntime({
   );
 
   const applyGpuStrokeHistory = useCallback(
-    async (entryId: string, direction: 'undo' | 'redo', layerId: string): Promise<boolean> => {
+    async (
+      entryId: string,
+      direction: 'undo' | 'redo',
+      layerId: string,
+      group?: { layerId: string; entryId: string }[]
+    ): Promise<boolean> => {
       const historyStore = gpuStrokeHistoryStoreRef.current;
       const gpuRenderer = gpuRendererRef.current;
       if (!historyStore || !gpuRenderer) return false;
+      if (group) {
+        const payloads = group.map((item) => historyStore.apply(item.entryId, direction));
+        if (payloads.some((p, i) => !p || !p.tiles.length || p.layerId !== group[i]?.layerId))
+          return false;
+        const items = payloads.map((p) => p!);
+        const applied = gpuRenderer.applyHistoryTiles({ ...items[0]!, group: items });
+        if (!applied.length) return false;
+        for (const item of items) {
+          trackPendingGpuCpuSyncTiles(
+            item.layerId,
+            item.tiles.map((t) => t.coord)
+          );
+          schedulePendingGpuCpuSync(item.layerId);
+        }
+        return true;
+      }
       const applyPayload = historyStore.apply(entryId, direction);
       if (!applyPayload || applyPayload.layerId !== layerId) {
         return false;

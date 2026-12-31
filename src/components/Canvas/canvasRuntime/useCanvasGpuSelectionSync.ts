@@ -1,3 +1,4 @@
+import { getCompactSelectionMaskFromImageData } from '@/stores/compactSelectionMask';
 import { useEffect, type RefObject } from 'react';
 import type { GpuCanvasRenderer } from '@/gpu';
 import { useSelectionStore, type SelectionBounds } from '@/stores/selection';
@@ -26,6 +27,18 @@ export function syncStoreSelectionMaskToGpu(
   gpuRenderer.setSelectionMask(selectionMask, selectionBoundsToRect(bounds), gpuMaskR8);
 }
 
+const lastSnapshot = new WeakMap<GpuCanvasRenderer, { mask: ImageData; generation: number }>();
+export function syncTransformMask(renderer: GpuCanvasRenderer, mask: ImageData | null) {
+  const cached = lastSnapshot.get(renderer);
+  if (mask && cached?.mask === mask && cached.generation === renderer.getSelectionGeneration?.())
+    return;
+  syncSelectionMaskSnapshotToGpu(renderer, mask);
+  const generation = renderer.getSelectionGeneration?.();
+  if (mask && generation !== undefined && getCompactSelectionMaskFromImageData(mask))
+    lastSnapshot.set(renderer, { mask, generation });
+  else lastSnapshot.delete(renderer);
+}
+
 export function syncSelectionMaskSnapshotToGpu(
   gpuRenderer: GpuCanvasRenderer | null | undefined,
   mask: ImageData | null,
@@ -47,7 +60,8 @@ export function syncSelectionMaskSnapshotToGpu(
         : null;
   const resolvedGpuR8 =
     gpuMaskR8 !== undefined ? gpuMaskR8 : matchesStoreMask ? storeState.gpuMaskR8 : null;
-  gpuRenderer.setSelectionMask(mask, resolvedBounds, resolvedGpuR8);
+  if (!resolvedBounds && !resolvedGpuR8) gpuRenderer.setSelectionMask(mask);
+  else gpuRenderer.setSelectionMask(mask, resolvedBounds, resolvedGpuR8);
 }
 
 interface UseCanvasGpuSelectionSyncParams {

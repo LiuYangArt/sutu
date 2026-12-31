@@ -1,3 +1,7 @@
+import {
+  getCompactSelectionMaskFromImageData as compactOf,
+  sampleCompactSelectionAlpha,
+} from '@/stores/compactSelectionMask';
 const TRANSFORM_CELL_EPSILON = 1e-3;
 
 type TransformQuadTuple = readonly [number, number, number, number, number, number, number, number];
@@ -68,12 +72,16 @@ function sampleBilinearMaskAlpha(mask: ImageData, x: number, y: number): number 
   const y1 = Math.min(maxY, y0 + 1);
   const tx = sampleX - x0;
   const ty = sampleY - y0;
-  const idx = (xx: number, yy: number) => (yy * width + xx) * 4 + 3;
+  const compact = compactOf(mask);
+  const read = (xx: number, yy: number) =>
+    compact
+      ? sampleCompactSelectionAlpha(compact, xx, yy)
+      : (mask.data[(yy * width + xx) * 4 + 3] ?? 0);
 
-  const a00 = mask.data[idx(x0, y0)] ?? 0;
-  const a10 = mask.data[idx(x1, y0)] ?? 0;
-  const a01 = mask.data[idx(x0, y1)] ?? 0;
-  const a11 = mask.data[idx(x1, y1)] ?? 0;
+  const a00 = read(x0, y0);
+  const a10 = read(x1, y0);
+  const a01 = read(x0, y1);
+  const a11 = read(x1, y1);
   const a0 = a00 + (a10 - a00) * tx;
   const a1 = a01 + (a11 - a01) * tx;
   return a0 + (a1 - a0) * ty;

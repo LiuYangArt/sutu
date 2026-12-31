@@ -14,6 +14,7 @@ export interface UseLayerOperationsParams {
   height: number;
   compositeAndRender: (options?: { forceCpu?: boolean }) => void;
   markLayerDirty: (layerIds?: string | string[]) => void;
+  hasPendingGpuCpuSyncTiles?: (layerId: string) => boolean;
   syncGpuLayerForHistory?: (layerId: string) => Promise<boolean>;
   resizeGpuCanvasAndUploadLayers?: (width: number, height: number, layerIds: string[]) => void;
   gpuHistoryEnabled?: boolean;
@@ -27,7 +28,8 @@ export interface UseLayerOperationsParams {
   applyGpuStrokeHistory?: (
     entryId: string,
     direction: 'undo' | 'redo',
-    layerId: string
+    layerId: string,
+    group?: { layerId: string; entryId: string }[]
   ) => Promise<boolean>;
   applyGpuSelectionFillToActiveLayer?: (
     params: ApplyGpuSelectionFillToActiveLayerParams

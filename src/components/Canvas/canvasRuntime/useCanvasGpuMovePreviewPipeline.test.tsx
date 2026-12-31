@@ -200,13 +200,23 @@ describe('useCanvasGpuMovePreviewPipeline', () => {
         layerId: 'active',
         sourceCanvas: createCanvas(),
         baseLayerCanvas,
-        selectionMask: new ImageData(128, 96),
+        selectionMask: new ImageData(50, 45),
         initialPlacementSelectionMask: new ImageData(128, 96),
         sourceBounds: { x: 76, y: 47, width: 50, height: 45 },
       });
     });
 
     expect(prepared).toMatchObject({ sessionId: 'move-after-anchor' });
+    expect(gpuRenderer.setSelectionMask).toHaveBeenLastCalledWith(
+      expect.objectContaining({ width: 50, height: 45 }),
+      { left: 0, top: 0, right: 50, bottom: 45 },
+      null
+    );
+    expect(gpuRenderer.setSelectionMask).toHaveBeenCalledWith(
+      expect.objectContaining({ width: 128, height: 96 }),
+      { left: 76, top: 47, right: 126, bottom: 92 },
+      null
+    );
     expect(hasPendingGpuCpuSyncTiles).toHaveBeenCalledWith('active');
     expect(syncLayerFromCanvas).not.toHaveBeenCalledWith('active', baseLayerCanvas, 9);
     expect(captureLayerTransformSource).toHaveBeenCalledWith({

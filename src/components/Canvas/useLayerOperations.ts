@@ -1,3 +1,4 @@
+import { updateWhenLayerReady } from './canvasRuntime/gpuBackgroundSyncScheduler';
 import { useCallback, useRef } from 'react';
 import { useSelectionStore } from '@/stores/selection';
 import { toNativeImageData } from '@/stores/compactSelectionMask';
@@ -58,6 +59,7 @@ export function useLayerOperations({
   compositeAndRender,
   markLayerDirty,
   syncGpuLayerForHistory,
+  hasPendingGpuCpuSyncTiles,
   resizeGpuCanvasAndUploadLayers,
   gpuHistoryEnabled = false,
   beginGpuStrokeHistory,
@@ -598,6 +600,11 @@ export function useLayerOperations({
     setDocumentDirty,
   ]);
 
+  const updateHistoryThumbnail = useCallback(
+    (id: string) =>
+      updateWhenLayerReady(layerRendererRef, id, hasPendingGpuCpuSyncTiles, updateThumbnail),
+    [layerRendererRef, hasPendingGpuCpuSyncTiles, updateThumbnail]
+  );
   const { handleUndo, handleRedo, jumpToHistoryIndex } = useLayerHistoryNavigation({
     undo,
     redo,
@@ -607,7 +614,7 @@ export function useLayerOperations({
     applyGpuStrokeHistory,
     markLayerDirty,
     compositeAndRender,
-    updateThumbnail,
+    updateThumbnail: updateHistoryThumbnail,
     updateThumbnailWithSize,
     syncGpuLayerForHistory,
   });
