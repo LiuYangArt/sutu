@@ -1,6 +1,6 @@
 import { dispatchLayerAction } from '@/document/actions';
 import { dispatchDocumentAction } from '@/document/actions';
-import { runCanvasHistory } from '@/commands/canvasHistory';
+import { runCanvasHistory, jumpCanvasHistory } from '@/commands/canvasHistory';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { useGlobalExports } from '../useGlobalExports';
@@ -333,7 +333,7 @@ describe('useGlobalExports', () => {
 
     expect(typeof win.__canvasFillLayer).toBe('function');
     expect(win.__canvasClearSelection).toBeUndefined();
-    expect(typeof win.__canvasHistoryJumpTo).toBe('function');
+    expect(win.__canvasHistoryJumpTo).toBeUndefined();
     expect(typeof win.__canvasClearLayer).toBe('function');
     expect(typeof win.__canvasDuplicateLayer).toBe('function');
     expect(typeof win.__canvasDuplicateActiveLayer).toBe('function');
@@ -414,7 +414,7 @@ describe('useGlobalExports', () => {
       win.__gpuBrushNoReadbackPilot();
       win.__gpuBrushNoReadbackPilotSet(true);
     });
-    await win.__canvasHistoryJumpTo(2);
+    await jumpCanvasHistory(2);
     await win.__strokeCaptureReplay(capture);
     const fixedSave = await win.__strokeCaptureSaveFixed(capture);
     const fixedLoad = await win.__strokeCaptureLoadFixed();

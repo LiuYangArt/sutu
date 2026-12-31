@@ -1006,6 +1006,69 @@ mod tests {
     }
 
     #[test]
+    fn pixel_journal_reopens_and_rejects_shifted_or_truncated_patches() {
+        use layer_recovery::{append, PixelPatch, Property};
+        let db = temp_workspace_db_path("pixel-journal");
+        let mut project = sample_project(9);
+        project.width = 2;
+        project.height = 2;
+        project.layers[0].offset_x = 0;
+        project.layers[0].offset_y = 0;
+        let base = save_workspace_checkpoint_to_path(
+            &db,
+            &WorkspaceCheckpointSaveRequest {
+                project,
+                reason: WorkspaceCheckpointReason::Autosave,
+                source_file_path: None,
+                source_format_hint: None,
+                clear_recoverable: false,
+                keep_autosave_count: Some(3),
+            },
+        )
+        .expect("checkpoint")
+        .checkpoint_id;
+        let revision = |n: u64, x: u32, rgba: Vec<u8>| LayerRevision {
+            schema: 2,
+            checkpoint_id: base.clone(),
+            doc_id: "doc".into(),
+            epoch: 7,
+            expected_revision: n - 1,
+            revision: n,
+            properties: vec![Property {
+                layer_id: "layer_1".into(),
+                opacity: 1.0,
+                blend_mode: "normal".into(),
+            }],
+            pixel: Some(PixelPatch {
+                layer_id: "layer_1".into(),
+                x,
+                y: 1,
+                width: 1,
+                height: 1,
+                rgba,
+            }),
+        };
+        let red = vec![255, 0, 0, 255];
+        assert!(append(&db, revision(1, u32::MAX, red.clone())).is_err());
+        assert_eq!(append(&db, revision(1, 1, red.clone())), Ok(1));
+        assert_eq!(append(&db, revision(1, 1, red.clone())), Ok(1));
+        assert!(append(&db, revision(2, 0, red)).is_err());
+        assert!(append(&db, revision(2, 1, vec![1])).is_err());
+        for _ in 0..2 {
+            let p = load_workspace_recovery_from_path(&db)
+                .expect("reopen")
+                .expect("head")
+                .project;
+            let image = image::load_from_memory(p.layers[0].layer_png_bytes.as_ref().expect("png"))
+                .expect("decode")
+                .into_rgba8();
+            assert_eq!(image.get_pixel(1, 1).0, [255, 0, 0, 255]);
+            assert_eq!(image.get_pixel(0, 1).0, [9, 2, 3, 255]);
+        }
+        let _ = fs::remove_file(db);
+    }
+
+    #[test]
     fn layer_journal_reopens_replays_and_fences_writers() {
         use layer_recovery::{append, Property};
         let db = temp_workspace_db_path("layer-journal");
@@ -1027,6 +1090,7 @@ mod tests {
         let base = save();
         let revision = |n: u64, opacity: f32| LayerRevision {
             schema: 1,
+            pixel: None,
             checkpoint_id: base.clone(),
             doc_id: "doc".into(),
             epoch: 7,

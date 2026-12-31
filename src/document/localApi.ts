@@ -1,3 +1,4 @@
+import { cropSnapshot, placeImage, type ResultImage } from './patch';
 import { authorize, type Authority } from '../../packages/contracts/access';
 import { checkPlacement, patchToSource } from '../../packages/contracts/snapshot';
 import { useDocumentStore } from '@/stores/document';
@@ -140,17 +141,23 @@ export function createLocalApi(authority: () => Authority, now = () => performan
 
   let capturing = false;
   let expiry: ReturnType<typeof setTimeout> | undefined;
-  async function capture(state: State) {
+  let staged: { snapshotId: string; assetId: string; image: ResultImage } | undefined;
+  async function capture(state: State, local: boolean) {
     const { doc, selection, target, t } = state;
     if (!doc.layers.some((l) => l.id === target.layerId && l.type === 'raster'))
       throw Error('UNSUPPORTED_LAYER');
     if (doc.width * doc.height > 16777216) throw Error('LIMIT');
     const mask = maskFor(state);
+    if (local && (!mask || !state.view.selectionBounds)) throw Error('NO_SELECTION');
+    const region = local
+      ? state.view.selectionBounds!
+      : { x: 0, y: 0, width: doc.width, height: doc.height };
     const png = await getCanvasLayerPng(target.layerId, 'recovery');
     check('layer.snapshot');
     if (!unchanged(state, inspectState())) throw Error('STALE_SNAPSHOT');
     if (!png?.bytes.length || png.bytes.length + (mask?.length ?? 0) > 64 * 1024 * 1024)
       throw Error('ASSET_UNAVAILABLE');
+    const bytes = local ? await cropSnapshot(png.bytes, region) : png.bytes.slice();
     const lease = {
       ...target,
       baseRevision: t.expectedRevision,
@@ -165,9 +172,9 @@ export function createLocalApi(authority: () => Authority, now = () => performan
       maskId = mask ? crypto.randomUUID() : null;
     const imageToDocument = patchToSource(
       { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 },
-      { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 }
+      { a: 1, b: 0, c: 0, d: 1, tx: region.x, ty: region.y }
     );
-    const imageSize = { width: doc.width, height: doc.height };
+    const imageSize = { width: region.width, height: region.height };
     const metadata = {
       ...state.view,
       op: 'layer.snapshot' as const,
@@ -175,7 +182,7 @@ export function createLocalApi(authority: () => Authority, now = () => performan
       targetLayerId: target.layerId,
       image: { assetId, ...imageSize, mimeType: 'image/png', expiresAt: lease.expiresAt },
       imageSize,
-      exportRect: { x: 0, y: 0, ...imageSize },
+      exportRect: region,
       imageToDocument,
       colorSpace: 'srgb',
       alphaMode: 'straight',
@@ -190,10 +197,26 @@ export function createLocalApi(authority: () => Authority, now = () => performan
             }
           : undefined,
     };
-    return { state, lease, metadata, image: png.bytes.slice(), mask, maskId, assetId };
+    return { state, lease, metadata, local, image: bytes, mask, maskId, assetId };
   }
   return async function request(input: unknown) {
     const op = (input as { op?: unknown } | null)?.op;
+    // A stale target cannot accept a write, but the caller can retrieve its own
+    // result for a manual retry until release, supersession or lease expiry.
+    if (op === 'image.result') {
+      exact(input, ['version', 'op', 'snapshotId', 'assetId']);
+      check('image.stage');
+      if (
+        input.version !== 1 ||
+        !current ||
+        !staged ||
+        staged.snapshotId !== input.snapshotId ||
+        staged.assetId !== input.assetId ||
+        !(now() < current.lease.expiresAt)
+      )
+        throw Error('UNKNOWN_ASSET');
+      return staged.image.rgba.slice();
+    }
     if (op === 'document.inspect') {
       exact(input, ['version', 'op']);
       if (input.version !== 1) throw Error('INVALID_REQUEST');
@@ -201,35 +224,56 @@ export function createLocalApi(authority: () => Authority, now = () => performan
       return { ...inspectState().view, op: 'document.inspect' as const };
     }
     if (op === 'layer.snapshot') {
-      exact(input, ['version', 'op', 'target']);
+      const local = (input as { scope?: unknown }).scope === 'selection';
+      exact(input, ['version', 'op', 'target', ...(local ? ['scope'] : [])]);
       if (input.version !== 1) throw Error('INVALID_REQUEST');
       check(op);
       const state = inspectState();
       requireTarget(input.target, state.target);
       if (capturing) throw Error('BUSY');
       capturing = true;
-      const result = await capture(state).finally(() => {
+      const result = await capture(state, local).finally(() => {
         capturing = false;
       });
       check('layer.snapshot');
       if (!unchanged(state, inspectState())) throw Error('STALE_SNAPSHOT');
+      staged = undefined;
       current = result;
       clearTimeout(expiry);
       expiry = setTimeout(() => {
+        staged = undefined;
         current = undefined;
       }, 30000);
       return structuredClone(result.metadata);
     }
-    if (op !== 'asset.read' && op !== 'selection.clear') throw Error('INVALID_REQUEST');
+    if (
+      op !== 'asset.read' &&
+      op !== 'selection.clear' &&
+      op !== 'image.stage' &&
+      op !== 'image.commit' &&
+      op !== 'snapshot.release'
+    )
+      throw Error('INVALID_REQUEST');
     exact(input, [
       'version',
       'op',
       'target',
       'snapshotId',
       ...(op === 'asset.read' ? ['assetId'] : []),
+      ...(op === 'image.stage' ? ['width', 'height', 'rgba'] : []),
+      ...(op === 'image.commit' ? ['assetId', 'sizeMismatchPolicy', 'featherPolicy'] : []),
     ]);
     if (input.version !== 1 || typeof input.snapshotId !== 'string') throw Error('INVALID_REQUEST');
     const snapshotId = input.snapshotId;
+    if (op === 'snapshot.release') {
+      check('layer.snapshot');
+      if (!current || current.lease.snapshotId !== snapshotId) throw Error('STALE_SNAPSHOT');
+      requireTarget(input.target, current.state.target);
+      current = undefined;
+      staged = undefined;
+      clearTimeout(expiry);
+      return { released: true };
+    }
     const validate = (ownWrite = false) => {
       check(op === 'asset.read' ? 'layer.snapshot' : op);
       const active = inspectState(ownWrite);
@@ -269,24 +313,74 @@ export function createLocalApi(authority: () => Authority, now = () => performan
     }
     const { selection, t, target } = record.state;
     if (!selection.hasSelection || !record.mask) throw Error('NO_SELECTION');
-    const ok = await dispatchDocumentAction({
-      type: 'selection.clear',
-      target: {
-        ...t,
-        layerId: target.layerId,
-        selectionGeneration: selection.selectionMaskBuildId,
-        expectedSelectionRevision: selection.selectionMaskRevision,
-        authorized: () => {
-          try {
-            return validate(true) === record;
-          } catch {
-            return false;
-          }
-        },
+    const boundAsset = staged;
+    const bound = {
+      ...t,
+      layerId: target.layerId,
+      selectionGeneration: selection.selectionMaskBuildId,
+      expectedSelectionRevision: selection.selectionMaskRevision,
+      authorized: () => {
+        try {
+          return validate(true) === record && (op !== 'image.commit' || staged === boundAsset);
+        } catch {
+          return false;
+        }
       },
-    });
+    };
+    if (op === 'image.stage') {
+      const { width, height, rgba } = input;
+      if (
+        !record.local ||
+        typeof width !== 'number' ||
+        typeof height !== 'number' ||
+        !Number.isSafeInteger(width) ||
+        !Number.isSafeInteger(height) ||
+        width <= 0 ||
+        height <= 0 ||
+        width * height > 4194304 ||
+        !(rgba instanceof Uint8Array) ||
+        rgba.length !== width * height * 4
+      )
+        throw Error('INVALID_DIMENSIONS');
+      const assetId = crypto.randomUUID();
+      staged = { assetId, snapshotId, image: { width, height, rgba: new Uint8Array(rgba) } };
+      return { version: 1, snapshotId, assetId, width, height, expiresAt: record.lease.expiresAt };
+    }
+    let ok: boolean;
+    if (op === 'image.commit') {
+      const policy = input.sizeMismatchPolicy;
+      if (
+        !record.local ||
+        !staged ||
+        staged.snapshotId !== snapshotId ||
+        input.assetId !== staged.assetId
+      )
+        throw Error('UNKNOWN_ASSET');
+      if (
+        input.featherPolicy !== 'reuse_mask' ||
+        (policy !== 'fit' && policy !== 'cover' && policy !== 'reject')
+      )
+        throw Error('INVALID_REQUEST');
+      const region = record.metadata.exportRect;
+      if (
+        policy === 'reject' &&
+        (region.width !== staged.image.width || region.height !== staged.image.height)
+      )
+        throw Error('SIZE_MISMATCH');
+      ok = await placeImage({
+        target: bound,
+        image: staged.image,
+        region,
+        mask: record.mask,
+        policy,
+      });
+    } else ok = await dispatchDocumentAction({ type: 'selection.clear', target: bound });
     if (!ok) throw Error('REJECTED');
-    if (current === record) current = undefined;
+    if (current === record) {
+      current = undefined;
+      staged = undefined;
+      clearTimeout(expiry);
+    }
     return { ok, revision: t.expectedRevision + 1 };
   };
 }

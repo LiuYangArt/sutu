@@ -89,16 +89,38 @@ pnpm v2:verify:mac
 
 证据位于 artifacts/v2/macos/round6。v2-final.log 记录 `pnpm verify:v2`，e2e.log 记录 `pnpm test:e2e:nightly`，strict-final.log 记录 `pnpm verify:strict`。api-final.log 和 recovery.log 分别对应 `pnpm v2:api`、`pnpm v2:recovery`。原始报告位于 artifacts/v2/tauri/session-wLITQO/report.json 和 artifacts/v2/tauri/session-S1nby8/report.json。前者记录了从 [20,100,200,255] 到透明再撤销到原值的取样和 65536 字节实测蒙版。设备失效仍为注入测试，未验收真实 Present 或数位板。
 
+### 第七轮 · 局部图像置入、离线工具和像素恢复
+
+基线 413499b0。入口为 `pnpm v2:patch`。命令构建带有 phase0-probe 和 custom-protocol 的隔离 Tauri 应用，再启动只读、授权写入、历史与恢复三个新会话。Vite 只构建静态资源。进程之间通过管道通信，没有开发服务器或 HTTP 监听。不会向正在使用的文档写入，也没有接入外部生成服务。
+
+#### 本地 stdio MCP
+
+先在仓库根目录运行 `pnpm v2:patch:build`。MCP 客户端使用仓库作为工作目录，以 Node 直接启动下列命令之一。关闭 stdin 结束会话。标准输出只传逐行 JSON-RPC，独立数据目录打印到标准错误。
+
+```sh
+node scripts/v2/patch-stdio.mjs
+node scripts/v2/patch-stdio.mjs --allow-fixture-write
+```
+
+- 协商版本 2025-06-18，支持 initialize、notifications/initialized、ping、tools/list、tools/call。只读公开 inspect 和 snapshot，授权启动时才列出 place。每次工具调用串行处理，启动参数控制本次会话授权，请求参数不能提升权限。只供可信本地代码使用，尚无外部插件沙箱或用户文档授权 UI。
+- 工具只访问本进程创建的 256×256 测试画布。宿主校验 docId、无文件路径、权限、能力和代次。snapshot 返回活动层选区 PNG、原始 R8 蒙版和坐标。place 要求 snapshotId、width、height、rgba 和 policy，输入为逐行 sRGB 直通 alpha RGBA8 的标准 Base64，宽高各限 512。没有文件路径、任意命令、网络或历史工具。audit.jsonl 记录会话授权、请求、拒绝、提交、退出，不记录图像数据。日志为本地诊断记录，未实现防篡改存储。
+- src/document/localApi.ts 在第六轮基础上增加可选 scope=selection、image.stage、image.commit、image.result 和 snapshot.release。每个实例只保留一份快照和一个结果，30 秒到期，替换、释放和成功提交都会使旧身份失效。目标漂移后仍可在原租约内取回自己的暂存结果，不能直接写到新目标。暂未提供跨会话资产固定。导出先读完整图层再裁剪，保留原有画布预算，本地 API 暂存上限 4,194,304 像素。
+- src/document/patch.ts 与 Canvas/layerOperations/placeImage.ts 按选区原点对齐，使用像素中心最近邻采样。reject 要求同尺寸，fit 居中保留未覆盖像素，cover 居中裁剪。按原始 R8 只混合一次，支持透明替换。仅允许未锁定的非背景栅格层。复核写令牌与授权后发布一条带区域的 CPU 历史，失败回滚。暂未支持附加羽化、合成图、新建图层或广色域。
+- schema 2 在现有 SQLite 恢复记录中保存单层同一矩形的最终 RGBA，最多 65,536 像素，基线最多 16,777,216 像素，要求无偏移的匹配尺寸 PNG。保留 schema 1 属性恢复。不同区域或其它像素编辑会中断连续日志，需下次完整保存。SQLite 确认前仍可能丢失变更。此处只测受控置入及对应撤销重做，没有覆盖任意笔画、多块事务或真实掉电。
+- BlendModeOptions 由图层面板和渐变工具栏共用。历史面板通过 canvasHistory 注册接口跳转，移除 window.__canvasHistoryJumpTo 及两处允许量。
+
+证据位于 artifacts/v2/macos/round7。patch-final.log 包含 stdio 测试与三次独立应用启动结果，audit.log 和 integrity.log 记录授权及数据库检查。原始会话分别为 artifacts/v2/tauri/patch-FVVZv0、patch-rFIBZV、patch-757zqZ。最后一组只在初始状态触发完整保存。四次逐字节比对活动图层 PNG 与恢复 PNG 的解码结果，每次 262144 字节，检查点保持 ws_bench_6b364d5a1a5d0dd0，历史深度为 1、2、1、2，日志序号最终为 3。v2.log、panel-final.log、workspace.log、large.log 和 strict-final.log 对应自动回归。未复测真实笔、Present 或 Windows 真机。
+
 ### 里程碑跟踪
 
 | 范围 | 当前交付 | 下一步与依赖 |
 | --- | --- | --- |
 | 宿主与输入 | 第 1 至 4 轮隔离原型、回放和采集校验 | 先补可审计的真实 Present 关联，再做双平台实笔、焦点和性能验收。默认宿主保持 Tauri |
 | 格式与构建 | 第 3 轮共享核心、ABR 和 WASM 边界 | 逐格式迁移剩余宿主适配，维持兼容文件和 ABI 回归 |
-| 四层写入口 | selection.clear、layer.opacity、layer.blendMode、属性历史、layer.fill | 补通用历史、移动与多图层事务。移动需先区分既有浮动历史失败 |
-| 保存与恢复 | 已提交检查点和图层属性增量 | 接入像素瓦片需原子发布、空间预算、故障注入及重启验证 |
-| API、AI 与 SDK | 本地查询、PNG/R8 租约、权限与清空选区 | 补显式授权和审计、局部导出及快照图像置入，再接 MCP |
-| UI 原语 | 图层与笔刷共用不透明度输入 | 抽取混合菜单，保留键盘、悬停取消和可访问性测试 |
+| 四层写入口 | selection.clear、layer.opacity、layer.blendMode、属性历史、layer.fill、image.commit | 补通用历史、移动与多图层事务。移动需先区分既有浮动历史失败 |
+| 保存与恢复 | 已提交检查点、图层属性、单区域像素增量 | 扩展多区域原子发布、空间预算、掉电与重启验证 |
+| API、AI 与 SDK | 本地查询、局部快照、置入、隔离 stdio MCP 与审计 | 用户文档需显式授权、预览、撤权与资产保留。先做隔离回归 |
+| UI 原语 | 不透明度输入、混合模式选项、历史跳转接口 | 补对话框与面板生命周期，保留键盘和可访问性测试 |
 | ArtBoard | 本轮未接入外部项目 | 等待 SDK 权限、独立进程协议与隔离测试，再单独交付 daemon 和插件 |
 
 ### 真机入口和证据门槛

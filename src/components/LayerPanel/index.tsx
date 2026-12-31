@@ -1,3 +1,4 @@
+import { BlendModeOptions } from '@/components/BlendModeOptions';
 import { OpacityRange } from '@/components/OpacityRange';
 import { dispatchLayerAction } from '@/document/actions';
 import { commitLayerProperties } from '@/document/layerProperties';
@@ -8,7 +9,7 @@ import { useToastStore } from '@/stores/toast';
 import { useI18n } from '@/i18n';
 import { executeCommandById, isShortcutEventConsumed } from '@/commands/runtime';
 import { useShortcutLabel, useShortcutStore } from '@/shortcuts/store';
-import { BLEND_MODE_MENU_ITEMS, getBlendModeLabelKey } from '@/utils/blendModeMenu';
+import { getBlendModeLabelKey } from '@/utils/blendModeMenu';
 import { getNextAutoLayerName } from '@/utils/layerName';
 import { useStableScrollbarDrag } from '@/hooks/useStableScrollbarDrag';
 
@@ -981,30 +982,15 @@ export function LayerPanel(): JSX.Element {
               ref={blendDropdownScroll.containerRef}
               {...blendDropdownScroll.events}
             >
-              {BLEND_MODE_MENU_ITEMS.map((item) => {
-                if (item.kind === 'separator') {
-                  return <div key={item.key} className="blend-mode-divider" aria-hidden />;
-                }
-                const isActive = item.value === activeBlendMode;
-                return (
-                  <button
-                    key={item.value}
-                    type="button"
-                    role="option"
-                    aria-selected={isActive}
-                    className={`blend-mode-option ${isActive ? 'active' : ''}`}
-                    onMouseEnter={() => previewBatchLayerBlendMode(item.value)}
-                    onFocus={() => previewBatchLayerBlendMode(item.value)}
-                    onClick={() => {
-                      clearBlendModePreview();
-                      applyBatchLayerBlendMode(item.value);
-                      setBlendMenuOpen(false);
-                    }}
-                  >
-                    {t(item.labelKey)}
-                  </button>
-                );
-              })}
+              <BlendModeOptions
+                active={activeBlendMode}
+                preview={previewBatchLayerBlendMode}
+                choose={(mode) => {
+                  clearBlendModePreview();
+                  applyBatchLayerBlendMode(mode);
+                  setBlendMenuOpen(false);
+                }}
+              />
             </div>
           )}
         </div>

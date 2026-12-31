@@ -78,7 +78,6 @@
   "src/components/Canvas/useGlobalExports.ts": {
     "runtime probe": 1,
     "__canvasFillLayer": 3,
-    "__canvasHistoryJumpTo": 3,
     "__canvasClearLayer": 5,
     "__canvasDuplicateLayer": 3,
     "__canvasDuplicateActiveLayer": 3,
@@ -100,9 +99,6 @@
   "src/components/DebugPanel/hooks/useDebugPanelController.ts": {
     "runtime probe": 1,
     "__canvasClearLayer": 8
-  },
-  "src/components/HistoryPanel/index.tsx": {
-    "__canvasHistoryJumpTo": 2
   },
   "src/components/LayerPanel/index.tsx": {
     "__canvasBeforeLayerMutation": 1,

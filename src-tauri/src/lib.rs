@@ -224,6 +224,7 @@ pub fn run() {
             build_not_found()
         })
         .invoke_handler(tauri::generate_handler![
+            commands::fixture_exchange,
             commands::v2_monotonic_us,
             commands::init_tablet,
             commands::switch_tablet_backend,

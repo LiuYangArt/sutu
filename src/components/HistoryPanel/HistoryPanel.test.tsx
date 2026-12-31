@@ -1,13 +1,10 @@
+import { registerCanvasHistory } from '@/commands/canvasHistory';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { Layer } from '@/stores/document';
 import type { SelectionSnapshot } from '@/stores/selection';
 import { useHistoryStore } from '@/stores/history';
 import { HistoryPanel } from './index';
-
-type HistoryPanelWindow = Window & {
-  __canvasHistoryJumpTo?: (targetIndex: number) => Promise<boolean>;
-};
 
 function createLayer(id: string, name: string): Layer {
   return {
@@ -51,9 +48,10 @@ function seedMixedTimeline(): void {
 }
 
 describe('HistoryPanel', () => {
+  let dispose: (() => void) | undefined;
   beforeEach(() => {
     useHistoryStore.getState().clear();
-    delete (window as HistoryPanelWindow).__canvasHistoryJumpTo;
+    return () => dispose?.();
   });
 
   it('renders empty state when there is no history', () => {
@@ -76,10 +74,10 @@ describe('HistoryPanel', () => {
     expect(futureItem).toHaveClass('history-panel__item--future');
   });
 
-  it('calls __canvasHistoryJumpTo with correct timeline index on click', async () => {
+  it('calls the mounted history handler with correct timeline index on click', async () => {
     seedMixedTimeline();
     const jumpToSpy = vi.fn(async () => true);
-    (window as HistoryPanelWindow).__canvasHistoryJumpTo = jumpToSpy;
+    dispose = registerCanvasHistory({ undo: vi.fn(), redo: vi.fn(), jump: jumpToSpy });
 
     render(<HistoryPanel />);
 
@@ -99,7 +97,7 @@ describe('HistoryPanel', () => {
           resolveJump = () => resolve(true);
         })
     );
-    (window as HistoryPanelWindow).__canvasHistoryJumpTo = jumpToSpy;
+    dispose = registerCanvasHistory({ undo: vi.fn(), redo: vi.fn(), jump: jumpToSpy });
 
     render(<HistoryPanel />);
     const targetButton = screen.getByRole('button', { name: /Layer Properties/i });

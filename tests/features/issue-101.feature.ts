@@ -11,9 +11,7 @@ import { useHistoryStore } from '@/stores/history';
 import { HistoryPanel } from '@/components/HistoryPanel';
 import { useKeyboardShortcuts } from '@/components/Canvas/useKeyboardShortcuts';
 
-type HistoryPanelWindow = Window & {
-  __canvasHistoryJumpTo?: (targetIndex: number) => Promise<boolean>;
-};
+import { registerCanvasHistory } from '@/commands/canvasHistory';
 
 function createLayer(id: string, name: string): Layer {
   return {
@@ -66,9 +64,10 @@ function seedMixedTimeline(): void {
 }
 
 describe('[Feature]: 增加历史记录面板', () => {
+  let dispose: (() => void) | undefined;
   beforeEach(() => {
     useHistoryStore.getState().clear();
-    delete (window as HistoryPanelWindow).__canvasHistoryJumpTo;
+    return () => dispose?.();
   });
 
   it('shows full timeline including redo entries and highlights current step', () => {
@@ -85,7 +84,7 @@ describe('[Feature]: 增加历史记录面板', () => {
   it('jumps to selected timeline step when clicking an entry', async () => {
     seedMixedTimeline();
     const jumpToSpy = vi.fn(async () => true);
-    (window as HistoryPanelWindow).__canvasHistoryJumpTo = jumpToSpy;
+    dispose = registerCanvasHistory({ undo: vi.fn(), redo: vi.fn(), jump: jumpToSpy });
 
     render(React.createElement(HistoryPanel));
     fireEvent.click(screen.getByRole('button', { name: /Layer Properties/i }));

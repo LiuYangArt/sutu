@@ -330,7 +330,7 @@ export function useGlobalExports({
       __getFlattenedImageDataRaw?: () => Promise<ImageData | null>;
       __getThumbnail?: () => Promise<string | undefined>;
       __getThumbnailBytes?: () => Promise<number[] | undefined>;
-      __canvasHistoryJumpTo?: (targetIndex: number) => Promise<boolean>;
+
       __canvasClearLayer?: () => void;
       __canvasDuplicateLayer?: (from: string, to: string) => void;
       __canvasDuplicateActiveLayer?: () => void;
@@ -424,11 +424,11 @@ export function useGlobalExports({
         ? fillActiveLayer(action.color)
         : handleClearSelection(action.target)
     );
-    const unregisterHistory = registerCanvasHistory({ undo: handleUndo, redo: handleRedo });
-    win.__canvasHistoryJumpTo = async (targetIndex: number) => {
-      if (!Number.isInteger(targetIndex)) return false;
-      return (await jumpToHistoryIndex?.(targetIndex)) ?? false;
-    };
+    const unregisterHistory = registerCanvasHistory({
+      undo: handleUndo,
+      redo: handleRedo,
+      jump: jumpToHistoryIndex,
+    });
     win.__canvasClearLayer = handleClearLayer;
     win.__canvasDuplicateLayer = handleDuplicateLayer;
     if (handleDuplicateActiveLayer) {
@@ -919,7 +919,7 @@ export function useGlobalExports({
       delete win.__getThumbnail;
       delete win.__getThumbnailBytes;
       unregisterHistory();
-      delete win.__canvasHistoryJumpTo;
+
       delete win.__canvasClearLayer;
       delete win.__canvasDuplicateLayer;
       delete win.__canvasDuplicateActiveLayer;

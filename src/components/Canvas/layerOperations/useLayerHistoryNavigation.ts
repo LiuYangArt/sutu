@@ -1,3 +1,4 @@
+import { beginPixelEdit } from '@/document/layerRecovery';
 import { replayLayerProperties } from '@/document/layerProperties';
 import { getDocumentSessionEpoch } from '@/stores/desktopWorkspaceState';
 import { replayClear } from './clearSelectionRuntime';
@@ -263,6 +264,10 @@ export function useLayerHistoryNavigation({
           if (currentImageData) {
             entry.afterImage = currentImageData;
           }
+          const journal =
+            entry.entryId.startsWith('image-placement-') && entry.snapshotRegion
+              ? beginPixelEdit(entry.layerId, entry.snapshotRegion)
+              : undefined;
           if (entry.snapshotRegion) {
             const { x, y } = entry.snapshotRegion;
             renderer.setLayerImageData(entry.layerId, entry.beforeImage, x, y);
@@ -274,6 +279,7 @@ export function useLayerHistoryNavigation({
             applySelectionSnapshot('undo', entry.selectionBefore);
           }
           markLayerDirty(entry.layerId);
+          journal?.(entry.beforeImage);
           renderStableFrame('undo');
           queueThumbnail('undo', entry.layerId);
           break;
@@ -591,6 +597,10 @@ export function useLayerHistoryNavigation({
           return false;
         }
 
+        const journal =
+          entry.entryId.startsWith('image-placement-') && entry.snapshotRegion
+            ? beginPixelEdit(entry.layerId, entry.snapshotRegion)
+            : undefined;
         if (entry.snapshotRegion) {
           const { x, y } = entry.snapshotRegion;
           renderer.setLayerImageData(entry.layerId, entry.afterImage, x, y);
@@ -601,6 +611,7 @@ export function useLayerHistoryNavigation({
           applySelectionSnapshot('redo', entry.selectionAfter);
         }
         markLayerDirty(entry.layerId);
+        journal?.(entry.afterImage);
         renderStableFrame('redo');
         queueThumbnail('redo', entry.layerId);
         break;

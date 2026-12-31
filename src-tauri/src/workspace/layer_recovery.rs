@@ -1,6 +1,9 @@
 // One compact redo image per recoverable checkpoint. All property values are absolute.
-// Never rewrite historical checkpoints or retain pixel blobs in this journal.
+// Schema 2 additionally retains one bounded absolute pixel patch.
+#[path = "pixel_recovery.rs"]
+mod pixel_recovery;
 use super::*;
+pub(super) use pixel_recovery::PixelPatch;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -22,6 +25,8 @@ pub struct LayerRevision {
     pub expected_revision: u64,
     pub revision: u64,
     pub properties: Vec<Property>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pixel: Option<PixelPatch>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -82,7 +87,7 @@ fn read(db: &Connection, base: &str) -> Result<Option<Journal>, String> {
         return Err("Damaged recovery journal".into());
     }
     let j: Journal = serde_json::from_str(&json).map_err(|e| e.to_string())?;
-    if j.latest.schema != 1
+    if j.latest.schema != if j.latest.pixel.is_some() { 2 } else { 1 }
         || j.latest.checkpoint_id != base
         || j.values
             .iter()
@@ -98,7 +103,7 @@ pub fn append_layer_revision(request: LayerRevision) -> Result<u64, String> {
 }
 
 pub(super) fn append(path: &Path, request: LayerRevision) -> Result<u64, String> {
-    if request.schema != 1
+    if request.schema != if request.pixel.is_some() { 2 } else { 1 }
         || request.doc_id.is_empty()
         || request.doc_id.len() > 128
         || request.epoch == 0
@@ -130,6 +135,15 @@ pub(super) fn append(path: &Path, request: LayerRevision) -> Result<u64, String>
                 && j.latest.epoch == request.epoch
                 && j.latest.revision == request.expected_revision =>
         {
+            if let Some(previous) = &j.latest.pixel {
+                if !request
+                    .pixel
+                    .as_ref()
+                    .is_some_and(|p| previous.same_region(p))
+                {
+                    return Err("Changed journal region".into());
+                }
+            }
             j.values
         }
         None if request.expected_revision == 0 => BTreeMap::new(),
@@ -148,6 +162,12 @@ pub(super) fn append(path: &Path, request: LayerRevision) -> Result<u64, String>
             return Err("Missing or duplicate recovery layer".into());
         }
         values.insert(p.layer_id.clone(), p.clone());
+    }
+    if let Some(p) = &request.pixel {
+        if !values.contains_key(&p.layer_id) {
+            return Err("Unknown pixel layer".into());
+        }
+        p.check(&tx, base)?;
     }
     let revision = request.revision;
     let journal = Journal {
@@ -176,6 +196,19 @@ pub(super) fn replay(
     let ids: HashSet<_> = project.layers.iter().map(|l| &l.id).collect();
     if ids.len() != project.layers.len() || !j.values.keys().all(|id| ids.contains(id)) {
         return Err("Invalid recovery layer identity".into());
+    }
+    if let Some(p) = &j.latest.pixel {
+        p.check(db, base)?;
+        let layer = project
+            .layers
+            .iter_mut()
+            .find(|l| l.id == p.layer_id)
+            .ok_or("Missing pixel layer")?;
+        let bytes = layer
+            .layer_png_bytes
+            .as_deref()
+            .ok_or("Missing pixel source")?;
+        layer.layer_png_bytes = Some(p.apply(bytes, project.width, project.height)?);
     }
     for layer in &mut project.layers {
         if let Some(p) = j.values.get(&layer.id) {

@@ -1,6 +1,11 @@
 // Host-issued grants for trusted code. This is not process isolation.
 export type Grant = 'canvas:read' | 'canvas:write';
-export type Capability = 'document.inspect' | 'layer.snapshot' | 'selection.clear';
+export type Capability =
+  | 'document.inspect'
+  | 'layer.snapshot'
+  | 'selection.clear'
+  | 'image.stage'
+  | 'image.commit';
 export interface Authority {
   pluginId: string;
   generation: number;
@@ -18,7 +23,9 @@ export function authorize(host: Authority, operation: Capability) {
   )
     throw Error('UNTRUSTED');
   const needs: Grant[] =
-    operation === 'selection.clear' ? ['canvas:read', 'canvas:write'] : ['canvas:read'];
+    operation === 'selection.clear' || operation === 'image.commit' || operation === 'image.stage'
+      ? ['canvas:read', 'canvas:write']
+      : ['canvas:read'];
   if (needs.some((p) => !host.declared.includes(p) || !host.granted.includes(p)))
     throw Error('DENIED');
   if (!host.capabilities.includes(operation)) throw Error('UNSUPPORTED_CAPABILITY');

@@ -1,3 +1,5 @@
+import { registerPlacement } from '@/document/patch';
+import { requestPlacement } from './layerOperations/placeImage';
 import { requestFill } from './layerOperations/fillLayer';
 import { commitLayerProperties } from '@/document/layerProperties';
 import { beginLayerEdit, setLayerPreview } from '@/document/layerRecovery';
@@ -5,7 +7,7 @@ import { documentWriteActive, documentTarget, sameDocument } from '@/document/tr
 import { waitForCanvasEdits } from './layerOperations/canvasEditOrder';
 import type { WriteTarget } from '@/document/transactions';
 import { updateWhenLayerReady } from './canvasRuntime/gpuBackgroundSyncScheduler';
-import { useCallback, useRef } from 'react';
+import { useCallback, useRef, useEffect } from 'react';
 import { useSelectionStore } from '@/stores/selection';
 import { requestClear } from './layerOperations/clearSelectionRuntime';
 import { useDocumentStore, type Layer, type ResizeCanvasOptions } from '@/stores/document';
@@ -315,6 +317,32 @@ export function useLayerOperations({
   );
 
   // Fill active layer with a color (Alt+Backspace shortcut)
+  useEffect(
+    () =>
+      registerPlacement((p) =>
+        requestPlacement(
+          {
+            layerRendererRef,
+            clearRuntime,
+            hasPendingGpuCpuSyncTiles,
+            syncGpuLayerForHistory,
+            markLayerDirty,
+            compositeAndRender,
+            updateThumbnail,
+          },
+          p
+        )
+      ),
+    [
+      layerRendererRef,
+      clearRuntime,
+      hasPendingGpuCpuSyncTiles,
+      syncGpuLayerForHistory,
+      markLayerDirty,
+      compositeAndRender,
+      updateThumbnail,
+    ]
+  );
   const fillActiveLayer = useCallback(
     (color: string) =>
       requestFill(

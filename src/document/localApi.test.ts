@@ -136,3 +136,46 @@ it('rechecks revocation at publication and rejects unknown fields and target cha
     detach();
   }
 });
+
+it('binds staged bytes to one asset, permits recovery after selection drift, and releases it', async () => {
+  const patch = await import('./patch');
+  const crop = vi.spyOn(patch, 'cropSnapshot').mockResolvedValue(new Uint8Array([5, 6]));
+  try {
+    host.capabilities = [...host.capabilities, 'image.stage', 'image.commit'];
+    const { call, query } = await setup();
+    const snapshot = await call({ ...query, scope: 'selection' });
+    if (!('snapshotId' in snapshot)) throw Error('missing snapshot');
+    const ref = { version: 1, target: query.target, snapshotId: snapshot.snapshotId };
+    const rgba = new Uint8Array([255, 0, 0, 255]);
+    const stage = { ...ref, op: 'image.stage', width: 1, height: 1, rgba };
+    await expect(call({ ...stage, width: 2 })).rejects.toThrow('INVALID_DIMENSIONS');
+    const first = await call(stage);
+    const last = await call(stage);
+    if (!('assetId' in first) || !('assetId' in last)) throw Error('missing asset');
+    rgba.fill(0);
+    const commit = {
+      ...ref,
+      op: 'image.commit',
+      assetId: last.assetId,
+      sizeMismatchPolicy: 'reject',
+      featherPolicy: 'reuse_mask',
+    };
+    await expect(call({ ...commit, assetId: first.assetId })).rejects.toThrow('UNKNOWN_ASSET');
+    await expect(call(commit)).rejects.toThrow('SIZE_MISMATCH');
+    useSelectionStore.getState().deselectAll();
+    await expect(call({ ...commit, sizeMismatchPolicy: 'cover' })).rejects.toThrow(
+      'STALE_SNAPSHOT'
+    );
+    const readResult = {
+      version: 1,
+      op: 'image.result',
+      snapshotId: ref.snapshotId,
+      assetId: last.assetId,
+    };
+    expect(await call(readResult)).toEqual(new Uint8Array([255, 0, 0, 255]));
+    await call({ ...ref, op: 'snapshot.release' });
+    await expect(call(readResult)).rejects.toThrow('UNKNOWN_ASSET');
+  } finally {
+    crop.mockRestore();
+  }
+});
