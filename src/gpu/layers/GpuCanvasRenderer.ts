@@ -1,6 +1,7 @@
 import { copyHistoryTiles } from './gpuTransformHistory';
 import { markLayerContentChanged } from '@/stores/canvasContentActivity';
 import { createRendererCorePipelines } from './gpuCanvasRendererPipelines';
+import { commitSelectionClear, type ClearRequest } from './gpuCanvasRendererSelectionClear';
 import { GpuLayerStore, type TileCoord, type TileRect } from './GpuLayerStore';
 import { TileResidencyManager } from './TileResidencyManager';
 import { SelectionMaskGpu, type SelectionGpuR8Upload } from './SelectionMaskGpu';
@@ -113,7 +114,6 @@ import type {
   GpuGradientRenderParams,
   GpuRenderableLayer,
   GpuTransformRenderParams,
-  SparseScratchCompositeSource,
   StrokeCompositeMode,
 } from '../types';
 import {
@@ -122,85 +122,16 @@ import {
   createSolidTextureUnorm,
 } from './gpuCanvasRendererUtils';
 
-interface GpuCanvasRendererOptions {
-  tileSize: number;
-  layerFormat: GPUTextureFormat;
-  width?: number;
-  height?: number;
-}
-interface RenderFrameParams {
-  layerId: string;
-  scratchTexture: GPUTexture | null;
-  strokeOpacity: number;
-  compositeMode?: StrokeCompositeMode;
-  renderScale: number;
-}
-interface CommitStrokeParams {
-  layerId: string;
-  scratchTexture?: GPUTexture | null;
-  scratchSource?: SparseScratchCompositeSource | null;
-  dirtyRect: Rect;
-  strokeOpacity: number;
-  compositeMode: StrokeCompositeMode;
-  renderScale: number;
-  applyDither: boolean;
-  ditherStrength: number;
-  baseLayerCanvas?: HTMLCanvasElement | null;
-  historyCapture?: CommitStrokeHistoryCapture;
-}
-
-interface RenderLayerStackFrameParams {
-  layers: GpuRenderableLayer[];
-  activeLayerId: string | null;
-  scratchTexture: GPUTexture | null;
-  scratchSource?: SparseScratchCompositeSource | null;
-  scratchDirtyRect?: Rect | null;
-  scratchUpdateRect?: Rect | null;
-  scratchStrokeSessionId?: number | null;
-  strokeOpacity: number;
-  compositeMode?: StrokeCompositeMode;
-  renderScale: number;
-  gradientPreview?: GpuGradientRenderParams | null;
-  curvesPreview?: GpuCurvesRenderParams | null;
-  transformPreview?: GpuTransformRenderParams | null;
-  tilingPreview?: RenderLayerStackTilingPreviewParams | null;
-}
-
-interface RenderLayerStackGradientPreviewFrameParams {
-  layers: GpuRenderableLayer[];
-  activeLayerId: string | null;
-  gradient: GpuGradientRenderParams;
-  tilingPreviewEnabled?: boolean;
-  tilingPreviewLayout?: TilingPreviewLayout;
-}
-
-interface RenderLayerStackCurvesPreviewFrameParams {
-  layers: GpuRenderableLayer[];
-  activeLayerId: string | null;
-  curves: GpuCurvesRenderParams;
-  tilingPreviewEnabled?: boolean;
-  tilingPreviewLayout?: TilingPreviewLayout;
-}
-
-interface RenderLayerStackTilingPreviewParams {
-  enabled: boolean;
-  layout?: TilingPreviewLayout;
-}
-
-export interface GpuLayerStackCacheStats {
-  enabled: boolean;
-  belowCacheHits: number;
-  belowCacheMisses: number;
-  belowCacheTileCount: number;
-  aboveCacheHits?: number;
-  aboveCacheMisses?: number;
-  aboveCacheTileCount?: number;
-  composedCacheHits?: number;
-  composedCacheMisses?: number;
-  composedCacheTileCount?: number;
-  activeVisibleTileCount?: number;
-  lastInvalidationReason: string | null;
-}
+import type {
+  GpuCanvasRendererOptions,
+  RenderFrameParams,
+  CommitStrokeParams,
+  RenderLayerStackFrameParams,
+  RenderLayerStackGradientPreviewFrameParams,
+  RenderLayerStackCurvesPreviewFrameParams,
+  GpuLayerStackCacheStats,
+} from './gpuCanvasRendererFrameTypes';
+export type { GpuLayerStackCacheStats } from './gpuCanvasRendererFrameTypes';
 
 const DEFAULT_DITHER_STRENGTH = 1.0;
 const UNIFORM_STRUCT_BYTES = 80;
@@ -215,6 +146,8 @@ const SELECTION_FILL_UNIFORM_BYTES = 48;
 const INITIAL_SELECTION_FILL_UNIFORM_SLOTS = 1024;
 const TRANSFORM_UNIFORM_BYTES = 144;
 const INITIAL_TRANSFORM_UNIFORM_SLOTS = 1024;
+const lostDevices = new WeakSet<GPUDevice>();
+
 export class GpuCanvasRenderer {
   private device: GPUDevice;
   private canvas: HTMLCanvasElement;
@@ -254,6 +187,7 @@ export class GpuCanvasRenderer {
   private curvesLut: CurvesLut;
   private selectionFillBindGroupLayout: GPUBindGroupLayout;
   private selectionFillPipeline: GPURenderPipeline;
+  private selectionClearPipeline: GPURenderPipeline;
   private selectionFillUniformBuffer: GPUBuffer;
   private selectionFillUniformStride: number;
   private selectionFillUniformSlots: number;
@@ -312,6 +246,7 @@ export class GpuCanvasRenderer {
 
   constructor(device: GPUDevice, canvas: HTMLCanvasElement, options: GpuCanvasRendererOptions) {
     this.device = device;
+    void device.lost?.then(() => lostDevices.add(device));
     this.canvas = canvas;
     this.context = canvas.getContext('webgpu') as GPUCanvasContext;
     if (!this.context) {
@@ -418,6 +353,7 @@ export class GpuCanvasRenderer {
     this.curvesLut = new CurvesLut(device);
     this.selectionFillBindGroupLayout = corePipelines.selectionFillBindGroupLayout;
     this.selectionFillPipeline = corePipelines.selectionFillPipeline;
+    this.selectionClearPipeline = corePipelines.selectionClearPipeline;
     this.selectionFillUniformStride = alignTo(
       SELECTION_FILL_UNIFORM_BYTES,
       device.limits.minUniformBufferOffsetAlignment
@@ -662,9 +598,11 @@ export class GpuCanvasRenderer {
   releaseTransformSources(sourceIds?: readonly string[]): void {
     releaseTransformSourceTextures(this.device, this.transformSourceTextures, sourceIds);
   }
+  hasLayerBaseline(layerId: string, revision: number): boolean {
+    return this.layerRevisions.get(layerId) === revision;
+  }
   syncEmptyLayer(layerId: string, revision: number): void {
-    const prevRevision = this.layerRevisions.get(layerId);
-    if (prevRevision === revision) return;
+    if (this.hasLayerBaseline(layerId, revision)) return;
     this.layerStore.removeLayer(layerId);
     this.layerStore.ensureLayer(layerId);
     this.layerRevisions.set(layerId, revision);
@@ -674,15 +612,13 @@ export class GpuCanvasRenderer {
 
   syncLayerFromCanvas(layerId: string, canvas: HTMLCanvasElement, revision: number): void {
     this.residencyHelper.rememberLayerCanvas(layerId, canvas);
-    const prevRevision = this.layerRevisions.get(layerId);
-    if (prevRevision === revision) return;
+    if (this.hasLayerBaseline(layerId, revision)) return;
     this.layerStore.uploadLayerFromCanvas(layerId, canvas);
     this.layerStore.unpinLayer(layerId);
     this.layerRevisions.set(layerId, revision);
     this.composedTileCache.markAllDirty();
     this.bumpLayerContentGeneration(layerId);
   }
-
   syncLayerTilesFromCanvas(layerId: string, canvas: HTMLCanvasElement, tiles: TileCoord[]): void {
     this.residencyHelper.rememberLayerCanvas(layerId, canvas);
     this.layerStore.uploadTilesFromCanvas(layerId, canvas, tiles);
@@ -1566,6 +1502,32 @@ export class GpuCanvasRenderer {
     return tiles;
   }
 
+  commitSelectionClear(req: ClearRequest) {
+    if (lostDevices.has(this.device)) throw Error('Selection clear rejected after GPU device loss');
+    if (this.layerFormat !== 'rgba8unorm') return 'format';
+    return commitSelectionClear(
+      {
+        device: this.device,
+        size: this.tileSize,
+        width: this.width,
+        height: this.height,
+        store: this.layerStore,
+        mask: this.selectionMask,
+        white: this.whiteMaskView,
+        layout: this.selectionFillBindGroupLayout,
+        pipeline: this.selectionClearPipeline,
+        restore: (coord) =>
+          this.residencyHelper.ensureTileResident(this.layerStore, req.layerId, coord),
+        rollback: (payload) => this.applyHistoryTiles(payload),
+        invalidate: (coords) => {
+          this.invalidateComposedTilesForCoords(coords);
+          this.bumpLayerContentGeneration(req.layerId);
+        },
+      },
+      req
+    );
+  }
+
   commitSelectionFill(params: CommitSelectionFillParams): TileCoord[] {
     return commitSelectionFillEffect(this.createColorEffectContext(), params);
   }
@@ -1774,6 +1736,7 @@ export class GpuCanvasRenderer {
     layerId: string;
     tiles: GpuStrokeHistoryTileApplyItem[];
   }): TileCoord[] {
+    if (lostDevices.has(this.device)) throw Error('Cannot replay history after GPU device loss');
     const appliedTiles = copyHistoryTiles(
       this.device,
       this.layerStore,
@@ -1789,6 +1752,8 @@ export class GpuCanvasRenderer {
   }
 
   async readbackTilesToLayer(params: ReadbackTarget): Promise<void> {
+    if (lostDevices.has(this.device))
+      throw Error('Cannot read pending tiles after GPU device loss');
     await readbackTilesToLayer(this.createReadbackContext(), params);
   }
 

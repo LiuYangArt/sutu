@@ -7,6 +7,25 @@ import type { LayerRenderer } from '@/utils/layerRenderer';
 import type { LayerPropsChange, StrokeEntry, StrokeSnapshotMode } from '@/stores/history';
 
 export interface UseLayerOperationsParams {
+  clearRuntime?: {
+    commit?: (request: {
+      id: string;
+      entryId: string;
+      mask: ImageData;
+      revision: number;
+      region: import('./clearSelectionCpu').ClearRegion;
+      binary: boolean;
+      valid: () => boolean;
+    }) => false | { x: number; y: number }[];
+    replay?: (
+      id: string,
+      key: string,
+      direction: 'undo' | 'redo'
+    ) => { tiles: { x: number; y: number }[]; sync: boolean } | null;
+    finish: () => Promise<void>;
+    busy: () => boolean;
+    upload: (id: string, tiles: { x: number; y: number }[]) => boolean;
+  };
   layerRendererRef: RefObject<LayerRenderer | null>;
   activeLayerId: string | null;
   layers: Layer[];

@@ -1,3 +1,4 @@
+import { waitForCanvasEdits } from '../layerOperations/canvasEditOrder';
 import { useCallback, useEffect, type MutableRefObject, type RefObject } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
 import type {
@@ -181,6 +182,8 @@ export function useCanvasGpuDisplayAndExportHelpers({
       canvasY: number,
       sampleSize: EyedropperSampleSize
     ): Promise<string | null> => {
+      const prior = waitForCanvasEdits(layerRendererRef);
+      if (prior) await prior;
       finalizeFloatingSelectionForExport();
       const gpuRenderer = gpuRendererRef.current;
       if (gpuDisplayActive && gpuRenderer) {
@@ -232,14 +235,17 @@ export function useCanvasGpuDisplayAndExportHelpers({
       }
       void (async () => {
         try {
-          const synced = await syncGpuLayerToCpu(prevLayerId);
+          await waitForCanvasEdits(layerRendererRef);
+          const synced = gpuDisplayActive
+            ? await syncGpuLayerToCpu(prevLayerId)
+            : (await syncAllPendingGpuLayersToCpu()) > 0;
           if (synced && !gpuDisplayActive) {
             compositeAndRender();
           }
-        } finally {
-          if (!gpuDisplayActive) {
-            setKeepGpuCanvasVisible(false);
-          }
+          if (!gpuDisplayActive) setKeepGpuCanvasVisible(false);
+        } catch (error) {
+          console.error('[Canvas] Display transition could not synchronize GPU pixels', error);
+          throw error;
         }
       })();
     }
@@ -256,6 +262,8 @@ export function useCanvasGpuDisplayAndExportHelpers({
     prevGpuDisplayLayerIdRef,
     setKeepGpuCanvasVisible,
     syncGpuLayerToCpu,
+    syncAllPendingGpuLayersToCpu,
+    layerRendererRef,
   ]);
 
   const showGpuCanvas = gpuDisplayActive || keepGpuCanvasVisible;

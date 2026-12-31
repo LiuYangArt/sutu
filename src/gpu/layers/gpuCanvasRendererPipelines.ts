@@ -26,6 +26,7 @@ export interface RendererCorePipelines {
   selectionFillBindGroupLayout: GPUBindGroupLayout;
   selectionFillPipelineLayout: GPUPipelineLayout;
   selectionFillPipeline: GPURenderPipeline;
+  selectionClearPipeline: GPURenderPipeline;
   transformBindGroupLayout: GPUBindGroupLayout;
   transformPipelines: TransformCompositePipelines;
 }
@@ -227,6 +228,18 @@ export function createRendererCorePipelines(args: {
     primitive: { topology: 'triangle-list' },
   });
 
+  const selectionClearPipeline = device.createRenderPipeline({
+    label: 'Selection clear',
+    layout: selectionFillPipelineLayout,
+    vertex: { module: selectionFillShaderModule, entryPoint: 'vs_main' },
+    fragment: {
+      module: selectionFillShaderModule,
+      entryPoint: 'fs_clear',
+      targets: [{ format: layerFormat }],
+    },
+    primitive: { topology: 'triangle-list' },
+  });
+
   const transformShaderModule = device.createShaderModule({
     label: 'Tile Transform Composite Shader',
     code: tileTransformCompositeShader,
@@ -267,6 +280,7 @@ export function createRendererCorePipelines(args: {
     selectionFillBindGroupLayout,
     selectionFillPipelineLayout,
     selectionFillPipeline,
+    selectionClearPipeline,
     transformBindGroupLayout,
     transformPipelines,
   };

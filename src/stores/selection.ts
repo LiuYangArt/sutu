@@ -93,6 +93,7 @@ export function didSelectionChange(before: SelectionSnapshot, after: SelectionSn
 }
 
 interface SelectionState {
+  completedMaskBuildId: number | null;
   // Core selection data
   hasSelection: boolean;
   selectionMask: ImageData | null; // Lazy-materialized ImageData view backed by compactSelectionMask
@@ -250,6 +251,7 @@ export const useSelectionStore = create<SelectionState>()((set, get) => {
     selectionMaskRevision: null,
     selectionMaskPending: false,
     selectionMaskBuildId: 0,
+    completedMaskBuildId: null,
     revision: 0,
     selectionPath: [],
     bounds: null,
@@ -382,6 +384,7 @@ export const useSelectionStore = create<SelectionState>()((set, get) => {
             gpuMaskR8: result.hasSelection ? (result.gpuMaskR8 ?? null) : null,
             selectionMaskRevision: result.hasSelection ? (result.maskRevision ?? null) : null,
             selectionMaskPending: false,
+            completedMaskBuildId: requestId,
             revision: current.revision + 1,
             selectionPath:
               mode === 'new' && featherRadiusPx === 0 ? clippedGeometry.selectionPath : result.path,
@@ -442,6 +445,7 @@ export const useSelectionStore = create<SelectionState>()((set, get) => {
             gpuMaskR8: result.hasSelection ? (result.gpuMaskR8 ?? null) : null,
             selectionMaskRevision: result.hasSelection ? (result.maskRevision ?? null) : null,
             selectionMaskPending: false,
+            completedMaskBuildId: requestId,
             revision: current.revision + 1,
             selectionPath: maskOrigin ? [] : result.path,
             bounds: result.bounds,
@@ -593,6 +597,7 @@ export const useSelectionStore = create<SelectionState>()((set, get) => {
       set((current) => ({
         hasSelection: result.hasSelection,
         selectionMask: committedMask,
+        completedMaskBuildId: requestId,
         compactSelectionMask: result.hasSelection
           ? (result.compactMask ?? getCompactSelectionMaskFromImageData(committedMask))
           : null,

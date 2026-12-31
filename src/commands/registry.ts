@@ -70,8 +70,8 @@ function runSelectionMutation(action: () => void, reason = 'selection-mutation')
 
 function removeActiveLayerOrClearSelection(): void {
   const win = getCommandWindow();
-  const { hasSelection } = useSelectionStore.getState();
-  if (hasSelection) {
+  const { hasSelection, selectionMaskPending } = useSelectionStore.getState();
+  if (selectionMaskPending || hasSelection) {
     win.__canvasClearSelection?.();
     return;
   }

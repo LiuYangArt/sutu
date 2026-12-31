@@ -215,13 +215,13 @@ export class GpuStrokeHistoryStore {
     }
 
     const snapshotTexture = this.createSnapshotTexture('History Before Snapshot');
+    pair.beforeTexture = snapshotTexture;
+    this.usedBytes += this.bytesPerTileSnapshot;
     encoder.copyTextureToTexture({ texture: sourceTexture }, { texture: snapshotTexture }, [
       this.tileSize,
       this.tileSize,
       1,
     ]);
-    pair.beforeTexture = snapshotTexture;
-    this.usedBytes += this.bytesPerTileSnapshot;
     this.captureBeforeCount += 1;
     return true;
   }
@@ -252,13 +252,13 @@ export class GpuStrokeHistoryStore {
     }
 
     const snapshotTexture = this.createSnapshotTexture('History After Snapshot');
+    pair.afterTexture = snapshotTexture;
+    this.usedBytes += this.bytesPerTileSnapshot;
     encoder.copyTextureToTexture({ texture: sourceTexture }, { texture: snapshotTexture }, [
       this.tileSize,
       this.tileSize,
       1,
     ]);
-    pair.afterTexture = snapshotTexture;
-    this.usedBytes += this.bytesPerTileSnapshot;
     this.captureAfterCount += 1;
     return true;
   }

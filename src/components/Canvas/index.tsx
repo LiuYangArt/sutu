@@ -1,3 +1,4 @@
+import { useCanvasGpuSelectionClear } from './canvasRuntime/useCanvasGpuSelectionClear';
 import React, { useEffect, useRef, useCallback, useMemo, useState } from 'react';
 import { ToolType } from '@/stores/tool';
 import { useDocumentStore } from '@/stores/document';
@@ -543,6 +544,24 @@ export function Canvas() {
     handleMergeAllLayers,
     handleResizeCanvas,
   } = useLayerOperations({
+    clearRuntime: useCanvasGpuSelectionClear({
+      gpuRendererRef,
+      gpuStrokeHistoryStoreRef,
+      layerRendererRef,
+      pendingGpuCpuSyncTilesRef,
+      pendingGpuHistoryEntryIdRef,
+      gpuDisplayActive,
+      gpuHistoryEnabled,
+      getLayerRevision,
+      trackPendingGpuCpuSyncTiles,
+      schedulePendingGpuCpuSync,
+      finishCurrentStroke: () => finishCurrentStroke(),
+      strokeStateRef,
+      isDrawingRef,
+      hasFloatingSelectionSessionRef,
+      activeGpuGradientPreviewRef,
+      activeGpuTransformPreviewRef,
+    }),
     layerRendererRef,
     activeLayerId,
     layers,

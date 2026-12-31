@@ -92,7 +92,15 @@ describe('useLayerHistoryNavigation GPU history', () => {
     expect(useSelectionStore.getState().bounds).toEqual(selection.bounds);
     expect(renderer.setLayerImageData).not.toHaveBeenCalled();
   });
-  it('applies GPU undo without CPU layer read/write and restores selection', async () => {
+  it('applies GPU undo without CPU layer read/write and restores selection', async ({
+    onTestFinished,
+  }) => {
+    // React act() can yield past the scheduler's zero-delay fallback before the explicit flush.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    onTestFinished(() => {
+      resetHistoryThumbnailSchedulerForTest();
+      vi.useRealTimers();
+    });
     const before = selectionAt(1);
     const after = selectionAt(5);
     useHistoryStore.getState().pushStroke({
@@ -315,7 +323,15 @@ describe('useLayerHistoryNavigation GPU history', () => {
     expect(redoStack[redoStack.length - 1]).toMatchObject({ entryId: 'move-created-by-anchor' });
   });
 
-  it('applies GPU redo without CPU layer read/write and restores selection', async () => {
+  it('applies GPU redo without CPU layer read/write and restores selection', async ({
+    onTestFinished,
+  }) => {
+    // React act() can yield past the scheduler's zero-delay fallback before the explicit flush.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    onTestFinished(() => {
+      resetHistoryThumbnailSchedulerForTest();
+      vi.useRealTimers();
+    });
     const before = selectionAt(1);
     const after = selectionAt(5);
     useHistoryStore.getState().pushStroke({

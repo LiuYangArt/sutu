@@ -35,6 +35,7 @@ export interface ReadbackTarget {
   layerId: string;
   tiles: TileCoord[];
   targetCtx: CanvasRenderingContext2D;
+  requireResident?: (coord: TileCoord) => boolean;
   chunkTileCount?: number;
   shouldAbort?: () => boolean;
   maxPutImageDataMsPerSlice?: number;
@@ -122,6 +123,8 @@ export async function readbackTilesToLayer(
       for (const coord of chunkCoords) {
         const tile = ctx.layerStore.getTile(layerId, coord);
         if (!tile) {
+          if (params.requireResident?.(coord))
+            throw new Error('Missing pending tile ' + layerId + ':' + coord.x + ',' + coord.y);
           skippedCoords.push(coord);
           continue;
         }

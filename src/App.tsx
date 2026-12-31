@@ -288,8 +288,8 @@ function App() {
       if (e.key === 'Delete' && !e.ctrlKey && !e.altKey && !e.shiftKey) {
         e.preventDefault();
 
-        const { hasSelection } = useSelectionStore.getState();
-        if (hasSelection) {
+        const { hasSelection, selectionMaskPending } = useSelectionStore.getState();
+        if (selectionMaskPending || hasSelection) {
           window.__canvasClearSelection?.();
           return;
         }

@@ -98,3 +98,16 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     (uniforms.fill_color.rgb * src_alpha + dst.rgb * dst_alpha * (1.0 - src_alpha)) / out_alpha;
   return vec4<f32>(clamp(out_rgb, vec3<f32>(0.0), vec3<f32>(1.0)), out_alpha);
 }
+
+@fragment
+fn fs_clear(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+  let xy = vec2<u32>(pos.xy);
+  let dst = textureLoad(dst_tex, vec2<i32>(xy), 0);
+  let global_xy = xy + uniforms.tile_origin;
+  if (any(global_xy >= uniforms.canvas_size)) { return dst; }
+  let mask = sample_selection_mask(global_xy);
+  if (mask == 0.0) { return dst; }
+  let alpha = round(dst.a * (1.0 - mask) * 255.0);
+  if (alpha == 0.0) { return vec4<f32>(0.0); }
+  return vec4<f32>(dst.rgb, alpha / 255.0);
+}

@@ -136,6 +136,7 @@ export class GpuBackgroundSyncController {
         layerId,
         tiles,
         targetCtx: layer.ctx,
+        requireResident: ({ x, y }) => !!tracked?.has(tileCoordKey(x, y)),
         chunkTileCount: this.chunkTileCount,
         shouldAbort: () => stale() || (cooperative && this.deps.isDrawingRef.current),
         maxPutImageDataMsPerSlice: cooperative ? this.maxPutImageDataMsPerSlice : undefined,

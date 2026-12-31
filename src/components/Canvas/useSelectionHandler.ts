@@ -1,3 +1,4 @@
+import { trackSelectionCommit } from './layerOperations/canvasEditOrder';
 import { useCallback, useRef, useEffect, useState } from 'react';
 import {
   useSelectionStore,
@@ -266,7 +267,10 @@ export function useSelectionHandler({
           })();
       selectionHistoryBeforeRef.current = null;
       if (before) {
-        void finalizeCommittedCreationMutation(before, mode, selectionMaskBuildId);
+        trackSelectionCommit(
+          selectionMaskBuildId,
+          finalizeCommittedCreationMutation(before, mode, selectionMaskBuildId)
+        );
       }
       resetGestureRefs();
       if (commitPromise) {
