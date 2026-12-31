@@ -56,7 +56,7 @@ export function committedSnapshotCurrent(target: ReturnType<typeof documentTarge
     sameDocument(target) &&
     target.expectedRevision === current().revision &&
     target.contentVersion === getCanvasContentChangeCount() &&
-    !documentWriteActive()
+    !documentReadBlocked()
   );
 }
 
@@ -127,4 +127,20 @@ export function beginHydration() {
   return () => {
     if (s.writer === key) s.writer = null;
   };
+}
+
+let traversal: ReturnType<typeof documentTarget> | undefined;
+export function historyTraversalActive() {
+  return !!traversal && sameDocument(traversal);
+}
+export function beginHistoryTraversal() {
+  if (historyTraversalActive() || documentWriteActive()) return;
+  const owner = documentTarget();
+  traversal = owner;
+  return () => {
+    if (traversal === owner) traversal = undefined;
+  };
+}
+export function documentReadBlocked() {
+  return documentWriteActive() || historyTraversalActive();
 }

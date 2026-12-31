@@ -2,6 +2,8 @@
 // Schema 2 additionally retains one bounded absolute pixel patch.
 #[path = "pixel_recovery.rs"]
 mod pixel_recovery;
+#[path = "recovery_tiles.rs"]
+mod recovery_tiles;
 use super::*;
 pub(super) use pixel_recovery::PixelPatch;
 use serde::{Deserialize, Serialize};
@@ -33,6 +35,8 @@ pub struct LayerRevision {
 
 #[derive(Serialize, Deserialize)]
 struct Journal {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    tile_hashes: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     prior: Vec<PixelPatch>,
     latest: LayerRevision,
@@ -124,7 +128,8 @@ fn read(db: &Connection, base: &str) -> Result<Option<Journal>, String> {
     if hex_encode(Sha256::digest(json.as_bytes())) != digest {
         return Err("Damaged recovery journal".into());
     }
-    let j: Journal = serde_json::from_str(&json).map_err(|e| e.to_string())?;
+    let mut j: Journal = serde_json::from_str(&json).map_err(|e| e.to_string())?;
+    recovery_tiles::restore(db, &mut j)?;
     if !valid_schema(&j.latest)
         || !j.within_budget()
         || j.latest.checkpoint_id != base
@@ -216,7 +221,8 @@ pub(super) fn append(path: &Path, request: LayerRevision) -> Result<u64, String>
         p.check(&tx, base)?;
     }
     let revision = request.revision;
-    let journal = Journal {
+    let mut journal = Journal {
+        tile_hashes: Vec::new(),
         prior,
         latest: request,
         values,
@@ -224,6 +230,7 @@ pub(super) fn append(path: &Path, request: LayerRevision) -> Result<u64, String>
     if !journal.within_budget() {
         return Err("Pixel journal budget exceeded".into());
     }
+    recovery_tiles::save(&tx, &mut journal)?;
     let json = serde_json::to_string(&journal).map_err(|e| e.to_string())?;
     let digest = hex_encode(Sha256::digest(json.as_bytes()));
     tx.execute(

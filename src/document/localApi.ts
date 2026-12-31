@@ -8,7 +8,7 @@ import { hasFloatingSelectionSession } from '@/stores/floatingSelectionSession';
 import { getPaintInputActivity } from '@/stores/canvasContentActivity';
 import { getCanvasLayerPng } from '@/stores/fileCanvasExport';
 import { isAppExitBlockingInput } from '@/stores/appExit';
-import { documentTarget, documentWriteActive } from './transactions';
+import { documentTarget, documentReadBlocked } from './transactions';
 import { layerPreviewActive } from './layerRecovery';
 import { dispatchDocumentAction } from './actions';
 
@@ -18,7 +18,7 @@ function inspectState(ownWrite = false) {
   if (!doc.activeLayerId || !doc.width || !doc.height) throw Error('NO_DOCUMENT');
   if (doc.metadata.documentKind !== 'canvas') throw Error('UNSUPPORTED_DOC_KIND');
   if (
-    (!ownWrite && documentWriteActive()) ||
+    (!ownWrite && documentReadBlocked()) ||
     getPaintInputActivity().strokeActive ||
     useTransformToolbarStore.getState().isActive ||
     isAppExitBlockingInput() ||

@@ -1,3 +1,4 @@
+import { traverseHistory } from './historyTraversal';
 import { applyTransformHistory } from './transformHistory';
 import { replayStroke } from './strokeWrite';
 import { replayMerge } from './mergeTransaction';
@@ -651,42 +652,7 @@ export function useLayerHistoryNavigation({
 
   const jumpToHistoryIndex = useCallback(
     (targetIndex: number): Promise<boolean> =>
-      enqueue(async () => {
-        const owner = documentTarget(),
-          surface = layerRendererRef.current;
-        const valid = () => sameDocument(owner) && surface === layerRendererRef.current;
-        if (!Number.isInteger(targetIndex)) return false;
-
-        const getCurrentIndex = (): number => useHistoryStore.getState().undoStack.length - 1;
-        const getMaxIndex = (): number => {
-          const state = useHistoryStore.getState();
-          return state.undoStack.length + state.redoStack.length - 1;
-        };
-
-        const clampedTarget = Math.max(-1, Math.min(targetIndex, getMaxIndex()));
-        let currentIndex = getCurrentIndex();
-        if (clampedTarget === currentIndex) return true;
-
-        if (clampedTarget < currentIndex) {
-          while (currentIndex > clampedTarget) {
-            const applied = await applyUndoStep();
-            if (!applied || !valid()) return false;
-            const nextIndex = getCurrentIndex();
-            if (nextIndex !== currentIndex - 1) return false;
-            currentIndex = nextIndex;
-          }
-          return true;
-        }
-
-        while (currentIndex < clampedTarget) {
-          const applied = await applyRedoStep();
-          if (!applied || !valid()) return false;
-          const nextIndex = getCurrentIndex();
-          if (nextIndex !== currentIndex + 1) return false;
-          currentIndex = nextIndex;
-        }
-        return true;
-      }),
+      enqueue(() => traverseHistory(targetIndex, layerRendererRef, applyUndoStep, applyRedoStep)),
     [applyRedoStep, applyUndoStep, enqueue, layerRendererRef]
   );
 

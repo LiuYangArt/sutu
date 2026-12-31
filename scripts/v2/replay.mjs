@@ -25,3 +25,15 @@ export function firstPixelDifference(a, b) {
   }
   return null;
 }
+
+export function compareEngineSamples(left, right) {
+  if (!Array.isArray(left) || !Array.isArray(right))
+    return { sameEngine: false, engineDifference: null };
+  const diff = left.findIndex((point, i) => JSON.stringify(point) !== JSON.stringify(right[i]));
+  const engineDifference =
+    diff < 0 && left.length !== right.length ? Math.min(left.length, right.length) : diff;
+  return {
+    engineDifference,
+    sameEngine: left.length === 1100 && right.length === 1100 && engineDifference === -1,
+  };
+}

@@ -1,3 +1,4 @@
+import { publishSelection } from '@/document/selectionWrite';
 import { cancelSwitch } from '@/document/switchCancellation';
 import { quickColor, lastColor, copyImage, contextMenu } from '@/document/interactionActions';
 import { featherDialog, transformDialog } from '@/document/interactionActions';
@@ -14,9 +15,9 @@ import { getArtboardWorkspaceAction } from '@/artboard/actionBridge';
 import { useDocumentStore } from '@/stores/document';
 import { useArtboardStore } from '@/stores/artboard';
 import { useFileStore } from '@/stores/file';
-import { useHistoryStore } from '@/stores/history';
+
 import { usePanelStore } from '@/stores/panel';
-import { didSelectionChange, useSelectionStore } from '@/stores/selection';
+import { useSelectionStore } from '@/stores/selection';
 import { hasFloatingSelectionSession } from '@/stores/floatingSelectionSession';
 import { useSettingsStore } from '@/stores/settings';
 import { useToolStore, type ToolType } from '@/stores/tool';
@@ -55,12 +56,7 @@ function notifyBeforeSelectionMutation(reason?: string): void {
 function runSelectionMutation(action: () => void, reason = 'selection-mutation'): void {
   const skipSelectionHistory = hasFloatingSelectionSession();
   notifyBeforeSelectionMutation(reason);
-  const afterAnchor = useSelectionStore.getState().createSnapshot();
-  action();
-  const after = useSelectionStore.getState().createSnapshot();
-  if (!skipSelectionHistory && didSelectionChange(afterAnchor, after)) {
-    useHistoryStore.getState().pushSelection(afterAnchor);
-  }
+  publishSelection(action, !skipSelectionHistory);
 }
 
 function setCurrentTool(tool: ToolType): void {

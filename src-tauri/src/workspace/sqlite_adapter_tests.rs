@@ -250,6 +250,28 @@ fn pixel_journal_reopens_and_rejects_shifted_or_truncated_patches() {
         assert_eq!(image.get_pixel(1, 1).0, [255, 0, 0, 255]);
         assert_eq!(image.get_pixel(0, 1).0, [9, 2, 3, 255]);
     }
+    let conn = open_workspace_connection(&db).expect("open");
+    conn.execute_batch("CREATE TRIGGER refuse_tile BEFORE INSERT ON recovery_tiles BEGIN SELECT RAISE(ABORT,'disk fault'); END;").expect("fault");
+    assert!(append(&db, revision(2, 1, vec![8, 8, 8, 255])).is_err());
+    let original: Vec<u8> = conn
+        .query_row(
+            "SELECT rgba FROM recovery_tiles WHERE tile_x=0 AND tile_y=0",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(original, [255, 0, 0, 255]);
+    conn.execute_batch("UPDATE recovery_tiles SET rgba=zeroblob(4)")
+        .unwrap();
+    let fallback = load_workspace_recovery_from_path(&db)
+        .unwrap()
+        .unwrap()
+        .project;
+    let image = image::load_from_memory(fallback.layers[0].layer_png_bytes.as_ref().unwrap())
+        .unwrap()
+        .into_rgba8();
+    assert_eq!(image.get_pixel(1, 1).0, [9, 2, 3, 255]);
+    drop(conn);
     let _ = fs::remove_file(db);
 }
 

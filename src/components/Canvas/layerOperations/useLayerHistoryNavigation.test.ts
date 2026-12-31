@@ -530,3 +530,42 @@ it('jumps across stroke and transform after a resize boundary, rejecting an old 
   expect(live.data[0]).toBe(33);
   history.clear();
 });
+
+it('compensates a selection undo when the following GPU transform rejects a mixed jump', async () => {
+  const history = useHistoryStore.getState();
+  history.clear();
+  const before = selectionAt(1),
+    after = selectionAt(3);
+  history.pushTransform({
+    entryId: 'blocked-transform',
+    snapshotMode: 'gpu',
+    layers: [{ layerId: layer.id, gpuOnly: true }],
+  });
+  history.pushSelection(before);
+  const original = useHistoryStore.getState().undoStack.slice();
+  useSelectionStore.getState().applySnapshot(after);
+  const gpu = vi.fn(async () => {
+    expect(useSelectionStore.getState().bounds).toEqual(before.bounds);
+    return false;
+  });
+  const { result } = renderHook(() =>
+    useLayerHistoryNavigation({
+      undo: history.undo,
+      redo: history.redo,
+      layers: [layer],
+      layerRendererRef: { current: createRenderer() } as never,
+      applyGpuStrokeHistory: gpu,
+      markLayerDirty: vi.fn(),
+      compositeAndRender: vi.fn(),
+      updateThumbnail: vi.fn(),
+      updateThumbnailWithSize: vi.fn(),
+    })
+  );
+  expect(await result.current.jumpToHistoryIndex(-1)).toBe(false);
+  expect(gpu).toHaveBeenCalledOnce();
+  expect(useSelectionStore.getState().bounds).toEqual(after.bounds);
+  const live = useHistoryStore.getState();
+  expect(live.undoStack).toEqual(original);
+  expect(live.redoStack).toHaveLength(0);
+  history.clear();
+});

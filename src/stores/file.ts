@@ -18,7 +18,7 @@ import {
 import {
   documentTarget,
   committedSnapshotCurrent,
-  documentWriteActive,
+  documentReadBlocked,
 } from '@/document/transactions';
 import { notePaintStrokeActive } from '@/stores/canvasContentActivity';
 import { create } from 'zustand';
@@ -280,7 +280,7 @@ async function buildLayerSnapshotData(
 
 function isBackgroundAutosaveBlockedByEdit(): boolean {
   return (
-    documentWriteActive() ||
+    documentReadBlocked() ||
     layerPreviewActive() ||
     webDraftStrokeActive ||
     hasFloatingSelectionSession() ||
@@ -355,7 +355,7 @@ async function persistCurrentWebDraft(
   const docStore = useDocumentStore.getState();
   if (
     !docStore.isDirty ||
-    documentWriteActive() ||
+    documentReadBlocked() ||
     layerPreviewActive() ||
     (!options?.force && isBackgroundAutosaveBlockedByEdit())
   )
@@ -475,7 +475,7 @@ async function saveProjectToTarget(
       await prepareCanvasSnapshot();
       if (preparingEpoch !== getDocumentSessionEpoch())
         throw Error('[file] Document changed during preparation');
-      if (documentWriteActive() || layerPreviewActive())
+      if (documentReadBlocked() || layerPreviewActive())
         throw Error('[file] Layer edit in progress');
       const preSaveEpoch = getDocumentSessionEpoch();
       const saveOrigin = documentTarget();
@@ -821,7 +821,7 @@ export const useFileStore = create<FileState>((set, get) => ({
     return await enqueueDesktopPersistTask(
       taskKind,
       async () => {
-        if (documentWriteActive() || layerPreviewActive()) return false;
+        if (documentReadBlocked() || layerPreviewActive()) return false;
         if (
           recoveryEpoch !== undefined &&
           (recoveryEpoch !== getDocumentSessionEpoch() ||
@@ -860,7 +860,7 @@ export const useFileStore = create<FileState>((set, get) => ({
             (recoveryEpoch !== getDocumentSessionEpoch() || isBackgroundAutosaveBlockedByEdit())
           )
             return false;
-          if (captureEpoch !== getDocumentSessionEpoch() || documentWriteActive()) return false;
+          if (captureEpoch !== getDocumentSessionEpoch() || documentReadBlocked()) return false;
           const checkpointTarget = documentTarget();
           const docStore = useDocumentStore.getState();
           const currentFingerprint = computeDesktopDocumentFingerprint(

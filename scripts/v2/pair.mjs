@@ -1,4 +1,4 @@
-import { firstPixelDifference } from './replay.mjs';
+import { firstPixelDifference, compareEngineSamples } from './replay.mjs';
 // Sequential isolated host sessions. No dependency installation, driver control or release action.
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
@@ -129,12 +129,7 @@ if (!manual && a.file && b.file) {
   );
   if (left?.engine && right?.engine) {
     report.mirroredDown = left.mirroredDown === true && right.mirroredDown === true;
-    report.engineDifference = left.engine.findIndex(
-      (point, i) => JSON.stringify(point) !== JSON.stringify(right.engine[i])
-    );
-    report.sameEngine = report.mirroredDown =
-      left.mirroredDown === true && right.mirroredDown === true;
-    left.engine.length === 1100 && right.engine.length === 1100 && report.engineDifference === -1;
+    Object.assign(report, compareEngineSamples(left.engine, right.engine));
     report.firstPixelDifference = firstPixelDifference(left.firstImage, right.firstImage);
   }
 }

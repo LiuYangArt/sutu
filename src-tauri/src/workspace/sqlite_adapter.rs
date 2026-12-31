@@ -234,6 +234,8 @@ fn save_workspace_checkpoint_to_path_with_metrics(
         .map_err(|err| err.to_string())?;
     }
 
+    tx.execute("DELETE FROM recovery_tiles", [])
+        .map_err(|e| e.to_string())?;
     tx.execute("DELETE FROM layer_recovery", [])
         .map_err(|e| e.to_string())?;
     upsert_head(&tx, HEAD_ACTIVE, &checkpoint_id, now_ms)?;
@@ -372,6 +374,12 @@ fn open_workspace_connection(db_path: &Path) -> Result<Connection, String> {
                 thumbnail_blob_id TEXT,
                 flattened_blob_id TEXT
             );
+            CREATE TABLE IF NOT EXISTS recovery_tiles (
+                checkpoint_id TEXT NOT NULL, layer_id TEXT NOT NULL,
+                tile_x INTEGER NOT NULL, tile_y INTEGER NOT NULL, ordinal INTEGER NOT NULL,
+                rgba BLOB NOT NULL,
+                PRIMARY KEY(checkpoint_id,layer_id,tile_x,tile_y,ordinal)
+            ) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS layer_recovery (
                 checkpoint_id TEXT PRIMARY KEY, payload TEXT NOT NULL, digest TEXT NOT NULL
             );

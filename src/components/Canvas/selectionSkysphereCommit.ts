@@ -1,3 +1,4 @@
+import { publishSelection } from '@/document/selectionWrite';
 import { useSelectionStore, type SelectionMode, type SelectionPoint } from '@/stores/selection';
 import { commitSkysphereSelectionMask } from '@/stores/skysphereSelectionMask';
 import type { SkyspherePreviewAngles } from './canvasUi/skysphereProjection';
@@ -10,6 +11,7 @@ export interface SkysphereSelectionContext {
 }
 
 export function commitSkysphereCreationPath(params: {
+  historyBefore?: import('@/stores/selection').SelectionSnapshot;
   path: SelectionPoint[];
   mode: SelectionMode;
   context: SkysphereSelectionContext | undefined;
@@ -31,18 +33,34 @@ export function commitSkysphereCreationPath(params: {
   });
   const buildId = state.selectionMaskBuildId + 1;
 
-  useSelectionStore.setState({
-    hasSelection: result.hasSelection,
-    selectionMask: result.hasSelection ? result.mask : null,
-    selectionMaskPending: false,
-    selectionMaskBuildId: buildId,
-    selectionPath: result.hasSelection ? result.path : [],
-    bounds: result.hasSelection ? result.bounds : null,
-    isCreating: false,
-    creationPoints: [],
-    previewPoint: null,
-    creationStart: null,
-  });
+  if (
+    !publishSelection(
+      () =>
+        useSelectionStore.setState({
+          revision: state.revision + 1,
+          completedMaskBuildId: buildId,
+          compactSelectionMask: null,
+          gpuMaskR8: null,
+          selectionMaskRevision: null,
+          marchingAntsOutline: null,
+          hasSelection: result.hasSelection,
+          selectionMask: result.hasSelection ? result.mask : null,
+          selectionMaskPending: false,
+          selectionMaskBuildId: buildId,
+          selectionPath: result.hasSelection ? result.path : [],
+          bounds: result.hasSelection ? result.bounds : null,
+          isCreating: false,
+          creationPoints: [],
+          previewPoint: null,
+          creationStart: null,
+        }),
+      !!params.historyBefore,
+      undefined,
+      undefined,
+      params.historyBefore
+    )
+  )
+    return -1;
 
   return buildId;
 }

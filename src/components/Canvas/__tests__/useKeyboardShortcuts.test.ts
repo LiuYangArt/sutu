@@ -796,8 +796,8 @@ describe('useKeyboardShortcuts', () => {
   it('records selection history on Ctrl+A / Ctrl+D when selection changes', () => {
     useHistoryStore.getState().clear();
 
-    const pushSelectionSpy = vi.fn();
     const originalPushSelection = useHistoryStore.getState().pushSelection;
+    const pushSelectionSpy = vi.fn(originalPushSelection);
 
     const originalCreateSnapshot = useSelectionStore.getState().createSnapshot;
     const createSnapshotSpy = vi.fn<[], SelectionSnapshot>();

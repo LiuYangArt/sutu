@@ -1,3 +1,4 @@
+import { maskPublication, publishSelection } from '@/document/selectionWrite';
 import { create } from 'zustand';
 import { guardSelectionMutation } from './canvasMutationGuard';
 import { useHistoryStore } from './history';
@@ -121,12 +122,13 @@ interface SelectionState {
   commitSelection: (
     documentWidth: number,
     documentHeight: number,
-    featherRadiusPx: number
+    featherRadiusPx: number,
+    historyBefore?: SelectionSnapshot
   ) => Promise<void>;
   cancelSelection: () => void;
 
   // Selection operations
-  featherCurrentSelection: (radiusPx: number) => Promise<boolean>;
+  featherCurrentSelection: (radiusPx: number, record?: boolean) => Promise<boolean>;
   selectAll: (width: number, height: number) => void;
   deselectAll: () => void;
   invertSelection: (width: number, height: number) => void;
@@ -277,7 +279,7 @@ export const useSelectionStore = create<SelectionState>()((set, get) => {
             : createRectPath(start, end),
       })),
 
-    commitSelection: async (documentWidth, documentHeight, featherRadiusPx) => {
+    commitSelection: async (documentWidth, documentHeight, featherRadiusPx, historyBefore) => {
       guardSelectionMutation('commit-selection');
       const state = get();
       const path = state.creationPoints.map((point) => ({ ...point }));
@@ -292,26 +294,35 @@ export const useSelectionStore = create<SelectionState>()((set, get) => {
         documentHeight
       );
       if (!clippedGeometry.hasSelection || clippedGeometry.selectionPath.length === 0) {
-        clearSelectionMaskWorkerMirrorRef();
-        set({
-          hasSelection: false,
-          selectionMask: null,
-          compactSelectionMask: null,
-          gpuMaskR8: null,
-          selectionMaskRevision: null,
-          selectionMaskPending: false,
-          selectionMaskBuildId: state.selectionMaskBuildId + 1,
-          revision: state.revision + 1,
-          selectionPath: [],
-          bounds: null,
-          marchingAntsOutline: null,
-          moveOffset: null,
-          ...IDLE_CREATION_STATE,
-        });
+        publishSelection(
+          () => {
+            clearSelectionMaskWorkerMirrorRef();
+            set({
+              hasSelection: false,
+              selectionMask: null,
+              compactSelectionMask: null,
+              gpuMaskR8: null,
+              selectionMaskRevision: null,
+              selectionMaskPending: false,
+              selectionMaskBuildId: state.selectionMaskBuildId + 1,
+              revision: state.revision + 1,
+              selectionPath: [],
+              bounds: null,
+              marchingAntsOutline: null,
+              moveOffset: null,
+              ...IDLE_CREATION_STATE,
+            });
+          },
+          !!historyBefore,
+          undefined,
+          undefined,
+          historyBefore
+        );
         return;
       }
 
       const requestId = state.selectionMaskBuildId + 1;
+      const publication = maskPublication(historyBefore ?? state.createSnapshot(), requestId);
       const mode =
         state.selectionMode === 'new' || !state.hasSelection || !state.selectionMask
           ? 'new'
@@ -349,36 +360,38 @@ export const useSelectionStore = create<SelectionState>()((set, get) => {
           },
           requestId
         );
-        set((current) => {
-          if (current.selectionMaskBuildId !== requestId) return current;
-          return {
-            hasSelection: result.hasSelection,
-            selectionMask: result.hasSelection ? result.mask : null,
-            compactSelectionMask: result.hasSelection
-              ? (result.compactMask ?? getCompactSelectionMaskFromImageData(result.mask))
-              : null,
-            gpuMaskR8: result.hasSelection ? (result.gpuMaskR8 ?? null) : null,
-            selectionMaskRevision: result.hasSelection ? (result.maskRevision ?? null) : null,
-            selectionMaskPending: false,
-            completedMaskBuildId: requestId,
-            revision: current.revision + 1,
-            selectionPath:
-              mode === 'new' && featherRadiusPx === 0 ? clippedGeometry.selectionPath : result.path,
-            bounds: result.bounds,
-            marchingAntsOutline: null,
-            showMarchingAnts: true,
-          };
-        });
-      } catch (error) {
-        set((current) =>
-          current.selectionMaskBuildId === requestId
-            ? { selectionMaskPending: false, revision: current.revision + 1 }
-            : current
+        publication.commit(
+          () =>
+            set((current) => {
+              if (current.selectionMaskBuildId !== requestId) return current;
+              return {
+                hasSelection: result.hasSelection,
+                selectionMask: result.hasSelection ? result.mask : null,
+                compactSelectionMask: result.hasSelection
+                  ? (result.compactMask ?? getCompactSelectionMaskFromImageData(result.mask))
+                  : null,
+                gpuMaskR8: result.hasSelection ? (result.gpuMaskR8 ?? null) : null,
+                selectionMaskRevision: result.hasSelection ? (result.maskRevision ?? null) : null,
+                selectionMaskPending: false,
+                completedMaskBuildId: requestId,
+                revision: current.revision + 1,
+                selectionPath:
+                  mode === 'new' && featherRadiusPx === 0
+                    ? clippedGeometry.selectionPath
+                    : result.path,
+                bounds: result.bounds,
+                marchingAntsOutline: null,
+                showMarchingAnts: true,
+              };
+            }),
+          !!historyBefore
         );
+      } catch (error) {
+        publication.rollback();
         throw error;
       }
     },
-    featherCurrentSelection: async (radiusPx) => {
+    featherCurrentSelection: async (radiusPx, record = false) => {
       guardSelectionMutation('feather-selection');
       const state = get();
       if (
@@ -391,6 +404,7 @@ export const useSelectionStore = create<SelectionState>()((set, get) => {
       }
 
       const requestId = state.selectionMaskBuildId + 1;
+      const publication = maskPublication(state.createSnapshot(), requestId);
       set({
         selectionMaskPending: true,
         selectionMaskBuildId: requestId,
@@ -409,35 +423,35 @@ export const useSelectionStore = create<SelectionState>()((set, get) => {
         );
         let applied = false;
         const maskOrigin = state.selectionPath.length === 0;
-        set((current) => {
-          if (current.selectionMaskBuildId !== requestId) return current;
-          applied = true;
-          return {
-            hasSelection: result.hasSelection,
-            selectionMask: result.hasSelection ? result.mask : null,
-            compactSelectionMask: result.hasSelection
-              ? (result.compactMask ?? getCompactSelectionMaskFromImageData(result.mask))
-              : null,
-            gpuMaskR8: result.hasSelection ? (result.gpuMaskR8 ?? null) : null,
-            selectionMaskRevision: result.hasSelection ? (result.maskRevision ?? null) : null,
-            selectionMaskPending: false,
-            completedMaskBuildId: requestId,
-            revision: current.revision + 1,
-            selectionPath: maskOrigin ? [] : result.path,
-            bounds: result.bounds,
-            marchingAntsOutline: maskOrigin ? null : current.marchingAntsOutline,
-          };
-        });
+        publication.commit(
+          () =>
+            set((current) => {
+              if (current.selectionMaskBuildId !== requestId) return current;
+              applied = true;
+              return {
+                hasSelection: result.hasSelection,
+                selectionMask: result.hasSelection ? result.mask : null,
+                compactSelectionMask: result.hasSelection
+                  ? (result.compactMask ?? getCompactSelectionMaskFromImageData(result.mask))
+                  : null,
+                gpuMaskR8: result.hasSelection ? (result.gpuMaskR8 ?? null) : null,
+                selectionMaskRevision: result.hasSelection ? (result.maskRevision ?? null) : null,
+                selectionMaskPending: false,
+                completedMaskBuildId: requestId,
+                revision: current.revision + 1,
+                selectionPath: maskOrigin ? [] : result.path,
+                bounds: result.bounds,
+                marchingAntsOutline: maskOrigin ? null : current.marchingAntsOutline,
+              };
+            }),
+          record
+        );
         if (applied && maskOrigin && result.hasSelection) {
           scheduleOutlineRebuild(result.mask);
         }
         return applied;
       } catch (error) {
-        set((current) =>
-          current.selectionMaskBuildId === requestId
-            ? { selectionMaskPending: false, revision: current.revision + 1 }
-            : current
-        );
+        publication.rollback();
         throw error;
       }
     },
@@ -507,8 +521,12 @@ export const useSelectionStore = create<SelectionState>()((set, get) => {
         getCompactSelectionMaskFromImageData(state.selectionMask) ??
         buildCompactSelectionMaskFromImageData(state.selectionMask, state.bounds);
       const invertedCompact = invertCompactSelectionMask(baseCompact, width, height);
+      if (!invertedCompact.bounds) {
+        state.deselectAll();
+        return;
+      }
       const inverted = createLazySelectionImageData(invertedCompact);
-      const maskOrigin = state.selectionPath.length === 0;
+
       clearSelectionMaskWorkerMirrorRef();
       set({
         selectionMask: inverted,
@@ -518,12 +536,11 @@ export const useSelectionStore = create<SelectionState>()((set, get) => {
         selectionMaskPending: false,
         selectionMaskBuildId: state.selectionMaskBuildId + 1,
         revision: state.revision + 1,
-        bounds: { x: 0, y: 0, width, height },
-        marchingAntsOutline: maskOrigin ? null : state.marchingAntsOutline,
+        bounds: invertedCompact.bounds,
+        selectionPath: [],
+        marchingAntsOutline: null,
       });
-      if (maskOrigin) {
-        scheduleOutlineRebuild(inverted);
-      }
+      scheduleOutlineRebuild(inverted);
     },
 
     beginLayerAlphaSelection: () => {
