@@ -1,3 +1,5 @@
+import { committedSnapshotCurrent, documentTarget } from '@/document/transactions';
+import { useToolStore } from '@/stores/tool';
 import type { MutableRefObject } from 'react';
 import type { EyedropperSampleSize } from '@/stores/tool';
 
@@ -5,6 +7,7 @@ export interface EyedropperSessionState {
   active: boolean;
   pointerId: number | null;
   token: number;
+  released?: boolean;
 }
 
 interface CreateEyedropperSessionControllerParams {
@@ -22,6 +25,7 @@ interface CreateEyedropperSessionControllerParams {
     sampleSize: EyedropperSampleSize
   ) => Promise<string | null>;
   setBrushColor: (color: string) => void;
+  guardRelease?: () => () => boolean;
   onSessionReset?: () => void;
 }
 
@@ -36,6 +40,7 @@ export function createEyedropperSessionController({
   sampleSize,
   readColorAt,
   setBrushColor,
+  guardRelease,
   onSessionReset,
 }: CreateEyedropperSessionControllerParams) {
   const resetSamplingState = (): void => {
@@ -88,8 +93,15 @@ export function createEyedropperSessionController({
       return;
     }
 
+    const initial = sessionRef.current;
+    const stillCurrent = guardRelease?.();
     const color = await readColorAt(x, y, sampleSize);
     const session = sessionRef.current;
+    // Only an ordinary pointerup can finish the first, already submitted read.
+    if (initial.released && !session.active && session.token === token + 1 && !lastPixel) {
+      if (color && stillCurrent?.()) setBrushColor(color);
+      return;
+    }
     if (!session.active || session.token !== token || session.pointerId !== pointerId) {
       return;
     }
@@ -121,7 +133,7 @@ export function createEyedropperSessionController({
     try {
       await commitSample(latestPoint.x, latestPoint.y, pointerId, token);
     } finally {
-      samplingInFlightRef.current = false;
+      if (sessionRef.current.token === token) samplingInFlightRef.current = false;
     }
     const nextSession = sessionRef.current;
     if (
@@ -188,5 +200,18 @@ export function createEyedropperSessionController({
     queueSample,
     resetSamplingState,
     sampleLatestPoint,
+  };
+}
+
+export function guardEyedropperRelease() {
+  const target = documentTarget();
+  const before = useToolStore.getState().brushColor;
+  return () => {
+    const tool = useToolStore.getState();
+    return (
+      tool.currentTool === 'eyedropper' &&
+      tool.brushColor === before &&
+      committedSnapshotCurrent(target)
+    );
   };
 }

@@ -775,6 +775,28 @@ test.describe('Move Tool', () => {
     await waitForAppReady(page);
   });
 
+  test('instant eyedropper click reads working red during gray display proof', async ({ page }) => {
+    await page.evaluate(async () => {
+      const path = '/src/document/actions.ts';
+      const { dispatchDocumentAction } = await import(path);
+      if (!(await dispatchDocumentAction({ type: 'layer.fill', color: '#ff0000' })))
+        throw Error('fill rejected');
+    });
+    await page.locator('.app-menu .menu-btn').click();
+    await page.getByTestId('proof-gray').click();
+    await page.keyboard.press('i');
+    await page.getByTestId('gpu-canvas').click({ force: true });
+    await expect
+      .poll(() =>
+        page.evaluate(async () => {
+          const path = '/src/stores/tool.ts';
+          const { useToolStore } = await import(path);
+          return useToolStore.getState().brushColor.toLowerCase();
+        })
+      )
+      .toBe('#ff0000');
+  });
+
   test('large-canvas style drag gives immediate visible feedback', async ({ page }, testInfo) => {
     await page.evaluate(() => {
       const win = window as Window & {
