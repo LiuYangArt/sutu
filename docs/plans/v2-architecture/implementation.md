@@ -416,11 +416,25 @@ node scripts/v2/tile-numeric.mjs artifacts/v2/tauri/session-{DmPSco,VwwCpI}/repo
 
 复验先执行 `pnpm v2:patch:build`，再依次执行 `node scripts/v2/patch-layer-test.mjs` 和 `node scripts/v2/rebuild-test.mjs`。应用隔离目录在 `artifacts/v2/tauri/` 下的 `patch-Jz1RR7`、`patch-MCA4Xp` 和 `patch-kt8ELT`。架构、浏览器、严格检查分别见 v2-final.log、nightly.log、strict-final.log。
 
+#### R23 · Tauri 独立功能验收
+
+代码 `659dacb3a5428f809a776108226b7c73ef3f6692`。干净工作区执行 `node scripts/v2/acceptance.mjs --functional`，六步通过，原始汇总及分步日志位于 `artifacts/v2/functional-kFj7SN/`。以下日志位于 `artifacts/v2/macos/round23/`。范围和未测项见 [审计](audit.md)。
+
+| 检查 | 结果 |
+| --- | --- |
+| `pnpm verify:strict` | strict1.log 通过，含类型检查、边界、Clippy、ESLint 126 警告、2491 通过、2 跳过、8 待办 |
+| `pnpm verify:v2`、`pnpm test:e2e:nightly` | v2-final.log 468 项，nightly.log 9 项通过 |
+| `pnpm v2:formats`、`pnpm v2:abr`、`cargo test --offline --locked -p sutu --lib` | formats.log 42 项，abr.log 一致性通过，desktop.log 105 项通过、1 忽略。初测 rust1.log 中生成的 sRGB 文本标签紧邻，改为仅作有界字节保留 |
+| `pnpm v2:patch:build` 后分别执行 `node scripts/v2/stack-fault.mjs` 及追加 `--exhaust` | retry.log 验证自动重试。exitfault.log 验证 SQLite 注入失败、提示、取消退出、解除故障和重新请求检查点。原隔离目录强制中断，主库不变且 WAL 非空，恢复像素及历史深度符合预期 |
+| 混合置入、授权与重开 | patch.log 验证历史写入失败和发布中撤权回滚。功能汇总中的 patch-layer-test.log 核对 ORA 来源配置和两个图层 524288 字节，color-layer-test.log 核对透明度与撤销 |
+
+本次没有更改普通笔画精度或替换运行时。双宿主 8K 早期两像素差异、真实 Present 和两端真笔门禁仍未解除。
+
 #### 后续交付顺序与完成定义
 
 按独立可验收的用户流程推进。已通过的入口转为固定回归。只有涉及输入、窗口、显示或性能路径时才重跑双宿主负载。
 
-1. **文档事务与保存**。完善自动填充与多步跳转的会话隔离、超预算恢复保全和无检查点时的提交态重建，覆盖检查点重试耗尽后的退出阻止。
+1. **文档事务与保存**。完善自动填充与多步跳转的会话隔离、超预算恢复保全和无检查点时的提交态重建，保留 R23 退出故障测试。
 2. **工作区与退出**。明确活跃、驻留、未加载画布的所有权，覆盖超限转存、取消水合和逐文档资源释放。用两个隔离文档交叉切换、丢失设备、退出失败重试验证所有权。把已接入操作对应的全局桥逐条移除，按旧驱动回归。
 3. **控制面、格式与插件**。独立进程复用同一 action 和共享格式，验证读写目标、跨会话资产清理、撤权、退出、导出像素与错误码。补格式 path/bytes 对照、受信任清单和生命周期释放，按真实组件收敛 UI 原语及弹窗键盘行为。外部工具接真实文档前另做身份与逐次授权。
 4. **ArtBoard**。先用自生成旧版样本验证导入、裁切和扩边坐标、批注冲突与断线补拉，再单独交付带锁的独立进程及客户端。接外部项目需要另行授权。
