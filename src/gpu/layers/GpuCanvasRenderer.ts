@@ -2,7 +2,8 @@ import { createDisplayProof } from '../displayProof';
 import type { DisplayTable } from '../../../packages/engine/displayLut';
 import { observeRendererDevice, rendererDeviceLost } from './rendererDeviceLifetime';
 import { copyHistoryTiles } from './gpuTransformHistory';
-import { markLayerContentChanged } from '@/stores/canvasContentActivity';
+import { recordGpuTiles, pruneVersions } from './layerVersions';
+import { getLayerContentVersion, markLayerContentChanged } from '@/stores/canvasContentActivity';
 import { createRendererCorePipelines } from './gpuCanvasRendererPipelines';
 import { commitSelectionClear, type ClearRequest } from './gpuCanvasRendererSelectionClear';
 import { GpuLayerStore, type TileCoord, type TileRect } from './GpuLayerStore';
@@ -643,7 +644,7 @@ export class GpuCanvasRenderer {
     if (tiles.length > 0) {
       this.layerStore.setTilesPinned(layerId, tiles, false);
       this.invalidateComposedTilesForCoords(tiles);
-      this.bumpLayerContentGeneration(layerId);
+      this.bumpLayerContentGeneration(layerId, false, tiles);
     }
   }
 
@@ -1372,7 +1373,7 @@ export class GpuCanvasRenderer {
     if (committedTiles.length > 0) {
       this.invalidateBelowCache(`transform-${layerId}`);
       this.invalidateComposedTilesForCoords(committedTiles);
-      this.bumpLayerContentGeneration(layerId);
+      this.bumpLayerContentGeneration(layerId, false, committedTiles);
     }
     return committedTiles;
   }
@@ -1508,7 +1509,7 @@ export class GpuCanvasRenderer {
     this.device.queue.submit([encoder.finish()]);
     if (committedTiles.length > 0) {
       this.invalidateComposedTilesForCoords(committedTiles);
-      this.bumpLayerContentGeneration(layerId);
+      this.bumpLayerContentGeneration(layerId, false, committedTiles);
     }
     return committedTiles;
   }
@@ -1544,7 +1545,7 @@ export class GpuCanvasRenderer {
         rollback: (payload) => this.applyHistoryTiles(payload),
         invalidate: (coords) => {
           this.invalidateComposedTilesForCoords(coords);
-          this.bumpLayerContentGeneration(req.layerId);
+          this.bumpLayerContentGeneration(req.layerId, false, coords);
         },
       },
       req
@@ -1621,9 +1622,9 @@ export class GpuCanvasRenderer {
       ensureTileResident: (layerId, coord, fallbackCanvas) =>
         this.residencyHelper.ensureTileResident(this.layerStore, layerId, coord, fallbackCanvas),
       isFullTileDraw: this.isFullTileDraw.bind(this),
-      bumpLayerContentGeneration: (layerId) => {
+      bumpLayerContentGeneration: (layerId, tiles) => {
         this.composedTileCache.markAllDirty();
-        this.bumpLayerContentGeneration(layerId);
+        this.bumpLayerContentGeneration(layerId, false, tiles);
       },
       resolveSelectionFillColor,
       toGradientLutInput,
@@ -1833,23 +1834,19 @@ export class GpuCanvasRenderer {
     return this.layerContentGenerations.get(layerId) ?? 0;
   }
 
-  private bumpLayerContentGeneration(layerId: string, baselineUpload = false): void {
+  private bumpLayerContentGeneration(
+    layerId: string,
+    baselineUpload = false,
+    tiles?: readonly TileCoord[]
+  ): void {
     this.layerContentGenerations.set(layerId, this.getLayerContentGeneration(layerId) + 1);
+    const previous = getLayerContentVersion(layerId);
     markLayerContentChanged(layerId, baselineUpload);
+    if (tiles) recordGpuTiles(layerId, previous, tiles, this.tileSize);
   }
 
   private pruneLayerRevisionState(layers: readonly GpuRenderableLayer[]): void {
-    const liveIds = new Set(layers.map((layer) => layer.id));
-    for (const layerId of this.layerRevisions.keys()) {
-      if (!liveIds.has(layerId)) {
-        this.layerRevisions.delete(layerId);
-      }
-    }
-    for (const layerId of this.layerContentGenerations.keys()) {
-      if (!liveIds.has(layerId)) {
-        this.layerContentGenerations.delete(layerId);
-      }
-    }
+    pruneVersions(layers, this.layerRevisions, this.layerContentGenerations);
   }
 
   private invalidateBelowCache(reason: string): void {

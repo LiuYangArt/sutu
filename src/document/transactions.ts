@@ -60,7 +60,13 @@ export function committedSnapshotCurrent(target: ReturnType<typeof documentTarge
   );
 }
 
+// Unlike a document epoch, this sequence survives reset during a device rebuild.
+let invalidations = 0;
+export function deviceInvalidations() {
+  return invalidations;
+}
 export function invalidateDocumentDevice() {
+  invalidations++;
   current().deviceEpoch++;
 }
 

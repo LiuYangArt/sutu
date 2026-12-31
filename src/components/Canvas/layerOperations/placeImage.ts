@@ -1,3 +1,5 @@
+import { placementFits } from '@/document/batchPlan';
+import { requireDocumentRecovery } from '@/document/transactions';
 import { recordNewLayer } from '@/document/contentBounds';
 import { uploadPlacement } from './placementTiles';
 import { guardCanvasMutation } from '@/stores/canvasMutationGuard';
@@ -69,11 +71,21 @@ function publishNewLayer(
       const last = stack[stack.length - 1];
       if (last?.type !== 'addLayer' || last.layerId !== id) throw Error('HISTORY_FAILED');
     } catch (error) {
-      renderer.removeLayer(id);
-      if (sameDocument(target)) {
-        renderer.setLayerOrder(doc.layers.map((l) => l.id));
-        useHistoryStore.setState({ undoStack: history.undoStack, redoStack: history.redoStack });
-        useDocumentStore.setState({ ...previous, layers: doc.layers, isDirty: doc.isDirty });
+      // One failed compensation must not skip the remaining stores.
+      for (const compensate of [
+        () => renderer.removeLayer(id),
+        () => renderer.setLayerOrder(doc.layers.map((l) => l.id)),
+        () =>
+          useHistoryStore.setState({ undoStack: history.undoStack, redoStack: history.redoStack }),
+        () => useDocumentStore.setState({ ...previous, layers: doc.layers, isDirty: doc.isDirty }),
+      ]) {
+        if (!sameDocument(target)) break;
+        try {
+          compensate();
+        } catch (failure) {
+          requireDocumentRecovery(target);
+          console.error('[Placement] Failed to roll back new layer', failure);
+        }
       }
       throw error;
     }
@@ -96,6 +108,7 @@ export function requestPlacement(runtime: Runtime, patch: Placement) {
       patch.layerOpacity > 100)
   )
     return Promise.resolve(false);
+  if (!placementFits(patch, useDocumentStore.getState())) return Promise.resolve(false);
   const { target, region } = patch;
   const id = target.layerId;
   const renderer = runtime.layerRendererRef.current,

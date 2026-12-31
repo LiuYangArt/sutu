@@ -183,3 +183,18 @@ it('pins v1 sRGB byte interpolation and straight alpha rounding for all R8 value
     ]);
   }
 });
+
+it('budgets both the new raster backing and tile fanout before allocating a layer', async () => {
+  const { placementFits } = await import('./batchPlan');
+  const p = patch();
+  p.newLayer = true;
+  const doc = { width: 8192, height: 8192 };
+  expect(placementFits(p, doc)).toBe(true);
+  expect(placementFits(p, { width: 16384, height: 16384 })).toBe(false);
+  p.region = { x: 255, y: 255, width: 4096, height: 1024 };
+  p.mask = new Uint8Array(4096 * 1024);
+  expect(placementFits(p, doc)).toBe(true);
+  p.region = { x: 0, y: 0, width: 32769, height: 1 };
+  p.mask = new Uint8Array(32769);
+  expect(placementFits(p, { width: 32769, height: 4 })).toBe(false);
+});

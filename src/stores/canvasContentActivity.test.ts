@@ -158,11 +158,34 @@ describe('pixel write entry points', () => {
       );
     }
     const colorEffects = source('/src/gpu/layers/gpuCanvasRendererColorEffects.ts');
-    expect(countMatches(colorEffects, /ctx\.bumpLayerContentGeneration\(layerId\)/g)).toBe(3);
+    expect(
+      countMatches(colorEffects, /ctx\.bumpLayerContentGeneration\(layerId, committedTiles\)/g)
+    ).toBe(3);
   });
 
   it('records paint strokes from the file store', () => {
     const body = blockAfter(source('/src/stores/file.ts'), 'setWebDraftStrokeActive: (active) =>');
     expect(body).toContain('notePaintStrokeActive(active)');
   });
+});
+
+it('joins GPU writes to dirty marks and requires full invalidation across unknown writes', async () => {
+  const { recordGpuTiles } = await import('@/gpu/layers/layerVersions');
+  const { tileChanges } = await import('./tileChanges');
+  const id = 'gpu-write';
+  const previous = getLayerContentVersion(id);
+  markLayerContentChanged(id);
+  recordGpuTiles(id, previous, [{ x: 1, y: 2 }], 512);
+  expect(tileChanges(id, previous, getLayerContentVersion(id))).toEqual({
+    kind: 'tiles',
+    size: 256,
+    tiles: [
+      { x: 2, y: 4 },
+      { x: 3, y: 4 },
+      { x: 2, y: 5 },
+      { x: 3, y: 5 },
+    ],
+  });
+  markLayerContentChanged(id);
+  expect(tileChanges(id, previous, getLayerContentVersion(id))).toEqual({ kind: 'full' });
 });

@@ -20,6 +20,7 @@ try {
   assert.deepEqual(placed.layerIds, [...base.layerIds, placed.activeId]);
   assert.deepEqual(placed.pixels.slice(1, 4), expected);
   assert.notEqual(placed.checkpoint, base.checkpoint);
+  console.log('BATCH ROLLBACK PASS', await host.call('batchFault'));
   const mirror = await host.call('mirror');
   console.log('COMMITTED MIRROR', mirror);
   assert.equal(mirror.state, 'stroke');

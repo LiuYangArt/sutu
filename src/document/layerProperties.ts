@@ -1,3 +1,4 @@
+import { planLayerBatch } from './batchPlan';
 import { getPaintInputActivity } from '@/stores/canvasContentActivity';
 import { isAppExitBlockingInput } from '@/stores/appExit';
 import { useDocumentStore, type Layer } from '@/stores/document';
@@ -8,6 +9,7 @@ import type { LayerRenderer } from '@/utils/layerRenderer';
 import { BLEND_MODE_MENU_ITEMS } from '@/utils/blendModeMenu';
 import { beginLayerEdit, layerPreviewActive } from './layerRecovery';
 import {
+  requireDocumentRecovery,
   committedSnapshotCurrent,
   documentTarget,
   prepareWrite,
@@ -27,7 +29,7 @@ export function commitLayerProperties(ids: string[], patch: Patch, effects: Laye
   return commitPlan([{ ids, patch }], effects);
 }
 type Batch = readonly import('./actions').LayerAction[];
-type Target = ReturnType<typeof documentTarget>;
+type Target = ReturnType<typeof documentTarget> & { authorized?: () => boolean };
 type BatchWriter = (actions: Batch, target: Target) => number;
 let mounted: BatchWriter | undefined;
 export function registerLayerBatch(handler: BatchWriter) {
@@ -40,19 +42,12 @@ export function dispatchLayerBatch(actions: Batch, target: Target) {
   return mounted?.(actions, target) ?? 0;
 }
 export function applyLayerBatch(actions: Batch, target: Target, effects: LayerEffects) {
-  if (
-    !effects.renderer ||
-    layerPreviewActive() ||
-    !actions.length ||
-    actions.length > 128 ||
-    actions.some(
-      (a) =>
-        !a.ids.length ||
-        !['layer.opacity', 'layer.blendMode'].includes(a.type) ||
-        (a.type === 'layer.opacity' && (a.value < 0 || a.value > 100))
-    )
-  )
+  if (!effects.renderer || layerPreviewActive() || !committedSnapshotCurrent(target)) return 0;
+  try {
+    actions = planLayerBatch(actions);
+  } catch {
     return 0;
+  }
   return commitPlan(
     actions.map((a) => ({
       ids: a.ids,
@@ -90,6 +85,12 @@ function commitPlan(
   )
     return 0;
   if (expected && !committedSnapshotCurrent(expected)) return 0;
+  if (
+    expected &&
+    effects.renderer?.getLayer &&
+    unique.some((id) => !effects.renderer!.getLayer(id))
+  )
+    return 0;
   const origin = documentTarget();
   const available = () =>
     unique.every((id) => useDocumentStore.getState().layers.some((l) => l.id === id && !l.locked));
@@ -100,6 +101,7 @@ function commitPlan(
   const selection = useSelectionStore.getState();
   const target = {
     ...documentTarget(),
+    authorized: expected?.authorized,
     layerId: unique[0]!,
     selectionGeneration: selection.selectionMaskBuildId,
     expectedSelectionRevision: selection.selectionMaskRevision,
@@ -214,8 +216,14 @@ function publish(
           return true;
         }
         if (sameDocument(target)) {
-          if (useDocumentStore.getState().layers === next)
-            useDocumentStore.setState({ layers: doc.layers, isDirty: doc.isDirty });
+          if (useDocumentStore.getState().layers === next) {
+            try {
+              useDocumentStore.setState({ layers: doc.layers, isDirty: doc.isDirty });
+            } catch (rollback) {
+              requireDocumentRecovery(target);
+              console.error('[Document] Metadata rollback failed', rollback);
+            }
+          }
           for (const c of attempted.reverse()) {
             try {
               effects.renderer?.updateLayer(c.layerId, {
@@ -223,6 +231,7 @@ function publish(
                 blendMode: c.beforeBlendMode,
               });
             } catch (rollback) {
+              requireDocumentRecovery(target);
               console.error('[Document] Renderer needs refresh', rollback);
             }
           }

@@ -156,7 +156,7 @@ export interface GpuCanvasRendererColorEffectContext {
     fallbackCanvas?: HTMLCanvasElement | null
   ) => TileHandle | null;
   isFullTileDraw: (drawRegion: TileDrawRegion, tileRect: TileRect) => boolean;
-  bumpLayerContentGeneration: (layerId: string) => void;
+  bumpLayerContentGeneration: (layerId: string, tiles: TileCoord[]) => void;
   resolveSelectionFillColor: (
     color: GpuSelectionFillRenderParams['color'],
     opacity: number
@@ -281,7 +281,7 @@ export function commitGradientEffect(
     deferGpuResourceDestroy(ctx.device, activeLayerTmpTexture);
   }
   if (committedTiles.length > 0) {
-    ctx.bumpLayerContentGeneration(layerId);
+    ctx.bumpLayerContentGeneration(layerId, committedTiles);
   }
   return committedTiles;
 }
@@ -400,7 +400,7 @@ export function commitCurvesEffect(
     deferGpuResourceDestroy(ctx.device, activeLayerTmpTexture);
   }
   if (committedTiles.length > 0) {
-    ctx.bumpLayerContentGeneration(layerId);
+    ctx.bumpLayerContentGeneration(layerId, committedTiles);
   }
   return committedTiles;
 }
@@ -519,7 +519,7 @@ export function commitSelectionFillEffect(
     deferGpuResourceDestroy(ctx.device, activeLayerTmpTexture);
   }
   if (committedTiles.length > 0) {
-    ctx.bumpLayerContentGeneration(layerId);
+    ctx.bumpLayerContentGeneration(layerId, committedTiles);
   }
   return committedTiles;
 }

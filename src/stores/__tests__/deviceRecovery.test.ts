@@ -95,3 +95,28 @@ it('salvages a frozen CPU layer without a checkpoint and rejects late copies', a
     useDocumentStore.setState(prior);
   }
 });
+
+it('freezes failed hydration, retries only the original head and rejects another loss', async () => {
+  const { invalidateDocumentDevice } = await import('@/document/transactions');
+  const payload = { checkpointId: 'A', project: { width: 512, height: 512 } };
+  const mount = vi.fn();
+  let count = 0;
+  const restore = createDeviceRecovery(async () => {
+    bumpDocumentSessionEpoch();
+    if (++count === 1) throw Error('decode failed');
+    invalidateDocumentDevice();
+    return true;
+  });
+  requireDocumentRecovery(documentTarget());
+  bindLayerCheckpoint('A');
+  read.mockResolvedValueOnce(payload);
+  await expect(restore(documentTarget(), mount)).rejects.toThrow('decode failed');
+  expect(documentNeedsRecovery()).toBe(true);
+  read.mockResolvedValueOnce({ ...payload, checkpointId: 'B' });
+  await expect(restore(documentTarget(), mount)).rejects.toThrow('CHECKPOINT_CHANGED');
+  expect(mount).toHaveBeenCalledTimes(1);
+  read.mockResolvedValueOnce(payload);
+  await expect(restore(documentTarget(), mount)).rejects.toThrow('RESTORE_INTERRUPTED');
+  expect(documentNeedsRecovery()).toBe(true);
+  expect(mount).toHaveBeenCalledTimes(2);
+});

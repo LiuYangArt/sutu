@@ -1,5 +1,5 @@
 import { exerciseProof, exerciseIcc, exerciseQuickExport } from './proof-ui.mjs';
-import { exerciseRebuild } from './rebuild-ui.mjs';
+import { exerciseBatchFault, exerciseRebuild } from './rebuild-ui.mjs';
 import { exerciseSelection } from './selection-ui.mjs';
 import { exerciseDrafts, checkInterruptedDraft } from './draft-ui.mjs';
 import { exerciseSurface, exerciseResizeBands } from './surface-ui.mjs';
@@ -146,6 +146,7 @@ async function start() {
       return exerciseQuickExport(savePath.slice(0, -11) + 'fixture.png');
     if (selfTest && write && name === 'icc') return exerciseIcc();
     if (selfTest && write && name === 'proof') return exerciseProof();
+    if (selfTest && write && name === 'batchFault') return exerciseBatchFault();
     if (selfTest && write && name === 'rebuild') return exerciseRebuild();
     if (selfTest && write && name === 'selection') return exerciseSelection();
     if (selfTest && write && name === 'resizeBands') return exerciseResizeBands();
@@ -199,9 +200,21 @@ async function start() {
         const busy = await inspect();
         const bytes = await call({
           ...current,
-          op: 'asset.committed',
+          op: 'region.committed',
+          region: view.exportRect,
           assetId: view.image.assetId,
         });
+        try {
+          await call({
+            ...current,
+            op: 'region.committed',
+            assetId: view.image.assetId,
+            region: { ...view.exportRect, x: view.exportRect.x + 1 },
+          });
+          throw Error('ACCEPTED_UNCACHED_REGION');
+        } catch (error) {
+          if (error.message !== 'REGION_UNAVAILABLE') throw error;
+        }
         if (
           !busy.cached ||
           busy.writeState !== 'stroke' ||

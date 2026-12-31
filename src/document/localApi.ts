@@ -1,3 +1,5 @@
+import { dispatchLayerBatch } from './layerProperties';
+import { placementLimits, planLayerBatch, layerBatchLimits } from './batchPlan';
 import { committedMirror } from './committedMirror';
 import { layerExtent } from './contentBounds';
 import { readRegion, placeImage, type ResultImage } from './patch';
@@ -296,15 +298,36 @@ export function createLocalApi(authority: () => Authority, now = () => performan
           eventWindow: 64,
         },
         scopes: enabled.includes('composite.snapshot') ? ['layer', 'composite'] : ['layer'],
+        batch: enabled.includes('document.batch') ? structuredClone(layerBatchLimits) : null,
         placement: enabled.includes('image.commit')
           ? {
               sizeMismatchPolicy: ['fit', 'cover', 'reject'],
               featherPolicy: ['reuse_mask'],
               destinations: ['replace', 'new-layer'],
+              limits: { ...placementLimits },
               newLayerOpacity: { min: 0.01, max: 1, step: 0.01 },
             }
           : null,
       };
+    }
+    if (op === 'document.batch') {
+      exact(input, ['version', 'op', 'target', 'actions']);
+      if (input.version !== 1) throw Error('INVALID_REQUEST');
+      check('document.inspect');
+      check(op);
+      const state = inspectState();
+      requireTarget(input.target, state.target);
+      const actions = planLayerBatch(input.actions, true);
+      const changed = dispatchLayerBatch(actions, {
+        ...state.t,
+        authorized: () => {
+          check('document.inspect');
+          check('document.batch');
+          return true;
+        },
+      });
+      if (!changed) throw Error('REJECTED');
+      return { op, ok: true, changed, revision: state.t.expectedRevision + 1 };
     }
     if (op === 'document.events') {
       exact(input, ['op', 'version', 'after']);
@@ -352,6 +375,7 @@ export function createLocalApi(authority: () => Authority, now = () => performan
       return structuredClone(result.metadata);
     }
     if (
+      op !== 'region.committed' &&
       op !== 'asset.committed' &&
       op !== 'asset.read' &&
       op !== 'selection.clear' &&
@@ -366,6 +390,7 @@ export function createLocalApi(authority: () => Authority, now = () => performan
       'target',
       'snapshotId',
       ...(op === 'asset.read' || op === 'asset.committed' ? ['assetId'] : []),
+      ...(op === 'region.committed' ? ['assetId', 'region'] : []),
       ...(op === 'image.stage' ? ['width', 'height', 'rgba'] : []),
       ...(op === 'image.commit'
         ? [
@@ -394,7 +419,7 @@ export function createLocalApi(authority: () => Authority, now = () => performan
       clearTimeout(expiry);
       return { released: true };
     }
-    if (op === 'asset.committed') {
+    if (op === 'asset.committed' || op === 'region.committed') {
       check('layer.snapshot');
       if (!current || current.lease.snapshotId !== snapshotId || now() >= current.lease.expiresAt)
         throw Error('STALE_SNAPSHOT');
@@ -402,6 +427,19 @@ export function createLocalApi(authority: () => Authority, now = () => performan
       if (current.metadata.source === 'composite') check('composite.snapshot');
       const live = view();
       requireTarget(input.target, live.target);
+      if (op === 'region.committed') {
+        const r = input.region;
+        exact(r, ['x', 'y', 'width', 'height']);
+        const area = current.metadata.exportRect;
+        if (
+          input.assetId !== current.assetId ||
+          r.x !== area.x ||
+          r.y !== area.y ||
+          r.width !== area.width ||
+          r.height !== area.height
+        )
+          throw Error('REGION_UNAVAILABLE');
+      }
       if (input.assetId === current.assetId) return current.image.slice();
       if (input.assetId === current.maskId && current.mask) return current.mask.slice();
       throw Error('UNKNOWN_ASSET');

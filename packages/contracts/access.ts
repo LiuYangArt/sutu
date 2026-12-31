@@ -1,6 +1,7 @@
 // Host-issued grants for trusted code. This is not process isolation.
 export type Grant = 'canvas:read' | 'canvas:write';
 export type Capability =
+  | 'document.batch'
   | 'document.inspect'
   | 'layer.snapshot'
   | 'composite.snapshot'
@@ -24,7 +25,10 @@ export function authorize(host: Authority, operation: Capability) {
   )
     throw Error('UNTRUSTED');
   const needs: Grant[] =
-    operation === 'selection.clear' || operation === 'image.commit' || operation === 'image.stage'
+    operation === 'document.batch' ||
+    operation === 'selection.clear' ||
+    operation === 'image.commit' ||
+    operation === 'image.stage'
       ? ['canvas:read', 'canvas:write']
       : ['canvas:read'];
   if (needs.some((p) => !host.declared.includes(p) || !host.granted.includes(p)))

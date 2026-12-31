@@ -362,3 +362,85 @@ it.each(['timeout', 'exit', 'revoke'])(
     }
   }
 );
+
+it('preflights all batch targets, budgets and host grants before publishing', async () => {
+  const { registerLayerBatch, applyLayerBatch } = await import('./layerProperties');
+  const { useHistoryStore } = await import('@/stores/history');
+  useHistoryStore.getState().clear();
+  const { call, view } = await setup();
+  const renderer = {
+    updateLayer: vi.fn(),
+  } as unknown as import('@/utils/layerRenderer').LayerRenderer;
+  const detach = registerLayerBatch((plan, target) =>
+    applyLayerBatch(plan, target, { renderer, refresh: vi.fn() })
+  );
+  const a = { type: 'layer.opacity', ids: ['a'], value: 0.42 };
+  const b = { type: 'layer.blendMode', ids: ['a'], value: 'multiply' };
+  const run = (...actions: unknown[]) =>
+    call({ version: 1, op: 'document.batch', target: view.target, actions });
+  try {
+    await expect(run(a)).rejects.toThrow('UNSUPPORTED_CAPABILITY');
+    host.capabilities = [...host.capabilities, 'document.batch'];
+    host.granted = ['canvas:read'];
+    await expect(run(a)).rejects.toThrow('DENIED');
+    host.granted = ['canvas:read', 'canvas:write'];
+    await expect(run(a, { ...b, ids: ['missing'] })).rejects.toThrow('REJECTED');
+    await expect(run(a, { ...b, type: 'layer.fill' })).rejects.toThrow('UNSUPPORTED_BATCH_ACTION');
+    await expect(run({ ...a, ids: Array(1025).fill('a') })).rejects.toThrow('BATCH_LIMIT');
+    await expect(run({ ...a, ids: Array(150).fill('a'.repeat(256)) })).rejects.toThrow(
+      'BATCH_LIMIT'
+    );
+    expect(renderer.updateLayer).not.toHaveBeenCalled();
+    expect(useHistoryStore.getState().undoStack).toHaveLength(0);
+    await expect(run(a, b)).resolves.toMatchObject({
+      changed: 1,
+      revision: view.target.expectedRevision + 1,
+    });
+    expect(useHistoryStore.getState().undoStack).toHaveLength(1);
+    expect(useDocumentStore.getState().layers[0]).toMatchObject({
+      opacity: 42,
+      blendMode: 'multiply',
+    });
+    await expect(run(a, b)).rejects.toThrow('STALE_SNAPSHOT');
+  } finally {
+    detach();
+    call.dispose();
+  }
+});
+
+it('publishes bounded tile deltas and refuses to infer missing regions or versions', async () => {
+  const { useCanvasDirtyTileStore } = await import('@/stores/canvasDirtyTiles');
+  const { markLayerContentChanged } = await import('@/stores/canvasContentActivity');
+  const { call, view, asset, snapshot } = await setup();
+  if (!('sequence' in view)) throw Error('missing cursor');
+  notePaintStrokeActive(true);
+  const region = { ...asset, op: 'region.committed', region: snapshot.exportRect };
+  await expect(call(region)).resolves.toEqual(new Uint8Array([1, 2]));
+  await expect(call({ ...region, region: { ...snapshot.exportRect, width: 1 } })).rejects.toThrow(
+    'REGION_UNAVAILABLE'
+  );
+  expect(read).toHaveBeenCalledTimes(1);
+  notePaintStrokeActive(false);
+  const mark = () => useCanvasDirtyTileStore.getState().markLayerTiles('a', [{ x: 0, y: 0 }]);
+  mark();
+  mark();
+  const events = (after: number) => call({ version: 1, op: 'document.events', after });
+  const updates = await events(view.sequence);
+  expect(updates).toMatchObject({
+    events: [
+      {
+        schemaVersion: 1,
+        docId: view.target.docId,
+        changes: [{ layerId: 'a', pixels: { kind: 'tiles', size: 256, tiles: [{ x: 0, y: 0 }] } }],
+      },
+    ],
+  });
+  await expect(call(region)).rejects.toThrow('STALE_SNAPSHOT');
+  if (!('sequence' in updates)) throw Error('missing cursor');
+  markLayerContentChanged('a');
+  mark();
+  expect(await events(updates.sequence)).toMatchObject({
+    events: [{ changes: [{ pixels: { kind: 'full' } }] }],
+  });
+  call.dispose();
+});

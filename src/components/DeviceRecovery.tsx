@@ -1,9 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { save, invoke } from '@/platform/adapter';
-import { rescueCpuLayer } from '@/document/cpuRescue';
+import { pinCpuLayers, rescueCpuLayer } from '@/document/cpuRescue';
 import { useDocumentStore } from '@/stores/document';
 import { flushSync } from 'react-dom';
-import { documentTarget, requireDocumentRecovery, sameDocument } from '@/document/transactions';
+import {
+  documentNeedsRecovery,
+  documentTarget,
+  requireDocumentRecovery,
+  sameDocument,
+} from '@/document/transactions';
 import { rebuildFromCheckpoint } from '@/stores/file';
 import { useToastStore } from '@/stores/toast';
 
@@ -11,6 +16,8 @@ export function DeviceRecovery({ remount }: { remount: () => void }) {
   const [owner, setOwner] = useState<ReturnType<typeof documentTarget>>();
   const [paused, setPaused] = useState(false);
   const [status, setStatus] = useState('');
+  const retained = useRef<Awaited<ReturnType<typeof pinCpuLayers>>>();
+  const [selected, setSelected] = useState('');
   const running = useRef(false);
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -22,7 +29,7 @@ export function DeviceRecovery({ remount }: { remount: () => void }) {
         if (documentTarget().docId !== target.docId) return;
         setPaused(false);
         setOwner(documentTarget());
-        setStatus('');
+        if (!running.current) setStatus('');
       });
     };
     window.addEventListener('sutu:gpu-device-lost', lost, true);
@@ -37,9 +44,9 @@ export function DeviceRecovery({ remount }: { remount: () => void }) {
     running.current = true;
     setStatus('正在读取当前图层的 CPU 副本…');
     try {
-      const id = useDocumentStore.getState().activeLayerId;
+      const id = selected || useDocumentStore.getState().activeLayerId;
       if (!id) throw Error('NO_ACTIVE_LAYER');
-      const blob = await rescueCpuLayer(owner, id);
+      const blob = retained.current?.get(id)?.blob ?? (await rescueCpuLayer(owner, id));
       const path = await save({
         defaultPath: 'CPU-recovery-' + Date.now() + '.png',
         filters: [{ name: 'PNG', extensions: ['png'] }],
@@ -64,9 +71,18 @@ export function DeviceRecovery({ remount }: { remount: () => void }) {
     setStatus('正在重建设备和画布…');
     try {
       if (!sameDocument(owner)) throw Error('DOCUMENT_CHANGED');
+      if (!retained.current) {
+        const copies = await pinCpuLayers(owner);
+        retained.current = copies;
+        const active = useDocumentStore.getState().activeLayerId;
+        setSelected(active && copies.has(active) ? active : (copies.keys().next().value ?? ''));
+      }
+      if (!sameDocument(owner)) throw Error('DEVICE_CHANGED');
       const gpu = (await import('@/gpu/context')).GPUContext.getInstance();
       const ready = await gpu.initialize();
       const checkpoint = await rebuildFromCheckpoint(owner, () => flushSync(remount));
+      retained.current = undefined;
+      setSelected('');
       setOwner(undefined);
       useToastStore
         .getState()
@@ -76,6 +92,7 @@ export function DeviceRecovery({ remount }: { remount: () => void }) {
           { durationMs: 12000 }
         );
     } catch (error) {
+      if (documentNeedsRecovery()) setOwner(documentTarget());
       setStatus('恢复失败，请保留本地恢复数据。未保存的内容可能丢失。' + String(error));
     } finally {
       running.current = false;
@@ -103,8 +120,25 @@ export function DeviceRecovery({ remount }: { remount: () => void }) {
       <p>
         没有恢复点时也可单独抢救当前栅格层。CPU 副本可能过期、空白或不完整，不含其他图层和历史。
       </p>
+      {!!retained.current?.size && (
+        <label>
+          重建前保留的 CPU 图层
+          <select
+            data-testid="rescue-layers"
+            value={selected}
+            disabled={running.current}
+            onChange={(e) => setSelected(e.target.value)}
+          >
+            {[...retained.current].map(([id, entry]) => (
+              <option key={id} value={id}>
+                {entry.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       <button onClick={() => void salvage()} disabled={running.current}>
-        另存当前层 CPU 副本为 PNG
+        {selected ? '另存保留的 CPU 图层为 PNG' : '另存当前层 CPU 副本为 PNG'}
       </button>
       <p role="status">{status}</p>
       <button

@@ -1,3 +1,4 @@
+import { tileChanges } from '@/stores/tileChanges';
 import { documentTarget, documentWriteState, sameDocument } from './transactions';
 
 // Delta log of observed committed versions, not a history of intermediate previews.
@@ -11,6 +12,10 @@ export function committedMirror<T extends View>() {
   let last: T | undefined,
     sequence = 0;
   const events: {
+    schemaVersion: 1;
+    docId: string;
+    contentVersion: number;
+    changes: { layerId: string; pixels: ReturnType<typeof tileChanges> | { kind: 'removed' } }[];
     sequence: number;
     revision: number;
     layerIds: string[];
@@ -30,7 +35,28 @@ export function committedMirror<T extends View>() {
         )
         .map((l) => l.id);
       for (const l of view.layers) previous.delete(l.id);
+      const before = new Map(last?.layers.map((l) => [l.id, l.contentVersion]));
+      const touched = new Set(changed);
+      let remaining = 512;
+      const deltas = view.layers
+        .filter((l) => touched.has(l.id))
+        .map((l) => {
+          const pixels = tileChanges(l.id, before.get(l.id), l.contentVersion);
+          if (pixels.kind === 'tiles' && (remaining -= pixels.tiles.length) < 0)
+            return { layerId: l.id, pixels: { kind: 'full' as const } };
+          return { layerId: l.id, pixels };
+        });
       events.push({
+        schemaVersion: 1,
+        docId: view.target.docId,
+        contentVersion: view.target.contentVersion,
+        changes: [
+          ...deltas,
+          ...[...previous.keys()].map((layerId) => ({
+            layerId,
+            pixels: { kind: 'removed' as const },
+          })),
+        ],
         sequence: ++sequence,
         revision: view.revision,
         selectionRevision: view.selectionRevision,
