@@ -392,6 +392,17 @@ node scripts/v2/tile-numeric.mjs artifacts/v2/tauri/session-{DmPSco,VwwCpI}/repo
 
 **验证结果。** `pnpm verify:v2` 459 项通过，`pnpm verify:strict` 2478 项通过、2 跳过、8 待办、ESLint 126 条警告，Mac Clippy 通过。见 R20 v2-final.log、strict-final.log。两次完整回放之后仅补充了独立诊断入口、测试和 Web 草稿回执字段命名，原始 Web 结果的 current 代表原布尔返回值，后续单列 webDraftCommitted。未修改默认宿主或生产绘画路径。
 
+#### R21 · 可选 P3 导出、置入属性与 CPU 抢救
+
+本地功能提交 `addf4137e248de0c5dc4401a764a0e42dcce6a60`，起点 `5a114375`。以下 R21 文件位于 `/Users/apple/CodeProjects/sutu/artifacts/v2/macos/round21/`。
+
+- 桌面快速导出的 PNG 选项默认关闭，每次打开及切换格式重置。仅从合成后的二维画布显式读取非预乘 sRGB RGBA8，按 CSS Color 4 转移函数和 D65 矩阵计算 P3，最后一次量化，alpha 原样保存。二进制 SR08 帧限制每边 16384、总计 16777216 像素，拒绝格式、尺寸及长度错误。上游高位深或其他配置的图像沿用置入时的浏览器降级提示。这里不解析任意用户 ICC，也不宣称恢复已损失的色域。
+- R21 icc.log、f64.log 中，直接使用当前库转换的纯绿蓝通道得到 35，标准值 76。采用显式转换，moxcms 仅生成配置。首版配置经 ColorSync 读成 sRGB，见 colorsync.log。按 ICC.1 设置 D50 白点、D65 到 D50 色适应、四字节对齐，移除冲突的视频元数据。chart-final.log、color5.log 中红绿蓝分别为 (234,51,35)、(117,251,76)、(0,0,245)。macOS 转回 sRGB 后绿原色的红通道为 4，保留 8 位量化损失。export-profile.log 验证从真实菜单导出的隔离 fixture.png 为 Display P3。物理校准未测。
+- `image.commit` 仅允许 new-layer 附带 layerOpacity，按 0.01 至 1 的百分之一增量校验。UI 显示原始像素和拟用不透明度。受控新层创建、像素与属性共用一次发布和一条历史。color5.log 对照 63%、持久化 0.63、撤销重做与原 profile 进程中断重开。此次重开时无在途 WAL，未测断电。普通任意动作混批仍待实现。
+- 设备丢失后可主动另存当前栅格层 PNG。仅在写入冻结、代次和渲染器匹配时读取 CPU 画布，不尝试从失效 GPU 回读。拒绝迟到结果，不改已保存标志、不解除冻结。unit2.log 覆盖无检查点与过期拒绝。rebuild.log 覆盖真实 GPUDevice.destroy 注入和可解码 PNG，未驱动系统保存对话框，副本可能空白或过期。
+- 隐藏 WKWebView 两次 UI 等待超时，见 color.log 和 color2.log。仅对隔离 Mac 测试构建禁用后台节流。color3.log 暴露持久化单位和 UI 单位的区别，最终分别校验两种数值。R21 numeric.log 重新计算 R20 五份原始分组记录，十项参考值吻合。仍有两处量化跨界，未重跑实时负载或改变容差。
+- 验证入口与平台研发条件见 [审计](audit.md)。R21 strict3.log、v2.log、nightly.log、chart-final.log 分别为严格检查、架构回归、浏览器与 Rust 色卡。Tauri 独立汇总见 `artifacts/v2/functional-apNUF2/summary.json`。
+
 #### 后续交付顺序与完成定义
 
 按独立可验收的用户流程推进。已通过的入口转为固定回归。只有涉及输入、窗口、显示或性能路径时才重跑双宿主负载。
@@ -408,11 +419,11 @@ node scripts/v2/tile-numeric.mjs artifacts/v2/tauri/session-{DmPSco,VwwCpI}/repo
 | --- | --- | --- |
 | 宿主与输入 | 隔离原型、V3 回放、进程跟踪命令及三段身份校验，R20 两轮保存及负载通过，首轮像素存在批次差异 | 先明确批次精度要求并补可审计的真实 Present 关联，再做双平台实笔、焦点和性能验收。默认宿主保持 Tauri |
 | 格式与构建 | 第 3 轮共享核心、ABR 和 WASM 边界 | 逐格式迁移剩余宿主适配，维持兼容文件和 ABI 回归 |
-| 四层写入口 | selection.clear、layer.opacity、layer.blendMode、属性历史、layer.fill、image.commit、图层栈、移动锚定、导入、条带合并、笔画和变换历史、曲线、整层清除、尺寸裁切、透明度选区、形状、反选、羽化、选区历史和跳转补偿 | 已有交互仲裁、属性批处理和可恢复路径。剩余像素与结构混批、直接 store 写入和再次失效保全 |
-| 保存与恢复 | 多层像素日志、8K 逐行恢复、超限转存、检查点故障重试、带 WAL 的整应用强制终止重开、双 ORA 切换与有界回退、小图清空一步历史、脏文档草稿、条带尺寸历史与 SQLite 有界瓦片索引 | 真实磁盘满、恢复降级提示和多文档退出恢复 |
+| 四层写入口 | selection.clear、layer.opacity、layer.blendMode、属性历史、layer.fill、image.commit、图层栈、移动锚定、导入、条带合并、笔画和变换历史、曲线、整层清除、尺寸裁切、透明度选区、形状、反选、羽化、选区历史和跳转补偿 | 已有交互仲裁、属性批处理和可恢复路径。已覆盖新层置入与初始不透明度。剩余通用像素与结构混批、直接 store 写入和再次失效保全 |
+| 保存与恢复 | 多层像素日志、8K 逐行恢复、超限转存、检查点故障重试、带 WAL 的整应用强制终止重开、双 ORA 切换与有界回退、小图清空一步历史、脏文档草稿、条带尺寸历史与 SQLite 有界瓦片索引、当前层 CPU 抢救 | 真实磁盘满、恢复降级提示和多文档退出恢复 |
 | API、AI 与 SDK | 本地 PNG 授权、替换与新层、内置工具撤权、受控任务、部分忙态镜像和增量事件、隔离 stdio MCP | 跨会话资产清理与独立宿主，外部客户端仍需独立身份和授权 |
 | UI 原语 | 独立 ui-kit、工具组、数字输入、色块和 SchemaPanel 沙盒，R19 修复吸管快速点击 | 补对话框与面板生命周期，保留键盘和可访问性测试 |
-| 色彩 | sRGB RGBA8 置入提示和可关闭的视口 LUT | 缺 ICC 精确转换、嵌入写出、高位深工作空间，实际显示校准另验 |
+| 色彩 | sRGB RGBA8 置入提示、可关闭的视口 LUT、受控 Display P3 ICC PNG 写出 | 缺通用配置转换和保留、高位深工作空间，实际显示校准另验 |
 | ArtBoard | Sutu 内 v1 增量操作、资产字节持久化、幂等重试、批注并发和坐标合同 | 独立验证裁切变换和旧数据适配。daemon 与插件另行交付 |
 
 ### 真机入口和证据门槛
