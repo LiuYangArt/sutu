@@ -1,4 +1,4 @@
-import { inspectTile } from './pixel-probe.mjs';
+import { inspectTile, captureOperands } from './pixel-probe.mjs';
 import { durable, projectHash } from './checkpoint-proof.mjs';
 import { getRuntimeAdapterKind } from '/src/platform/adapter/index.ts';
 import { replayMeta } from './replay.mjs';
@@ -132,6 +132,8 @@ export async function prepare() {
     points: [],
     engine: [],
     layerSamples: [],
+    operands: [],
+    batches: [],
     pixelStages: { x: 2914, y: 2540 },
     submits: [],
     overflow: false,
@@ -144,6 +146,7 @@ export async function prepare() {
   }
   window.__v2Run = {
     report,
+    captureOperands: (...args) => captureOperands(...args, report.operands),
     inspectTile: (device, texture, rect) => inspectTile(device, texture, rect, report.layerSamples),
     probe(stage, source) {
       if (!this.probing || !source) return;
@@ -204,11 +207,12 @@ export async function prepare() {
           try {
             if (kind === 'autoSave') {
               const audit = {};
-              job.current = await files
+              const tickResult = await files
                 .getState()
                 .runAutoSaveTick('idle', false, undefined, undefined, audit);
               job.end = now();
               if (getRuntimeAdapterKind() === 'tauri') {
+                job.current = tickResult;
                 job.receipt = audit.receipt;
                 job.checkpointId = audit.receipt?.checkpointId;
                 job.persistedAt = audit.receipt?.persistedAt;
@@ -226,7 +230,10 @@ export async function prepare() {
                   }
                   job.ok = true;
                 }
-              } else job.ok = job.current;
+              } else {
+                job.webDraftCommitted = tickResult;
+                job.ok = tickResult;
+              }
             } else {
               job.hash = await imageHash(false);
               job.ok = true;
@@ -278,4 +285,13 @@ export function mirrorDown({ x, y }) {
     })
   );
   window.__v2Run.report.mirroredDown = true;
+}
+
+// Diagnostic barrier only. A submit is not a display event.
+export async function waitForBatch(count) {
+  for (let i = 0; i < 500; i++) {
+    if (window.__v2Run.report.submits.some((s) => s.points === count)) return;
+    await pause(4);
+  }
+  throw Error('Missing isolated batch at point ' + count);
 }

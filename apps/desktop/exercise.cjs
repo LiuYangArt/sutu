@@ -62,11 +62,16 @@ module.exports = async (wc, dir, feed) => {
       await evaluate('work.mirrorDown(' + JSON.stringify(loc(points[0])) + ')');
     }
 
+    const step = process.env.SUTU_FIRST_TILE === '1' && process.env.SUTU_TILE_STEP === '1';
+    const burst = process.env.SUTU_FIRST_TILE === '1' && process.env.SUTU_TILE_BURST === '1';
+    if (step && burst) throw Error('Choose either --step or --burst');
     for (const p of points.slice(1)) {
-      await wait(18);
+      if (step) await evaluate('work.waitForBatch(' + seq + ')');
+      if (!burst || p !== points[2]) await wait(18);
       pen(p, 2);
     }
     await wait(18);
+    if (step) await evaluate('work.waitForBatch(' + seq + ')');
     pen(points.at(-1), 3);
     await wait(18);
     await wait(145);
@@ -77,6 +82,29 @@ module.exports = async (wc, dir, feed) => {
     if (i === 0) {
       await wait(600);
       const after = await png();
+      if (process.env.SUTU_FIRST_TILE === '1') {
+        const { operands, layerSamples } = await evaluate(
+          '({operands:__v2Run.report.operands,layerSamples:__v2Run.report.layerSamples})'
+        );
+        writeFileSync(
+          dir + '/tile.json',
+          JSON.stringify({
+            synthetic: true,
+            firstTile: true,
+            burst,
+            step,
+            batches: await evaluate('__v2Run.report.batches'),
+            engineHash: await evaluate('work.digest(__v2Run.report.engine)'),
+            operands,
+            layerSamples,
+            pixels: { before, after },
+          }),
+          { flag: 'wx' }
+        );
+        if (operands.length !== 2 || !operands.every((s) => s.half) || before === after)
+          throw Error('Missing tile operands');
+        return;
+      }
       const click = async (name) => {
         await evaluate("document.querySelector('[data-testid=" + name + "-btn]').click()");
         await wait(600);

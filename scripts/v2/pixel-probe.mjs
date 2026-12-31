@@ -69,3 +69,45 @@ export async function inspectTile(device, texture, rect, output) {
     }
   }
 }
+
+// Separate diagnostic session only. Copy two source texels before the production tile pass.
+// Do not submit an extra frame, wait in the input path or touch the original resources.
+export function captureOperands(device, encoder, scratch, base, rect, ox, oy, settings, report) {
+  for (const [x, y] of [
+    [2914, 2540],
+    [2945, 2591],
+  ]) {
+    const u = x - rect.originX,
+      v = y - rect.originY;
+    if (u < 0 || v < 0 || u >= rect.width || v >= rect.height) continue;
+    const row = { x, y, ...settings, scratch: scratch.format, base: base?.format ?? 'transparent' };
+    report.push(row);
+    if (
+      scratch.format !== 'rgba16float' ||
+      (base && base.format !== 'rgba8unorm') ||
+      !(scratch.usage & GPUTextureUsage.COPY_SRC)
+    )
+      continue;
+    const buffer = device.createBuffer({
+      size: 16,
+      usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
+    });
+    const sx = Math.floor(x * settings.renderScale) - ox,
+      sy = Math.floor(y * settings.renderScale) - oy;
+    encoder.copyTextureToBuffer({ texture: scratch, origin: [sx, sy] }, { buffer }, [1, 1]);
+    if (base)
+      encoder.copyTextureToBuffer({ texture: base, origin: [u, v] }, { buffer, offset: 8 }, [1, 1]);
+    queueMicrotask(async () => {
+      try {
+        await buffer.mapAsync(GPUMapMode.READ);
+        const data = buffer.getMappedRange();
+        row.half = Array.from(new Uint16Array(data, 0, 4));
+        row.dst = Array.from(new Uint8Array(data, 8, 4));
+      } catch (e) {
+        row.error = String(e);
+      } finally {
+        buffer.destroy();
+      }
+    });
+  }
+}

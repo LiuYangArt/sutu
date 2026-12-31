@@ -967,7 +967,13 @@ describe('file store autosave and startup restore', () => {
       source: 'gpu',
     });
     fsMocks.writeTextFile.mockRejectedValueOnce(new Error('Session write denied'));
-    expect(await useFileStore.getState().runAutoSaveTick('beforeunload', true)).toBe(false);
+    const audit: import('../file').AutosaveAudit = {};
+    expect(
+      await useFileStore
+        .getState()
+        .runAutoSaveTick('beforeunload', true, undefined, undefined, audit)
+    ).toBe(false);
+    expect(audit.receipt?.binding).toBe('unconfirmed');
     expect(useFileStore.getState().error).toContain('Session write denied');
     expect(await useFileStore.getState().runAutoSaveTick('beforeunload', true)).toBe(true);
     expect(fsMocks.writeTextFile).toHaveBeenCalledTimes(2);

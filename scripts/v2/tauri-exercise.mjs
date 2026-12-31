@@ -1,10 +1,19 @@
 import { confirmedBatch, projectHash } from './checkpoint-proof.mjs';
 // Only imported by the isolated synthetic launcher. No driver timestamps are generated.
 import { emit } from '@tauri-apps/api/event';
-import { prepare, depth, checkpoint, committed, imageHash, mirrorDown } from './workload.mjs';
+import {
+  digest,
+  waitForBatch,
+  prepare,
+  depth,
+  checkpoint,
+  committed,
+  imageHash,
+  mirrorDown,
+} from './workload.mjs';
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const key = (code) => window.dispatchEvent(new KeyboardEvent('keydown', { code, shiftKey: true }));
-export async function exercise(host) {
+export async function exercise(host, firstTile = false, step = false) {
   try {
     if (!host.ok) throw Error('Invalid host');
     const path = await prepare();
@@ -43,6 +52,7 @@ export async function exercise(host) {
           },
         });
         await delay(18);
+        if (step && phase !== 'up') await waitForBatch(seq);
         if (i === 0 && phase === 'down') mirrorDown({ x: clientX, y: clientY });
       }
       await pen(points[0], 'down');
@@ -54,6 +64,23 @@ export async function exercise(host) {
       if (!i) {
         await delay(500);
         pixels.after = await imageHash();
+        if (firstTile) {
+          const { operands, layerSamples } = run.report;
+          return {
+            synthetic: true,
+            firstTile: true,
+            step,
+            engineHash: await digest(run.report.engine),
+            batches: run.report.batches,
+            ok:
+              operands.length === 2 &&
+              operands.every((s) => s.half) &&
+              pixels.before !== pixels.after,
+            operands,
+            layerSamples,
+            pixels,
+          };
+        }
         for (const action of ['undo', 'redo']) {
           document.querySelector('[data-testid=' + action + '-btn]').click();
           await delay(600);

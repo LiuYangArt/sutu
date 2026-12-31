@@ -349,6 +349,49 @@ Mac 原目录 `/Users/apple/CodeProjects/sutu`，下表日志相对 `artifacts/v
 
 **尚未达到实笔验收条件。** 优先明确后台任务的完成契约。固定快照落盘、在保存途中出现新笔画、当前版本已受保护是三个可独立观察的状态。不能将旧快照绑定为新版本，也不能删除失败轮次。保留现有检查，补独立的重开内容核对和真实写入时段对照。跨端容差须在下轮采集前冻结。随后再复核实际合成帧身份及平台构建。
 
+#### R20 · 冻结快照、批次精度和显示身份
+
+起点 `aed5ddd2`，保存契约与两次完整回放基线 `c93f01ff`。证据根目录 R20 为 `/Users/apple/CodeProjects/sutu/artifacts/v2/macos/round20/`。其余会话相对仓库根目录下的 `artifacts/v2/`。后续追加的单笔探针独立于 110 笔回放。所有笔迹均为隔离模拟输入。
+
+**保存契约。** `src/stores/file.ts` 的 runAutoSaveTick 继续用布尔值表示是否可确认当前版本。可选的逐次 AutosaveAudit 仅在 SQLite 返回 recoverable 和检查点 ID 后记录冻结的文档、版本、世代和回执时间。状态先为 unconfirmed。会话写入和指标收尾完成后，目标仍有效才可绑定 current。后台同文档出现新笔画时记录 superseded，布尔值仍为 false，不绑定旧指纹。跨文档、设备失效、会话写入失败和强制退出期间的版本漂移均不能据此确认任务。写入前抢占、无回执和复用旧指纹不会生成新回执。测试覆盖旧版本完成后再次退出确实写入新版，以及既有回执不会被下次失败复用。
+
+`scripts/v2/checkpoint-proof.mjs` 将任务定义为保存它实际捕获的版本。十次回执必须唯一，最后一次必须 current。模拟 Tauri 还须按 ID 在保留期内逐份查询 SQLite，以完整图层 PNG、尺寸、DPI、图层 ID、名称、种类、可见性、锁定、不透明度、混合和偏移的摘要比对冻结内容，再独立读取恢复头。摘要核对不计入原始写入时段。仅验证当前固定的单层场景。未关闭应用重开这两份 8K 会话，未做断电测试。Electron 原型沿用 Web 草稿存储，成功返回表示草稿写入完成，未验证 SQLite 恢复。
+
+| 运行 | 输入、历史、保存与导出 | 独立像素检查 |
+| --- | --- | --- |
+| pair-Kb8G3Q，R20 pair1.log、review1.json | 两端各 1100 点、110 条历史、20/20 个后台任务。Tauri 9 次持久化与下一笔重叠，Electron 草稿 9 次，导出各 9 次 | 严格比较返回 1。两个像素各差一个通道值，最大差 1 |
+| pair-Tj3rvm，R20 pair2.log、review2.json | 同计划、输入和引擎，任务全部完成。Tauri 8 次持久化与下一笔重叠，Electron 草稿 9 次，导出各 9 次 | 严格比较返回 0，首笔全图相同 |
+
+完整回放均退出 0。每轮 Tauri 有 9 份过期回执和 1 份当前回执，全部读回匹配。恢复头分别为 ws_bench_6b3672d81d601c70、ws_bench_6b36738218c1e400。首笔各端撤销和重做恢复原哈希。独立核对命令为 `node scripts/v2/compare-snapshots.mjs artifacts/v2/pair-Kb8G3Q artifacts/v2/pair-Tj3rvm`，任一轮像素不等即非零退出。不得选择第二轮代替第一轮。
+
+**同机最小复现。** 仅在隔离测试启动器执行。每条命令建立全新画布。--step 仅等提交计数到达指定点数，--burst 仅去掉前两个 move 之间的等待。普通回放和正式绘画没有引入这两种调度。调试读回限单笔合成探针或模拟显式导出。
+
+```sh
+node scripts/v2/tauri-smoke.mjs --first-tile
+node apps/desktop/launch.mjs --first-tile
+node apps/desktop/launch.mjs --first-tile --burst
+node scripts/v2/tauri-smoke.mjs --first-tile --step
+node apps/desktop/launch.mjs --first-tile --step
+node scripts/v2/tile-numeric.mjs artifacts/v2/tauri/session-{DmPSco,VwwCpI}/report.json artifacts/v2/electron/session-{Y4OF3R,M9Sun1,iyDrIt}/tile.json
+```
+
+五个样本引擎哈希相同，见 R20 arithmetic-final.log。Electron 常规首两次 flush 记录主副笔印 35/13 和 34/13，连续送达时首次为 5/26，主笔印达到 64 后在 stamp.ts 内提前分批。连续送达重现了 Tauri 首轮的全图哈希。两宿主 --step 的批次、源半精度位型和全图哈希一致。该诊断证明提交分组能改变结果，未证明所有实时调度一致。
+
+| 位置 | 提交前 rgba16float alpha 位型，分开与连续 | tileComposite.wgsl 普通绘制含 Bayer 抖动的独立计算，量化前 0–255 | rgba8unorm 图层 |
+| --- | --- | --- | --- |
+| (2914,2540) 绿 | 14597、14598 | 138.533021、138.442677 | 139、138 |
+| (2945,2591) 蓝 | 14380、14381 | 208.511895、208.468426 | 209、208 |
+
+两点均为白底，源 RGB 位型一致。不同的 alpha 在合成前已差一个 binary16 步长。独立算式对十个观察值全部吻合。直接复制、textureLoad 和中心线性采样一致，边界样本 138.49、138.50、138.51 均得到 138、138、139。未改变生产舍入、抖动或容差。后续可在固定分组下继续拆分主笔刷、双笔刷遮罩和湿边中间平面，若要求任意分组都逐位一致，需要另行评估累积精度、显存与笔感成本。
+
+**Present 边界。** 运行 `sh scripts/v2/surface/run.sh webkit` 与 `sh scripts/v2/surface/run.sh chromium`，再用 `node scripts/v2/surface/analyze.mjs artifacts/v2/surface-对应后缀`。两个隔离窗口执行同一份本地 WebGPU 页面，提交 5 个带唯一标签的命令，未使用用户文档。结果仅用于检查公开接口。
+
+- WKWebView 的 surface-25evVW 与 platform-fkimmQ。宿主视图树公开可见 CAMetalLayer 为 0。GPUCanvasContext、GPUTexture、GPUQueue 属性均未给出 drawable 身份。对拥有窗口的 PID 跟踪没有得到目标命令提交，不能由此断定其他 WebKit 进程没有执行。见 R20 webkit.json。
+- Chromium 的 surface-ATGLCB 与 platform-Yno2Mw。首次 Electron contentTracing 返回二进制，保存在 surface-xn5K5U。改用隔离窗口内的 DevTools Tracing，未开网络调试端口。2413 个事件、无报告丢失，5 个标记只出现在 blink.user_timing。DrawAndSwap 和 CommitPresentedFrameToCA 各 5 次，后者只有 now_to_display。GPU 进程的 Metal 表中没有可用的呈现回调及显示区间。数量相同不足以证明首次可见。见 R20 cdp.json。
+- 需要平台可审计的渲染资源到合成令牌、交换链或 drawable 代次及实际显示时间的映射。当前两套公开采集入口均缺少这条链。下一步需要带内容标记透传的 WebKit 或 Chromium 平台构建，或能导出同等身份的系统跟踪，随后才做实笔。物理笔、实际应用 Present、Windows 运行、延迟分位数均未测，继续保留 Tauri。
+
+**验证结果。** `pnpm verify:v2` 459 项通过，`pnpm verify:strict` 2478 项通过、2 跳过、8 待办、ESLint 126 条警告，Mac Clippy 通过。见 R20 v2-final.log、strict-final.log。两次完整回放之后仅补充了独立诊断入口、测试和 Web 草稿回执字段命名，原始 Web 结果的 current 代表原布尔返回值，后续单列 webDraftCommitted。未修改默认宿主或生产绘画路径。
+
 #### 后续交付顺序与完成定义
 
 按独立可验收的用户流程推进。已通过的入口转为固定回归。只有涉及输入、窗口、显示或性能路径时才重跑双宿主负载。
@@ -363,7 +406,7 @@ Mac 原目录 `/Users/apple/CodeProjects/sutu`，下表日志相对 `artifacts/v
 
 | 范围 | 当前交付 | 下一步与依赖 |
 | --- | --- | --- |
-| 宿主与输入 | 隔离原型、V3 回放、进程跟踪命令及三段身份校验，R19 模拟对照未通过 | 先补可审计的真实 Present 关联，再做双平台实笔、焦点和性能验收。默认宿主保持 Tauri |
+| 宿主与输入 | 隔离原型、V3 回放、进程跟踪命令及三段身份校验，R20 两轮保存及负载通过，首轮像素存在批次差异 | 先明确批次精度要求并补可审计的真实 Present 关联，再做双平台实笔、焦点和性能验收。默认宿主保持 Tauri |
 | 格式与构建 | 第 3 轮共享核心、ABR 和 WASM 边界 | 逐格式迁移剩余宿主适配，维持兼容文件和 ABI 回归 |
 | 四层写入口 | selection.clear、layer.opacity、layer.blendMode、属性历史、layer.fill、image.commit、图层栈、移动锚定、导入、条带合并、笔画和变换历史、曲线、整层清除、尺寸裁切、透明度选区、形状、反选、羽化、选区历史和跳转补偿 | 已有交互仲裁、属性批处理和可恢复路径。剩余像素与结构混批、直接 store 写入和再次失效保全 |
 | 保存与恢复 | 多层像素日志、8K 逐行恢复、超限转存、检查点故障重试、带 WAL 的整应用强制终止重开、双 ORA 切换与有界回退、小图清空一步历史、脏文档草稿、条带尺寸历史与 SQLite 有界瓦片索引 | 真实磁盘满、恢复降级提示和多文档退出恢复 |

@@ -3,7 +3,7 @@ import { writeFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 
 // Dev-only, same-origin sink. No caller-supplied filenames or general filesystem access.
-export function capturePlugin(profile, runtime, synthetic = false) {
+export function capturePlugin(profile, runtime, synthetic = false, firstTile = false) {
   const endpoint = '/capture-' + randomUUID();
   const head = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
   return {
@@ -20,6 +20,25 @@ export function capturePlugin(profile, runtime, synthetic = false) {
         const marker = 'const persistResult = await persistWebCanvasDraft({';
         if (!code.includes(marker)) throw Error('Missing web snapshot marker');
         return code.replace(marker, 'window.__v2Run?.snapshotReady?.();' + marker);
+      }
+      if (firstTile && synthetic && id.endsWith('/gpu/GPUStrokeAccumulator.ts')) {
+        const marker = 'const deferPost = this.dualMaskActive;';
+        if (!code.includes(marker)) throw Error('Missing batch marker');
+        return code.replace(
+          marker,
+          marker +
+            `window.__v2Run?.report.batches.push([this.instanceBuffer?.count,this.textureInstanceBuffer?.count,this.secondaryInstanceBuffer?.count,this.secondaryTextureInstanceBuffer?.count]);`
+        );
+      }
+      if (firstTile && synthetic && id.endsWith('/layers/GpuCanvasRenderer.ts')) {
+        const marker =
+          'const targetTile = existingTile ?? this.layerStore.getOrCreateTile(layerId, coord);';
+        if (!code.includes(marker)) throw Error('Missing tile commit hook');
+        return code.replace(
+          marker,
+          marker +
+            `window.__v2Run?.captureOperands(this.device,encoder,sparseTile?.texture??scratchTexture,existingTile?.texture,rect,scratchOriginX,scratchOriginY,{renderScale,opacity:clampedOpacity,compositeMode,applyDither,ditherStrength,mask:sel.mode});`
+        );
       }
       if (synthetic && id.endsWith('/gpuCanvasRendererReadback.ts')) {
         const marker = 'const source = ctx.resolveLayerTileRef(layer.id, coord);';

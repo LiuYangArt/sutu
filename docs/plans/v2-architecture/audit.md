@@ -1,6 +1,6 @@
 # Sutu v2 架构审计与集中验收
 
-审计基线为本地分支 `v2/architecture-refactor` 的第十九轮，代码基线 `72770770`。本文与 [实施记录](implementation.md) 配套。主架构是候选目标，SDK 是草案。每行的「已实现」只覆盖该行描述的范围。证据缩写 Rn 指 `/Users/apple/CodeProjects/sutu/artifacts/v2/macos/round<n>/`，旧轮次保留当时的构建和结果。命令均从仓库根目录运行。没有实际证据的条目不计通过。
+审计基线为本地分支 `v2/architecture-refactor` 的第二十轮，完整回放基线 `c93f01ff`。本文与 [实施记录](implementation.md) 配套。主架构是候选目标，SDK 是草案。每行的「已实现」只覆盖该行描述的范围。证据缩写 Rn 指 `/Users/apple/CodeProjects/sutu/artifacts/v2/macos/round<n>/`，旧轮次保留当时的构建和结果。命令均从仓库根目录运行。没有实际证据的条目不计通过。
 
 **结论**　保留 Tauri。正式迁移还缺内容帧到实际显示的可审计关联、两平台实笔对照和分平台像素容差。软件层也仍有独立交付，不能把剩余工作归结为手感验收。
 
@@ -17,7 +17,9 @@
 | --- | --- | --- |
 | Web、Tauri、候选 Electron 能力、默认后端、窗口移动与心跳 | 部分 | `src/platform/runtime.ts`、`src/platform/desktopInput.ts`、`src/platform/adapter/`、`src/stores/tablet.ts`。R2 smoke-final.log、R15 v2-final.log。候选仅输入与窗口，未承接桌面存储和生产心跳 |
 | 主线程窗口、WinTab 专线程、代次与焦点、取消、ACK 和过载 | 待真机门禁 | `apps/desktop/{main,preload,transport}.cjs`、`apps/desktop/native/src/{mac,win}.rs`、`crates/sutu-input/src/`、`src/engine/kritaParityInput/unifiedSessionRouterV3.ts`。R2 win-final2.log、`scripts/v2/transport.test.mjs`。Windows 仅交叉检查部分模块，完整 Tauri 构建缺 Windows SDK，单绘画窗口 |
-| 实笔到 Present、固定负载与回放 | 部分，暂缓实笔 | `scripts/v2/{trace-host,platform-present,workload,record-ingress,clock,pair,evidence,join-present,pen-baseline}.mjs`。R19 ledger2.log、first.json、pair2.log。Mac 探针拒绝零值。缺少从 WKWebView 和 Chromium 导出首个可见内容、合成与显示身份的可信生产者。另有自动保存及跨端像素差距，详见实施记录 |
+| 固定负载与保存 | 已实现限定场景 | `src/stores/file.ts`、`scripts/v2/{workload,checkpoint-proof,compare-snapshots}.mjs`。R20 review1.json、review2.json。每轮两端均完成 20 项后台任务，Tauri 每轮 10 份冻结内容均匹配，9 份过期、末份当前。当前绑定和冻结快照分别计数 |
+| 首笔逐像素一致性 | 部分 | R20 arithmetic-final.log。两轮常规回放一次有两个通道差 1，一次相同。同一 Electron 内改变移动事件分组即可重现。两端逐点提交诊断一致，实时调度未保证逐位相同 |
+| 实笔到 Present | 待平台研发及真机门禁 | `scripts/v2/surface/`、`scripts/v2/{trace-host,platform-present,clock,evidence,join-present,pen-baseline}.mjs`。R20 webkit.json、cdp.json。公开接口未给出首次包含笔迹的内容提交到系统显示身份的链路。必须先有可审计的平台映射，单独持笔无法解决 |
 | Win64 构建 | 部分 | R19 sutu-input.log、native.log、win-static.log 交叉检查通过。src-tauri.log 缺标准库头，dll.log 缺 link.exe，win-lld.log 缺 SDK 导入库。须在具备 MSVC、Windows SDK 和 WebView2 的 x64 环境跑完整构建及 Rust lint |
 | 吸管工作色 | 已实现限定场景 | `src/components/Canvas/inputSession/eyedropperSession.ts`、`e2e/move-tool.spec.ts`。R19 pick-unit.log、pick2.log。正常抬起可完成首个在途读，取消、过期和新会话拒绝，灰度预览中瞬时点击与按住均取原色 |
 | 画笔、橡皮、缩放、导出、变换与跨瓦片 | 部分 | `e2e/`、`playwright.gpu-stress.config.ts`、`scripts/v2/merge-bands-probe.mjs`。R6 e2e.log、R14 bands.log、R15 move.log。须独立核对真实 GPU 适配器与闪烁 |
@@ -82,7 +84,7 @@ pnpm install --frozen-lockfile
 pnpm --dir apps/desktop install --frozen-lockfile
 ```
 
-Windows x64 执行 `node apps/desktop/build-win.mjs`，macOS 执行 `sh apps/desktop/build-mac.sh`。随后执行 `node scripts/v2/trace-host.mjs --check` 和 `node scripts/v2/pair.mjs`。前者在 Mac 读取独立窗口的 Metal drawable，在 Windows 核对 PresentMon 参数。后者是非计时模拟负载。开发者核对 `artifacts/v2/pair-*/summary.json` 的两个退出状态、1100 个输入、引擎、110 条历史、撤销重做、20 项任务和两类重叠，并另看 sameFirstStrokePixels。没有事先冻结的误差界限时不得自动接受差异。
+Windows x64 执行 `node apps/desktop/build-win.mjs`，macOS 执行 `sh apps/desktop/build-mac.sh`。随后执行 `node scripts/v2/trace-host.mjs --check` 和 `node scripts/v2/pair.mjs`。前者在 Mac 读取独立窗口的 Metal drawable，在 Windows 核对 PresentMon 参数。后者是非计时模拟负载。开发者核对 `artifacts/v2/pair-*/summary.json` 的两个退出状态、1100 个输入、引擎、110 条历史、撤销重做、20 项任务和两类重叠，并另执行 `node scripts/v2/compare-snapshots.mjs artifacts/v2/pair-实际后缀`。它核对真实写入区间重叠与恢复内容，逐像素不等会单独失败。没有事先冻结的误差界限时不得自动接受差异。
 
 ### 双宿主实笔与呈现
 

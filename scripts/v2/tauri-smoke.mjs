@@ -10,7 +10,8 @@ const output = path.resolve('artifacts/v2/tauri');
 mkdirSync(output, { recursive: true });
 const profile = mkdtempSync(output + '/session-');
 const endpoint = '/v2-report-' + randomUUID();
-const workload = process.argv.includes('--workload');
+const firstTile = process.argv.includes('--first-tile');
+const workload = firstTile || process.argv.includes('--workload');
 const manual = process.argv.includes('--manual');
 const api = process.argv.includes('--api');
 const recovery = process.argv.includes('--recovery');
@@ -21,7 +22,7 @@ const server = await createServer({
   cacheDir: output + '/vite',
   server: { host: '127.0.0.1', port: 0, hmr: false },
   plugins: [
-    ...(manual || workload ? [capturePlugin(profile, 'tauri', workload)] : []),
+    ...(manual || workload ? [capturePlugin(profile, 'tauri', workload, firstTile)] : []),
     {
       name: 'isolated-input-probe',
       transformIndexHtml() {
@@ -30,7 +31,7 @@ const server = await createServer({
             tag: 'script',
             attrs: { type: 'module' },
             children: `import {probe} from '/scripts/v2/host-probe.mjs';
- probe('tauri')${api ? ".then(async host=>(await import('/scripts/v2/api-exercise.mjs')).exercise(host))" : recovery ? ".then(async host=>(await import('/scripts/v2/recovery-exercise.mjs')).exercise(host))" : workload ? ".then(async host=>(await import('/scripts/v2/tauri-exercise.mjs')).exercise(host))" : ''}.then(result=>fetch('${endpoint}',{method:'POST',body:JSON.stringify(result)}));`,
+ probe('tauri')${api ? ".then(async host=>(await import('/scripts/v2/api-exercise.mjs')).exercise(host))" : recovery ? ".then(async host=>(await import('/scripts/v2/recovery-exercise.mjs')).exercise(host))" : workload ? `.then(async host=>(await import('/scripts/v2/tauri-exercise.mjs')).exercise(host,${firstTile},${firstTile && process.argv.includes('--step')}))` : ''}.then(result=>fetch('${endpoint}',{method:'POST',body:JSON.stringify(result)}));`,
           },
         ];
       },
