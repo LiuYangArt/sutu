@@ -136,6 +136,11 @@ function PatchDialog({ close }: { close: () => void }) {
         <Sample pixels={reference.result} label={t('patch.compositeLabel')} />
       ) : preview ? (
         <>
+          {preview.color.requiresNotice && (
+            <p role="status" data-testid="proof-conversion">
+              {t('patch.profileNotice')}
+            </p>
+          )}
           <div className="patch-compare">
             <Sample pixels={preview.before} label={t('patch.before')} />
             <Sample pixels={preview.after} label={t('patch.after')} />

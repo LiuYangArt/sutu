@@ -50,6 +50,19 @@ export function inspectFile(file, source) {
       add('runtime probe');
   }
   for (const m of source.matchAll(/\b__canvas\w+/g)) add(m[0]);
+  if (/^src\/(gpu|engine)\//.test(file)) {
+    for (const { fileName } of ts.preProcessFile(source, true, true).importedFiles) {
+      const dep = fileName.startsWith('.')
+        ? path.posix.join(path.posix.dirname(file), fileName)
+        : fileName;
+      if (
+        /^(?:plugins|src\/components|@\/components|(?:packages|@sutu)\/(?:plugin-sdk|ui-kit|ui-core))(?:\/|$)/.test(
+          dep
+        )
+      )
+        add('reverse UI dependency ' + dep);
+    }
+  }
   if (!/^(packages|plugins)\//.test(file)) return hits;
   const core = /^packages\/(engine|contracts)\//.test(file);
   const cli = file.startsWith('packages/mcp-cli/');
@@ -63,6 +76,11 @@ export function inspectFile(file, source) {
     const dep = fileName.startsWith('.')
       ? path.posix.join(path.posix.dirname(file), fileName)
       : fileName;
+    if (
+      file.startsWith('packages/ui-kit/') &&
+      /^(?:@\/|src\/|plugins\/|(?:packages|@sutu)\/(?:engine|ui-core|plugin-sdk)\/)/.test(dep)
+    )
+      add('ui-kit depends on host ' + dep);
     if (cli && /^(?:node:|electron(?:\/|$))/.test(dep)) continue;
     if (
       /^(?:@tauri-apps\/|electron(?:\/|$)|node:|apps\/desktop\/|src\/platform\/|@\/platform\/)/.test(

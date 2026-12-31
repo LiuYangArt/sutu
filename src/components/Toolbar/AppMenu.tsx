@@ -1,3 +1,4 @@
+import { ProofMenu } from './ProofMenu';
 import { listDrafts, deleteDraft } from '@/stores/switchDrafts';
 import { useToastStore } from '@/stores/toast';
 import { parkedDocument } from '@/stores/parkedDocument';
@@ -523,6 +524,7 @@ export function AppMenu(): JSX.Element {
             <span className="shortcut">{shortcutCommandPalette}</span>
           </button>
 
+          <ProofMenu close={() => setIsOpen(false)} />
           <button type="button" className="menu-item" onClick={handleOpenSettings}>
             <Settings size={16} />
             <span>{t('toolbar.menu.settings')}</span>

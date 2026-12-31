@@ -1,3 +1,4 @@
+import { pngColorInfo } from '../../packages/engine/pngColor';
 import { trustedToolHost } from './trustedTools';
 import { stagePlacement } from './patch';
 import { documentTarget, committedSnapshotCurrent } from './transactions';
@@ -39,7 +40,7 @@ async function decodePng(file: Blob, signal: AbortSignal) {
     const canvas = document.createElement('canvas');
     canvas.width = width;
     canvas.height = height;
-    const ctx = canvas.getContext('2d');
+    const ctx = canvas.getContext('2d', { colorSpace: 'srgb' });
     if (!ctx) throw Error('NO_CONTEXT');
     ctx.drawImage(bitmap, 0, 0);
     return ctx.getImageData(0, 0, width, height);
@@ -150,7 +151,14 @@ export function createApproval() {
     phase = 'reading';
     const call = await host.activate('builtin.local-png', 1);
     log('read');
-    const result = await host.run((signal) => decodePng(file, signal));
+    const { result, color } = await host.run(async (signal) => {
+      if (file.size > 8 * 1024 * 1024) throw Error('LIMIT');
+      const color = pngColorInfo(new Uint8Array(await file.arrayBuffer()));
+      signal.throwIfAborted();
+      const result = await decodePng(file, signal);
+      return { result, color };
+    });
+    if (color.requiresNotice) log('browser-srgb8');
     if (!valid()) throw Error('STALE_SNAPSHOT');
     const view = await call({ op: 'document.inspect', version: 1 });
     if (!('target' in view) || !valid()) throw Error('STALE_SNAPSHOT');
@@ -209,7 +217,7 @@ export function createApproval() {
         revoke('rejected');
       }
     }
-    return { before, after, apply, expiresAt: snap.expiresAt };
+    return { before, after, apply, color, expiresAt: snap.expiresAt };
   }
   return {
     job: () => ({ jobId, generation, phase, docId: origin.docId, layerId }),

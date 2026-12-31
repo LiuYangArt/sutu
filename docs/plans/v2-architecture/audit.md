@@ -1,6 +1,6 @@
 # Sutu v2 架构审计与集中验收
 
-审计基线为本地分支 `v2/architecture-refactor` 的第十七轮，起点 `15f1c0a5`。本文与 [实施记录](implementation.md) 配套。主架构是候选目标，SDK 是草案。每行的「已实现」只覆盖该行描述的范围。证据缩写 Rn 指 `/Users/apple/CodeProjects/sutu/artifacts/v2/macos/round<n>/`，旧轮次保留当时的构建和结果。命令均从仓库根目录运行。没有实际证据的条目不计通过。
+审计基线为本地分支 `v2/architecture-refactor` 的第十八轮，起点 `b4b6d175`。本文与 [实施记录](implementation.md) 配套。主架构是候选目标，SDK 是草案。每行的「已实现」只覆盖该行描述的范围。证据缩写 Rn 指 `/Users/apple/CodeProjects/sutu/artifacts/v2/macos/round<n>/`，旧轮次保留当时的构建和结果。命令均从仓库根目录运行。没有实际证据的条目不计通过。
 
 **结论**　保留 Tauri。正式迁移还缺内容帧到实际显示的可审计关联、两平台实笔对照和分平台像素容差。软件层也仍有独立交付，不能把剩余工作归结为手感验收。
 
@@ -23,8 +23,8 @@
 | 全局画布入口退役 | 部分 | `src/document/{actions,interactionActions,surfaceActions}.ts`、`src/commands/registry.ts`、`scripts/v2/legacy-uses.json`。源码 19 处限类型和 DEV，`node scripts/v2/check-production.mjs` 检查生产分块，R15 bundle.log。旧驱动仍使用开发绑定，未移除所有其他运行时探针。字符串检查不能排除动态拼接 |
 | Main、UtilityProcess、Sandbox Renderer，统一 Chromium/Dawn | 待真机门禁 | `apps/desktop/` 为隔离原型。未切换默认宿主，未实现完整 UtilityProcess 文件、存储和插件后台所有权。须先通过双平台对照 |
 | 内部多画布、退出、会话独占 | 部分 | `src/stores/artboard.ts`、`src/artboard/content/openCanvasCapture.ts`、`src/appExitPersistence.ts`、`src/stores/{desktopPersistenceQueue,desktopSwitch,switchDrafts}.ts`、`src-tauri/src/workspace/{sutu_sessions,sutu_tiles}.rs`。R10 wal.log、R15 switch-host.log。切换草稿是额外保护，不能取代 .sutu 会话。缺统一驻留资源清退和 Electron Main 关闭仲裁 |
-| 工作精度和色彩 | 部分 | `src/gpu/context.ts`、`src/gpu/layers/`、`src/document/localApi.ts`。当前局部图像路径明确 sRGB、straight RGBA8。未证实 16 位整链路、显存预算和工作空间吸管一致性 |
-| ICC、lcms2、显示专用 LUT | 未做 | `crates/sutu-core-formats/` 和 `src/gpu/shaders/` 为接入位置。需以 17³、33³、65³ 和 P3 样本验证 LUT 只改视口，导出和取色保持工作空间，120 fps 另测 |
+| 工作精度和色彩 | 部分 | `packages/engine/pngColor.ts`、`src/document/patchApproval.ts`、`PatchDialog.tsx`。v1 置入为 sRGB 非预乘 RGBA8、R8 覆盖率。R18 patch-ui-retry.log 识别带 ICC 的生成样本并提示降级，未证实高精度工作空间及各平台 ICC 变换精度 |
+| ICC、lcms2、显示专用 LUT | 部分 | `packages/engine/displayLut.ts`、`src/gpu/displayProof.ts`、`shaders/displayProof.wgsl`。R18 proof-final.log、viewport.log 验证 17³、33³、65³ 色卡、视口开关、导出隔离和按住取色。缺 lcms2、ICC 写回、物理屏幕校准与 120 fps 实测 |
 
 ## 主架构第二、三节与 SDK 读写契约
 
@@ -46,7 +46,7 @@
 | --- | --- | --- |
 | 信任、能力、撤权、生命周期 | 部分 | `src/document/trustedTools.ts`、`packages/contracts/access.ts`、`src/document/patchApproval.ts`。R17 jobs.log、patch-ui-jobs.log。固定内置清单、按需加载、分离读和确认写、合成只读、按代次撤权、超时和退出中止、回收监听及租约。审计仅驻内存。无外部代码加载或安全沙箱。通用清单、Worker 重启和扩展面板生命周期未齐 |
 | SDK 生成、面板、命令、事件、存储、只读叠层、Worker 资产 | 部分 | `scripts/v2/sdk.test.mjs` 编译三段示例，`packages/contracts/` 维护部分可执行契约。R15 v2-final.log。缺统一代码生成、入门模板、注册和卸载 API、跨窗口可序列化同步、单例 Import Map、错误边界与热重载压力测试 |
-| UI 原语与样式约束 | 部分 | `src/components/{OpacityRange,BlendModeOptions}.tsx`、`scripts/v2/boundaries.mjs`。R15 v2-final.log。未完成独立 ui-kit、主题 tokens、布局及弹层、绘画原语、SchemaPanel、沙盒和跨包依赖图。现有检查只覆盖规则定义的范围 |
+| UI 原语与样式约束 | 部分 | `packages/ui-kit/`、`src/components/{Toolbar,LayerPanel,ColorPanel}/`、`scripts/v2/boundaries.mjs`。R18 ui2.log、kit.log。真实数值、滑动、按钮、色块和工具组复用，SchemaPanel 有独立沙盒。尚缺完整主题、弹层、绘画控件及间接依赖检查 |
 | 包结构和官方轻插件 | 未做 | 根 Cargo 工作区及部分 contracts 已有。尚缺完整 engine、ui-core、plugin-sdk、mcp-cli、storage 和 native-node 拆包，AI、快捷导出和 ArtBoard 未作为通用插件分发。自定义 WGSL 与陌生代码隔离不属首版 |
 
 ## ArtBoard 独立方案与坐标示例
@@ -62,7 +62,7 @@
 
 1. **事务和恢复**。继续收敛尚能绕过仲裁的直接 store 写。自动填充与选区、像素与结构混批需要共享离屏预算及失败销毁，不能靠多步撤销伪装为原子提交。补未预取区域的已提交镜像、无恢复点时保全可读 CPU 内容、重建过程中再次丢失设备及重试耗尽后的退出测试。无需引入无限历史。
 2. **控制面和 SDK**。内置 PNG 与选区合成垂直路径已覆盖。下一步需要所有像素写路径的增量边界、可恢复游标与独立客户端身份和取消协议、通用受信任清单及面板资源释放。未开放真实文档的外部通道。UI 和色彩可以独立推进。
-3. **独立产品工作**。UI 原语按实际调用方迁移，需沙盒、键盘、拖拽和视觉回归。ICC 和精度由标准样本验证。ArtBoard 先在仓库内完成几何历史与旧格式样本，再按独立授权对接。不要把上述工作并入原生输入基准或默认切换。
+3. **独立产品工作**。继续迁移弹层与绘画控件，补完整主题和视觉基准。用标准参考转换核对 ICC 读写和高位深误差。ArtBoard 先在仓库内完成几何历史与旧格式样本，再按独立授权对接。不要把上述工作并入原生输入基准或默认切换。
 4. **实机前的软件依赖**。平台跟踪导出器须证明每帧首次包含目标输入，并提供可独立核验的显示身份链。若宿主公共 API 无法证明，停止在未测，不安排无效实笔跑分。需要 Windows 构建环境的工作也不能由 Mac 静态检查代替。
 
 ## 集中人工验收脚本

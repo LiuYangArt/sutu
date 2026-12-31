@@ -2,6 +2,9 @@ import { expect, it } from 'vitest';
 import { inspectFile, increases } from './boundaries.mjs';
 
 it.each([
+  ['src/gpu/pipeline.ts', "import '../../plugins/tool'"],
+  ['src/engine/tool.ts', "import '@sutu/ui-kit'"],
+  ['packages/ui-kit/modal.tsx', "import '@/stores/tool'"],
   ['packages/engine/draw.ts', "export {useState} from 'react'"],
   ['packages/contracts/types.ts', "import type {BrowserWindow} from 'electron'"],
   ['plugins/artboard/load.ts', "import('../../packages/engine/internal')"],

@@ -46,6 +46,7 @@ export interface LayerStackDisplayPassContext {
   tileSize: number;
   displayPipeline: GPURenderPipeline;
   canvasView: GPUTextureView | null;
+  finishDisplay?: (encoder: GPUCommandEncoder) => void;
   viewportTransform: ViewportTransformParams | null;
   viewportDisplayResources: ViewportDisplayPipelineResources;
   viewportDisplayUniforms: GpuUniformBatchBuffer;
@@ -480,6 +481,7 @@ export function executeLayerStackDisplayPass(
     displayPass.end();
   }
 
+  ctx.finishDisplay?.(encoder);
   ctx.flushUniformBuffers();
   ctx.device.queue.submit([encoder.finish()]);
 

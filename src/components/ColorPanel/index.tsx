@@ -1,3 +1,4 @@
+import { ColorSwatch } from '../../../packages/ui-kit';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowLeftRight, Hash, Plus, RotateCcw } from 'lucide-react';
 import { SaturationSquare } from './SaturationSquare';
@@ -163,18 +164,16 @@ export function ColorPanel() {
       <div className="color-layout">
         <div className="color-control-column">
           <div className="main-swatches-card">
-            <button
-              type="button"
+            <ColorSwatch
               className="main-color-swatch background"
-              style={{ backgroundColor: backgroundColor }}
+              color={backgroundColor}
               onClick={swapColors}
               title={t('colorPanel.backgroundColor')}
               aria-label={t('colorPanel.backgroundColor')}
             />
-            <button
-              type="button"
+            <ColorSwatch
               className="main-color-swatch foreground"
-              style={{ backgroundColor: brushColor }}
+              color={brushColor}
               onClick={() => void handleCopyHex()}
               title={t('colorPanel.foregroundColor')}
               aria-label={t('colorPanel.foregroundColor')}

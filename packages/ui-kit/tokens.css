@@ -1,0 +1,13 @@
+.sutu-parameters {
+  --sutu-control-gap: 0.5rem;
+  --toolbar-setting-value-width: 4em;
+  display: grid;
+  gap: var(--sutu-control-gap);
+  color: inherit;
+  font: inherit;
+}
+.sutu-parameters > div {
+  display: flex;
+  align-items: center;
+  gap: var(--sutu-control-gap);
+}

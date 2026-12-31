@@ -1,3 +1,4 @@
+import { useDisplayProof } from './useDisplayProof';
 import { isToneTool } from '@/utils/toneStroke';
 import { useCanvasGpuSelectionClear } from './canvasRuntime/useCanvasGpuSelectionClear';
 import React, { useEffect, useRef, useCallback, useMemo, useState } from 'react';
@@ -490,6 +491,11 @@ export function Canvas() {
     getGpuRenderScale,
     clearPendingGpuHistoryEntry,
   });
+  useDisplayProof(
+    gpuDisplayActive && documentKind === 'canvas',
+    gpuRendererRef,
+    compositeAndRender
+  );
   const resizeGpuCanvasAndUploadLayers = useCallback(
     (nextWidth: number, nextHeight: number, layerIds: string[]) => {
       resizeGpuCanvasFromCpuLayers({

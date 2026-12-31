@@ -3,7 +3,7 @@ import { isToneTool } from '@/utils/toneStroke';
 import { ToneOptions } from './ToneOptions';
 import { Eye, Paintbrush, PenTool, Ruler, SlidersHorizontal, Waves } from 'lucide-react';
 import { useNonLinearSlider } from '@/hooks/useNonLinearSlider';
-import { useStableRangeInput } from '@/hooks/useStableRangeInput';
+import { ScrubSlider } from '../../../packages/ui-kit';
 import { useDocumentStore } from '@/stores/document';
 import { useToolStore } from '@/stores/tool';
 import { useTabletStore } from '@/stores/tablet';
@@ -144,21 +144,6 @@ export function BrushToolbar(): JSX.Element {
     nonLinearConfig: BRUSH_SIZE_SLIDER_CONFIG,
   });
 
-  const sizeRangeInput = useStableRangeInput({
-    min: 0,
-    max: sizeSliderMax,
-    step: 1,
-    onValueChange: (nextValue) => setCurrentSize(calculateSizeValue(nextValue)),
-    onValueCommit: () => commitBrushConfigRevision(),
-  });
-  const flowRangeInput = useStableRangeInput({
-    min: UNIT_VALUE_MIN,
-    max: UNIT_VALUE_MAX,
-    step: UNIT_VALUE_STEP,
-    onValueChange: setBrushFlow,
-    onValueCommit: () => commitBrushConfigRevision(),
-  });
-
   const roundedCurrentSize = Math.round(currentSize);
   const flowPercent = Math.round(brushFlow * 100);
   const opacityPercent = Math.round(brushOpacity * 100);
@@ -212,15 +197,14 @@ export function BrushToolbar(): JSX.Element {
           onToggle={togglePressureSize}
           title={resolvePressureTitle(pressureSizeEnabled, t('toolbar.brush.pressureAffectsSize'))}
         />
-        <input
-          ref={sizeRangeInput.inputRef}
-          type="range"
+        <ScrubSlider
+          label={t('toolbar.brush.size')}
+          onValueChange={(v) => setCurrentSize(calculateSizeValue(v))}
+          onValueCommit={() => commitBrushConfigRevision()}
           min={0}
           max={sizeSliderMax}
           step={1}
           value={sizeSliderPosition}
-          onChange={(e) => setCurrentSize(calculateSizeValue(Number(e.target.value)))}
-          {...sizeRangeInput.events}
         />
         <EditableNumericValue
           value={roundedCurrentSize}
@@ -250,15 +234,14 @@ export function BrushToolbar(): JSX.Element {
                 t('toolbar.brush.pressureAffectsFlow')
               )}
             />
-            <input
-              ref={flowRangeInput.inputRef}
-              type="range"
+            <ScrubSlider
+              label={t('toolbar.brush.flow')}
+              onValueChange={setBrushFlow}
+              onValueCommit={() => commitBrushConfigRevision()}
               min={UNIT_VALUE_MIN}
               max={UNIT_VALUE_MAX}
               step={UNIT_VALUE_STEP}
               value={brushFlow}
-              onChange={(e) => setBrushFlow(Number(e.target.value))}
-              {...flowRangeInput.events}
             />
             <EditableNumericValue
               value={flowPercent}

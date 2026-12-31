@@ -1,3 +1,4 @@
+import { exerciseProof } from './proof-ui.mjs';
 import { exerciseRebuild } from './rebuild-ui.mjs';
 import { exerciseSelection } from './selection-ui.mjs';
 import { exerciseDrafts, checkInterruptedDraft } from './draft-ui.mjs';
@@ -141,6 +142,7 @@ async function start() {
       await waitForPersistIdle();
       return true;
     }
+    if (selfTest && write && name === 'proof') return exerciseProof();
     if (selfTest && write && name === 'rebuild') return exerciseRebuild();
     if (selfTest && write && name === 'selection') return exerciseSelection();
     if (selfTest && write && name === 'resizeBands') return exerciseResizeBands();

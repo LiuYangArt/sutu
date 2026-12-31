@@ -15,6 +15,7 @@ async function find(query) {
 const click = async (id) => (await find('[data-testid=patch-' + id + ']')).click();
 export async function exerciseUi(newLayer = false) {
   const depth = () => history.getState().undoStack.length;
+  let profile;
   const initial = depth();
   await click('open');
   await click('cancel');
@@ -70,6 +71,25 @@ export async function exerciseUi(newLayer = false) {
     await click('cancel');
     await wait(80);
   }
+  if (!newLayer) {
+    const chart = document.createElement('canvas');
+    chart.width = 64;
+    chart.height = 32;
+    const painter = chart.getContext('2d', { colorSpace: 'display-p3' });
+    painter.fillStyle = 'color(display-p3 1 0 0)';
+    painter.fillRect(0, 0, 64, 32);
+    const card = await new Promise((resolve) => chart.toBlob(resolve));
+    const { pngColorInfo } = await import('/packages/engine/pngColor.ts');
+    const info = pngColorInfo(new Uint8Array(await card.arrayBuffer()));
+    await choose(card);
+    await find('[data-testid=patch-apply]');
+    if (!!document.querySelector('[data-testid=proof-conversion]') !== info.requiresNotice)
+      throw Error('PROFILE_NOTICE');
+    await click('cancel');
+    await wait(80);
+    if (depth() !== initial) throw Error('PROFILE_WRITE');
+    profile = info;
+  }
   const sample = async () => {
     await choose(png);
     await find('[data-testid=patch-apply]');
@@ -102,5 +122,5 @@ export async function exerciseUi(newLayer = false) {
   await wait(500);
   if (depth() !== initial + 1 || document.querySelector('[data-testid=patch-dialog]'))
     throw Error('Commit failed ' + JSON.stringify(approvalEvents()));
-  return { frames, events: approvalEvents() };
+  return { profile, frames, events: approvalEvents() };
 }

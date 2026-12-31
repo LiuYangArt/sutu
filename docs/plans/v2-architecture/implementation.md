@@ -310,6 +310,23 @@ Mac 原目录 `/Users/apple/CodeProjects/sutu`，下表日志相对 `artifacts/v
 | `pnpm exec vitest run src/document/localApi.test.ts` | jobs.log。22 项覆盖代次、权限、过期、事件、超时、撤权、退出和迟到任务 |
 | `pnpm verify:v2`、`pnpm verify:strict`、`node scripts/v2/check-production.mjs` | v2-jobs.log 420 项通过。strict-jobs.log 2429 项通过，2 跳过，8 待办，126 条 ESLint 警告，Clippy 通过。bundle-jobs.log 24 个生产分块未检出旧画布符号 |
 
+#### 第十八轮 · 绘画控件与可关闭的显示校样
+
+`packages/ui-kit` 提供 ToolbarGroup、IconButton、ColorSwatch、ScrubSlider 和 NumberInput。工具栏、图层与笔刷不透明度、调色面板沿用原样式和输入精度。SchemaPanel 的条件字段、忙态、取消和错误反馈可在独立沙盒验证。主题变量只覆盖局部。笔刷类型与全景投影归入 `src/engine`，旧路径兼容转出。依赖检查覆盖直接引用，尚未验证完整传递依赖图。
+
+平面 WebGPU 画布可从 `Toolbar/ProofMenu.tsx` 选择灰度、载入 .cube 或关闭。默认关闭，不改变已有文件。v1 只接受单位域 sRGB RGB 三维表，红通道最快，边长 17、33、65，文件上限 16 MiB。启用时使用视口大小的中间纹理，末端着色器解预乘、三线性采样 RGBA16Float 表、按原 alpha 重新预乘。内置灰度按 sRGB 解码、线性 Rec.709 加权、sRGB 编码生成。关闭或文档退出释放校样资源。表精度不代表文档工作精度。
+
+受控 PNG 置入识别 ICC、其他色彩标记与高位深并提示浏览器解码限制，可取消。输出为 sRGB 非预乘 RGBA8，蒙版为 R8 覆盖率。未实现受控 ICC 转换与嵌入导出、HDR 或高位深工作文档。证据位于 `/Users/apple/CodeProjects/sutu/artifacts/v2/macos/round18/`。
+
+| 复现方式 | 结果与证据 |
+| --- | --- |
+| `pnpm exec vitest run src/document/displayProof.test.tsx src/components/{Toolbar,LayerPanel,ColorPanel} scripts/v2/boundaries.test.mjs` | ui2.log 79 项通过。sandbox.mjs 生成 kit.log、kit.png，覆盖越界拖动、小数、焦点、Enter、提交与取消 |
+| `pnpm v2:patch:build` 后逐个执行 `node scripts/v2/proof-test.mjs`、`node scripts/v2/patch-ui-test.mjs`、`node scripts/v2/patch-layer-test.mjs` | proof-final.log 记录 15 个 GPU 样本。三档红绿蓝灰度分别为 127、220、76，半透明红为 64 且 alpha 为 128，全透明归零。256² 合成导出对比 262144 字节，历史深度和检查点不变。patch-ui-final.log 隐藏窗口一次超时，单独重跑 patch-ui-retry.log 通过，覆盖自生成 P3 PNG 提示、取消、蒙版置入与撤销重做。patch-layer-final.log 覆盖新层、ORA 和重启 |
+| `pnpm exec playwright test -c artifacts/v2/macos/round18/offline.config.ts --headed` | move-final.log 14 项通过。viewport.log、proof-{0,1,2}.png 记录红、灰 127、红，校样中按住 450 ms 取到 #ff0000。零等待点击曾未取到颜色，未证明瞬时点击可靠 |
+| `pnpm verify:v2`、`pnpm verify:strict`、`node scripts/v2/check-production.mjs` | v2-final.log 423 项通过。strict-final.log 2438 项通过，2 跳过、8 待办、126 条 ESLint 警告，Clippy 通过。bundle-final.log 检查 24 个生产分块 |
+
+下一步优先核实 Present 身份关联和 Windows 交叉构建边界。真实数位板、屏幕呈现、刷新率和显示器校准均未测。Tauri 仍为默认宿主。
+
 #### 后续交付顺序与完成定义
 
 按独立可验收的用户流程推进。已通过的入口转为固定回归。只有涉及输入、窗口、显示或性能路径时才重跑双宿主负载。

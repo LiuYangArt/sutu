@@ -1,7 +1,7 @@
 import {
   clampSkyspherePitch,
   computeSkysphereImageCircleDocBounds,
-} from '@/components/Canvas/canvasUi/skysphereProjection';
+} from '@/engine/skysphereProjection';
 import type { SkysphereStrokeProjectionContext } from '@/types/skysphere';
 import type { Rect } from '@/utils/strokeBuffer';
 import { getSkysphereTanHalfFovY } from '@/utils/skysphereCamera';
