@@ -1,7 +1,8 @@
+import { applyTransformHistory } from './transformHistory';
 import { replayStroke } from './strokeWrite';
 import { replayMerge } from './mergeTransaction';
 import { replayStack } from './stackTransaction';
-import { documentWriteActive } from '@/document/transactions';
+import { documentWriteActive, documentTarget, sameDocument } from '@/document/transactions';
 import { uploadPlacement } from './placementTiles';
 import { requestRecoveryCheckpoint, beginPixelEdit } from '@/document/layerRecovery';
 import { replayLayerProperties } from '@/document/layerProperties';
@@ -13,7 +14,7 @@ import { useCallback, useRef } from 'react';
 import { useSelectionStore, type SelectionSnapshot } from '@/stores/selection';
 import { useDocumentStore } from '@/stores/document';
 import { useHistoryStore, type HistoryEntry } from '@/stores/history';
-import { cloneImageData, snapshotLayers } from './shared';
+import { snapshotLayers } from './shared';
 import {
   scheduleHistoryThumbnail,
   type HistoryThumbnailDirection,
@@ -55,10 +56,12 @@ export function useLayerHistoryNavigation({
       layerId: string,
       update: () => void = () => updateThumbnail(layerId)
     ) => {
+      const owner = documentTarget();
       scheduleHistoryThumbnail({
         direction,
         layerId,
         run: () => {
+          if (!sameDocument(owner)) return;
           const startedAt = performance.now();
           logMoveSelectionPerfDiag(`${direction}-thumbnail-start`, { layerId });
           try {
@@ -209,7 +212,6 @@ export function useLayerHistoryNavigation({
           if (!held) restorePoppedUndoEntry(poppedEntry);
           return false;
         }
-        let skippedBrokenEntry = false;
 
         switch (entry.type) {
           case 'stroke': {
@@ -290,79 +292,19 @@ export function useLayerHistoryNavigation({
             queueThumbnail('undo', entry.layerId);
             break;
           }
-          case 'transform': {
-            const gpuLayer =
-              entry.layers.length === 1 || entry.layers.every((l) => l.gpuOnly)
-                ? entry.layers[0]
-                : null;
-            const group =
-              entry.layers.length > 1 && gpuLayer
-                ? entry.layers.map((l) => ({
-                    layerId: l.layerId,
-                    entryId: l.gpuOnly ? l.historyId! : '',
-                  }))
-                : null;
-            let gpuApplied = false;
-            try {
-              gpuApplied =
-                entry.snapshotMode === 'gpu' &&
-                !!gpuLayer &&
-                (group
-                  ? group.every((l) => layers.some((existing) => existing.id === l.layerId)) &&
-                    !!(await applyGpuStrokeHistory?.(
-                      entry.entryId,
-                      'undo',
-                      gpuLayer.layerId,
-                      group
-                    ))
-                  : !!(await applyGpuStrokeHistory?.(entry.entryId, 'undo', gpuLayer.layerId)));
-            } catch (error) {
-              restorePoppedUndoEntry(entry);
-              throw error;
-            }
-            if (!gpuApplied && gpuLayer?.gpuOnly) {
-              restorePoppedUndoEntry(entry);
-              console.error('GPU transform history unavailable', entry.entryId);
-              return false;
-            }
-            if (gpuApplied && gpuLayer) {
-              if (entry.selectionBefore) {
-                entry.selectionAfter = useSelectionStore.getState().createSnapshot();
-                applySelectionSnapshot('undo', entry.selectionBefore);
-              }
-              renderStableFrame('undo');
-              for (const item of entry.layers) queueThumbnail('undo', item.layerId);
-              break;
-            }
-            const restoredLayerIds: string[] = [];
-            for (const layer of entry.layers) {
-              if (!layers.some((candidate) => candidate.id === layer.layerId)) continue;
-              if (layer.gpuOnly) throw new Error('Unexpected GPU-only transform');
-              const currentImageData = renderer.getLayerImageData(layer.layerId);
-              if (currentImageData && !layer.afterImage) {
-                layer.afterImage = cloneImageData(currentImageData);
-              }
-              renderer.setLayerImageData(layer.layerId, layer.beforeImage);
-              restoredLayerIds.push(layer.layerId);
-            }
-
-            if (restoredLayerIds.length <= 0) {
-              skippedBrokenEntry = true;
-              break;
-            }
-
-            if (entry.selectionBefore) {
-              entry.selectionAfter = useSelectionStore.getState().createSnapshot();
-              applySelectionSnapshot('undo', entry.selectionBefore);
-            }
-
-            markLayerDirty(restoredLayerIds);
-            renderStableFrame('undo');
-            for (const layerId of restoredLayerIds) {
-              queueThumbnail('undo', layerId);
-            }
-            break;
-          }
+          case 'transform':
+            return applyTransformHistory(
+              entry,
+              'undo',
+              current,
+              renderer,
+              layers,
+              applyGpuStrokeHistory,
+              applySelectionSnapshot,
+              markLayerDirty,
+              renderStableFrame,
+              queueThumbnail
+            );
           case 'layerProps':
             // Skipping an orphaned pixel step can expose a property step after the initial peek.
             if (!restorePoppedUndoEntry(entry)) return false;
@@ -466,11 +408,6 @@ export function useLayerHistoryNavigation({
           }
         }
 
-        if (skippedBrokenEntry) {
-          if (held) return false;
-          entry = undo();
-          continue;
-        }
         return true;
       }
       return false;
@@ -570,64 +507,19 @@ export function useLayerHistoryNavigation({
           queueThumbnail('redo', entry.layerId);
           break;
         }
-        case 'transform': {
-          const gpuLayer =
-            entry.layers.length === 1 || entry.layers.every((l) => l.gpuOnly)
-              ? entry.layers[0]
-              : null;
-          const group =
-            entry.layers.length > 1 && gpuLayer
-              ? entry.layers.map((l) => ({
-                  layerId: l.layerId,
-                  entryId: l.gpuOnly ? l.historyId! : '',
-                }))
-              : null;
-          let gpuApplied = false;
-          try {
-            gpuApplied =
-              entry.snapshotMode === 'gpu' &&
-              !!gpuLayer &&
-              (group
-                ? group.every((l) => layers.some((existing) => existing.id === l.layerId)) &&
-                  !!(await applyGpuStrokeHistory?.(entry.entryId, 'redo', gpuLayer.layerId, group))
-                : !!(await applyGpuStrokeHistory?.(entry.entryId, 'redo', gpuLayer.layerId)));
-          } catch (error) {
-            restorePoppedRedoEntry(entry);
-            throw error;
-          }
-          if (!gpuApplied && gpuLayer?.gpuOnly) {
-            restorePoppedRedoEntry(entry);
-            console.error('GPU transform history unavailable', entry.entryId);
-            return false;
-          }
-          if (gpuApplied && gpuLayer) {
-            if (entry.selectionAfter) {
-              applySelectionSnapshot('redo', entry.selectionAfter);
-            }
-            renderStableFrame('redo');
-            for (const item of entry.layers) queueThumbnail('redo', item.layerId);
-            break;
-          }
-          const appliedLayerIds: string[] = [];
-          for (const layer of entry.layers) {
-            if (!layers.some((candidate) => candidate.id === layer.layerId)) continue;
-            if (!layer.afterImage) continue;
-            renderer.setLayerImageData(layer.layerId, layer.afterImage);
-            appliedLayerIds.push(layer.layerId);
-          }
-          if (appliedLayerIds.length <= 0) {
-            break;
-          }
-          if (entry.selectionAfter) {
-            applySelectionSnapshot('redo', entry.selectionAfter);
-          }
-          markLayerDirty(appliedLayerIds);
-          renderStableFrame('redo');
-          for (const layerId of appliedLayerIds) {
-            queueThumbnail('redo', layerId);
-          }
-          break;
-        }
+        case 'transform':
+          return applyTransformHistory(
+            entry,
+            'redo',
+            current,
+            renderer,
+            layers,
+            applyGpuStrokeHistory,
+            applySelectionSnapshot,
+            markLayerDirty,
+            renderStableFrame,
+            queueThumbnail
+          );
         case 'layerProps':
           // Skipping an orphaned pixel step can expose a property step after the initial peek.
           if (!restorePoppedRedoEntry(entry)) return false;
@@ -783,6 +675,9 @@ export function useLayerHistoryNavigation({
   const jumpToHistoryIndex = useCallback(
     (targetIndex: number): Promise<boolean> =>
       enqueue(async () => {
+        const owner = documentTarget(),
+          surface = layerRendererRef.current;
+        const valid = () => sameDocument(owner) && surface === layerRendererRef.current;
         if (!Number.isInteger(targetIndex)) return false;
 
         const getCurrentIndex = (): number => useHistoryStore.getState().undoStack.length - 1;
@@ -798,9 +693,9 @@ export function useLayerHistoryNavigation({
         if (clampedTarget < currentIndex) {
           while (currentIndex > clampedTarget) {
             const applied = await applyUndoStep();
-            if (!applied) return false;
+            if (!applied || !valid()) return false;
             const nextIndex = getCurrentIndex();
-            if (nextIndex === currentIndex) return false;
+            if (nextIndex !== currentIndex - 1) return false;
             currentIndex = nextIndex;
           }
           return true;
@@ -808,14 +703,14 @@ export function useLayerHistoryNavigation({
 
         while (currentIndex < clampedTarget) {
           const applied = await applyRedoStep();
-          if (!applied) return false;
+          if (!applied || !valid()) return false;
           const nextIndex = getCurrentIndex();
-          if (nextIndex === currentIndex) return false;
+          if (nextIndex !== currentIndex + 1) return false;
           currentIndex = nextIndex;
         }
         return true;
       }),
-    [applyRedoStep, applyUndoStep, enqueue]
+    [applyRedoStep, applyUndoStep, enqueue, layerRendererRef]
   );
 
   return {

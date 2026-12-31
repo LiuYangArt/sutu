@@ -1,3 +1,5 @@
+import { invalidateDocumentDevice } from '@/document/transactions';
+import { bumpDocumentSessionEpoch } from '@/stores/desktopWorkspaceState';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   BACKGROUND_GPU_CPU_SYNC_DEBOUNCE_MS,
@@ -22,56 +24,64 @@ describe('Phase 2.3 debounced background GPU->CPU sync, finalize wait bypass, an
     vi.useRealTimers();
   });
 
-  it.each(['same-set', 'replacement-set', 'replacement-layer', 'failure'])(
-    'protects the newer tile against %s',
-    async (mode) => {
-      const key = tileCoordKey(0, 0);
-      const keys = new Set([key]);
-      const pending = new Map([['a', keys]]);
-      let layer = { id: 'a', ctx: { putImageData: vi.fn() } };
-      const pinned = vi.fn();
-      const readbackTilesToLayer = vi.fn(
-        async (args: {
-          shouldAbort: () => boolean;
-          onTileWritten: (tile: { x: number; y: number }) => void;
-        }) => {
-          if (mode === 'failure') throw new Error('injected readback failure');
-          if (mode === 'same-set') advancePendingVersion(keys);
-          if (mode === 'replacement-set') {
-            keys.clear();
-            pending.set('a', new Set([key]));
-          }
-          if (mode === 'replacement-layer') layer = { ...layer };
-          if (args.shouldAbort()) return;
-          layer.ctx.putImageData();
-          pinned(false);
-          args.onTileWritten({ x: 0, y: 0 });
+  it.each([
+    'device',
+    'switch',
+    'missing-ack',
+    'same-set',
+    'replacement-set',
+    'replacement-layer',
+    'failure',
+  ])('protects the newer tile against %s', async (mode) => {
+    const key = tileCoordKey(0, 0);
+    const keys = new Set([key]);
+    const pending = new Map([['a', keys]]);
+    let layer = { id: 'a', ctx: { putImageData: vi.fn() } };
+    const pinned = vi.fn();
+    const readbackTilesToLayer = vi.fn(
+      async (args: {
+        shouldAbort: () => boolean;
+        onTileWritten: (tile: { x: number; y: number }) => void;
+      }) => {
+        if (mode === 'device') invalidateDocumentDevice();
+        if (mode === 'switch') bumpDocumentSessionEpoch();
+        if (mode === 'missing-ack') return;
+        if (mode === 'failure') throw new Error('injected readback failure');
+        if (mode === 'same-set') advancePendingVersion(keys);
+        if (mode === 'replacement-set') {
+          keys.clear();
+          pending.set('a', new Set([key]));
         }
-      );
-      const controller = new GpuBackgroundSyncController({
-        pendingGpuCpuSyncTilesRef: { current: pending },
-        pendingGpuCpuSyncLayerRef: { current: 'a' },
-        pendingGpuCpuSyncRafRef: { current: null },
-        isDrawingRef: { current: false },
-        layerRendererRef: { current: { getLayer: () => layer } as unknown as LayerRenderer },
-        gpuRendererRef: {
-          current: {
-            readbackTilesToLayer,
-            setLayerTilesPinned: pinned,
-          } as unknown as GpuCanvasRenderer,
-        },
-      });
-      expect(await controller.syncLayerToCpuForced('a')).toBe(false);
-      expect(layer.ctx.putImageData).not.toHaveBeenCalled();
-      expect(pinned).not.toHaveBeenCalled();
-      expect(pending.get('a')?.has(key)).toBe(true);
-      readbackTilesToLayer.mockImplementationOnce(async (args) => {
+        if (mode === 'replacement-layer') layer = { ...layer };
+        if (args.shouldAbort()) return;
+        layer.ctx.putImageData();
+        pinned(false);
         args.onTileWritten({ x: 0, y: 0 });
-      });
-      expect(await controller.syncLayerToCpuForced('a')).toBe(true);
-      controller.dispose();
-    }
-  );
+      }
+    );
+    const controller = new GpuBackgroundSyncController({
+      pendingGpuCpuSyncTilesRef: { current: pending },
+      pendingGpuCpuSyncLayerRef: { current: 'a' },
+      pendingGpuCpuSyncRafRef: { current: null },
+      isDrawingRef: { current: false },
+      layerRendererRef: { current: { getLayer: () => layer } as unknown as LayerRenderer },
+      gpuRendererRef: {
+        current: {
+          readbackTilesToLayer,
+          setLayerTilesPinned: pinned,
+        } as unknown as GpuCanvasRenderer,
+      },
+    });
+    expect(await controller.syncLayerToCpuForced('a')).toBe(false);
+    expect(layer.ctx.putImageData).not.toHaveBeenCalled();
+    expect(pinned).not.toHaveBeenCalled();
+    expect(pending.get('a')?.has(key)).toBe(true);
+    readbackTilesToLayer.mockImplementationOnce(async (args) => {
+      args.onTileWritten({ x: 0, y: 0 });
+    });
+    expect(await controller.syncLayerToCpuForced('a')).toBe(true);
+    controller.dispose();
+  });
 
   it('debounces background GPU->CPU sync across rapid consecutive strokes and supports immediate forced sync', async () => {
     const pendingTiles = new Map<string, Set<string>>([

@@ -1,3 +1,4 @@
+import { useHistoryStore } from './history';
 import {
   notifyWebDraftSaveIssue,
   notifyWebDraftRestoreFailure,
@@ -51,7 +52,6 @@ import {
   type DesktopWorkspaceSaveMetrics,
 } from './desktopWorkspaceMetrics';
 import {
-  bumpDocumentSessionEpoch,
   captureRasterLayerContentVersions,
   computeDesktopDocumentFingerprint,
   getDocumentSessionEpoch,
@@ -329,6 +329,18 @@ async function buildProjectDataSnapshotV2(
   };
 }
 
+// Fences file picker/decode work against edits, device loss and newer open requests.
+let openSerial = 0;
+function reserveOpen() {
+  const ticket = ++openSerial,
+    origin = documentTarget(),
+    layers = useDocumentStore.getState().layers;
+  return () =>
+    ticket === openSerial &&
+    committedSnapshotCurrent(origin) &&
+    layers === useDocumentStore.getState().layers &&
+    !isBackgroundAutosaveBlockedByEdit();
+}
 async function loadProjectDataIntoDocument(
   filePath: string,
   projectData: ProjectDataV2,
@@ -336,9 +348,11 @@ async function loadProjectDataIntoDocument(
   runtime: 'web' | 'tauri',
   set: (partial: Partial<FileState>) => void
 ): Promise<boolean> {
-  clearWebDraftLayerExportCache();
-  const loadEpoch = bumpDocumentSessionEpoch();
   const loadedLayers = projectData.layers.map(layerDataV2ToLayer);
+  clearWebDraftLayerExportCache();
+  useDocumentStore.getState().reset();
+  useHistoryStore.getState().clear();
+  const loadEpoch = getDocumentSessionEpoch();
   const activeLayerId = loadedLayers[loadedLayers.length - 1]?.id ?? null;
   const resolvedFilePath = resolveLoadedDocumentFilePath(filePath, options);
   const resolvedFileFormat = resolveLoadedDocumentFileFormat(filePath, options);
@@ -399,6 +413,12 @@ async function loadProjectDataIntoDocument(
     });
   await new Promise<void>((resolve) => setTimeout(resolve, 100));
 
+  const stale = () => {
+    if (getDocumentSessionEpoch() === loadEpoch) return false;
+    set({ isLoading: false, loadingPhase: null });
+    return true;
+  };
+  if (stale()) return false;
   let hydrationStatus: 'loaded' | 'deferred' | 'none' = 'none';
   if (hasLayerImagePayload(projectData.layers)) {
     set({ loadingPhase: 'rendering' });
@@ -416,6 +436,7 @@ async function loadProjectDataIntoDocument(
     );
   }
 
+  if (stale()) return false;
   set({ isLoading: false, loadingPhase: null });
 
   if (runtime === 'tauri') {
@@ -534,7 +555,9 @@ async function loadProjectIntoDocument(
     return false;
   }
 
+  const owns = reserveOpen();
   return await enqueueDesktopPersistTask('load', async ({ markLoadFailure }) => {
+    if (!owns()) return false;
     set({ isLoading: true, loadingPhase: 'opening', error: null });
 
     try {
@@ -542,7 +565,10 @@ async function loadProjectIntoDocument(
       const ipcStart = performance.now();
       const projectData = await invoke<ProjectDataV2>('load_project_v2', { path: filePath });
       const ipcTransferMs = performance.now() - ipcStart;
-      useDocumentStore.getState().reset();
+      if (!owns()) {
+        set({ isLoading: false, loadingPhase: null });
+        return false;
+      }
 
       if (projectData.benchmark?.sessionId) {
         invoke('report_benchmark', {
@@ -815,6 +841,8 @@ export const useFileStore = create<FileState>((set, get) => ({
       const files = await pickWebProjectFiles('.ora,.psd');
       const file = files[0];
       if (!file) return false;
+      const owns = reserveOpen(),
+        serial = openSerial;
 
       const openOptions = normalizeOpenPathOptions({
         asUntitled: false,
@@ -825,8 +853,11 @@ export const useFileStore = create<FileState>((set, get) => ({
       set({ isLoading: true, loadingPhase: 'opening', error: null });
 
       try {
-        useDocumentStore.getState().reset();
         const projectData = await loadProjectFromFile(file);
+        if (!owns()) {
+          if (serial === openSerial) set({ isLoading: false, loadingPhase: null });
+          return false;
+        }
         return await loadProjectDataIntoDocument(file.name, projectData, openOptions, 'web', set);
       } catch (error) {
         const errorMessage = error instanceof Error ? error.message : String(error);

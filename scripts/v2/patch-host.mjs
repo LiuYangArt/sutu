@@ -1,3 +1,4 @@
+import { exerciseBands } from './band-ui.mjs';
 import { waitForPersistIdle } from '/src/appExitSaveWait.ts';
 import { exerciseStack, exerciseImport } from './stack-ui.mjs';
 import { exerciseUi } from './patch-ui.mjs';
@@ -127,6 +128,7 @@ async function start() {
       await waitForPersistIdle();
       return true;
     }
+    if (selfTest && write && name === 'bands') return exerciseBands();
     if (selfTest && write && name === 'imageStack') return exerciseImport(args.merge);
     if (selfTest && write && name === 'stack') return exerciseStack();
     if (selfTest && write && name === 'ui') return exerciseUi(args.newLayer);
@@ -188,7 +190,7 @@ async function start() {
       await wait(350);
       return { ...result, assetId };
     }
-    if (selfTest && write && (name === 'verify' || name === 'roundtrip')) {
+    if (selfTest && write && (name === 'verify' || name === 'roundtrip' || name === 'switch')) {
       if (args.direction) {
         document.querySelector('[data-testid=' + args.direction + '-btn]').click();
         await wait(450);
@@ -216,6 +218,50 @@ async function start() {
         ctx.drawImage(bitmap, 0, 0);
         bitmap.close();
         return ctx.getImageData(0, 0, 256, 256).data;
+      }
+      if (name === 'switch') {
+        if (!restored || !savePath?.endsWith('/fixture.ora')) throw Error('NO_TEST_PATH');
+        const second = savePath.replace(/fixture\.ora$/, 'second.ora');
+        const files = useFileStore.getState();
+        const read = async () =>
+          decode((await getCanvasLayerPng(doc.getState().activeLayerId, 'recovery')).bytes);
+        const save = async (path) => {
+          doc.setState({ filePath: path, fileFormat: 'ora' });
+          if (!(await files.save())) throw Error('SAVE_FAILED');
+        };
+        const a = await read();
+        await save(savePath);
+        if (!(await dispatchDocumentAction({ type: 'layer.fill', color: '#cc2233' })))
+          throw Error('FILL_FAILED');
+        await waitForPersistIdle();
+        const b = await read();
+        if (a[0] === b[0] || !history.getState().undoStack.length) throw Error('NO_EDIT');
+        await save(second);
+        const sessions = new Set([id]);
+        for (const [path, expected] of [
+          [savePath, a],
+          [second, b],
+        ]) {
+          const opening = files.openPath(path, {
+            trackRecent: false,
+            rememberAsLastSaved: false,
+            clearUnsavedTemp: false,
+          });
+          const staleSave = files.save();
+          if (!(await opening) || (await staleSave)) throw Error('QUEUE_ISOLATION_FAILED');
+          await waitForPersistIdle();
+          await wait(400);
+          sessions.add(documentTarget().docId);
+          if (
+            doc.getState().filePath !== path ||
+            history.getState().undoStack.length ||
+            history.getState().redoStack.length
+          )
+            throw Error('RESOURCE_LEAK');
+          if ((await read()).some((v, i) => v !== expected[i]))
+            throw Error('CROSS_DOCUMENT_PIXELS');
+        }
+        return { sessions: sessions.size, checked: a.length + b.length, colors: [a[0], b[0]] };
       }
       if (name === 'roundtrip') {
         if (!restored || !savePath || !savePath.endsWith('/fixture.ora'))

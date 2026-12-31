@@ -1,3 +1,5 @@
+import { getHistoryOwner } from '@/stores/desktopWorkspaceState';
+import { composeBands, writeMergeImage } from './mergeBands';
 import { useDocumentStore, type Layer } from '@/stores/document';
 import { useHistoryStore, type HistoryEntry } from '@/stores/history';
 import { useSelectionStore } from '@/stores/selection';
@@ -23,10 +25,46 @@ type Runtime = Pick<
   | 'hasPendingGpuCpuSyncTiles'
   | 'onBeforeCanvasMutation'
 >;
-type Entry = Extract<HistoryEntry, { type: 'mergeLayers' }>;
+type Entry = Extract<HistoryEntry, { type: 'mergeLayers' | 'mergeBands' }>;
 type Doc = ReturnType<typeof useDocumentStore.getState>;
 
 function compose(renderer: LayerRenderer, doc: Doc, layers: Layer[], target: Layer): Entry {
+  const removed = layers.filter((l) => l !== target);
+  const beforeOrder = doc.layers.map((l) => l.id);
+  const meta = {
+    timestamp: Date.now(),
+    epoch: getHistoryOwner(),
+    targetLayerId: target.id,
+    targetBeforeMeta: { ...target },
+    targetAfterMeta: { ...target, opacity: 100, blendMode: 'normal' as const },
+    beforeOrder,
+    afterOrder: beforeOrder.filter((id) => !removed.some((l) => l.id === id)),
+    beforeSelection: {
+      activeLayerId: doc.activeLayerId,
+      selectedLayerIds: [...doc.selectedLayerIds],
+      layerSelectionAnchorId: doc.layerSelectionAnchorId,
+    },
+    afterSelection: {
+      activeLayerId: target.id,
+      selectedLayerIds: [target.id],
+      layerSelectionAnchorId: target.id,
+    },
+  };
+  if (doc.width * doc.height > 1048576) {
+    const { sources, result } = composeBands(renderer, doc.width, doc.height, layers);
+    return {
+      ...meta,
+      type: 'mergeBands',
+      targetBeforeImage: sources[layers.indexOf(target)]!,
+      targetAfterImage: result,
+      removedLayers: removed.map((l) => ({
+        layerId: l.id,
+        layerIndex: doc.layers.indexOf(l),
+        layerMeta: { ...l },
+        imageData: sources[layers.indexOf(l)]!,
+      })),
+    };
+  }
   const temp = new LayerRenderer(doc.width, doc.height);
   const snapshots = layers.map((layer) => {
     const imageData = renderer.getLayerImageData(layer.id);
@@ -44,29 +82,12 @@ function compose(renderer: LayerRenderer, doc: Doc, layers: Layer[], target: Lay
   const ctx = temp.composite().getContext('2d');
   if (!ctx) throw Error('MERGE_COMPOSITE_FAILED');
   const removedLayers = snapshots.filter((s) => s.layerId !== target.id);
-  const beforeOrder = doc.layers.map((l) => l.id);
   return {
+    ...meta,
     type: 'mergeLayers',
-    timestamp: Date.now(),
-    epoch: documentTarget().documentEpoch,
-    targetLayerId: target.id,
-    targetBeforeMeta: { ...target },
-    targetAfterMeta: { ...target, opacity: 100, blendMode: 'normal' },
     targetBeforeImage: snapshots.find((s) => s.layerId === target.id)!.imageData,
     targetAfterImage: ctx.getImageData(0, 0, doc.width, doc.height),
     removedLayers,
-    beforeOrder,
-    afterOrder: beforeOrder.filter((id) => !removedLayers.some((l) => l.layerId === id)),
-    beforeSelection: {
-      activeLayerId: doc.activeLayerId,
-      selectedLayerIds: [...doc.selectedLayerIds],
-      layerSelectionAnchorId: doc.layerSelectionAnchorId,
-    },
-    afterSelection: {
-      activeLayerId: target.id,
-      selectedLayerIds: [target.id],
-      layerSelectionAnchorId: target.id,
-    },
   };
 }
 function install(renderer: LayerRenderer, doc: Doc, entry: Entry, before: boolean) {
@@ -74,12 +95,12 @@ function install(renderer: LayerRenderer, doc: Doc, entry: Entry, before: boolea
   const lookup = new Map(doc.layers.map((l) => [l.id, l]));
   const target = before ? entry.targetBeforeMeta : entry.targetAfterMeta;
   lookup.set(target.id, target);
-  renderer.setLayerImageData(target.id, before ? entry.targetBeforeImage : entry.targetAfterImage);
+  writeMergeImage(renderer, target.id, before ? entry.targetBeforeImage : entry.targetAfterImage);
   renderer.updateLayer(target.id, { blendMode: target.blendMode, opacity: target.opacity });
   for (const item of entry.removedLayers) {
     if (before) {
       if (!renderer.getLayer(item.layerId)) renderer.createLayer(item.layerId, item.layerMeta);
-      renderer.setLayerImageData(item.layerId, item.imageData);
+      writeMergeImage(renderer, item.layerId, item.imageData);
       lookup.set(item.layerId, item.layerMeta);
     } else renderer.removeLayer(item.layerId);
   }
@@ -122,7 +143,7 @@ export function mergeTransaction(
   if (replay) {
     const expected = undo ? replay.entry.afterOrder : replay.entry.beforeOrder;
     if (
-      (replay.entry.epoch !== undefined && replay.entry.epoch !== origin.documentEpoch) ||
+      (replay.entry.epoch !== undefined && replay.entry.epoch !== getHistoryOwner()) ||
       expected.length !== doc.layers.length ||
       expected.some((id, i) => doc.layers[i]?.id !== id) ||
       !renderer.getLayer(replay.entry.targetLayerId)
@@ -250,7 +271,7 @@ export function mergeTransaction(
 export function replayMerge(runtime: Runtime, direction: 'undo' | 'redo') {
   const h = useHistoryStore.getState(),
     entry = (direction === 'undo' ? h.undoStack : h.redoStack).slice(-1)[0];
-  if (entry?.type !== 'mergeLayers') return;
+  if (entry?.type !== 'mergeLayers' && entry?.type !== 'mergeBands') return;
   return Promise.resolve(
     mergeTransaction(runtime, [], false, () => undefined, { direction, entry })
   ).then(Boolean);

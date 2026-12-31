@@ -42,3 +42,12 @@ try {
 } finally {
   await host.close();
 }
+const bands = await startFixture(true, true);
+try {
+  const result = await bands.call('bands');
+  console.log(result);
+  assert.equal(result.checked, 1025 * 1025 * 16);
+  console.log('BANDED MERGE UI REPLAY PASS');
+} finally {
+  await bands.close();
+}

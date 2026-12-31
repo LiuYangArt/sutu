@@ -1,3 +1,4 @@
+import { getHistoryOwner } from './desktopWorkspaceState';
 import { create } from 'zustand';
 import { Layer } from './document';
 import type { SelectionSnapshot } from './selection';
@@ -22,6 +23,7 @@ export type HistoryEntry =
   | RemoveLayerEntry
   | RemoveLayersEntry
   | MergeLayersEntry
+  | BandMergeEntry
   | LayerPropsEntry
   | ResizeCanvasEntry
   | TransformEntry
@@ -65,6 +67,7 @@ export type TransformLayerSnapshot =
 
 export interface TransformEntry {
   type: 'transform';
+  epoch?: number;
   entryId: string;
   snapshotMode?: StrokeSnapshotMode;
   layers: TransformLayerSnapshot[];
@@ -123,6 +126,16 @@ interface RemoveLayersEntry {
   timestamp: number;
 }
 
+type BandImage = import('@/components/Canvas/layerOperations/mergeBands').BandImage;
+type BandMergeEntry = Omit<
+  MergeLayersEntry,
+  'type' | 'targetBeforeImage' | 'targetAfterImage' | 'removedLayers'
+> & {
+  type: 'mergeBands';
+  targetBeforeImage: BandImage;
+  targetAfterImage: BandImage;
+  removedLayers: (Omit<RemovedLayerSnapshot, 'imageData'> & { imageData: BandImage })[];
+};
 interface MergeLayersEntry {
   epoch?: number;
   type: 'mergeLayers';
@@ -206,7 +219,7 @@ interface HistoryState {
   ) => void;
 
   // Only for detached snapshots created by the merge transaction.
-  pushPreparedMerge: (entry: MergeLayersEntry) => void;
+  pushPreparedMerge: (entry: MergeLayersEntry | BandMergeEntry) => void;
   pushMergeLayers: (params: {
     epoch?: number;
     targetLayerId: string;
@@ -541,6 +554,7 @@ export const useHistoryStore = create<HistoryState>((set, get) => {
         throw new Error('Invalid GPU transform history');
       pushEntry({
         type: 'transform',
+        epoch: getHistoryOwner(),
         entryId,
         snapshotMode,
         layers: layers.map(cloneTransformLayerSnapshot),

@@ -1,3 +1,4 @@
+import { getHistoryOwner } from '@/stores/desktopWorkspaceState';
 import { generateLayerId, useDocumentStore, type Layer } from '@/stores/document';
 import { useHistoryStore, type StackEntry, type StackState } from '@/stores/history';
 import { useSelectionStore } from '@/stores/selection';
@@ -139,8 +140,8 @@ function execute(
     doc = useDocumentStore.getState(),
     selection = useSelectionStore.getState();
   const history = useHistoryStore.getState();
-  const entry = replay?.entry ?? (action ? prepareEntry(doc, action, origin.documentEpoch) : null);
-  if (!entry || entry.epoch !== origin.documentEpoch) return Promise.resolve(false);
+  const entry = replay?.entry ?? (action ? prepareEntry(doc, action, getHistoryOwner()) : null);
+  if (!entry || entry.epoch !== getHistoryOwner()) return Promise.resolve(false);
   const undo = replay?.direction === 'undo';
   const from = undo ? entry.after : entry.before;
   const to = undo ? entry.before : entry.after;

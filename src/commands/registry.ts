@@ -1,3 +1,4 @@
+import { guardSelectionMutation } from '@/stores/canvasMutationGuard';
 import { requestMerge } from '@/document/mergeActions';
 import { removeActiveLayerOrClearSelection } from './deleteSelectionOrLayers';
 import { dispatchStackAction } from '@/document/stackActions';
@@ -40,7 +41,6 @@ type CommandWindow = Window & {
   __canvasOpenSelectionFeatherDialog?: () => void;
   __layerPanelStartRename?: () => void;
   __canvasCopyImage?: () => void | Promise<void>;
-  __canvasBeforeSelectionMutation?: (reason?: string) => void;
 };
 
 function getCommandWindow(): CommandWindow {
@@ -52,7 +52,7 @@ function isCurvesShortcutSessionActive(): boolean {
 }
 
 function notifyBeforeSelectionMutation(reason?: string): void {
-  getCommandWindow().__canvasBeforeSelectionMutation?.(reason);
+  guardSelectionMutation(reason);
 }
 
 function runSelectionMutation(action: () => void, reason = 'selection-mutation'): void {

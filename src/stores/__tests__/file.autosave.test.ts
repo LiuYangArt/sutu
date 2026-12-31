@@ -1004,6 +1004,43 @@ describe('file store autosave and startup restore', () => {
     expect(decodeWorkspaceRawFrame(frame).header.project.layers[0]?.visible).toBe(false);
   });
 
+  it.each(['edit', 'supersede', 'failed'])(
+    'preserves the live document on %s during decode',
+    async (mode) => {
+      seedSingleRasterDocument();
+      const initial = useDocumentStore.getState().layers;
+      let release!: () => void;
+      const gate = new Promise<void>((r) => {
+        release = r;
+      });
+      coreMocks.invoke.mockImplementationOnce(async () => {
+        await gate;
+        if (mode === 'failed') throw Error('decode failed');
+        return createLoadedProject();
+      });
+      const options = {
+        suppressErrorLog: true,
+        trackRecent: false,
+        rememberAsLastSaved: false,
+        clearUnsavedTemp: false,
+      };
+      const first = useFileStore.getState().openPath('C:/work/A.ora', options);
+      await vi.waitFor(() => expect(getInvokeCalls('load_project_v2')).toHaveLength(1));
+      if (mode === 'edit') markLayerContentChanged('layer_1');
+      const second =
+        mode === 'supersede'
+          ? useFileStore.getState().openPath('C:/work/B.ora', options)
+          : undefined;
+      release();
+      expect(await first).toBe(false);
+      if (second) {
+        expect(await second).toBe(true);
+        expect(useDocumentStore.getState().filePath).toBe('C:/work/B.ora');
+      } else expect(useDocumentStore.getState().layers).toBe(initial);
+      expect(useFileStore.getState().isLoading).toBe(false);
+    }
+  );
+
   it('dismisses the previous canvas recovery head only on clean exit after switching files', async () => {
     seedSingleRasterDocument();
     markLayerContentChanged('layer_1');

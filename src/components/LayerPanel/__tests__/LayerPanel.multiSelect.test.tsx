@@ -1,3 +1,7 @@
+import {
+  registerCanvasMutationGuard,
+  resetCanvasMutationGuardForTests,
+} from '@/stores/canvasMutationGuard';
 import { registerMerge } from '@/document/mergeActions';
 import { registerLayerActions } from '@/document/actions';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
@@ -27,12 +31,11 @@ describe('LayerPanel multi selection', () => {
       __canvasPreviewLayerBlendMode?: (ids: string[], value: Layer['blendMode']) => number;
       __canvasClearLayerBlendModePreview?: () => number;
       __canvasCommitTransformBeforeLayerSwitch?: (nextLayerId: string) => Promise<boolean>;
-      __canvasBeforeLayerMutation?: (reason?: string) => void;
     };
     delete win.__canvasPreviewLayerBlendMode;
     delete win.__canvasClearLayerBlendModePreview;
     delete win.__canvasCommitTransformBeforeLayerSwitch;
-    delete win.__canvasBeforeLayerMutation;
+    resetCanvasMutationGuardForTests();
 
     const layers: Layer[] = [
       createLayer('layer_a', 'A'),
@@ -197,8 +200,7 @@ describe('LayerPanel multi selection', () => {
   });
   it('anchors floating selections before fallback layer property edits', () => {
     const beforeLayerMutation = vi.fn();
-    const win = window as Window & { __canvasBeforeLayerMutation?: (reason?: string) => void };
-    win.__canvasBeforeLayerMutation = beforeLayerMutation;
+    registerCanvasMutationGuard((_, reason) => beforeLayerMutation(reason));
 
     render(<LayerPanel />);
     const opacitySlider = screen.getByRole('slider');
@@ -214,10 +216,8 @@ describe('LayerPanel multi selection', () => {
     const beforeLayerMutation = vi.fn();
     const setOpacity = vi.fn((_ids: string[], _value: number) => 1);
     const setBlendMode = vi.fn((_ids: string[], _value: string) => 1);
-    const win = window as Window & {
-      __canvasBeforeLayerMutation?: (reason?: string) => void;
-    };
-    win.__canvasBeforeLayerMutation = beforeLayerMutation;
+
+    registerCanvasMutationGuard((_, reason) => beforeLayerMutation(reason));
     const unregister = registerLayerActions((a) =>
       a.type === 'layer.opacity' ? setOpacity(a.ids, a.value) : setBlendMode(a.ids, a.value)
     );
@@ -234,8 +234,7 @@ describe('LayerPanel multi selection', () => {
   });
   it('anchors floating selections before fallback layer reordering', () => {
     const beforeLayerMutation = vi.fn();
-    const win = window as Window & { __canvasBeforeLayerMutation?: (reason?: string) => void };
-    win.__canvasBeforeLayerMutation = beforeLayerMutation;
+    registerCanvasMutationGuard((_, reason) => beforeLayerMutation(reason));
 
     render(<LayerPanel />);
     const items = screen.getAllByTestId('layer-item');

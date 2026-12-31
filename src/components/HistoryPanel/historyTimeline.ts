@@ -58,6 +58,7 @@ export function formatHistoryEntryLabel(entry: HistoryEntry): string {
       return entry.layers.length > 1
         ? t('historyPanel.entry.deleteLayers', { count: entry.layers.length })
         : t('historyPanel.entry.deleteLayer');
+    case 'mergeBands':
     case 'mergeLayers':
       return t('historyPanel.entry.mergeLayers');
     case 'layerProps':
@@ -83,6 +84,7 @@ export function getHistoryEntryKey(entry: HistoryEntry, index: number): string {
       return `removeLayer-${entry.layerId}-${entry.timestamp}-${index}`;
     case 'removeLayers':
       return `removeLayers-${entry.timestamp}-${index}`;
+    case 'mergeBands':
     case 'mergeLayers':
       return `mergeLayers-${entry.targetLayerId}-${entry.timestamp}-${index}`;
     case 'layerProps':

@@ -1,4 +1,4 @@
-import { documentTarget, sameDocument } from '@/document/transactions';
+import { requireDocumentRecovery, documentTarget, sameDocument } from '@/document/transactions';
 import { useCallback, type MutableRefObject, type RefObject } from 'react';
 import type { LayerRenderer } from '@/utils/layerRenderer';
 import type { Rect } from '@/utils/strokeBuffer';
@@ -208,7 +208,14 @@ export function useCanvasGpuStrokeRuntime({
           : undefined;
       let result: GpuStrokeCommitResult;
       try {
-        result = await coordinator.commit(targetLayerId, commitOptions);
+        result = await coordinator.commit(targetLayerId, {
+          ...commitOptions,
+          isCurrent: current,
+          onRecoveryRequired: () => {
+            const now = documentTarget();
+            if (now.docId === origin.docId) requireDocumentRecovery(now);
+          },
+        });
         if (!current()) throw Error('STALE_GPU_STROKE');
       } finally {
         if (current()) clearPendingGpuHistoryEntry();

@@ -44,7 +44,7 @@ function cleanupGlobals(): void {
   delete win.__canvasSetLayerBlendMode;
   delete win.__canvasRemoveLayer;
   delete win.__canvasRemoveLayers;
-  delete win.__canvasBeforeSelectionMutation;
+
   delete win.__canvasResize;
   delete win.__gpuM0Baseline;
   delete win.__gpuFormatCompare;
@@ -68,7 +68,6 @@ function cleanupGlobals(): void {
   delete win.__splineLabSaveCase;
   delete win.__splineLabLoadLatest;
   delete win.__gpuM4ParityGate;
-  delete win.__canvasBeforeSelectionMutation;
 }
 
 describe('useGlobalExports', () => {

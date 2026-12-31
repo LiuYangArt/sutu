@@ -67,7 +67,7 @@ declare global {
     __openQuickExportPanel?: () => void;
     __requestNewFile?: (mode?: DocumentKind) => void;
     __requestAppExit?: () => void;
-    __canvasBeforeSelectionMutation?: (reason?: string) => void;
+
     __canvasResize?: (options: ResizeCanvasOptions) => void;
     __prepareCanvasSnapshot?: () => Promise<void>;
     __loadLayerImages?: (

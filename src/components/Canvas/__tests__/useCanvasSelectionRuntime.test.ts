@@ -10,8 +10,6 @@ describe('useCanvasSelectionRuntime floating session guards', () => {
       configurable: true,
       value: 'visible',
     });
-    delete window.__canvasBeforeLayerMutation;
-    delete window.__canvasBeforeSelectionMutation;
   });
 
   it('anchors floating selection before blur, hidden visibility, and GPU device loss', () => {

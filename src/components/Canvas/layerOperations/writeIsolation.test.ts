@@ -222,3 +222,17 @@ it('keeps import history bounded to its rectangle on a logical 8K document', asy
   expect(write).toHaveBeenLastCalledWith('placed', pixels, 8000, 8000);
   expect(read).not.toHaveBeenCalled();
 });
+it('retains competing history and blocks saves on uncertain replay publication', async () => {
+  const h = useHistoryStore.getState();
+  h.pushStroke({ layerId: 'b', entryId: 'first', snapshotMode: 'gpu' });
+  const origin = documentTarget();
+  await expect(
+    replayStroke(runtime().layerRendererRef, 'undo', async () => {
+      h.pushStroke({ layerId: 'b', entryId: 'newer', snapshotMode: 'gpu' });
+      return true;
+    })
+  ).rejects.toThrow('HISTORY_CURSOR_CHANGED');
+  expect(useHistoryStore.getState().undoStack.slice(-1)[0]).toMatchObject({ entryId: 'newer' });
+  expect(documentNeedsRecovery()).toBe(true);
+  expect(committedSnapshotCurrent(origin)).toBe(false);
+});

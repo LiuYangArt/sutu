@@ -418,3 +418,115 @@ describe('useLayerHistoryNavigation GPU history', () => {
     expect(applyGpuStrokeHistory).toHaveBeenCalledWith('anchor-before-redo', 'redo', layer.id);
   });
 });
+
+it.each(['cpu', 'gpu'])('holds grouped %s transform until all layers succeed', async (mode) => {
+  const { bumpDocumentSessionEpoch } = await import('@/stores/desktopWorkspaceState');
+  const { documentWriteActive } = await import('@/document/transactions');
+  useHistoryStore.setState({ undoStack: [], redoStack: [] });
+  const history = useHistoryStore.getState(),
+    layers = [layer, { ...layer, id: 'b' }],
+    renderer = createRenderer();
+  const saved = new ImageData(1, 1);
+  saved.data[0] = 71;
+  renderer.getLayerImageData.mockReturnValue(saved);
+  renderer.setLayerImageData
+    .mockImplementationOnce(() => {})
+    .mockImplementationOnce(() => {
+      throw Error('second');
+    });
+  history.pushTransform({
+    entryId: 'group',
+    snapshotMode: mode as 'gpu' | 'cpu',
+    layers: layers.map((l) =>
+      mode === 'gpu'
+        ? { layerId: l.id, gpuOnly: true, historyId: l.id }
+        : { layerId: l.id, beforeImage: new ImageData(1, 1) }
+    ),
+  });
+  const cursor = useHistoryStore.getState().undoStack;
+  const { result } = renderHook(() =>
+    useLayerHistoryNavigation({
+      undo: history.undo,
+      redo: history.redo,
+      layers,
+      layerRendererRef: { current: renderer } as never,
+      applyGpuStrokeHistory: async () => {
+        expect(documentWriteActive()).toBe(true);
+        expect(useHistoryStore.getState().undoStack).toBe(cursor);
+        bumpDocumentSessionEpoch();
+        useHistoryStore.setState({ undoStack: [], redoStack: [] });
+        return true;
+      },
+      markLayerDirty: vi.fn(),
+      compositeAndRender: vi.fn(),
+      updateThumbnail: vi.fn(),
+      updateThumbnailWithSize: vi.fn(),
+    })
+  );
+  if (mode === 'cpu') {
+    await expect(result.current.jumpToHistoryIndex(-1)).rejects.toThrow('second');
+    expect(renderer.setLayerImageData.mock.calls.slice(2)).toEqual([
+      ['b', saved],
+      [layer.id, saved],
+    ]);
+    expect(useHistoryStore.getState().undoStack).toBe(cursor);
+  } else {
+    expect(await result.current.jumpToHistoryIndex(-1)).toBe(false);
+    expect(useHistoryStore.getState().undoStack).toHaveLength(0);
+  }
+  expect(useHistoryStore.getState().redoStack).toHaveLength(0);
+  expect(documentWriteActive()).toBe(false);
+});
+
+it('jumps across stroke and transform after a resize boundary, rejecting an old document', async () => {
+  const { bumpDocumentSessionEpoch } = await import('@/stores/desktopWorkspaceState');
+  const { documentTarget } = await import('@/document/transactions');
+  const history = useHistoryStore.getState();
+  history.clear();
+  const renderer = createRenderer();
+  const pixel = (value: number) => {
+    const p = new ImageData(1, 1);
+    p.data[0] = value;
+    return p;
+  };
+  let live = pixel(33);
+  renderer.getLayerImageData.mockImplementation(() => pixel(live.data[0]!));
+  renderer.setLayerImageData.mockImplementation((_id: string, p: ImageData) => {
+    live = p;
+  });
+  history.pushStroke({
+    layerId: layer.id,
+    entryId: 'stroke',
+    snapshotMode: 'cpu',
+    beforeImage: pixel(11),
+  });
+  history.pushTransform({
+    entryId: 'transform',
+    layers: [{ layerId: layer.id, beforeImage: pixel(22) }],
+  });
+  bumpDocumentSessionEpoch('resize');
+  const { result } = renderHook(() =>
+    useLayerHistoryNavigation({
+      undo: history.undo,
+      redo: history.redo,
+      layers: [layer],
+      layerRendererRef: { current: renderer } as never,
+      markLayerDirty: vi.fn(),
+      compositeAndRender: vi.fn(),
+      updateThumbnail: vi.fn(),
+      updateThumbnailWithSize: vi.fn(),
+    })
+  );
+  for (const [index, expected] of [
+    [-1, 11],
+    [1, 33],
+  ] as const) {
+    expect(await result.current.jumpToHistoryIndex(index)).toBe(true);
+    expect(live.data[0]).toBe(expected);
+  }
+  expect(documentTarget().expectedRevision).toBe(4);
+  bumpDocumentSessionEpoch();
+  expect(await result.current.jumpToHistoryIndex(-1)).toBe(false);
+  expect(live.data[0]).toBe(33);
+  history.clear();
+});

@@ -1,3 +1,4 @@
+import { documentTarget } from '@/document/transactions';
 import { useCallback, useEffect, useRef, type RefObject, type MutableRefObject } from 'react';
 import { isStrokeTool, type ToolType } from '@/stores/tool';
 import { useFileStore } from '@/stores/file';
@@ -656,8 +657,17 @@ export function useStrokeProcessor({
         }
       }
       if (useGpuDisplay && commitStrokeGpu) {
-        const commitResult = await commitStrokeGpu();
-        persistHistoryEntry = commitResult.committed;
+        const owner = documentTarget();
+        try {
+          persistHistoryEntry = (await commitStrokeGpu()).committed;
+        } catch (error) {
+          if (documentTarget().docId === owner.docId) {
+            discardCapturedStrokeHistory();
+            resetStrokeRuntimeState();
+            window.__strokeDiagnostics?.onStrokeEnd();
+          }
+          throw error;
+        }
       } else {
         const layerCtx = getActiveLayerCtx();
         if (layerCtx) {

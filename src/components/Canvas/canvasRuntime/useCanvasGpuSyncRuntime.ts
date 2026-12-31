@@ -1,3 +1,5 @@
+import { onDocumentRetired } from '@/stores/desktopWorkspaceState';
+import { documentTarget, requireDocumentRecovery, sameDocument } from '@/document/transactions';
 import { syncTransformBase } from './transformBaseSync';
 import { advancePendingVersion } from './gpuBackgroundSyncScheduler';
 import { markLayerContentChanged } from '@/stores/canvasContentActivity';
@@ -161,11 +163,31 @@ export function useCanvasGpuSyncRuntime({
       gpuRendererRef,
     });
     backgroundSyncControllerRef.current = controller;
+    const lost = () => {
+      if ([...pendingGpuCpuSyncTilesRef.current.values()].some((set) => set.size))
+        requireDocumentRecovery(documentTarget());
+    };
+    window.addEventListener('sutu:gpu-device-lost', lost);
+    const detach = onDocumentRetired(() => {
+      controller.cancelPendingTimers();
+      pendingGpuCpuSyncTilesRef.current = new Map();
+      syncPendingGpuCpuPromiseRef.current = null;
+      pendingGpuHistoryEntryIdRef.current = null;
+      gpuStrokeHistoryStoreRef.current?.clear();
+      for (const id of layerRevisionMapRef.current.keys()) gpuRendererRef.current?.removeLayer(id);
+      layerRevisionMapRef.current.clear();
+    });
     return () => {
+      detach();
+      window.removeEventListener('sutu:gpu-device-lost', lost);
       controller.dispose();
       backgroundSyncControllerRef.current = null;
     };
   }, [
+    pendingGpuHistoryEntryIdRef,
+    gpuStrokeHistoryStoreRef,
+    layerRevisionMapRef,
+    syncPendingGpuCpuPromiseRef,
     pendingGpuCpuSyncTilesRef,
     pendingGpuCpuSyncLayerRef,
     pendingGpuCpuSyncRafRef,
@@ -309,6 +331,7 @@ export function useCanvasGpuSyncRuntime({
       return syncPendingGpuCpuPromiseRef.current;
     }
     const pending = (async (): Promise<number> => {
+      const owner = documentTarget();
       const layerIds = Array.from(pendingGpuCpuSyncTilesRef.current.keys());
       if (layerIds.length === 0) return 0;
       let synced = 0;
@@ -316,6 +339,7 @@ export function useCanvasGpuSyncRuntime({
         if (await syncGpuLayerToCpu(layerId)) {
           synced += 1;
         }
+        if (!sameDocument(owner)) throw Error('STALE_GPU_EXPORT');
       }
       if (Array.from(pendingGpuCpuSyncTilesRef.current.values()).some((keys) => keys.size))
         throw new Error('GPU export synchronization incomplete');
@@ -806,6 +830,10 @@ export function useCanvasGpuSyncRuntime({
         const items = payloads.map((p) => p!);
         const applied = gpuRenderer.applyHistoryTiles({ ...items[0]!, group: items });
         if (!applied.length) return false;
+        if (applied.length !== items.reduce((n, p) => n + p.tiles.length, 0)) {
+          requireDocumentRecovery(documentTarget());
+          throw Error('INCOMPLETE_GROUP_REPLAY');
+        }
         for (const item of items) {
           trackPendingGpuCpuSyncTiles(
             item.layerId,
@@ -835,6 +863,10 @@ export function useCanvasGpuSyncRuntime({
             result: 'empty',
           });
           return false;
+        }
+        if (appliedTiles.length !== applyPayload.tiles.length) {
+          requireDocumentRecovery(documentTarget());
+          throw Error('INCOMPLETE_TILE_REPLAY');
         }
         trackPendingGpuCpuSyncTiles(applyPayload.layerId, appliedTiles);
         schedulePendingGpuCpuSync(applyPayload.layerId);

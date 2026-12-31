@@ -1,3 +1,4 @@
+import { guardCanvasMutation } from '@/stores/canvasMutationGuard';
 import { requestMerge } from '@/document/mergeActions';
 import { dispatchStackAction } from '@/document/stackActions';
 import { PatchButton } from './PatchDialog';
@@ -36,7 +37,7 @@ function resolveContextMenuLayerId(
   return selectedActiveLayerId ?? selectedLayerIds[0] ?? activeLayerId ?? null;
 }
 function notifyBeforeLayerMutation(reason: string): void {
-  window.__canvasBeforeLayerMutation?.(reason);
+  guardCanvasMutation(reason);
 }
 
 export function LayerPanel(): JSX.Element {

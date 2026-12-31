@@ -180,11 +180,32 @@ Mac 原目录 `/Users/apple/CodeProjects/sutu`，下表日志相对 `artifacts/v
 | `d=artifacts/v2/macos/round11` 后执行 `node "$d/offline.mjs" && pnpm exec playwright test -c "$d/offline.config.ts" --headed` | `move-e2e.log` 13/13。Mac Chromium 离线应用回归，只证明浏览器采样。 |
 | `pnpm verify:v2`、`pnpm verify:strict` | `v2-final.log` 347 项通过。`strict-final.log` 2373 项通过、2 项跳过、8 项待实现，ESLint 126 条警告、0 错误。首轮严格测试仍模拟旧合并桥，改为注册真实命令入口后保留快捷键单次消费断言。 |
 
-#### 后续工作分类
+### 第十二轮 · 笔画中断、变换历史、条带合并和文档切换
 
-1. 可自动推进。先验证设备失效、捕获被抢占、退出调度同时发生时的笔画恢复。迁移变换、曲线、整层清除和混合历史跳转。将合并改为有界瓦片工作集，量测实际内存和撤销耗时，再推进独立文档会话。
-2. 当前门禁之外。正式切换 Electron、外部 ArtBoard 服务和任意外部插件执行仍独立验收。默认 Tauri。
-3. 需物理环境。Windows 实际运行、双宿主数位板和可审计的屏幕 Present 均未测。SQLite 故障注入与强杀未模拟真实断电或磁盘耗尽。
+- `GpuStrokeCommitCoordinator.ts` 在准备、备份、写入和回读边界复核归属。同步回读要求瓦片常驻和逐块确认。失败时仅用同一目标的活动历史恢复，核对坐标并重读已影响的 CPU 副本。未确定恢复完整时拒绝保存和后续事务。后台调度器拒绝过期或无确认的读回，设备丢失且存在尚未同步的瓦片时保留旧检查点。未实现丢失设备后自动重建 GPU，更不能保证找回未持久化的最后一笔。
+- `freeTransform/transformWriter.ts`、`layerOperations/transformHistory.ts` 和 `strokeWrite.ts` 把变换提交、笔画与变换回放纳入写者约束。分组校验层、历史身份和目标完整性，CPU 优先复用已保存的另一侧，仅对旧单侧快照读取当前层。失败反向恢复已触及图层。异步回放期间保留游标，发现竞争发布保留新栈并阻止保存。混合跳转按步骤提交，已完成的步骤保留。调整画布尺寸使旧任务失效，同一文档的已提交历史仍可回放。
+- `mergeTransaction.ts` 在超过 1048576 像素时改用 `mergeBands.ts`。沿用 LayerRenderer 的合成规则，每条最多 128 行且按宽度控制单次 RGBA 像素块，历史按条带择小保存 LZ4 或原始字节。撤销、重做和失败恢复逐条写入。总内存还包含原画布、各层临时表面、编解码器和全部保留历史。噪声图像可能接近未压缩体积，主线程同步处理仍可能卡顿。
+- `stores/file.ts` 在解码完成后核验最新请求、图层、内容、写者和文档身份，切换时清理历史和导出缓存。`desktopWorkspaceState.ts` 触发 GPU 同步队列、旧层和历史资源释放。当前为单活动文档串行切换，尚无并存标签页、各自的常驻引擎和多文档退出协调器。新文档发布后若像素水合失败，仍需完整的旧文档恢复策略。
+- 命令、图层面板、应用新建和尺寸调整、快照准备共用 mutation guard。移除全局 `__canvasBeforeLayerMutation` 和 `__canvasBeforeSelectionMutation`。按 `scripts/v2/boundaries.mjs` 的生产 src 统计，允许的 `__canvas*` 引用从 121 降至 104，全部检查项从 193 降至 176。
+
+#### 第十二轮证据
+
+证据目录为 `/Users/apple/CodeProjects/sutu/artifacts/v2/macos/round12/`，Tauri 隔离目录为 `/Users/apple/CodeProjects/sutu/artifacts/v2/tauri/` 下日志所列的 patch 目录。均使用生成素材。
+
+| 复现命令 | 结果与边界 |
+| --- | --- |
+| `pnpm v2:bands` | `bands-final.log`。离线 Chromium 使用实际合成器，513×391 与整图比较，8192² 按 257 行周期生成透明、半透明、正片叠底和不透明度样本，参考图独立整周期合成。64 条，单次最大读和写分别 4194304 字节。合并结果、两层源数据和重做累计比较 1073741824 字节，无差异。历史净载荷 3538794 字节，含生成、参考、解压和比对共 6325 ms。此处没有测量进程峰值或单独的用户合并延迟。 |
+| `pnpm v2:import` | `import-final.log`。隔离 WKWebView 的 256² 导入、合并、双向历史和强杀重开通过。1025² 实际 DOM drop、图层菜单、撤销及重做按钮经条带分支比较 16810000 字节，红色区域 16384 像素。 |
+| 同一构建执行 `node scripts/v2/switch-test.mjs` 或 `pnpm v2:workspace` | `switch-final.log`。原隔离目录重启后保存两份颜色不同的 ORA，交叉重开，拒绝两次排在切换之后的旧保存，检查新历史为空、三个不同会话和 524288 字节像素。过期导入、编辑中解码和竞争打开另有单测。 |
+| `node scripts/v2/stack-fault.mjs` | `wal-final.log`。故障重试后强杀，保留原 profile 与 53592 字节 WAL，SQLite 主文件未变，重启验证恢复。 |
+| `d=artifacts/v2/macos/round12` 后执行 `node "$d/offline.mjs" && pnpm exec playwright test -c "$d/offline.config.ts" --headed` | 离线 Chromium 串行 `move-serial.log` 13/13。并行验证时 `move3.log` 有一次连续拖动的 session-cleanup 超时，原样单跑 `drag.log` 3/3，根因未确定。 |
+| `pnpm verify:v2`、`pnpm verify:strict` | `verify-v2.log`、`strict3.log`。分别通过 377 项和 2388 项。严格检查另有 2 项跳过、8 项待办，ESLint 126 条警告，无错误。GPU 故障为注入，未模拟硬件呈现。 |
+
+#### 余项和一次集中验收
+
+1. 可以立即推进曲线、整层清除、尺寸与选择历史的统一写者约束，覆盖混合跳转中断、设备恢复和检查点重试耗尽。将文件加载控制器从 file store 拆出，继续拆分图层面板和 App 的宿主桥。
+2. 可以独立推进多文档预加载和水合失败回退、挂起任务取消、退出失败重试，以及高熵图像的磁盘瓦片历史、分时合并、整进程和 GPU 资源峰值量测。
+3. 集中人工验收留待采集链完备后。双平台各自同机运行 Tauri 和候选宿主，实笔检查压力、倾角、快速收笔、窗口移动、失焦、跨屏和过载取消，再做 8K 双笔刷湿边叠加自动保存和后台导出，核验驱动到实际 Present 的配对与丢帧。另验设备实际丢失后的恢复提示、两文档切换、退出重开和导出。当前 Windows 实机、实笔、真实 Present、硬件掉电及磁盘耗尽均未测。正式宿主迁移仍关闭。
 
 #### 后续交付顺序与完成定义
 
@@ -202,8 +223,8 @@ Mac 原目录 `/Users/apple/CodeProjects/sutu`，下表日志相对 `artifacts/v
 | --- | --- | --- |
 | 宿主与输入 | 第 1 至 4 轮隔离原型、回放和采集校验 | 先补可审计的真实 Present 关联，再做双平台实笔、焦点和性能验收。默认宿主保持 Tauri |
 | 格式与构建 | 第 3 轮共享核心、ABR 和 WASM 边界 | 逐格式迁移剩余宿主适配，维持兼容文件和 ABI 回归 |
-| 四层写入口 | selection.clear、layer.opacity、layer.blendMode、属性历史、layer.fill、image.commit、图层栈、移动锚定、导入、合并和笔画历史 | GPU 指令中断、变换与混合历史回滚 |
-| 保存与恢复 | 多层像素日志、8K 逐行恢复、超限转存、检查点故障重试、带 WAL 的整应用强制终止重开 | 真实磁盘满、持久化瓦片索引和多文档退出恢复 |
+| 四层写入口 | selection.clear、layer.opacity、layer.blendMode、属性历史、layer.fill、image.commit、图层栈、移动锚定、导入、条带合并、笔画和变换历史 | 曲线、整层清除、尺寸和选择历史，完整设备重建 |
+| 保存与恢复 | 多层像素日志、8K 逐行恢复、超限转存、检查点故障重试、带 WAL 的整应用强制终止重开、双 ORA 串行切换 | 真实磁盘满、持久化瓦片索引和多文档退出恢复 |
 | API、AI 与 SDK | 本地 PNG 授权、替换和新图层置入、内置工具撤权、隔离 stdio MCP | 跨会话资产清理与独立宿主，外部客户端仍需独立身份和授权 |
 | UI 原语 | 不透明度输入、混合模式选项、历史跳转接口 | 补对话框与面板生命周期，保留键盘和可访问性测试 |
 | ArtBoard | Sutu 内 v1 增量操作、资产字节持久化、幂等重试、批注并发和坐标合同 | 独立验证裁切变换和旧数据适配。daemon 与插件另行交付 |

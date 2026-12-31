@@ -1,3 +1,7 @@
+import {
+  registerCanvasMutationGuard,
+  resetCanvasMutationGuardForTests,
+} from '@/stores/canvasMutationGuard';
 import { registerStackActions } from '@/document/stackActions';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getCommandDefinitionById, getCommandDefinitions } from './registry';
@@ -9,6 +13,7 @@ import {
 import { mergeShortcutBindingsWithDiagnostics } from '@/shortcuts/mergeBindings';
 import { useArtboardStore } from '@/stores/artboard';
 import {
+  hasFloatingSelectionSession,
   clearFloatingSelectionSession,
   upsertFloatingSelectionSession,
 } from '@/stores/floatingSelectionSession';
@@ -16,14 +21,6 @@ import { useDocumentStore } from '@/stores/document';
 import { useHistoryStore } from '@/stores/history';
 import { useSelectionStore } from '@/stores/selection';
 import { useTransformToolbarStore } from '@/stores/transformToolbar';
-
-type DuplicateCommandWindow = Window & {
-  __canvasBeforeSelectionMutation?: (reason?: string) => void;
-};
-
-function getDuplicateCommandWindow(): DuplicateCommandWindow {
-  return window as DuplicateCommandWindow;
-}
 
 const commandRuntime = {
   trigger: 'shortcut' as const,
@@ -43,14 +40,14 @@ const commandRuntime = {
 
 describe('command registry', () => {
   beforeEach(() => {
-    delete getDuplicateCommandWindow().__canvasBeforeSelectionMutation;
+    resetCanvasMutationGuardForTests();
     clearFloatingSelectionSession();
     useHistoryStore.getState().clear();
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
-    delete getDuplicateCommandWindow().__canvasBeforeSelectionMutation;
+    resetCanvasMutationGuardForTests();
     clearFloatingSelectionSession();
     useHistoryStore.getState().clear();
   });
@@ -93,7 +90,7 @@ describe('command registry', () => {
       revision: 1,
       historyEntryId: 'move-entry',
     });
-    const beforeMutation = vi.fn(() => {
+    const beforeMutation = vi.fn((_reason: string) => {
       useHistoryStore.getState().pushStroke({
         layerId: 'layer-1',
         entryId: 'move-entry',
@@ -101,7 +98,9 @@ describe('command registry', () => {
       });
       clearFloatingSelectionSession();
     });
-    getDuplicateCommandWindow().__canvasBeforeSelectionMutation = beforeMutation;
+    registerCanvasMutationGuard((_, reason) => {
+      if (hasFloatingSelectionSession()) beforeMutation(reason);
+    });
 
     getCommandDefinitionById('selection.deselectAll')!.run(commandRuntime);
 
@@ -120,7 +119,7 @@ describe('command registry', () => {
       bounds: { x: 0, y: 0, width: 2, height: 2 },
     });
     const beforeMutation = vi.fn();
-    getDuplicateCommandWindow().__canvasBeforeSelectionMutation = beforeMutation;
+    registerCanvasMutationGuard((_, reason) => beforeMutation(reason));
 
     getCommandDefinitionById('selection.invert')!.run(commandRuntime);
 
@@ -161,9 +160,9 @@ describe('command registry', () => {
       revision: 1,
       historyEntryId: 'move-entry',
     });
-    const beforeMutation = vi.fn(() => clearFloatingSelectionSession());
+    const beforeMutation = vi.fn((_reason: string) => clearFloatingSelectionSession());
     const cancelSelection = vi.spyOn(useSelectionStore.getState(), 'cancelSelection');
-    getDuplicateCommandWindow().__canvasBeforeSelectionMutation = beforeMutation;
+    registerCanvasMutationGuard((_, reason) => beforeMutation(reason));
 
     getCommandDefinitionById('selection.cancel')!.run(commandRuntime);
 

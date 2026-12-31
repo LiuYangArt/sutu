@@ -1,3 +1,4 @@
+import { getHistoryOwner } from '@/stores/desktopWorkspaceState';
 import {
   documentTarget,
   prepareWrite,
@@ -77,15 +78,22 @@ export function replayStroke(
   direction: 'undo' | 'redo',
   apply: (
     current: () => boolean,
-    held?: Extract<import('@/stores/history').HistoryEntry, { type: 'stroke' }>
+    held?: Extract<import('@/stores/history').HistoryEntry, { type: 'stroke' | 'transform' }>
   ) => Promise<boolean>
 ) {
   const h = useHistoryStore.getState(),
     stack = direction === 'undo' ? h.undoStack : h.redoStack;
   const entry = stack[stack.length - 1];
-  if (entry?.type !== 'stroke' || entry.entryId.startsWith('image-placement-'))
+  if (
+    entry?.type !== 'transform' &&
+    (entry?.type !== 'stroke' || entry.entryId.startsWith('image-placement-'))
+  )
     return apply(() => true);
-  const target = targetFor(entry.layerId),
+  if (entry.type === 'transform' && entry.epoch !== undefined && entry.epoch !== getHistoryOwner())
+    return Promise.resolve(false);
+  const target = targetFor(
+      entry.type === 'stroke' ? entry.layerId : (entry.layers[0]?.layerId ?? '')
+    ),
     renderer = surface.current;
   const current = () =>
     sameDocument(target) &&
@@ -96,19 +104,22 @@ export function replayStroke(
   return (async () => {
     try {
       const success = await apply(current, entry);
-      if (!current()) return false;
       if (!success) return false;
+      if (!current()) {
+        if (documentTarget().docId === target.docId) requireDocumentRecovery(documentTarget());
+        return false;
+      }
       const latest = useHistoryStore.getState();
-      if (
-        latest.undoStack !== h.undoStack ||
-        latest.redoStack !== h.redoStack ||
-        h[direction]() !== entry
-      )
+      if (latest.undoStack !== h.undoStack || latest.redoStack !== h.redoStack) {
+        // A competing publication must never be overwritten with the captured arrays.
+        requireDocumentRecovery(target);
         throw Error('HISTORY_CURSOR_CHANGED');
-      return tx.finishHistory();
-    } catch (error) {
-      if (current()) useHistoryStore.setState({ undoStack: h.undoStack, redoStack: h.redoStack });
-      throw error;
+      }
+      if (h[direction]() !== entry || !tx.finishHistory()) {
+        requireDocumentRecovery(target);
+        throw Error('HISTORY_COMMIT_FAILED');
+      }
+      return true;
     } finally {
       tx.abort();
     }

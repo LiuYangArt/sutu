@@ -1,3 +1,7 @@
+import {
+  registerCanvasMutationGuard,
+  resetCanvasMutationGuardForTests,
+} from '@/stores/canvasMutationGuard';
 import { renderHook, act } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { useCanvasStrokeLifecycleEffects } from './useCanvasStrokeLifecycleEffects';
@@ -40,7 +44,7 @@ describe('useCanvasStrokeLifecycleEffects', () => {
   });
   it('routes save preparation through the global selection mutation anchor', async () => {
     const beforeSelectionMutation = vi.fn();
-    window.__canvasBeforeSelectionMutation = beforeSelectionMutation;
+    registerCanvasMutationGuard((_, reason) => beforeSelectionMutation(reason));
     const finishCurrentStroke = vi.fn(async () => undefined);
     renderHook(() =>
       useCanvasStrokeLifecycleEffects({
@@ -57,6 +61,6 @@ describe('useCanvasStrokeLifecycleEffects', () => {
     });
 
     expect(beforeSelectionMutation).toHaveBeenCalledWith('prepare-canvas-snapshot');
-    delete window.__canvasBeforeSelectionMutation;
+    resetCanvasMutationGuardForTests();
   });
 });

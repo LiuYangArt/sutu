@@ -51,15 +51,6 @@ export function useCanvasSelectionRuntime({
   );
 
   useEffect(() => {
-    window.__canvasBeforeSelectionMutation = onBeforeSelectionMutation;
-    window.__canvasBeforeLayerMutation = onBeforeLayerMutation;
-    return () => {
-      delete window.__canvasBeforeSelectionMutation;
-      delete window.__canvasBeforeLayerMutation;
-    };
-  }, [onBeforeLayerMutation, onBeforeSelectionMutation]);
-
-  useEffect(() => {
     return registerCanvasMutationGuard((_kind, reason) => {
       finalizeFloatingSessionIfNeeded(reason);
     });

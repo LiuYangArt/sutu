@@ -284,7 +284,7 @@ export const useDocumentStore = create<DocumentState>()(
 
     resizeCanvas: (options) => {
       guardCanvasMutation('resize-canvas');
-      bumpDocumentSessionEpoch();
+      bumpDocumentSessionEpoch('resize');
       const win = window as Window & {
         __canvasResize?: (opts: ResizeCanvasOptions) => void;
       };

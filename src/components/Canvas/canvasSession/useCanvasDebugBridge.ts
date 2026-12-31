@@ -56,7 +56,6 @@ interface UseCanvasDebugBridgeParams {
 }
 
 export function useCanvasDebugBridge({
-  onBeforeSelectionMutation,
   gpuSelectionPipelineV2Enabled,
   setGpuSelectionPipelineV2Enabled,
   gpuTransformPipelineV1Enabled,
@@ -73,15 +72,6 @@ export function useCanvasDebugBridge({
   isFreeTransformActive,
   commitFreeTransformSession,
 }: UseCanvasDebugBridgeParams): void {
-  useEffect(() => {
-    window.__canvasBeforeSelectionMutation = onBeforeSelectionMutation;
-    window.__canvasBeforeLayerMutation = onBeforeSelectionMutation;
-    return () => {
-      delete window.__canvasBeforeSelectionMutation;
-      delete window.__canvasBeforeLayerMutation;
-    };
-  }, [onBeforeSelectionMutation]);
-
   useEffect(() => {
     window.__gpuSelectionPipelineV2 = () => gpuSelectionPipelineV2Enabled;
     window.__gpuSelectionPipelineV2Set = (enabled: boolean) => {

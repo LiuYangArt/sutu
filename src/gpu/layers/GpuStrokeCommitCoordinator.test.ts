@@ -4,6 +4,12 @@ import type { GpuCanvasRenderer } from './GpuCanvasRenderer';
 import { GpuStrokeCommitCoordinator } from './GpuStrokeCommitCoordinator';
 import type { GpuStrokeHistoryStore } from './GpuStrokeHistoryStore';
 
+async function acknowledge({
+  tiles,
+  onTileWritten,
+}: Parameters<GpuCanvasRenderer['readbackTilesToLayer']>[0]) {
+  for (const tile of tiles) onTileWritten?.(tile);
+}
 function makeScratchPrepareResult(): GpuStrokePrepareResult {
   return {
     dirtyRect: { left: 0, top: 0, right: 10, bottom: 10 },
@@ -34,7 +40,7 @@ describe('GpuStrokeCommitCoordinator', () => {
       { x: 0, y: 0 },
       { x: 1, y: 0 },
     ]);
-    const readbackTilesToLayer = vi.fn(async () => undefined);
+    const readbackTilesToLayer = vi.fn(acknowledge);
     const gpuRenderer = {
       commitStroke,
       readbackTilesToLayer,
@@ -115,7 +121,7 @@ describe('GpuStrokeCommitCoordinator', () => {
 
   it('accumulates readbackBypassedCount across multiple disabled commits', async () => {
     const commitStroke = vi.fn(() => [{ x: 0, y: 0 }]);
-    const readbackTilesToLayer = vi.fn(async () => undefined);
+    const readbackTilesToLayer = vi.fn(acknowledge);
     const gpuRenderer = {
       commitStroke,
       readbackTilesToLayer,
@@ -148,7 +154,7 @@ describe('GpuStrokeCommitCoordinator', () => {
 
   it('forwards history capture params and finalizes history entry', async () => {
     const commitStroke = vi.fn(() => [{ x: 0, y: 0 }]);
-    const readbackTilesToLayer = vi.fn(async () => undefined);
+    const readbackTilesToLayer = vi.fn(acknowledge);
     const gpuRenderer = {
       commitStroke,
       readbackTilesToLayer,
@@ -204,7 +210,7 @@ describe('GpuStrokeCommitCoordinator', () => {
       y: Math.floor(index / 12),
     }));
     const commitStroke = vi.fn(() => dirtyTiles);
-    const readbackTilesToLayer = vi.fn(async () => undefined);
+    const readbackTilesToLayer = vi.fn(acknowledge);
     const estimateStrokeHistoryBytes = vi.fn(() => 288 * 1024 * 1024);
     const gpuRenderer = {
       commitStroke,
@@ -293,7 +299,7 @@ describe('GpuStrokeCommitCoordinator', () => {
     const commitStroke = vi.fn(() => [{ x: 0, y: 0 }]);
     const gpuRenderer = {
       commitStroke,
-      readbackTilesToLayer: vi.fn(async () => undefined),
+      readbackTilesToLayer: vi.fn(acknowledge),
       getTilesForRect: vi.fn(() => [{ x: 0, y: 0 }]),
       estimateStrokeHistoryBytes: vi.fn(() => 512 * 1024 * 1024),
     } as unknown as GpuCanvasRenderer;
@@ -339,7 +345,7 @@ describe('GpuStrokeCommitCoordinator', () => {
     });
     const gpuRenderer = {
       commitStroke,
-      readbackTilesToLayer: vi.fn(async () => undefined),
+      readbackTilesToLayer: vi.fn(acknowledge),
       getTilesForRect: vi.fn(() => [{ x: 0, y: 0 }]),
     } as unknown as GpuCanvasRenderer;
 
@@ -377,3 +383,54 @@ describe('GpuStrokeCommitCoordinator', () => {
     expect(historyStore.discardStroke).toHaveBeenCalledWith('failing-entry');
   });
 });
+
+it.each(['prepare', 'budget', 'readback', 'lost', 'partial'])(
+  'interrupts %s without publishing history',
+  async (mode) => {
+    const tile = { x: 2, y: 3 },
+      commitStroke = vi.fn(() => [tile]),
+      readbackTilesToLayer = vi.fn(acknowledge).mockRejectedValueOnce(Error('readback'));
+    const applyHistoryTiles = vi.fn(() => (mode === 'partial' ? [{ x: 1, y: 3 }] : [tile]));
+    const history = {
+      getBytesPerTileSnapshot: () => 1,
+      getBudgetBytes: () => (mode === 'budget' ? 0 : 128),
+      getUsedBytes: () => 0,
+      evictOldestCommittedUntilFits: () => [],
+      applyActiveStroke: () => ({ layerId: 'L', tiles: [{ coord: tile }] }),
+      finalizeStroke: vi.fn(),
+      discardStroke: vi.fn(),
+    };
+    const onRecoveryRequired = vi.fn();
+    const c = new GpuStrokeCommitCoordinator({
+      gpuRenderer: {
+        commitStroke,
+        readbackTilesToLayer,
+        applyHistoryTiles,
+        getTilesForRect: () => [tile],
+      } as unknown as GpuCanvasRenderer,
+      prepareStrokeEndGpu: async () => makeScratchPrepareResult(),
+      clearScratchGpu: vi.fn(),
+      getTargetLayer: () => ({
+        canvas: {} as HTMLCanvasElement,
+        ctx: {} as CanvasRenderingContext2D,
+      }),
+    });
+    await expect(
+      c.commit('L', {
+        historyEntryId: 'H',
+        historyStore: history as unknown as GpuStrokeHistoryStore,
+        isCurrent: () =>
+          mode !== 'prepare' && (mode !== 'lost' || !readbackTilesToLayer.mock.calls.length),
+        onHistoryFallbackToCpu: () => false,
+        onRecoveryRequired,
+      })
+    ).rejects.toThrow();
+    expect(history.finalizeStroke).not.toHaveBeenCalled();
+    expect(history.discardStroke).toHaveBeenCalledTimes(1);
+    expect(commitStroke).toHaveBeenCalledTimes(['prepare', 'budget'].includes(mode) ? 0 : 1);
+    expect(onRecoveryRequired).toHaveBeenCalledTimes(['lost', 'partial'].includes(mode) ? 1 : 0);
+    expect(readbackTilesToLayer).toHaveBeenCalledTimes(
+      mode === 'readback' ? 2 : commitStroke.mock.calls.length
+    );
+  }
+);
