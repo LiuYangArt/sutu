@@ -5,11 +5,14 @@ import { toNativeImageData } from '@/stores/compactSelectionMask';
 import { floatingEditSessionStore } from '../floatingEdit/public';
 import { documentTarget, prepareWrite, sameDocument } from '@/document/transactions';
 import { requestRecoveryCheckpoint, layerPreviewActive } from '@/document/layerRecovery';
-import type { StackAction } from '@/document/stackActions';
+import type { StackAction as PublicAction } from '@/document/stackActions';
 import { getDuplicateSelectionMask } from './shared';
 import { orderCanvasEdit, selectionCommitInProgress } from './canvasEditOrder';
 import type { UseLayerOperationsParams } from './types';
 
+type StackAction =
+  | PublicAction
+  | { type: 'layer.import'; id: string; name: string; pixels: ImageData; x: number; y: number };
 type Runtime = Pick<
   UseLayerOperationsParams,
   | 'layerRendererRef'
@@ -46,10 +49,14 @@ function prepareEntry(doc: Doc, action: StackAction, epoch: number): StackEntry 
   };
   const order = before.order.slice();
   if (new Set(order).size !== order.length) return null;
-  if (action.type === 'layer.create' || action.type === 'layer.duplicate') {
-    const id = generateLayerId();
+  if (
+    action.type === 'layer.import' ||
+    action.type === 'layer.create' ||
+    action.type === 'layer.duplicate'
+  ) {
+    const id = action.type === 'layer.import' ? action.id : generateLayerId();
     let meta: Layer;
-    if (action.type === 'layer.create') {
+    if (action.type === 'layer.create' || action.type === 'layer.import') {
       if (!action.name.trim()) return null;
       meta = {
         id,
@@ -65,8 +72,22 @@ function prepareEntry(doc: Doc, action: StackAction, epoch: number): StackEntry 
       if (!source || source.type !== 'raster') return null;
       meta = { ...source, id, name: source.name + ' copy', isBackground: false };
     }
-    order.splice(doc.activeLayerId ? order.indexOf(doc.activeLayerId) + 1 : order.length, 0, id);
-    entry.changed = [{ meta }];
+    if (action.type === 'layer.import') {
+      if (
+        order.includes(id) ||
+        ![action.x, action.y].every(Number.isSafeInteger) ||
+        action.x < 0 ||
+        action.y < 0 ||
+        action.x + action.pixels.width > doc.width ||
+        action.y + action.pixels.height > doc.height
+      )
+        return null;
+      order.push(id);
+      entry.changed = [{ meta, pixels: action.pixels, x: action.x, y: action.y }];
+    } else {
+      order.splice(doc.activeLayerId ? order.indexOf(doc.activeLayerId) + 1 : order.length, 0, id);
+      entry.changed = [{ meta }];
+    }
     entry.after = selected(order, id);
     return entry;
   }
@@ -195,7 +216,7 @@ function execute(
       const remove = entry.changed.filter((c) => !to.order.includes(c.meta.id));
       const install = (c: StackEntry['changed'][number]) => {
         renderer.createLayer(c.meta.id, c.meta);
-        if (c.pixels) renderer.setLayerImageData(c.meta.id, c.pixels);
+        if (c.pixels) renderer.setLayerImageData(c.meta.id, c.pixels, c.x ?? 0, c.y ?? 0);
       };
       const ok = tx.commit(() => {
         try {

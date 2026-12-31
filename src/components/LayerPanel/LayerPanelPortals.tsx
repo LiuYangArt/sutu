@@ -198,6 +198,7 @@ export function LayerPanelPortals({
             </button>
             <button
               className="context-menu-item"
+              data-testid="stack-merge-all"
               onClick={onMergeAllLayers}
               disabled={layersLength < 2}
             >

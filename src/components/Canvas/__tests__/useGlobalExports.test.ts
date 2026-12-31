@@ -45,8 +45,6 @@ function cleanupGlobals(): void {
   delete win.__canvasRemoveLayer;
   delete win.__canvasRemoveLayers;
   delete win.__canvasBeforeSelectionMutation;
-  delete win.__canvasMergeSelectedLayers;
-  delete win.__canvasMergeAllLayers;
   delete win.__canvasResize;
   delete win.__gpuM0Baseline;
   delete win.__gpuFormatCompare;
@@ -211,8 +209,6 @@ describe('useGlobalExports', () => {
     const handleSetLayerBlendMode = vi.fn(() => 1);
     const handleRemoveLayer = vi.fn();
     const handleRemoveLayers = vi.fn(() => 2);
-    const handleMergeSelectedLayers = vi.fn(() => 2);
-    const handleMergeAllLayers = vi.fn(() => 1);
     const handleResizeCanvas = vi.fn();
     const capture = {
       version: 1 as const,
@@ -309,8 +305,6 @@ describe('useGlobalExports', () => {
         handleSetLayerBlendMode,
         handleRemoveLayer,
         handleRemoveLayers,
-        handleMergeSelectedLayers,
-        handleMergeAllLayers,
         handleResizeCanvas,
         getGpuDiagnosticsSnapshot,
         resetGpuDiagnostics,
@@ -346,8 +340,6 @@ describe('useGlobalExports', () => {
     expect(typeof win.__canvasClearLayerBlendModePreview).toBe('function');
     expect(win.__canvasSetLayerOpacity).toBeUndefined();
     expect(win.__canvasSetLayerBlendMode).toBeUndefined();
-    expect(typeof win.__canvasMergeSelectedLayers).toBe('function');
-    expect(typeof win.__canvasMergeAllLayers).toBe('function');
     expect(typeof win.__canvasResize).toBe('function');
     expect(typeof win.__getLayerImageData).toBe('function');
     expect(typeof win.__getLayerImageBytes).toBe('function');
@@ -389,8 +381,6 @@ describe('useGlobalExports', () => {
       win.__canvasClearLayerBlendModePreview();
       dispatchLayerAction({ type: 'layer.opacity', ids: ['id'], value: 66 });
       dispatchLayerAction({ type: 'layer.blendMode', ids: ['id'], value: 'multiply' });
-      win.__canvasMergeSelectedLayers(['a', 'b']);
-      win.__canvasMergeAllLayers();
       win.__canvasResize({
         width: 100,
         height: 80,
@@ -430,8 +420,6 @@ describe('useGlobalExports', () => {
     expect(handleClearLayerBlendModePreview).toHaveBeenCalledTimes(1);
     expect(handleSetLayerOpacity).toHaveBeenCalledWith(['id'], 66);
     expect(handleSetLayerBlendMode).toHaveBeenCalledWith(['id'], 'multiply');
-    expect(handleMergeSelectedLayers).toHaveBeenCalledWith(['a', 'b']);
-    expect(handleMergeAllLayers).toHaveBeenCalledTimes(1);
     expect(handleResizeCanvas).toHaveBeenCalledTimes(1);
     expect(startStrokeCapture).toHaveBeenCalledTimes(1);
     expect(stopStrokeCapture).toHaveBeenCalledTimes(1);
@@ -508,8 +496,6 @@ describe('useGlobalExports', () => {
     expect(win.__canvasSetLayerBlendMode).toBeUndefined();
     expect(win.__canvasRemoveLayer).toBeUndefined();
     expect(win.__canvasRemoveLayers).toBeUndefined();
-    expect(win.__canvasMergeSelectedLayers).toBeUndefined();
-    expect(win.__canvasMergeAllLayers).toBeUndefined();
     expect(win.__canvasResize).toBeUndefined();
     expect(win.__gpuBrushDiagnostics).toBeUndefined();
     expect(win.__gpuBrushDiagnosticsReset).toBeUndefined();

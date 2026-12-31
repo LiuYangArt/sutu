@@ -14,6 +14,7 @@ function makeSession() {
     docId: identity(),
     documentEpoch: getDocumentSessionEpoch(),
     revision: 0,
+    recoveryRequired: false,
     deviceEpoch: 0,
     writer: null as symbol | null,
   };
@@ -55,7 +56,7 @@ export function committedSnapshotCurrent(target: ReturnType<typeof documentTarge
     sameDocument(target) &&
     target.expectedRevision === current().revision &&
     target.contentVersion === getCanvasContentChangeCount() &&
-    !current().writer
+    !documentWriteActive()
   );
 }
 
@@ -63,12 +64,18 @@ export function invalidateDocumentDevice() {
   current().deviceEpoch++;
 }
 
+export function requireDocumentRecovery(target: ReturnType<typeof documentTarget>) {
+  if (sameDocument(target)) current().recoveryRequired = true;
+}
+export function documentNeedsRecovery() {
+  return current().recoveryRequired;
+}
 export function documentWriteActive() {
-  return current().writer !== null;
+  return current().writer !== null || documentNeedsRecovery();
 }
 
 // No await between the final check, publishing pixels and publishing history.
-export function prepareWrite(target: WriteTarget, validate: () => boolean) {
+export function prepareWrite(target: WriteTarget, validate: () => boolean, mode?: 'stroke-end') {
   const s = current();
   const token = Symbol();
   const valid = () =>
@@ -77,9 +84,9 @@ export function prepareWrite(target: WriteTarget, validate: () => boolean) {
     target.contentVersion === getCanvasContentChangeCount() &&
     (target.authorized?.() ?? true) &&
     !isAppExitBlockingInput() &&
-    !getPaintInputActivity().strokeActive &&
+    (mode === 'stroke-end' || !getPaintInputActivity().strokeActive) &&
     validate();
-  if (s.writer || !valid()) return null;
+  if (documentWriteActive() || !valid()) return null;
   s.writer = token;
   const owns = () => s.writer === token && valid();
   const abort = () => {
@@ -87,6 +94,19 @@ export function prepareWrite(target: WriteTarget, validate: () => boolean) {
   };
   return {
     valid: owns,
+    // A history replay changes the pixel counter itself while it owns the writer.
+    finishHistory() {
+      if (
+        s.writer !== token ||
+        !sameDocument(target) ||
+        s.revision !== target.expectedRevision ||
+        !validate()
+      )
+        return false;
+      s.revision++;
+      abort();
+      return true;
+    },
     abort,
     commit(publish: () => boolean) {
       if (!owns()) return false;

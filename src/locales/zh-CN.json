@@ -229,6 +229,7 @@
     "fileStore.dialog.openProject.title": "打开项目",
     "fileStore.dialog.saveProject.defaultPath": "未命名",
     "fileStore.dialog.saveProject.title": "保存项目",
+    "fileStore.error.recoveryPending": "文件已保存，恢复检查点写入失败，正在重试。",
     "fileStore.error.unknownSaveError": "未知保存错误",
     "fileStore.webDraft.toast.corruptData": "浏览器中的草稿数据已损坏，请清除站点数据后重试。",
     "fileStore.webDraft.toast.originMismatch": "当前网页地址和上次保存草稿的地址不同，浏览器无法在这里恢复该草稿。",

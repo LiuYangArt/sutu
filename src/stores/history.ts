@@ -8,10 +8,10 @@ import type { SelectionSnapshot } from './selection';
 export type StackState = LayerSelectionStateSnapshot & { order: string[] };
 export type StackEntry = {
   type: 'layerStack';
-  operation: import('@/document/stackActions').StackAction['type'];
+  operation: import('@/document/stackActions').StackAction['type'] | 'layer.import';
   before: StackState;
   after: StackState;
-  changed: { meta: Layer; pixels?: ImageData }[];
+  changed: { meta: Layer; pixels?: ImageData; x?: number; y?: number }[];
   timestamp: number;
   epoch: number;
 };
@@ -124,6 +124,7 @@ interface RemoveLayersEntry {
 }
 
 interface MergeLayersEntry {
+  epoch?: number;
   type: 'mergeLayers';
   targetLayerId: string;
   targetBeforeMeta: Layer;
@@ -204,7 +205,10 @@ interface HistoryState {
     afterSelection: LayerSelectionStateSnapshot
   ) => void;
 
+  // Only for detached snapshots created by the merge transaction.
+  pushPreparedMerge: (entry: MergeLayersEntry) => void;
   pushMergeLayers: (params: {
+    epoch?: number;
     targetLayerId: string;
     targetBeforeMeta: Layer;
     targetAfterMeta: Layer;
@@ -448,7 +452,9 @@ export const useHistoryStore = create<HistoryState>((set, get) => {
       });
     },
 
+    pushPreparedMerge: pushEntry,
     pushMergeLayers: ({
+      epoch,
       targetLayerId,
       targetBeforeMeta,
       targetAfterMeta,
@@ -462,6 +468,7 @@ export const useHistoryStore = create<HistoryState>((set, get) => {
     }) => {
       pushEntry({
         type: 'mergeLayers',
+        epoch,
         targetLayerId,
         targetBeforeMeta: { ...targetBeforeMeta },
         targetAfterMeta: { ...targetAfterMeta },

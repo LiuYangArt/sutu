@@ -16,8 +16,6 @@
     "__canvasOpenContextMenu": 2,
     "__canvasOpenColorQuickPanel": 2,
     "__canvasOpenColorQuickPanelAtLastPointer": 2,
-    "__canvasMergeSelectedLayers": 2,
-    "__canvasMergeAllLayers": 2,
     "__canvasOpenFreeTransform": 2,
     "__canvasOpenSelectionFeatherDialog": 2,
     "__canvasCopyImage": 2,
@@ -76,8 +74,6 @@
     "__canvasCopyImage": 3,
     "__canvasPreviewLayerBlendMode": 3,
     "__canvasClearLayerBlendModePreview": 3,
-    "__canvasMergeSelectedLayers": 3,
-    "__canvasMergeAllLayers": 3,
     "__canvasResize": 3
   },
   "src/components/CurvesPanel/index.tsx": {
@@ -93,8 +89,6 @@
   "src/components/LayerPanel/index.tsx": {
     "__canvasBeforeLayerMutation": 1,
     "__canvasClearLayerBlendModePreview": 2,
-    "__canvasMergeSelectedLayers": 2,
-    "__canvasMergeAllLayers": 3,
     "__canvasPreviewLayerBlendMode": 2,
     "__canvasLoadLayerAlphaSelection": 1,
     "__canvasCommitTransformBeforeLayerSwitch": 2,

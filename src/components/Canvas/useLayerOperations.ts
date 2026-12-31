@@ -1,3 +1,4 @@
+import { captureStrokeOwner } from './layerOperations/strokeWrite';
 import { registerStackActions } from '@/document/stackActions';
 import { editStack } from './layerOperations/stackTransaction';
 import { registerPlacement } from '@/document/patch';
@@ -82,7 +83,6 @@ export function useLayerOperations({
     pushStroke,
     pushRemoveLayer,
     pushRemoveLayers,
-    pushMergeLayers,
     pushResizeCanvas,
     patchAddLayerImage,
     undo,
@@ -90,6 +90,7 @@ export function useLayerOperations({
   } = useHistoryStore();
 
   // Store beforeImage when stroke starts
+  const captureOwner = useRef<ReturnType<typeof captureStrokeOwner> | null>(null);
   const beforeImageRef = useRef<PendingStrokeHistory | null>(null);
   const copiedImageBlobRef = useRef<Blob | null>(null);
   const previewTarget = useRef<ReturnType<typeof documentTarget> | null>(null);
@@ -138,6 +139,10 @@ export function useLayerOperations({
       const renderer = layerRendererRef.current;
       if (!renderer || !activeLayerId) return;
 
+      const owner = captureStrokeOwner(layerRendererRef, activeLayerId);
+      captureOwner.current = owner;
+      beforeImageRef.current = null;
+      const valid = () => captureOwner.current === owner && owner.current();
       const expectedBytes = dirtyRect
         ? resolveGpuHistoryExpectedBytes(dirtyRect, width, height)
         : 0;
@@ -147,9 +152,11 @@ export function useLayerOperations({
               expectedBytes,
             })
           : null;
+      if (!valid()) return;
       if (gpuEntry?.snapshotMode === 'gpu') {
         if (captureCpuBackupForGpu) {
           await syncGpuLayerForHistory?.(activeLayerId);
+          if (!valid()) return;
           const imageData = renderer.getLayerImageData(activeLayerId);
           beforeImageRef.current = imageData
             ? {
@@ -174,6 +181,7 @@ export function useLayerOperations({
       }
 
       await syncGpuLayerForHistory?.(activeLayerId);
+      if (!valid()) return;
 
       const imageData = renderer.getLayerImageData(activeLayerId);
       if (imageData) {
@@ -202,18 +210,24 @@ export function useLayerOperations({
       const pending = beforeImageRef.current;
       if (!pending) return;
 
-      pushStroke({
-        ...toPushStrokeParams(pending),
-        selectionBefore: options?.selectionBefore,
-        selectionAfter: options?.selectionAfter,
-      });
+      const owner = captureOwner.current;
+      captureOwner.current = null;
       beforeImageRef.current = null;
-      setDocumentDirty(true);
+      owner?.publish(() => {
+        pushStroke({
+          ...toPushStrokeParams(pending),
+          selectionBefore: options?.selectionBefore,
+          selectionAfter: options?.selectionAfter,
+        });
+
+        setDocumentDirty(true);
+      });
     },
     [pushStroke, setDocumentDirty]
   );
 
   const discardCapturedStrokeHistory = useCallback(() => {
+    captureOwner.current = null;
     beforeImageRef.current = null;
   }, []);
 
@@ -238,6 +252,7 @@ export function useLayerOperations({
         return true;
       }
       await syncGpuLayerForHistory?.(layerId);
+      if (beforeImageRef.current !== pending || !captureOwner.current?.current()) return false;
       // Match the exact integer clip used by commitStroke, including canvas edges.
       const snapshotRegion = dirtyRect
         ? (computeTileDrawRegion({ originX: 0, originY: 0, width, height }, dirtyRect) ?? undefined)
@@ -261,7 +276,7 @@ export function useLayerOperations({
 
   const getCapturedStrokeHistoryMeta = useCallback((): CapturedStrokeHistoryMeta | null => {
     const pending = beforeImageRef.current;
-    if (!pending) return null;
+    if (!pending || !captureOwner.current?.current()) return null;
     return {
       layerId: pending.layerId,
       entryId: pending.entryId,
@@ -641,7 +656,8 @@ export function useLayerOperations({
       setDocumentDirty,
       pushRemoveLayer,
       pushRemoveLayers,
-      pushMergeLayers,
+      syncGpuLayerForHistory,
+      hasPendingGpuCpuSyncTiles,
       pushToast,
     });
 

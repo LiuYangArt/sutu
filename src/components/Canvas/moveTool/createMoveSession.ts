@@ -44,3 +44,10 @@ export function createMoveSession(
     cpuBeforeImage: null,
   };
 }
+
+let nextMoveSessionId = 1;
+export function createMoveSessionId(): string {
+  const sessionId = `move-${nextMoveSessionId}`;
+  nextMoveSessionId += 1;
+  return sessionId;
+}

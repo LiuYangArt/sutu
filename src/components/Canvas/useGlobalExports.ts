@@ -91,8 +91,6 @@ interface UseGlobalExportsParams {
   handleSetLayerBlendMode?: (ids: string[], blendMode: BlendMode) => number;
   handleRemoveLayer: (id: string) => void;
   handleRemoveLayers?: (ids: string[]) => number;
-  handleMergeSelectedLayers?: (ids?: string[]) => number;
-  handleMergeAllLayers?: () => number;
   handleResizeCanvas: (options: ResizeCanvasOptions) => void;
   getGpuDiagnosticsSnapshot?: () => unknown;
   resetGpuDiagnostics?: () => boolean;
@@ -252,8 +250,6 @@ export function useGlobalExports({
   handleClearLayerBlendModePreview,
   handleSetLayerOpacity,
   handleSetLayerBlendMode,
-  handleMergeSelectedLayers,
-  handleMergeAllLayers,
   handleResizeCanvas,
   getGpuDiagnosticsSnapshot,
   resetGpuDiagnostics,
@@ -331,8 +327,6 @@ export function useGlobalExports({
       __canvasCopyImage?: () => void | Promise<void>;
       __canvasPreviewLayerBlendMode?: (ids: string[], blendMode: BlendMode) => number;
       __canvasClearLayerBlendModePreview?: () => number;
-      __canvasMergeSelectedLayers?: (ids?: string[]) => number;
-      __canvasMergeAllLayers?: () => number;
       __canvasResize?: (options: ResizeCanvasOptions) => void;
       __gpuM0Baseline?: () => Promise<void>;
       __gpuFormatCompare?: (options?: {
@@ -436,12 +430,7 @@ export function useGlobalExports({
         ? (handleSetLayerOpacity?.(action.ids, action.value) ?? 0)
         : (handleSetLayerBlendMode?.(action.ids, action.value) ?? 0)
     );
-    if (handleMergeSelectedLayers) {
-      win.__canvasMergeSelectedLayers = handleMergeSelectedLayers;
-    }
-    if (handleMergeAllLayers) {
-      win.__canvasMergeAllLayers = handleMergeAllLayers;
-    }
+
     win.__canvasResize = handleResizeCanvas;
     win.__tabletInputTraceGet = () => isTabletInputTraceEnabled();
     win.__tabletInputTraceSet = async (enabled) => {
@@ -908,8 +897,6 @@ export function useGlobalExports({
       delete win.__canvasCopyImage;
       delete win.__canvasPreviewLayerBlendMode;
       delete win.__canvasClearLayerBlendModePreview;
-      delete win.__canvasMergeSelectedLayers;
-      delete win.__canvasMergeAllLayers;
       delete win.__canvasResize;
       delete win.__gpuM0Baseline;
       delete win.__gpuFormatCompare;
@@ -954,8 +941,6 @@ export function useGlobalExports({
     handleClearLayerBlendModePreview,
     handleSetLayerOpacity,
     handleSetLayerBlendMode,
-    handleMergeSelectedLayers,
-    handleMergeAllLayers,
     handleResizeCanvas,
     getGpuDiagnosticsSnapshot,
     resetGpuDiagnostics,

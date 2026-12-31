@@ -1,5 +1,5 @@
 import { waitForPersistIdle } from '/src/appExitSaveWait.ts';
-import { exerciseStack } from './stack-ui.mjs';
+import { exerciseStack, exerciseImport } from './stack-ui.mjs';
 import { exerciseUi } from './patch-ui.mjs';
 import { getCanvasLayerPng } from '/src/stores/fileCanvasExport.ts';
 import { waitForDesktopPersistIdle } from '/src/stores/desktopPersistenceQueue.ts';
@@ -127,6 +127,7 @@ async function start() {
       await waitForPersistIdle();
       return true;
     }
+    if (selfTest && write && name === 'imageStack') return exerciseImport(args.merge);
     if (selfTest && write && name === 'stack') return exerciseStack();
     if (selfTest && write && name === 'ui') return exerciseUi(args.newLayer);
     if (selfTest && write && name === 'overflow') {

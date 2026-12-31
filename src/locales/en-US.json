@@ -229,6 +229,7 @@
     "fileStore.dialog.openProject.title": "Title",
     "fileStore.dialog.saveProject.defaultPath": "untitled",
     "fileStore.dialog.saveProject.title": "Title",
+    "fileStore.error.recoveryPending": "File saved. The recovery checkpoint failed. Retrying.",
     "fileStore.error.unknownSaveError": "Unknown Save Error",
     "fileStore.webDraft.toast.corruptData": "The browser draft is corrupted. Clear site data and try again.",
     "fileStore.webDraft.toast.originMismatch": "This site address is different from the one that saved the last web draft, so the browser cannot restore it here.",

@@ -161,11 +161,36 @@ Mac 原目录 `/Users/apple/CodeProjects/sutu`，下表日志相对 `artifacts/v
 | `d=artifacts/v2/macos/round10`，再执行 `node "$d/offline.mjs" && pnpm exec playwright test -c "$d/offline.config.ts" --headed` | 本机留存的离线运行器用 Vite 构建并拦截浏览器请求，无监听。移动工具 13/13 通过，见 `move-isolated.log`。原始诊断见 `trace2.log`、`probe.log`。修复旧填充入口、Mac 快捷键、合成后 WebGPU 交换纹理全透明读回和视口与文档尺寸混比。隔离浏览器 GPU 画布去除光标、面板和选区装饰，保留原颜色和零差异断言。截图只能证明采样时画面，不能证明连续每帧无闪烁。 |
 | `pnpm verify:v2`、`pnpm verify:strict` | `v2-final2.log` 311 项通过，批注 fixture 在 `artifacts/v2/board/fixture-H5DPc5/bundle.json`。`strict-final.log` 2362 项通过、2 跳过、8 待实现，ESLint 126 警告、0 错误。 |
 
+### 第十一轮 · 合并、图像导入、浮动锚定和笔画历史
+
+- 图层面板及快捷键通过 `document/mergeActions.ts` 进入 `layerOperations/mergeTransaction.ts`。合并选中层、全部合并和单层向下合并保留各自的目标规则。先同步待回读图层，再检查写入权、设备、层序、选择和历史。合并与双向重放共用安装和反向恢复。合并历史直接接管已经脱离渲染器的快照，省去二次深拷贝。旧全局合并桥已移除，src 的 __canvas 计数及允许量由 136 降到 121。
+- 文件拖入和剪贴板图片沿 `useLayerAssetOperations.ts` 校验解码前的文档及渲染器，使用 `stackTransaction.ts` 发布带偏移量的局部像素和新图层。批量导入按文件提交，允许部分成功。未访问系统剪贴板。128×128 RGBA 导入的历史为 65536 字节。逻辑 8192² 测试检查没有调用整层读取，未测试 8K 整体性能。合并仍沿用 CPU 整层快照和临时合成画布，8192² RGBA8 单个缓冲区为 256 MiB，两层输入加输出历史约 768 MiB，尚不含临时画布。这是尺寸推算。
+- `finalizeMoveFloatingSelectionSession.ts` 对锚定、选择和历史执行同步仲裁。初次切洞后预览抛错时尝试恢复 GPU 历史瓦片。锚定失败尝试恢复已有 CPU 备份或 GPU 历史。无法确认恢复时阻止当前会话继续通过事务入口写入和保存。此保护不等于完整设备恢复。
+- `strokeWrite.ts` 绑定捕获时的目标和代次，结束时提交历史。普通笔画撤销及重做等待异步应用后才推进历史游标。指针及原生起笔检查写者，GPU 返回时校验协调器和待处理历史身份。底层画笔 GPU 命令与历史发布仍分步执行。已提交到队列的 GPU 指令无法靠代次校验撤回。
+- `file.ts` 检查编码与检查点确认期间的目标变化。手动项目文件写入成功而恢复库失败时保留文件保存结果，并向用户报错、安排恢复重试。画布队列按渲染器与文档代次隔离。独立表面和复用表面的可运行测试位于 `layerOperations/writeIsolation.test.ts`。应用当前仍只有一个活跃文档及全局历史。
+
+#### 第十一轮证据
+
+根目录为 `/Users/apple/CodeProjects/sutu/artifacts/v2/macos/round11/`，对应隔离 profile 在 `/Users/apple/CodeProjects/sutu/artifacts/v2/tauri/`。
+
+| 命令 | 结果 |
+| --- | --- |
+| `pnpm v2:import` | `import-final.log`、`patch-sN2dKV/audit.jsonl`。隐藏 Tauri WKWebView 接收生成 PNG 的 DOM drop，点击菜单合并、撤销两次、重做两次，强杀重开。每次读取完整 262144 字节与检查点对比，并检查代表性像素、顺序和历史深度。未使用 Finder。 |
+| 同一构建执行 `node scripts/v2/stack-test.mjs`、`node scripts/v2/stack-fault.mjs`、`node scripts/v2/patch-layer-test.mjs` | `stack.log`、`wal.log`、`layer.log` 均通过。主库未变，原目录 `patch-OpZimA` 的 WAL 保留 53592 字节。两层 ORA 比对 524288 字节通过，超预算转存及重开通过。 |
+| `d=artifacts/v2/macos/round11` 后执行 `node "$d/offline.mjs" && pnpm exec playwright test -c "$d/offline.config.ts" --headed` | `move-e2e.log` 13/13。Mac Chromium 离线应用回归，只证明浏览器采样。 |
+| `pnpm verify:v2`、`pnpm verify:strict` | `v2-final.log` 347 项通过。`strict-final.log` 2373 项通过、2 项跳过、8 项待实现，ESLint 126 条警告、0 错误。首轮严格测试仍模拟旧合并桥，改为注册真实命令入口后保留快捷键单次消费断言。 |
+
+#### 后续工作分类
+
+1. 可自动推进。先验证设备失效、捕获被抢占、退出调度同时发生时的笔画恢复。迁移变换、曲线、整层清除和混合历史跳转。将合并改为有界瓦片工作集，量测实际内存和撤销耗时，再推进独立文档会话。
+2. 当前门禁之外。正式切换 Electron、外部 ArtBoard 服务和任意外部插件执行仍独立验收。默认 Tauri。
+3. 需物理环境。Windows 实际运行、双宿主数位板和可审计的屏幕 Present 均未测。SQLite 故障注入与强杀未模拟真实断电或磁盘耗尽。
+
 #### 后续交付顺序与完成定义
 
 按独立可验收的用户流程推进。已通过的入口转为固定回归。只有涉及输入、窗口、显示或性能路径时才重跑双宿主负载。
 
-1. **文档事务与保存**。先迁移浮动选区锚定及撤销，对源图切洞和 GPU 历史失败注入逐步回滚测试。再迁移合并、导入与普通笔画历史，按跨类型历史跳转逐像素验证。随后以持久化瓦片索引替代大图整层快照，覆盖磁盘满及重试耗尽后的退出阻止。
+1. **文档事务与保存**。对 GPU 笔画、变换和接续历史进行跨类型跳转与失败注入。以持久化瓦片索引替代大图整层快照，覆盖检查点重试耗尽后的退出阻止。
 2. **工作区与退出**。为每文档独立维护队列、资源、挂起写入和设备代次。用两个隔离文档交叉切换、丢失设备、退出失败重试验证所有权。把已接入操作对应的全局桥逐条移除，按旧驱动回归。
 3. **控制面、格式与插件**。独立进程复用同一 action 和共享格式，验证读写目标、跨会话资产清理、撤权、退出、导出像素与错误码。补格式 path/bytes 对照、受信任清单和生命周期释放，按真实组件收敛 UI 原语及弹窗键盘行为。外部工具接真实文档前另做身份与逐次授权。
 4. **ArtBoard**。先用自生成旧版样本验证导入、裁切和扩边坐标、批注冲突与断线补拉，再单独交付带锁的独立进程及客户端。接外部项目需要另行授权。
@@ -177,7 +202,7 @@ Mac 原目录 `/Users/apple/CodeProjects/sutu`，下表日志相对 `artifacts/v
 | --- | --- | --- |
 | 宿主与输入 | 第 1 至 4 轮隔离原型、回放和采集校验 | 先补可审计的真实 Present 关联，再做双平台实笔、焦点和性能验收。默认宿主保持 Tauri |
 | 格式与构建 | 第 3 轮共享核心、ABR 和 WASM 边界 | 逐格式迁移剩余宿主适配，维持兼容文件和 ABI 回归 |
-| 四层写入口 | selection.clear、layer.opacity、layer.blendMode、属性历史、layer.fill、image.commit、图层栈及移动分段写入 | 浮动锚定、合并、笔画与混合历史回滚 |
+| 四层写入口 | selection.clear、layer.opacity、layer.blendMode、属性历史、layer.fill、image.commit、图层栈、移动锚定、导入、合并和笔画历史 | GPU 指令中断、变换与混合历史回滚 |
 | 保存与恢复 | 多层像素日志、8K 逐行恢复、超限转存、检查点故障重试、带 WAL 的整应用强制终止重开 | 真实磁盘满、持久化瓦片索引和多文档退出恢复 |
 | API、AI 与 SDK | 本地 PNG 授权、替换和新图层置入、内置工具撤权、隔离 stdio MCP | 跨会话资产清理与独立宿主，外部客户端仍需独立身份和授权 |
 | UI 原语 | 不透明度输入、混合模式选项、历史跳转接口 | 补对话框与面板生命周期，保留键盘和可访问性测试 |

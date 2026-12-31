@@ -1,4 +1,4 @@
-import { createMoveSession } from './moveTool/createMoveSession';
+import { createMoveSession, createMoveSessionId } from './moveTool/createMoveSession';
 import { bindMoveWrite } from './moveTool/moveWrite';
 import { documentWriteActive } from '@/document/transactions';
 import { useCallback, useEffect, useRef } from 'react';
@@ -47,12 +47,6 @@ import {
 } from './moveTool/sessionPreparation';
 
 const MOVE_DRAG_THRESHOLD_PX = 2;
-let nextMoveSessionId = 1;
-function createMoveSessionId(): string {
-  const sessionId = `move-${nextMoveSessionId}`;
-  nextMoveSessionId += 1;
-  return sessionId;
-}
 export function useMoveTool({
   layerRendererRef,
   currentTool,
@@ -171,12 +165,14 @@ export function useMoveTool({
         clearMoveSelectionGpuPreview,
         discardMoveSelectionGpuCommit,
         anchorMoveSelectionGpu,
+        restoreCpuMoveBeforeImage,
         updateThumbnail,
         compositeAndRender,
       });
     }
   }, [
     anchorMoveSelectionGpu,
+    restoreCpuMoveBeforeImage,
     clearMoveSelectionGpuPreview,
     clearPreviewRaf,
     compositeAndRender,

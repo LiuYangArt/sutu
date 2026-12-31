@@ -1,3 +1,4 @@
+import { registerMerge } from '@/document/mergeActions';
 import { registerLayerActions } from '@/document/actions';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { render, fireEvent, screen, waitFor, within } from '@testing-library/react';
@@ -91,9 +92,7 @@ describe('LayerPanel multi selection', () => {
 
   it('shows key layer operations in context menu', () => {
     const mergeAllSpy = vi.fn(() => 1);
-    const win = window as Window & { __canvasMergeAllLayers?: () => number };
-    win.__canvasMergeAllLayers = mergeAllSpy;
-
+    const detach = registerMerge(mergeAllSpy);
     render(<LayerPanel />);
     const items = screen.getAllByTestId('layer-item');
 
@@ -116,7 +115,7 @@ describe('LayerPanel multi selection', () => {
     fireEvent.click(menu.getByRole('button', { name: /merge all layers/i }));
     expect(mergeAllSpy).toHaveBeenCalledTimes(1);
 
-    delete win.__canvasMergeAllLayers;
+    detach();
   });
 
   it('invokes canvas free transform entry from context menu', () => {

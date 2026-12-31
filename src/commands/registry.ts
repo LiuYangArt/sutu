@@ -1,3 +1,4 @@
+import { requestMerge } from '@/document/mergeActions';
 import { removeActiveLayerOrClearSelection } from './deleteSelectionOrLayers';
 import { dispatchStackAction } from '@/document/stackActions';
 import { dispatchDocumentAction } from '@/document/actions';
@@ -34,8 +35,6 @@ type CommandWindow = Window & {
   __canvasOpenColorQuickPanel?: (x: number, y: number) => void;
   __canvasOpenColorQuickPanelAtLastPointer?: () => void;
 
-  __canvasMergeSelectedLayers?: (ids?: string[]) => number;
-  __canvasMergeAllLayers?: () => number;
   __curvesShortcutSessionActive?: boolean;
   __canvasOpenFreeTransform?: () => boolean;
   __canvasOpenSelectionFeatherDialog?: () => void;
@@ -641,7 +640,7 @@ const commandDefinitions = [
     defaultBindings: { windows: ['Ctrl+E'], mac: ['Meta+E'] },
     run: () => {
       const selectedIds = useDocumentStore.getState().selectedLayerIds;
-      getCommandWindow().__canvasMergeSelectedLayers?.(selectedIds);
+      requestMerge(selectedIds);
     },
   },
   {
@@ -657,7 +656,7 @@ const commandDefinitions = [
       mac: ['Meta+Alt+E'],
     },
     run: () => {
-      getCommandWindow().__canvasMergeAllLayers?.();
+      requestMerge();
     },
   },
   {

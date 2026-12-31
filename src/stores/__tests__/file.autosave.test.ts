@@ -1314,6 +1314,7 @@ describe('file store autosave and startup restore', () => {
     await expect(useFileStore.getState().save(false)).resolves.toBe(true);
     expect(useDocumentStore.getState().isDirty).toBe(false);
 
+    expect(useFileStore.getState().error).toBeTruthy();
     // Exit must NOT short-circuit because workspace.db sync failed during Ctrl+S.
     await expect(useFileStore.getState().runAutoSaveTick('beforeunload', true)).resolves.toBe(true);
     expect(getInvokeCalls('save_workspace_checkpoint_raw').length).toBe(1);

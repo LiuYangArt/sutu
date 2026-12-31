@@ -72,3 +72,38 @@ export async function exerciseStack() {
   for (let n = 2; n <= 5; n++) await record('redo', () => find('redo-btn').click(), n);
   return trace;
 }
+
+export async function exerciseImport(merge) {
+  const version = documentTarget().expectedRevision;
+  if (merge) {
+    document
+      .querySelector('[data-testid=layer-item]')
+      .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 100, clientY: 100 }));
+    await wait(100);
+    find('stack-merge-all').click();
+  } else {
+    const canvas = document.createElement('canvas');
+    canvas.width = 128;
+    canvas.height = 128;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#ec3724';
+    ctx.fillRect(0, 0, 128, 128);
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File([blob], 'fixture.png', { type: 'image/png' }));
+    window.dispatchEvent(
+      new DragEvent('drop', {
+        clientX: -1,
+        clientY: -1,
+        bubbles: true,
+        cancelable: true,
+        dataTransfer,
+      })
+    );
+  }
+  for (let i = 0; i < 80 && documentTarget().expectedRevision === version; i++) await wait(50);
+  if (documentTarget().expectedRevision !== version + 1) throw Error('IMPORT_OR_MERGE_REJECTED');
+  const entries = history.getState().undoStack;
+  const entry = entries[entries.length - 1];
+  return { version: version + 1, type: entry.type, bytes: entry.changed?.[0]?.pixels?.data.length };
+}

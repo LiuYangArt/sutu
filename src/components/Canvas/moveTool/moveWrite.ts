@@ -1,3 +1,4 @@
+import { insideMovePublication } from '../layerOperations/strokeWrite';
 import { getCanvasEditCount } from '@/stores/canvasContentActivity';
 import { documentTarget, prepareWrite, sameDocument } from '@/document/transactions';
 import { useSelectionStore } from '@/stores/selection';
@@ -58,7 +59,7 @@ export function bindMoveWrite(ref: UseMoveToolParams['layerRendererRef'], id: st
     try {
       if (
         !tx.commit(() => {
-          write();
+          insideMovePublication(id, write);
           return true;
         })
       )

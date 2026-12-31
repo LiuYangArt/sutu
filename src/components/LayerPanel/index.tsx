@@ -1,3 +1,4 @@
+import { requestMerge } from '@/document/mergeActions';
 import { dispatchStackAction } from '@/document/stackActions';
 import { PatchButton } from './PatchDialog';
 import { BlendModeOptions } from '@/components/BlendModeOptions';
@@ -278,25 +279,11 @@ export function LayerPanel(): JSX.Element {
     (ids: string[]) => {
       const uniqueIds = getUniqueLayerIds(ids);
       if (uniqueIds.length < 2) return;
-      const win = window as Window & {
-        __canvasMergeSelectedLayers?: (layerIds?: string[]) => number;
-      };
-      win.__canvasMergeSelectedLayers?.(uniqueIds);
+      requestMerge(uniqueIds);
     },
     [getUniqueLayerIds]
   );
-
-  const safeMergeAllLayers = useCallback(() => {
-    const win = window as Window & {
-      __canvasMergeAllLayers?: () => number;
-    };
-    if (win.__canvasMergeAllLayers) {
-      win.__canvasMergeAllLayers();
-      return;
-    }
-    safeMergeSelectedLayers(layers.map((layer) => layer.id));
-  }, [layers, safeMergeSelectedLayers]);
-
+  const safeMergeAllLayers = useCallback(() => requestMerge(), []);
   const safeSetLayerOpacity = useCallback(
     (ids: string[], opacity: number) => {
       const unique = getUniqueLayerIds(ids);

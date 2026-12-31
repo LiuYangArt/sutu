@@ -1,3 +1,4 @@
+import { documentTarget, requireDocumentRecovery } from '@/document/transactions';
 import { useCallback, useRef, type MutableRefObject, type RefObject } from 'react';
 import type {
   GpuCanvasRenderer,
@@ -226,6 +227,34 @@ export function useCanvasGpuMovePreviewPipeline({
     ]
   );
 
+  const discardMoveSelectionGpuCommit = useCallback(
+    (entryId: string): DiscardMoveSelectionGpuCommitResult => {
+      const historyStore = gpuStrokeHistoryStoreRef.current;
+      const gpuRenderer = gpuRendererRef.current;
+      if (!historyStore || !gpuRenderer) return { rolledBack: false };
+      const rollback =
+        historyStore.applyActiveStroke(entryId, 'undo') ?? historyStore.apply(entryId, 'undo');
+      let rolledBack = false;
+      if (rollback) {
+        const appliedTiles = gpuRenderer.applyHistoryTiles({
+          layerId: rollback.layerId,
+          tiles: rollback.tiles,
+        });
+        rolledBack = appliedTiles.length > 0 && appliedTiles.length === rollback.tiles.length;
+        trackPendingGpuCpuSyncTiles(rollback.layerId, appliedTiles);
+        schedulePendingGpuCpuSync(rollback.layerId);
+      }
+      historyStore.discardStroke(entryId);
+      return { rolledBack };
+    },
+    [
+      gpuRendererRef,
+      gpuStrokeHistoryStoreRef,
+      schedulePendingGpuCpuSync,
+      trackPendingGpuCpuSyncTiles,
+    ]
+  );
+
   const prepareMoveSelectionGpuPreview = useCallback(
     async (
       params: PrepareMoveSelectionGpuPreviewParams
@@ -288,6 +317,8 @@ export function useCanvasGpuMovePreviewPipeline({
       const entryId = params.historyEntryId ?? createHistoryEntryId('move');
       const shouldCutInitialHole = !params.reuseSourceId;
       let beganHistoryEntry = false;
+      const origin = documentTarget();
+      let placementAttempted = false;
       try {
         const activeLayerHasPendingGpuCpuSync =
           hasPendingGpuCpuSyncTiles?.(params.layerId) ?? false;
@@ -379,6 +410,7 @@ export function useCanvasGpuMovePreviewPipeline({
             return null;
           }
           const place = () => {
+            placementAttempted = true;
             const committedTiles = commitGpuMoveInitialPlacement({
               gpuRenderer,
               historyStore,
@@ -396,6 +428,7 @@ export function useCanvasGpuMovePreviewPipeline({
           if (params.stagePlacement) params.stagePlacement(place);
           else place();
           if (!session.initialPlacementCommitted) {
+            if (placementAttempted) throw Error('EMPTY_MOVE_PLACEMENT');
             if (beganHistoryEntry) historyStore.discardStroke(entryId);
             gpuRenderer.releaseTransformSources([session.sourceId]);
             syncStoreSelectionMaskToGpu(gpuRenderer);
@@ -405,10 +438,7 @@ export function useCanvasGpuMovePreviewPipeline({
         }
 
         if (!renderTransform(session, transform)) {
-          if (shouldCutInitialHole) {
-            if (beganHistoryEntry) historyStore.discardStroke(entryId);
-            gpuRenderer.releaseTransformSources([session.sourceId]);
-          }
+          if (shouldCutInitialHole) throw Error('INITIAL_MOVE_RENDER_FAILED');
           syncStoreSelectionMaskToGpu(gpuRenderer);
           return null;
         }
@@ -426,9 +456,16 @@ export function useCanvasGpuMovePreviewPipeline({
           cpuBeforeImage: session.cpuBeforeImage,
         };
       } catch (error: unknown) {
-        if (beganHistoryEntry) {
-          historyStore.discardStroke(entryId);
-        }
+        if (placementAttempted) {
+          let restored = false;
+          try {
+            if (beganHistoryEntry) restored = discardMoveSelectionGpuCommit(entryId).rolledBack;
+          } catch (rollbackError) {
+            console.error('[Move] Initial placement rollback failed', rollbackError);
+          } finally {
+            if (!restored) requireDocumentRecovery(origin);
+          }
+        } else if (beganHistoryEntry) historyStore.discardStroke(entryId);
         if (shouldCutInitialHole) {
           gpuRenderer.releaseTransformSources([session.sourceId]);
         }
@@ -448,6 +485,7 @@ export function useCanvasGpuMovePreviewPipeline({
       hasPendingGpuCpuSyncTiles,
       height,
       layerRendererRef,
+      discardMoveSelectionGpuCommit,
       renderTransform,
       trackPendingGpuCpuSyncTiles,
       width,
@@ -553,34 +591,6 @@ export function useCanvasGpuMovePreviewPipeline({
       schedulePendingGpuCpuSync,
       trackPendingGpuCpuSyncTiles,
       width,
-    ]
-  );
-
-  const discardMoveSelectionGpuCommit = useCallback(
-    (entryId: string): DiscardMoveSelectionGpuCommitResult => {
-      const historyStore = gpuStrokeHistoryStoreRef.current;
-      const gpuRenderer = gpuRendererRef.current;
-      if (!historyStore || !gpuRenderer) return { rolledBack: false };
-      const rollback =
-        historyStore.applyActiveStroke(entryId, 'undo') ?? historyStore.apply(entryId, 'undo');
-      let rolledBack = false;
-      if (rollback) {
-        const appliedTiles = gpuRenderer.applyHistoryTiles({
-          layerId: rollback.layerId,
-          tiles: rollback.tiles,
-        });
-        rolledBack = appliedTiles.length > 0;
-        trackPendingGpuCpuSyncTiles(rollback.layerId, appliedTiles);
-        schedulePendingGpuCpuSync(rollback.layerId);
-      }
-      historyStore.discardStroke(entryId);
-      return { rolledBack };
-    },
-    [
-      gpuRendererRef,
-      gpuStrokeHistoryStoreRef,
-      schedulePendingGpuCpuSync,
-      trackPendingGpuCpuSyncTiles,
     ]
   );
 
