@@ -62,7 +62,18 @@ export interface TransformEntry {
   timestamp: number;
 }
 
+interface LayerPlacement {
+  x: number;
+  y: number;
+  pixels: ImageData;
+  previous: {
+    activeLayerId: string;
+    selectedLayerIds: string[];
+    layerSelectionAnchorId: string | null;
+  };
+}
 interface AddLayerEntry {
+  placement?: LayerPlacement;
   type: 'addLayer';
   layerId: string;
   layerMeta: Layer;
@@ -160,7 +171,12 @@ interface HistoryState {
   pushStroke: (params: PushStrokeParams) => void;
 
   // Push layer add operation
-  pushAddLayer: (layerId: string, layerMeta: Layer, layerIndex: number) => void;
+  pushAddLayer: (
+    layerId: string,
+    layerMeta: Layer,
+    layerIndex: number,
+    placement?: LayerPlacement
+  ) => void;
   patchAddLayerImage: (layerId: string, imageData: ImageData) => void;
 
   // Push layer remove operation
@@ -368,8 +384,9 @@ export const useHistoryStore = create<HistoryState>((set, get) => {
       });
     },
 
-    pushAddLayer: (layerId, layerMeta, layerIndex) => {
+    pushAddLayer: (layerId, layerMeta, layerIndex, placement) => {
       pushEntry({
+        ...(placement ? { placement } : {}),
         type: 'addLayer',
         layerId,
         layerMeta: { ...layerMeta },

@@ -1,9 +1,8 @@
-import { createLocalApi } from './localApi';
+import { trustedToolHost } from './trustedTools';
 import { stagePlacement } from './patch';
 import { documentTarget, committedSnapshotCurrent } from './transactions';
 import { useDocumentStore } from '@/stores/document';
 import { useSelectionStore } from '@/stores/selection';
-import type { Authority } from '../../packages/contracts/access';
 
 const PIXELS = 1024 * 1024;
 const audit: { time: number; docId: string; layerId: string; revision: number; event: string }[] =
@@ -47,15 +46,7 @@ export function createApproval() {
     origin = documentTarget();
   const layer = doc.layers.find((l) => l.id === doc.activeLayerId);
   const layerId = layer?.id ?? '';
-  const authority: Authority = {
-    pluginId: 'builtin.local-png',
-    generation: 1,
-    trusted: true,
-    declared: ['canvas:read', 'canvas:write'],
-    granted: [],
-    capabilities: ['document.inspect', 'layer.snapshot', 'image.stage', 'image.commit'],
-  };
-  const call = createLocalApi(() => authority);
+  const host = trustedToolHost();
   let phase: 'new' | 'reading' | 'preview' | 'writing' | 'closed' = 'new';
   let release: (() => Promise<unknown>) | undefined;
   const log = (event: string) => {
@@ -73,8 +64,7 @@ export function createApproval() {
     phase = 'closed';
     const done = release?.();
     release = undefined;
-    authority.generation++;
-    authority.granted = [];
+    host.deactivate();
     log(reason);
     void done?.catch((error) => console.warn('[Placement] Release after invalidation', error));
   }
@@ -92,7 +82,7 @@ export function createApproval() {
       s.selectionMask === selection.selectionMask
     );
   };
-  async function preview(file: File, policy: 'fit' | 'cover') {
+  async function preview(file: File, policy: 'fit' | 'cover', newLayer = false) {
     if (phase !== 'new' || !valid()) throw Error('STALE_SNAPSHOT');
     const region = selection.bounds;
     if (
@@ -108,7 +98,7 @@ export function createApproval() {
     if (region.width * region.height > PIXELS || Math.max(region.width, region.height) > 8192)
       throw Error('LIMIT');
     phase = 'reading';
-    authority.granted = ['canvas:read'];
+    const call = await host.activate('builtin.local-png', 1);
     log('read');
     const result = await decodePng(file);
     if (!valid()) throw Error('STALE_SNAPSHOT');
@@ -134,16 +124,21 @@ export function createApproval() {
       height: result.height,
       rgba: new Uint8Array(result.data.buffer),
     };
-    const after = stagePlacement(before, { image, mask, region, policy });
+    const after = stagePlacement(newLayer ? new ImageData(region.width, region.height) : before, {
+      image,
+      mask,
+      region,
+      policy,
+    });
     if (!after) throw Error('NO_CHANGE');
-    if (!valid() || authority.generation !== 1 || performance.now() >= snap.expiresAt)
+    if (!valid() || !host.active() || performance.now() >= snap.expiresAt)
       throw Error('STALE_SNAPSHOT');
     phase = 'preview';
     log('preview');
     async function apply() {
       if (phase !== 'preview' || !valid()) throw Error('STALE_SNAPSHOT');
       phase = 'writing';
-      authority.granted = ['canvas:read', 'canvas:write'];
+      host.allowWrite();
       log('allow-once');
       try {
         const staged = await call({ ...binding, op: 'image.stage', ...image });
@@ -154,6 +149,7 @@ export function createApproval() {
           assetId: staged.assetId,
           sizeMismatchPolicy: policy,
           featherPolicy: 'reuse_mask',
+          ...(newLayer ? { destination: 'new-layer' } : {}),
         });
         release = undefined;
         revoke('committed');

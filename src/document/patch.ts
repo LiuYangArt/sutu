@@ -3,6 +3,7 @@ export type Rect = { x: number; y: number; width: number; height: number };
 export type ResultImage = { width: number; height: number; rgba: Uint8Array };
 export type Placement = {
   target: WriteTarget;
+  newLayer?: boolean;
   region: Rect;
   mask: Uint8Array;
   image: ResultImage;

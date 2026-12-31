@@ -24,6 +24,7 @@ function PatchDialog({ close }: { close: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [session] = useState(createApproval);
   const [file, setFile] = useState<File>();
+  const [newLayer, setNewLayer] = useState(false);
   const [fit, setFit] = useState(false);
   const [preview, setPreview] = useState<Preview>();
   const [error, setError] = useState('');
@@ -66,7 +67,7 @@ function PatchDialog({ close }: { close: () => void }) {
         await preview.apply();
         close();
       } else {
-        const result = await session.preview(file, fit ? 'fit' : 'cover');
+        const result = await session.preview(file, fit ? 'fit' : 'cover', newLayer);
         if (!closed.current) setPreview(result);
       }
     } catch (e) {
@@ -114,7 +115,7 @@ function PatchDialog({ close }: { close: () => void }) {
             <Sample pixels={preview.before} label={t('patch.before')} />
             <Sample pixels={preview.after} label={t('patch.after')} />
           </div>
-          <p>{t('patch.commitHint')}</p>
+          <p>{t(newLayer ? 'patch.layerHint' : 'patch.commitHint')}</p>
         </>
       ) : (
         <>
@@ -134,6 +135,16 @@ function PatchDialog({ close }: { close: () => void }) {
               onChange={(e) => setFit(e.target.checked)}
             />
             {t('patch.fit')}
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              data-testid="patch-layer"
+              checked={newLayer}
+              disabled={busy}
+              onChange={(e) => setNewLayer(e.target.checked)}
+            />
+            {t('patch.layer')}
           </label>
         </>
       )}

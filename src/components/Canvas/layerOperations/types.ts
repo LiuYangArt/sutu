@@ -24,7 +24,7 @@ export interface UseLayerOperationsParams {
     ) => { tiles: { x: number; y: number }[]; sync: boolean } | null;
     finish: () => Promise<void>;
     busy: () => boolean;
-    upload: (id: string, tiles: { x: number; y: number }[]) => boolean;
+    upload: (id: string, tiles: { x: number; y: number }[], fresh?: boolean) => boolean;
   };
   layerRendererRef: RefObject<LayerRenderer | null>;
   activeLayerId: string | null;

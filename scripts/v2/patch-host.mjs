@@ -26,9 +26,28 @@ function encode(bytes) {
   return btoa(raw);
 }
 async function setup() {
-  for (let i = 0; i < 120 && !document.querySelector('[data-testid=main-canvas]'); i++)
+  const start = Date.now();
+  for (
+    let i = 0;
+    Date.now() - start < 12000 && i < 120 && !document.querySelector('[data-testid=main-canvas]');
+    i++
+  )
     await wait(100);
   await wait(500);
+  const recovery = await loadDesktopWorkspaceRecovery();
+  if (recovery) {
+    if (
+      doc.getState().filePath ||
+      doc.getState().width !== 256 ||
+      doc.getState().height !== 256 ||
+      !doc.getState().isDirty
+    )
+      throw Error(
+        'RESTORE_FAILED_' + doc.getState().width + '_' + useFileStore.getState().loadingPhase
+      );
+    await waitForDesktopPersistIdle();
+    return { id: documentTarget().docId, restored: true };
+  }
   if (
     !document.querySelector('[data-testid=main-canvas]') ||
     doc.getState().isDirty ||
@@ -67,11 +86,11 @@ async function setup() {
     revision: s.revision + 1,
   }));
   await wait(350);
-  return id;
+  return { id, restored: false };
 }
 async function start() {
-  const id = await setup();
-  const { write, selfTest } = await exchange({ ready: true, docId: id });
+  const { id, restored } = await setup();
+  const { write, selfTest, savePath } = await exchange({ ready: true, docId: id, restored });
   const principal = {
     pluginId: 'builtin.fixture',
     trusted: true,
@@ -89,7 +108,36 @@ async function start() {
   const inspect = () => call({ op: 'document.inspect', version: 1 });
   async function run({ name, args }) {
     guard();
-    if (selfTest && write && name === 'ui') return exerciseUi();
+    if (selfTest && write && name === 'ui') return exerciseUi(args.newLayer);
+    if (selfTest && write && name === 'overflow') {
+      const checkpoints = [];
+      for (let i = 0; i < 9; i++) {
+        const bounds = { x: 40 + i, y: 73, width: 1, height: 1 };
+        const compact = createCompactSelectionMask(256, 256, bounds, new Uint8Array([255]));
+        selection.setState((s) => ({
+          bounds,
+          compactSelectionMask: compact,
+          selectionMask: createLazySelectionImageData(compact),
+          hasSelection: true,
+          selectionMaskBuildId: s.selectionMaskBuildId + 1,
+          revision: s.revision + 1,
+        }));
+        const { view } = await run({ name: 'snapshot', args: {} });
+        await run({
+          name: 'place',
+          args: {
+            snapshotId: view.snapshotId,
+            width: 1,
+            height: 1,
+            policy: 'reject',
+            rgba: encode(new Uint8Array([128 + i, 17, 18, 255])),
+          },
+        });
+        const verified = await run({ name: 'verify', args: {} });
+        checkpoints.push(verified.checkpoint);
+      }
+      return checkpoints;
+    }
     if (name === 'inspect') return inspect();
     if (name === 'snapshot') {
       const { target } = await inspect();
@@ -119,7 +167,7 @@ async function start() {
       await wait(350);
       return { ...result, assetId };
     }
-    if (selfTest && write && name === 'verify') {
+    if (selfTest && write && (name === 'verify' || name === 'roundtrip')) {
       if (args.direction) {
         document.querySelector('[data-testid=' + args.direction + '-btn]').click();
         await wait(450);
@@ -129,7 +177,11 @@ async function start() {
       if (args.full && !(await useFileStore.getState().runAutoSaveTick('idle', true)))
         throw Error('CHECKPOINT_FAILED');
       const saved = await loadDesktopWorkspaceRecovery();
-      const layer = saved?.project.layers.find((l) => l.id === doc.getState().activeLayerId);
+      const activeId = args.layerId ?? doc.getState().activeLayerId;
+      const layer = saved?.project.layers.find((l) => l.id === activeId);
+      const layerIds = doc.getState().layers.map((l) => l.id);
+      if (JSON.stringify(layerIds) !== JSON.stringify(saved?.project.layers.map((l) => l.id)))
+        throw Error('LAYER_ORDER_DRIFT');
       if (!layer?.layerPngBytes?.length) throw Error('NO_PIXELS');
       async function decode(bytes) {
         const bitmap = await createImageBitmap(
@@ -144,6 +196,37 @@ async function start() {
         bitmap.close();
         return ctx.getImageData(0, 0, 256, 256).data;
       }
+      if (name === 'roundtrip') {
+        if (!restored || !savePath || !savePath.endsWith('/fixture.ora'))
+          throw Error('NO_TEST_PATH');
+        const original = await Promise.all(
+          saved.project.layers.map((l) => decode(l.layerPngBytes))
+        );
+        doc.setState({ filePath: savePath, fileFormat: 'ora' });
+        if (!(await useFileStore.getState().save()))
+          throw Error('SAVE_ORA_' + useFileStore.getState().error);
+        if (
+          !(await useFileStore
+            .getState()
+            .openPath(savePath, {
+              asUntitled: true,
+              trackRecent: false,
+              rememberAsLastSaved: false,
+              clearUnsavedTemp: false,
+            }))
+        )
+          throw Error('OPEN_ORA_' + useFileStore.getState().error);
+        await waitForDesktopPersistIdle();
+        await wait(400);
+        const layers = doc.getState().layers;
+        if (layers.length !== original.length) throw Error('ORA_LAYER_COUNT');
+        for (let i = 0; i < layers.length; i++) {
+          const reopened = await decode((await getCanvasLayerPng(layers[i].id, 'recovery')).bytes);
+          const mismatch = reopened.findIndex((value, j) => value !== original[i][j]);
+          if (mismatch !== -1) throw Error('ORA_PIXEL_' + i + '_' + mismatch);
+        }
+        return { layers: layers.length, bytes: original.reduce((n, data) => n + data.length, 0) };
+      }
       const active = await getCanvasLayerPng(layer.id, 'recovery');
       const live = await decode(active.bytes);
       const recovered = await decode(layer.layerPngBytes);
@@ -151,12 +234,15 @@ async function start() {
       if (mismatch !== -1) throw Error('PIXEL_DRIFT_' + mismatch);
       const stack = history.getState().undoStack;
       return {
+        layerIds,
+        activeId,
         depth: stack.length,
         checkpoint: saved.checkpointId,
         comparedBytes: live.length,
-        pixels: [40, 41, 42, 43, 104, 105].map((x) => [
-          ...live.slice((73 * 256 + x) * 4, (73 * 256 + x + 1) * 4),
-        ]),
+        pixels: (args.overflow
+          ? Array.from({ length: 9 }, (_, i) => 40 + i)
+          : [40, 41, 42, 43, 104, 105]
+        ).map((x) => [...live.slice((73 * 256 + x) * 4, (73 * 256 + x + 1) * 4)]),
       };
     }
     throw Error('UNSUPPORTED');

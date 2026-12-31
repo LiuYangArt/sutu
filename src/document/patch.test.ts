@@ -1,3 +1,5 @@
+import { uploadPlacement } from '@/components/Canvas/layerOperations/placementTiles';
+import { getCanvasDirtyTileSnapshot, resetCanvasDirtyTiles } from '@/stores/canvasDirtyTiles';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { stagePlacement, type Placement } from './patch';
 import { documentTarget, documentWriteActive } from './transactions';
@@ -68,6 +70,63 @@ describe('selected image placement', () => {
     p.image.rgba.set(blue);
     expect(stagePlacement(original, p)).toBeNull();
   });
+  it('uploads only touched 512 tiles on an 8192 canvas and preserves fallback', () => {
+    resetCanvasDirtyTiles();
+    const upload = vi.fn(() => true),
+      markLayerDirty = vi.fn();
+    const runtime = {
+      clearRuntime: { upload } as unknown as Parameters<typeof uploadPlacement>[2]['clearRuntime'],
+      markLayerDirty,
+    };
+    const r = { x: 4095, y: 4095, width: 2, height: 2 };
+    uploadPlacement('a', r, runtime, true);
+    expect(upload).toHaveBeenCalledWith(
+      'a',
+      [
+        { x: 7, y: 7 },
+        { x: 8, y: 7 },
+        { x: 7, y: 8 },
+        { x: 8, y: 8 },
+      ],
+      true
+    );
+    expect(getCanvasDirtyTileSnapshot().a).toHaveLength(4);
+    expect(markLayerDirty).not.toHaveBeenCalled();
+    upload.mockReturnValue(false);
+    uploadPlacement('a', r, runtime);
+    expect(markLayerDirty).toHaveBeenCalledWith('a');
+    resetCanvasDirtyTiles();
+  });
+  it('rolls back a new layer if history publication fails', async () => {
+    const layer = {},
+      removeLayer = vi.fn(),
+      setLayerImageData = vi.fn();
+    const renderer = {
+      getLayer: () => layer,
+      createLayer: vi.fn(),
+      removeLayer,
+      setLayerOrder: vi.fn(),
+      setLayerImageData,
+    } as unknown as LayerRenderer;
+    const runtime = {
+      layerRendererRef: { current: renderer },
+      markLayerDirty: vi.fn(),
+      compositeAndRender: vi.fn(),
+      updateThumbnail: vi.fn(),
+    };
+    const p = { ...patch(), newLayer: true };
+    vi.spyOn(useHistoryStore.getState(), 'pushAddLayer').mockImplementation(() => {
+      throw Error('history');
+    });
+    await expect(requestPlacement(runtime, p)).rejects.toThrow('history');
+    expect(removeLayer).toHaveBeenCalledOnce();
+    expect(useDocumentStore.getState().layers.map((l) => l.id)).toEqual(['a']);
+    expect(useDocumentStore.getState().activeLayerId).toBe('a');
+    expect(useHistoryStore.getState().undoStack).toHaveLength(0);
+    expect(documentWriteActive()).toBe(false);
+    expect(documentTarget().expectedRevision).toBe(p.target.expectedRevision);
+    expect(runtime.markLayerDirty).not.toHaveBeenCalled();
+  });
   it.each(['history', 'revoked', 'concurrent'])('rolls back or refuses %s', async (reason) => {
     const before = data(3, 1, [...blue, ...blue, ...blue]),
       p = patch();
@@ -105,4 +164,22 @@ describe('selected image placement', () => {
     expect(documentTarget().expectedRevision).toBe(p.target.expectedRevision);
     expect(r.markLayerDirty).not.toHaveBeenCalled();
   });
+});
+
+it('pins v1 sRGB byte interpolation and straight alpha rounding for all R8 values', () => {
+  const p = patch();
+  p.region = { x: 0, y: 0, width: 256, height: 1 };
+  p.mask = Uint8Array.from({ length: 256 }, (_, i) => i);
+  p.image.rgba = new Uint8Array([255, 0, 0, 127]);
+  const original = data(256, 1, Array(256).fill([0, 0, 255, 63]).flat());
+  const output = stagePlacement(original, p)!;
+  for (let i = 0; i < 256; i++) {
+    const weight = 127 * i + 63 * (255 - i);
+    expect([...output.data.slice(4 * i, 4 * i + 4)]).toEqual([
+      Math.round((255 * 127 * i) / weight),
+      0,
+      Math.round((255 * 63 * (255 - i)) / weight),
+      Math.round(weight / 255),
+    ]);
+  }
 });

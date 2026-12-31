@@ -33,7 +33,7 @@
     "check:v2": "node scripts/v2/boundaries.mjs",
     "v2:verify:mac": "node scripts/v2/verify-mac.mjs",
     "v2:patch:build": "node scripts/v2/build-patch.mjs",
-    "v2:patch": "pnpm v2:patch:build && node scripts/v2/patch-test.mjs && node scripts/v2/patch-ui-test.mjs",
+    "v2:patch": "pnpm v2:patch:build && node scripts/v2/patch-test.mjs && node scripts/v2/patch-ui-test.mjs && node scripts/v2/patch-layer-test.mjs",
     "v2:api": "node scripts/v2/tauri-smoke.mjs --api",
     "v2:recovery": "node scripts/v2/tauri-smoke.mjs --recovery",
     "v2:tauri": "node scripts/v2/tauri-smoke.mjs",

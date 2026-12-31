@@ -121,6 +121,37 @@ node scripts/v2/patch-stdio.mjs --allow-fixture-write
 - `packages/contracts/board.ts` 是 Sutu 内可执行的协议 v1 参考实现。通过只读资产目录核对 ID、修订、尺寸和格式，支持 independent、full_version、region_patch。按板串行更新，保留最近 128 次确认，重复请求先查载荷再查板版本，版本冲突返回最新快照。来源修订独立于板版本。补丁必须携带 R8 资产引用和正确的逆矩阵映射，归一化单图批注投影到文档，世界坐标及跨图批注留在侧栏语义。测试包含 JSON 重开及冲突重试。当前只校验资产描述，未传输二进制、实现 daemon、连接外部项目或修改已有画板数据。
 - 复现用 `pnpm verify:v2`、`pnpm v2:patch`、`pnpm verify:strict`、`cargo test --locked --manifest-path src-tauri/Cargo.toml --lib workspace`，大画布单独用同一 cargo 命令把 workspace 替换为 `large_canvas_recovery_preserves_every_pixel -- --ignored`。日志在 `artifacts/v2/macos/round8/` 的 verify-v2.log、patch-final.log、strict-tree.log、workspace-final.log、large.log。打包 Tauri 隔离 UI 会话在 `artifacts/v2/tauri/patch-1PoeVX/`。WKWebView 用生成的文件和 DOM 点击验证无效输入、超限、预览、取消、过期拒绝与单次确认。基线、写入、撤销、重做各核对 262144 字节，检查点保持 ws_bench_6b364fe44e41ef8。未操作真实文档或系统文件选择器。
 
+### 第九轮 · 新图层、检查点转存与本地资产事务
+
+- 图层面板入口改为「将 PNG 置入选区」。勾选「置入上方新图层」，预览右侧显示仅含选区蒙版的新层。确认时 `placeImage.ts` 对空白矩形应用原始 R8，提交新层、层序、激活选择和单条历史。失败撤销临时图层并恢复原选择与历史。撤销恢复原图层选择，重做按原坐标放回紧凑像素。关闭再启动恢复文档图层和像素，未持久化撤销栈。
+- `placementTiles.ts` 将相交区域分别映射为 256 像素脏块和 512 像素 GPU 瓦片。已有层需基线可用，新层可从透明基线开始。上传不可用时请求整层刷新。CPU 仍有完整图层 backing canvas，现有层提交仍需同步。8192² 跨界上传测试使用模拟接口，不代表真机速度。
+- `layerRecovery.ts` 预先统计同一区域替换后的预算。第九个矩形、第五层、超过 65,536 像素、结构性新增层与其撤销重做均请求完整桌面检查点。日志追加失败也会请求转存。保存队列按文档代次和编辑状态复核。写入成功与恢复点落盘是两个时刻，忙碌、磁盘故障或切文档时不能承诺最新改动已持久化。中断测试在队列确认后执行，SQL 事务内中断由第八轮子进程测试覆盖。
+- `pixel_recovery.rs` 对超过 16,777,216 像素且最长边至多 8192 的非交错静态 RGBA8 PNG 用逐行解码、叠加和编码。真实 8192² PNG 跨界修改 2×2 后逐行核对全部像素。仍需扫描整张编码图，不等同于随机读取磁盘瓦片。
+- `trustedTools.ts` 只激活编译时登记的本地 PNG 工具。显式读取时加载，重复请求复用同一会话。撤权使加载中、读取中以及已保留的旧调用句柄失效。未启用外部路径、外部 MCP 或插件沙箱。快照像素合同 v1 固定 sRGB、直通 RGBA8、R8 蒙版，按预乘颜色插值，单测覆盖 256 个蒙版值。没有切换工作色域或内部精度。
+- `scripts/v2/board-store.mjs` 在独立目录生成协议 v1 本地包，同步单写者将描述、字节、谱系与幂等回执一起写入临时文件，刷盘后同目录重命名。输入仅限非交错 RGBA8 PNG 的 IHDR、IDAT、IEND 子集及原始 R8。每件最多 8 MiB、4194304 像素，资产合计最多 32 MiB。校验 CRC、解压长度、描述和 SHA-256。冲突不发布，重开后重试返回原回执。可执行命令为 `pnpm exec vitest run --workspace vitest.workspace.ts scripts/v2/board-store.test.mjs`。这是 Sutu 内隔离单进程原型，未接入 AGY、外部 ArtBoard 或独立服务，未做多进程锁与掉电验证。
+
+#### 复现与证据
+
+证据根目录为 `/Users/apple/CodeProjects/sutu/artifacts/v2/`，以下均为相对路径。
+
+| 命令 | 证据 |
+| --- | --- |
+| `pnpm v2:patch` | `macos/round9/patch-ora.log`。隔离 WKWebView 通过 DOM 点击授权、置入、撤销、重做。强制终止整个测试应用，再由正常启动恢复两层，调用正式保存和打开入口，逐字节比对 524288 字节。文件在 `tauri/patch-WbidEx/fixture.ora`。九个不同区域写入、前八个复用原检查点、第九个转存后强制退出重开在 `tauri/patch-sF4ajx/`。两处 audit.jsonl 均记录 SIGKILL |
+| `pnpm verify:v2`、`pnpm verify:strict` | `macos/round9/v2-tree.log`、`macos/round9/strict-tree.log`，资产 fixture 在 `board/fixture-Pq6kCo/bundle.json` |
+| `cargo test --locked --manifest-path src-tauri/Cargo.toml --lib workspace` | `macos/round9/workspace2.log`。单独执行 `large_canvas_recovery_preserves_every_pixel -- --ignored` 见 `macos/round9/large.log` |
+
+首轮隐藏窗口恢复卡在布局等待。隐藏时跳过动画帧等待，其他窗口设置 500 ms 上限。像素加载仍需独立就绪确认。测试未触及用户文档，未使用系统文件选择器。
+
+#### 后续交付顺序与完成定义
+
+按独立可验收的用户流程推进。已通过的入口转为固定回归。只有涉及输入、窗口、显示或性能路径时才重跑双宿主负载。
+
+1. **文档事务与保存**。接入已有图层新建、删除、合并以及移动的正常 UI 和历史入口，统一写仲裁。验收要求跨文档拒绝、回滚无半成品、任意历史跳转可重放、并发保存只读提交态。补磁盘满、保存中断、恢复点转存重试和持久化瓦片索引。先复现浮动选区历史问题，再改移动。
+2. **工作区与退出**。为每文档独立维护队列、资源、挂起写入和设备代次。用两个隔离文档交叉切换、丢失设备、退出失败重试验证所有权。把已接入操作对应的全局桥逐条移除，按旧驱动回归。
+3. **控制面、格式与插件**。独立进程复用同一 action 和共享格式，验证读写目标、跨会话资产清理、撤权、退出、导出像素与错误码。补格式 path/bytes 对照、受信任清单和生命周期释放，按真实组件收敛 UI 原语及弹窗键盘行为。外部工具接真实文档前另做身份与逐次授权。
+4. **ArtBoard**。先用自生成旧版样本验证导入、裁切和扩边坐标、批注冲突与断线补拉，再单独交付带锁的独立进程及客户端。接外部项目需要另行授权。
+5. **色彩与宿主门禁**。独立验收工作色域、精度与仅显示的 LUT，确保保存、导出和取色不受显示变换影响。正式 Electron 迁移必须先满足双平台真实数位板和可审计 Present 对照，之后再验三进程所有权、窗口生命周期、多屏和打包分发。当前保持 Tauri。
+
 ### 里程碑跟踪
 
 | 范围 | 当前交付 | 下一步与依赖 |
@@ -128,10 +159,10 @@ node scripts/v2/patch-stdio.mjs --allow-fixture-write
 | 宿主与输入 | 第 1 至 4 轮隔离原型、回放和采集校验 | 先补可审计的真实 Present 关联，再做双平台实笔、焦点和性能验收。默认宿主保持 Tauri |
 | 格式与构建 | 第 3 轮共享核心、ABR 和 WASM 边界 | 逐格式迁移剩余宿主适配，维持兼容文件和 ABI 回归 |
 | 四层写入口 | selection.clear、layer.opacity、layer.blendMode、属性历史、layer.fill、image.commit | 补通用历史、移动与多图层事务。移动需先区分既有浮动历史失败 |
-| 保存与恢复 | 检查点、属性和有界多层像素日志、子进程中断恢复 | 扩展大底图瓦片检查点、超限转存和整应用中断测试 |
-| API、AI 与 SDK | 本地 PNG 逐次授权、选区预览和置入、隔离 stdio MCP | 先做新图层事务和跨会话资产清理，外部客户端仍需独立身份和授权 |
+| 保存与恢复 | 多层像素日志、8K 逐行恢复、超限转存、整应用强制终止重开 | 磁盘故障、持久化瓦片索引和退出恢复 |
+| API、AI 与 SDK | 本地 PNG 授权、替换和新图层置入、内置工具撤权、隔离 stdio MCP | 跨会话资产清理与独立宿主，外部客户端仍需独立身份和授权 |
 | UI 原语 | 不透明度输入、混合模式选项、历史跳转接口 | 补对话框与面板生命周期，保留键盘和可访问性测试 |
-| ArtBoard | Sutu 内 v1 增量操作、资产校验、幂等重试和坐标合同 | 独立验证资产字节、裁切变换和旧数据适配。daemon 与插件另行交付 |
+| ArtBoard | Sutu 内 v1 增量操作、资产字节持久化、幂等重试和坐标合同 | 独立验证裁切变换和旧数据适配。daemon 与插件另行交付 |
 
 ### 真机入口和证据门槛
 

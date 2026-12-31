@@ -6,7 +6,9 @@ import { once } from 'node:events';
 
 export async function startFixture(write = false, selfTest = false) {
   const root = path.resolve('artifacts/v2/tauri');
-  const profile = mkdtempSync(root + '/patch-');
+  return launch(root, mkdtempSync(root + '/patch-'), write, selfTest, false);
+}
+async function launch(root, profile, write, selfTest, reopen) {
   console.error(profile);
   const audit = (event, data = {}) =>
     appendFileSync(
@@ -54,9 +56,13 @@ export async function startFixture(write = false, selfTest = false) {
   const send = (request) => child.stdin.write(JSON.stringify(request) + '\n');
   try {
     const ready = await receive();
-    if (!ready.ready) throw Error('NOT_READY');
+    if (!ready.ready || Boolean(ready.restored) !== reopen) throw Error('NOT_READY');
     audit('grant', { docId: ready.docId, write, selfTest });
-    send({ write, selfTest });
+    send({
+      write,
+      selfTest,
+      ...(reopen && write && selfTest ? { savePath: profile + '/fixture.ora' } : {}),
+    });
     if (!(await receive()).ok) throw Error('BOOT_FAILED');
   } catch (e) {
     process.off('exit', stop);
@@ -79,6 +85,16 @@ export async function startFixture(write = false, selfTest = false) {
       });
       if (!res.ok) throw Error(res.error);
       return res.result;
+    },
+    async interruptAndReopen() {
+      if (!write || !selfTest || reopen) throw Error('NOT_TEST');
+      const exited = once(child, 'exit');
+      if (!child.kill('SIGKILL')) throw Error('INTERRUPT_FAILED');
+      const [, signal] = await exited;
+      process.off('exit', stop);
+      if (process.platform !== 'win32' && signal !== 'SIGKILL') throw Error('NOT_INTERRUPTED');
+      audit('interrupted', { signal });
+      return launch(root, profile, true, true, true);
     },
     async close() {
       process.off('exit', stop);

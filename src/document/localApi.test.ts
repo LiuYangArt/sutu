@@ -1,3 +1,4 @@
+import { trustedToolHost } from './trustedTools';
 import { beforeEach, afterEach, it, expect, vi } from 'vitest';
 import { createLocalApi } from './localApi';
 import { useDocumentStore } from '@/stores/document';
@@ -67,6 +68,16 @@ async function setup() {
 }
 it('returns detached scoped PNG and mask assets with normalized layer metadata', async () => {
   const { view, call, asset, snapshot } = await setup();
+  expect(snapshot).toMatchObject({
+    pixelContract: {
+      version: 1,
+      format: 'rgba8-unorm',
+      mask: 'r8-unorm',
+      interpolation: 'premultiplied-srgb',
+    },
+    colorSpace: 'srgb',
+    alphaMode: 'straight',
+  });
   expect(view.layers[0]?.opacity).toBe(0.5);
   expect(read).toHaveBeenCalledWith('a', 'recovery');
   expect(snapshot.imageToDocument).toEqual({ a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 });
@@ -178,4 +189,26 @@ it('binds staged bytes to one asset, permits recovery after selection drift, and
   } finally {
     crop();
   }
+});
+
+it('loads only registered tools and revokes pending loads, old sessions and in-flight reads', async () => {
+  const tools = trustedToolHost();
+  const activate = () => tools.activate('builtin.local-png', 1);
+  expect(() => tools.activate('unregistered', 1)).toThrow('UNSUPPORTED_TOOL');
+  expect(() => tools.activate('builtin.local-png', 2)).toThrow('UNSUPPORTED_TOOL');
+  const pending = activate();
+  expect(activate()).toBe(pending);
+  tools.deactivate();
+  await expect(pending).rejects.toThrow('REVOKED');
+  const old = await activate();
+  const view = await old(inspect);
+  if (!('target' in view)) throw Error('VIEW');
+  const readback = old({ version: 1, op: 'layer.snapshot', target: view.target });
+  tools.deactivate();
+  await expect(readback).rejects.toThrow('REVOKED');
+  expect(() => tools.allowWrite()).toThrow('REVOKED');
+  const fresh = await activate();
+  await expect(old(inspect)).rejects.toThrow('REVOKED');
+  await expect(fresh(inspect)).resolves.toHaveProperty('target');
+  tools.deactivate();
 });

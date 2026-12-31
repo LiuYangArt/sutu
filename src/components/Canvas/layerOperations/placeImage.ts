@@ -1,4 +1,6 @@
-import { beginPixelEdit } from '@/document/layerRecovery';
+import { uploadPlacement } from './placementTiles';
+import { guardCanvasMutation } from '@/stores/canvasMutationGuard';
+import { requestRecoveryCheckpoint, beginPixelEdit } from '@/document/layerRecovery';
 import { type Placement, stagePlacement } from '@/document/patch';
 import { prepareWrite, sameDocument } from '@/document/transactions';
 import { createHistoryEntryId, useHistoryStore } from '@/stores/history';
@@ -17,6 +19,72 @@ type Runtime = Pick<
   | 'compositeAndRender'
 > & { updateThumbnail: (id: string) => void };
 
+function publishNewLayer(
+  runtime: Runtime,
+  patch: Placement,
+  tx: NonNullable<ReturnType<typeof prepareWrite>>
+) {
+  const renderer = runtime.layerRendererRef.current!;
+  const { region, target } = patch;
+  const pixels = stagePlacement(new ImageData(region.width, region.height), patch);
+  if (!pixels) return false;
+  guardCanvasMutation('add-layer');
+  const doc = useDocumentStore.getState();
+  if (doc.layerSwitchLockedLayerId || !tx.valid()) return false;
+  const id = crypto.randomUUID();
+  const index = doc.layers.findIndex((l) => l.id === target.layerId) + 1;
+  const meta = {
+    id,
+    name: 'PNG',
+    type: 'raster' as const,
+    visible: true,
+    locked: false,
+    opacity: 100,
+    blendMode: 'normal' as const,
+  };
+  const layers = doc.layers.slice();
+  layers.splice(index, 0, meta);
+  const previous = {
+    activeLayerId: target.layerId,
+    selectedLayerIds: [...doc.selectedLayerIds],
+    layerSelectionAnchorId: doc.layerSelectionAnchorId,
+  };
+  const history = useHistoryStore.getState();
+  const ok = tx.commit(() => {
+    try {
+      renderer.createLayer(id, meta);
+      renderer.setLayerImageData(id, pixels, region.x, region.y);
+      renderer.setLayerOrder(layers.map((l) => l.id));
+      if (!tx.valid()) throw Error('STALE_SNAPSHOT');
+      useDocumentStore.setState({
+        layers,
+        activeLayerId: id,
+        selectedLayerIds: [id],
+        layerSelectionAnchorId: id,
+        isDirty: true,
+      });
+      history.pushAddLayer(id, meta, index, { x: region.x, y: region.y, pixels, previous });
+      const stack = useHistoryStore.getState().undoStack;
+      const last = stack[stack.length - 1];
+      if (last?.type !== 'addLayer' || last.layerId !== id) throw Error('HISTORY_FAILED');
+    } catch (error) {
+      renderer.removeLayer(id);
+      if (sameDocument(target)) {
+        renderer.setLayerOrder(doc.layers.map((l) => l.id));
+        useHistoryStore.setState({ undoStack: history.undoStack, redoStack: history.redoStack });
+        useDocumentStore.setState({ ...previous, layers: doc.layers, isDirty: doc.isDirty });
+      }
+      throw error;
+    }
+    return true;
+  });
+  if (!ok) return false;
+  uploadPlacement(id, region, runtime, true);
+  requestRecoveryCheckpoint();
+  runtime.updateThumbnail(id);
+  runtime.compositeAndRender();
+  return true;
+}
 export function requestPlacement(runtime: Runtime, patch: Placement) {
   const { target, region } = patch;
   const id = target.layerId;
@@ -45,6 +113,7 @@ export function requestPlacement(runtime: Runtime, patch: Placement) {
       });
       if (!tx) return false;
       try {
+        if (patch.newLayer) return publishNewLayer(runtime, patch, tx);
         await runtime.syncGpuLayerForHistory?.(id);
         if (!tx.valid() || runtime.hasPendingGpuCpuSyncTiles?.(id)) return false;
         const beforeImage = renderer.getLayerImageData(id, region);
@@ -89,7 +158,7 @@ export function requestPlacement(runtime: Runtime, patch: Placement) {
         });
         if (!ok) return false;
         useDocumentStore.getState().setDirty(true);
-        runtime.markLayerDirty(id);
+        uploadPlacement(id, region, runtime);
         journal?.(rendered);
         runtime.updateThumbnail(id);
         runtime.compositeAndRender();

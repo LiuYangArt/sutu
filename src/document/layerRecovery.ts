@@ -8,6 +8,22 @@ import { documentTarget, sameDocument } from './transactions';
 
 // Only follow a contiguous sequence of known edits over a durable base.
 // Unrelated edits break the chain until the next complete autosave.
+let saveCheckpoint: (() => Promise<boolean>) | undefined;
+export function registerRecoveryCheckpoint(save: () => Promise<boolean>) {
+  saveCheckpoint = save;
+}
+export function requestRecoveryCheckpoint() {
+  const target = documentTarget();
+  cursor = undefined;
+  setLastRecoverableCheckpointFingerprint(null);
+  const save = saveCheckpoint;
+  if (!save) return;
+  // Allow the synchronous edit and history publication to finish before capture.
+  queueMicrotask(() => {
+    if (!sameDocument(target)) return;
+    void save().catch((error) => console.error('[Recovery] Checkpoint failed', error));
+  });
+}
 function snapshot() {
   const doc = useDocumentStore.getState();
   return {
@@ -23,6 +39,7 @@ type Cursor = ReturnType<typeof snapshot> & {
   checkpointId: string;
   sequence: number;
   pixel?: Pixel;
+  footprints: Map<string, { id: string; pixels: number }>;
 };
 function metadata(layers: Cursor['layers']) {
   return JSON.stringify(layers, (key, value) => (key === 'thumbnail' ? undefined : value));
@@ -30,14 +47,28 @@ function metadata(layers: Cursor['layers']) {
 export function beginPixelEdit(id: string, region: Rect) {
   const base = cursor;
   if (!base) return;
-  if (region.width * region.height > 65536 || base.width * base.height > 16777216) {
-    cursor = undefined;
-    return;
+  if (
+    region.width * region.height > 65536 ||
+    base.width * base.height > 67108864 ||
+    Math.max(base.width, base.height) > 8192
+  ) {
+    return requestRecoveryCheckpoint;
   }
+  const key = JSON.stringify([id, region.x, region.y, region.width, region.height]);
+  const footprints = new Map(base.footprints);
+  footprints.set(key, { id, pixels: region.width * region.height });
+  const entries = [...footprints.values()];
+  if (
+    entries.length > 8 ||
+    new Set(entries.map((e) => e.id)).size > 4 ||
+    entries.reduce((n, e) => n + e.pixels, 0) > 65536
+  )
+    return requestRecoveryCheckpoint;
   const finish = beginLayerEdit();
   if (!finish) return;
   return (image: ImageData) => {
     if (cursor !== base || image.width !== region.width || image.height !== region.height) return;
+    base.footprints = footprints;
     base.pixel = { layerId: id, ...region, rgba: Array.from(image.data) };
     finish([id]);
   };
@@ -45,7 +76,9 @@ export function beginPixelEdit(id: string, region: Rect) {
 
 let cursor: Cursor | undefined;
 export function bindLayerCheckpoint(checkpointId: string | null) {
-  cursor = checkpointId ? { ...snapshot(), checkpointId, sequence: 0 } : undefined;
+  cursor = checkpointId
+    ? { ...snapshot(), checkpointId, footprints: new Map(), sequence: 0 }
+    : undefined;
 }
 
 export function beginLayerEdit() {
@@ -97,7 +130,7 @@ export function beginLayerEdit() {
       const ack = await invoke<number>('append_layer_revision', { request });
       if (ack !== request.revision) throw Error('Unexpected recovery revision');
     }).catch((error) => {
-      if (cursor === base) cursor = undefined;
+      if (cursor === base && sameDocument(base.target)) requestRecoveryCheckpoint();
       console.error('[Recovery] Layer journal failed; next save requires a full checkpoint', error);
     });
   };

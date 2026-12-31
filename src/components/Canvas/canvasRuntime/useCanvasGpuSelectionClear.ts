@@ -86,12 +86,23 @@ export function useCanvasGpuSelectionClear(inputs: Inputs): ClearRuntime {
         !!p.hasFloatingSelectionSessionRef.current?.()
       );
     },
-    upload: (id, tiles) => {
+    upload: (id, tiles, fresh = false) => {
       useFileStore.getState().invalidateWebDraftLayerExportCache(id);
-      const gpu = target(id);
       const p = latest.current;
+      const gpu = fresh ? p.gpuRendererRef.current : target(id);
       const layer = p.layerRendererRef.current?.getLayer(id);
       if (!gpu || !layer || p.pendingGpuCpuSyncTilesRef.current?.get(id)?.size) return false;
+      if (fresh) {
+        const revision = p.getLayerRevision(id);
+        if (
+          !p.gpuDisplayActive ||
+          rendererDeviceLost(gpu) ||
+          useDocumentStore.getState().activeLayerId !== id ||
+          gpu.hasLayerBaseline(id, revision)
+        )
+          return false;
+        gpu.syncEmptyLayer(id, revision);
+      }
       gpu.syncLayerTilesFromCanvas(id, layer.canvas, tiles);
       return true;
     },

@@ -192,6 +192,12 @@ export function createLocalApi(authority: () => Authority, now = () => performan
       imageSize,
       exportRect: region,
       imageToDocument,
+      pixelContract: {
+        version: 1,
+        format: 'rgba8-unorm',
+        mask: 'r8-unorm',
+        interpolation: 'premultiplied-srgb',
+      },
       colorSpace: 'srgb',
       alphaMode: 'straight',
       format: 'image/png',
@@ -269,7 +275,16 @@ export function createLocalApi(authority: () => Authority, now = () => performan
       'snapshotId',
       ...(op === 'asset.read' ? ['assetId'] : []),
       ...(op === 'image.stage' ? ['width', 'height', 'rgba'] : []),
-      ...(op === 'image.commit' ? ['assetId', 'sizeMismatchPolicy', 'featherPolicy'] : []),
+      ...(op === 'image.commit'
+        ? [
+            'assetId',
+            'sizeMismatchPolicy',
+            'featherPolicy',
+            ...((input as { destination?: unknown }).destination === 'new-layer'
+              ? ['destination']
+              : []),
+          ]
+        : []),
     ]);
     if (input.version !== 1 || typeof input.snapshotId !== 'string') throw Error('INVALID_REQUEST');
     const snapshotId = input.snapshotId;
@@ -377,6 +392,7 @@ export function createLocalApi(authority: () => Authority, now = () => performan
         throw Error('SIZE_MISMATCH');
       ok = await placeImage({
         target: bound,
+        newLayer: input.destination === 'new-layer',
         image: staged.image,
         region,
         mask: record.mask,

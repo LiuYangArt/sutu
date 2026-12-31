@@ -13,7 +13,7 @@ async function find(query) {
   throw Error('Missing ' + query + ' ' + document.querySelectorAll('.layer-toolbar').length);
 }
 const click = async (id) => (await find('[data-testid=patch-' + id + ']')).click();
-export async function exerciseUi() {
+export async function exerciseUi(newLayer = false) {
   const depth = () => history.getState().undoStack.length;
   const initial = depth();
   const canvas = document.createElement('canvas');
@@ -30,6 +30,7 @@ export async function exerciseUi() {
     transfer.items.add(new File([blob], 'fixture.png', { type: 'image/png' }));
     input.files = transfer.files;
     input.dispatchEvent(new Event('change', { bubbles: true }));
+    if (newLayer) await click('layer');
     await click('preview');
   };
   for (const invalid of [new Blob(['invalid']), new Blob([new Uint8Array(8 * 1024 * 1024 + 1)])]) {

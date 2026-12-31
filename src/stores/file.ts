@@ -1,4 +1,8 @@
-import { bindLayerCheckpoint, layerPreviewActive } from '@/document/layerRecovery';
+import {
+  registerRecoveryCheckpoint,
+  bindLayerCheckpoint,
+  layerPreviewActive,
+} from '@/document/layerRecovery';
 import {
   documentTarget,
   committedSnapshotCurrent,
@@ -176,7 +180,8 @@ interface FileState {
   runAutoSaveTick: (
     trigger?: WebDraftSaveTrigger,
     force?: boolean,
-    requestedAt?: number
+    requestedAt?: number,
+    recoveryEpoch?: number
   ) => Promise<boolean>;
   flushWebDraftNow: (trigger?: WebDraftSaveTrigger) => Promise<boolean>;
   restoreOnStartup: () => Promise<boolean>;
@@ -457,9 +462,18 @@ async function loadProjectDataIntoDocument(
 
   useViewportStore.getState().requestFitOnNextLayoutIfNeeded(projectData.width, projectData.height);
 
-  await new Promise<void>((resolve) =>
-    requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
-  );
+  // Hidden WebViews can suspend animation frames before the canvas mounts.
+  // This wait only yields to layout. Pixel hydration has its own readiness gate.
+  if (typeof document === 'undefined' || !document.hidden)
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, 500);
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          clearTimeout(timer);
+          resolve();
+        })
+      );
+    });
   await new Promise<void>((resolve) => setTimeout(resolve, 100));
 
   let hydrationStatus: 'loaded' | 'deferred' | 'none' = 'none';
@@ -941,7 +955,12 @@ export const useFileStore = create<FileState>((set, get) => ({
     useSettingsStore.getState().setRecentFiles(nextRecentFiles);
   },
 
-  runAutoSaveTick: async (trigger = 'unknown', force = false, requestedAt = performance.now()) => {
+  runAutoSaveTick: async (
+    trigger = 'unknown',
+    force = false,
+    requestedAt = performance.now(),
+    recoveryEpoch?: number
+  ) => {
     if (getRuntimeAdapterKind() === 'web') {
       return await enqueueWebDraftSave(
         {
@@ -971,6 +990,13 @@ export const useFileStore = create<FileState>((set, get) => ({
       taskKind,
       async () => {
         if (documentWriteActive() || layerPreviewActive()) return false;
+        if (
+          recoveryEpoch !== undefined &&
+          (recoveryEpoch !== getDocumentSessionEpoch() ||
+            get().isLoading ||
+            isBackgroundAutosaveBlockedByEdit())
+        )
+          return false;
         const currentFileState = get();
         if (!force) {
           if (useAppExitStore.getState().phase === 'saving') return false;
@@ -996,6 +1022,11 @@ export const useFileStore = create<FileState>((set, get) => ({
             prepareSnapshotMs = Math.max(0, performance.now() - prepareStart);
           }
 
+          if (
+            recoveryEpoch !== undefined &&
+            (recoveryEpoch !== getDocumentSessionEpoch() || isBackgroundAutosaveBlockedByEdit())
+          )
+            return false;
           const docStore = useDocumentStore.getState();
           const currentFingerprint = computeDesktopDocumentFingerprint(
             toDesktopDocumentFingerprintInput(docStore)
@@ -1317,3 +1348,10 @@ export const useFileStore = create<FileState>((set, get) => ({
     });
   },
 }));
+
+registerRecoveryCheckpoint(async () => {
+  if (getRuntimeAdapterKind() !== 'tauri') return false;
+  return useFileStore
+    .getState()
+    .runAutoSaveTick('idle', true, performance.now(), getDocumentSessionEpoch());
+});

@@ -1,4 +1,5 @@
-import { beginPixelEdit } from '@/document/layerRecovery';
+import { uploadPlacement } from './placementTiles';
+import { requestRecoveryCheckpoint, beginPixelEdit } from '@/document/layerRecovery';
 import { replayLayerProperties } from '@/document/layerProperties';
 import { getDocumentSessionEpoch } from '@/stores/desktopWorkspaceState';
 import { replayClear } from './clearSelectionRuntime';
@@ -278,7 +279,9 @@ export function useLayerHistoryNavigation({
             entry.selectionAfter = useSelectionStore.getState().createSnapshot();
             applySelectionSnapshot('undo', entry.selectionBefore);
           }
-          markLayerDirty(entry.layerId);
+          if (entry.entryId.startsWith('image-placement-') && entry.snapshotRegion)
+            uploadPlacement(entry.layerId, entry.snapshotRegion, { markLayerDirty, clearRuntime });
+          else markLayerDirty(entry.layerId);
           journal?.(entry.beforeImage);
           renderStableFrame('undo');
           queueThumbnail('undo', entry.layerId);
@@ -384,6 +387,10 @@ export function useLayerHistoryNavigation({
           const { removeLayer } = useDocumentStore.getState();
           renderer.removeLayer(entry.layerId);
           removeLayer(entry.layerId);
+          if (entry.placement) {
+            useDocumentStore.setState(entry.placement.previous);
+            requestRecoveryCheckpoint();
+          }
           renderStableFrame('undo');
           markLayerDirty(entry.layerId);
           break;
@@ -610,7 +617,9 @@ export function useLayerHistoryNavigation({
         if (entry.selectionAfter) {
           applySelectionSnapshot('redo', entry.selectionAfter);
         }
-        markLayerDirty(entry.layerId);
+        if (entry.entryId.startsWith('image-placement-') && entry.snapshotRegion)
+          uploadPlacement(entry.layerId, entry.snapshotRegion, { markLayerDirty, clearRuntime });
+        else markLayerDirty(entry.layerId);
         journal?.(entry.afterImage);
         renderStableFrame('redo');
         queueThumbnail('redo', entry.layerId);
@@ -717,12 +726,22 @@ export function useLayerHistoryNavigation({
           blendMode: addLayerEntry.layerMeta.blendMode,
           isBackground: addLayerEntry.layerMeta.isBackground,
         });
-        if (addLayerEntry.imageData) {
+        if (addLayerEntry.placement) {
+          const { pixels, x, y } = addLayerEntry.placement;
+          renderer.setLayerImageData(entry.layerId, pixels, x, y);
+          uploadPlacement(
+            entry.layerId,
+            { x, y, width: pixels.width, height: pixels.height },
+            { markLayerDirty, clearRuntime },
+            true
+          );
+          requestRecoveryCheckpoint();
+        } else if (addLayerEntry.imageData) {
           renderer.setLayerImageData(addLayerEntry.layerId, addLayerEntry.imageData);
         }
         renderer.setLayerOrder(useDocumentStore.getState().layers.map((l) => l.id));
         renderStableFrame('redo');
-        markLayerDirty(addLayerEntry.layerId);
+        if (!addLayerEntry.placement) markLayerDirty(addLayerEntry.layerId);
         queueThumbnail('redo', addLayerEntry.layerId);
         break;
       }
