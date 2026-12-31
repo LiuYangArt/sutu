@@ -1,3 +1,5 @@
+import { listDrafts, deleteDraft } from '@/stores/switchDrafts';
+import { useToastStore } from '@/stores/toast';
 import { parkedDocument } from '@/stores/parkedDocument';
 import { useState, useRef, useEffect, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import {
@@ -40,6 +42,7 @@ function getFileNameFromPath(path: string): string {
 /** App Menu component */
 export function AppMenu(): JSX.Element {
   const { t, currentLocale } = useI18n();
+  const [drafts, setDrafts] = useState<Awaited<ReturnType<typeof listDrafts>>>([]);
   const [isOpen, setIsOpen] = useState(false);
   const [activeSubmenu, setActiveSubmenu] = useState<AppMenuSubmenu>('none');
   const [workspaceCheckpoints, setWorkspaceCheckpoints] = useState<CheckpointMenuSummary[]>([]);
@@ -111,6 +114,23 @@ export function AppMenu(): JSX.Element {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, [isOpen]);
 
+  useEffect(() => {
+    if (!isOpen || !isDesktopRuntime || typeof indexedDB === 'undefined') return;
+    let current = true;
+    void listDrafts()
+      .then((rows) => {
+        if (current) setDrafts(rows);
+      })
+      .catch(() => {
+        if (current)
+          useToastStore
+            .getState()
+            .pushToast(t('toolbar.menu.draftReadFailed'), { variant: 'error' });
+      });
+    return () => {
+      current = false;
+    };
+  }, [isOpen, isDesktopRuntime, t]);
   const handleToggleBrushPanel = () => {
     if (brushPanel?.isOpen) {
       closePanel('brush-panel');
@@ -334,6 +354,51 @@ export function AppMenu(): JSX.Element {
             <span>{t('toolbar.menu.open')}</span>
             <span className="shortcut">{shortcutOpen}</span>
           </button>
+          {isDesktopRuntime &&
+            appMode === 'canvas-edit' &&
+            drafts.map((row) => (
+              <div key={row.id} style={{ display: 'flex' }}>
+                <button
+                  type="button"
+                  className="menu-item"
+                  data-id={row.id}
+                  data-testid="open-switch-draft"
+                  disabled={isLoading || isSaving}
+                  onClick={async () => {
+                    setIsOpen(false);
+                    try {
+                      if (await useFileStore.getState().openSwitchDraft(row.id)) return;
+                    } catch {
+                      /* show read failure below */
+                    }
+                    useToastStore
+                      .getState()
+                      .pushToast(t('toolbar.menu.draftReadFailed'), { variant: 'error' });
+                  }}
+                >
+                  <FolderOpen size={16} />
+                  {t('toolbar.menu.draft')} {row.name} {new Date(row.time).toLocaleString()}
+                </button>
+                <button
+                  type="button"
+                  disabled={isLoading || isSaving}
+                  aria-label={t('toolbar.menu.removeDraft')}
+                  onClick={async () => {
+                    if (!window.confirm(t('toolbar.menu.removeDraft'))) return;
+                    try {
+                      await deleteDraft(row.id);
+                      setDrafts((rows) => rows.filter((r) => r.id !== row.id));
+                    } catch {
+                      useToastStore
+                        .getState()
+                        .pushToast(t('toolbar.menu.draftReadFailed'), { variant: 'error' });
+                    }
+                  }}
+                >
+                  ×
+                </button>
+              </div>
+            ))}
           {isDesktopRuntime && appMode === 'canvas-edit' && parkedDocument() && (
             <button
               type="button"

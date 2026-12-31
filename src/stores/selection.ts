@@ -65,33 +65,8 @@ export interface SelectionBounds {
   height: number;
 }
 
-/**
- * Immutable snapshot of selection core state for history.
- * Note: Snapshot stores references (no deep clone). Selection updates should be immutable.
- * `marchingAntsOutline` is display-only cached data restored alongside the
- * exact mask; it never participates in change detection or pixel operations.
- */
-export interface SelectionSnapshot {
-  hasSelection: boolean;
-  selectionMask: ImageData | null;
-  compactSelectionMask?: CompactSelectionMask | null;
-  gpuMaskR8?: SelectionGpuR8Upload | null;
-  selectionMaskPending: boolean;
-  selectionPath: SelectionPoint[][];
-  bounds: SelectionBounds | null;
-  marchingAntsOutline: MarchingAntsOutline | null;
-}
-
-export function didSelectionChange(before: SelectionSnapshot, after: SelectionSnapshot): boolean {
-  return (
-    before.hasSelection !== after.hasSelection ||
-    before.selectionMask !== after.selectionMask ||
-    before.selectionMaskPending !== after.selectionMaskPending ||
-    before.selectionPath !== after.selectionPath ||
-    before.bounds !== after.bounds
-  );
-}
-
+import type { SelectionSnapshot } from './selectionSnapshot';
+export { type SelectionSnapshot, didSelectionChange } from './selectionSnapshot';
 interface SelectionState {
   completedMaskBuildId: number | null;
   // Core selection data
@@ -162,7 +137,8 @@ interface SelectionState {
     requestId: number,
     source: ImageData,
     documentWidth: number,
-    documentHeight: number
+    documentHeight: number,
+    publishIfCurrent?: (publish: () => void) => boolean
   ) => Promise<'applied' | 'empty' | 'stale'>;
   failLayerAlphaSelection: (requestId: number, before: SelectionSnapshot) => void;
 
@@ -572,7 +548,13 @@ export const useSelectionStore = create<SelectionState>()((set, get) => {
       return { requestId, before };
     },
 
-    commitLayerAlphaSelection: async (requestId, source, documentWidth, documentHeight) => {
+    commitLayerAlphaSelection: async (
+      requestId,
+      source,
+      documentWidth,
+      documentHeight,
+      publishIfCurrent
+    ) => {
       if (get().selectionMaskBuildId !== requestId) return 'stale';
       const result = await runSelectionMaskOperation(
         {
@@ -586,35 +568,42 @@ export const useSelectionStore = create<SelectionState>()((set, get) => {
       // Re-check after the await; no further yield before set(), so the pair is
       // atomic on the single-threaded event loop.
       if (get().selectionMaskBuildId !== requestId) return 'stale';
-      const before = layerAlphaBefore;
-      layerAlphaBefore = null;
-      layerAlphaRequestId = null;
-      // Phase A lands the exact mask atomically. The semantic path stays empty
-      // for mask-origin selections and the previous display outline is hidden
-      // immediately so ants never contradict the new mask.
-      const committedMask = result.hasSelection ? result.mask : null;
       const applyStartedAt = performance.now();
-      set((current) => ({
-        hasSelection: result.hasSelection,
-        selectionMask: committedMask,
-        completedMaskBuildId: requestId,
-        compactSelectionMask: result.hasSelection
-          ? (result.compactMask ?? getCompactSelectionMaskFromImageData(committedMask))
-          : null,
-        gpuMaskR8: result.hasSelection ? (result.gpuMaskR8 ?? null) : null,
-        selectionMaskRevision: result.hasSelection ? (result.maskRevision ?? null) : null,
-        selectionMaskPending: false,
-        revision: current.revision + 1,
-        selectionPath: [],
-        bounds: result.bounds,
-        marchingAntsOutline: null,
-        moveOffset: null,
-        showMarchingAnts: true,
-      }));
       const status = result.hasSelection ? 'applied' : 'empty';
-      if (before !== null && (before.hasSelection || result.hasSelection)) {
-        useHistoryStore.getState().pushSelection(before);
-      }
+      const committedMask = result.hasSelection ? result.mask : null;
+      const publish = () => {
+        const before = layerAlphaBefore;
+        layerAlphaBefore = null;
+        layerAlphaRequestId = null;
+        // Phase A lands the exact mask atomically. The semantic path stays empty
+        // for mask-origin selections and the previous display outline is hidden
+        // immediately so ants never contradict the new mask.
+
+        set((current) => ({
+          hasSelection: result.hasSelection,
+          selectionMask: committedMask,
+          completedMaskBuildId: requestId,
+          compactSelectionMask: result.hasSelection
+            ? (result.compactMask ?? getCompactSelectionMaskFromImageData(committedMask))
+            : null,
+          gpuMaskR8: result.hasSelection ? (result.gpuMaskR8 ?? null) : null,
+          selectionMaskRevision: result.hasSelection ? (result.maskRevision ?? null) : null,
+          selectionMaskPending: false,
+          revision: current.revision + 1,
+          selectionPath: [],
+          bounds: result.bounds,
+          marchingAntsOutline: null,
+          moveOffset: null,
+          showMarchingAnts: true,
+        }));
+
+        if (before !== null && (before.hasSelection || result.hasSelection)) {
+          useHistoryStore.getState().pushSelection(before);
+        }
+      };
+      if (publishIfCurrent) {
+        if (!publishIfCurrent(publish)) return 'stale';
+      } else publish();
       markLayerAlphaSelectionPerf(requestId, {
         applyMs: performance.now() - applyStartedAt,
         workerPrepMs: result.metrics?.prepMs ?? null,

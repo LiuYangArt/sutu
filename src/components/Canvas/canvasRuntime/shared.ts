@@ -13,7 +13,6 @@ import type {
   MoveSelectionPerfEvent,
 } from '../moveSelectionPerfDiag';
 import type { GradientPreviewPayload } from '../useGradientTool';
-import type { LayerAlphaSelectionStatus } from './useLayerAlphaSelection';
 import { collectTileCoordsForRect } from '../movePreviewGpuSync';
 
 export const MIN_GRADIENT_GUIDE_SCALE = 0.0001;
@@ -96,10 +95,6 @@ export function drawGradientGuideOverlay(
 
 declare global {
   interface Window {
-    __canvasCopyImage?: () => void | Promise<void>;
-    __canvasOpenColorQuickPanel?: (x: number, y: number) => void;
-    __canvasOpenColorQuickPanelAtLastPointer?: () => void;
-
     __canvasClearLayer?: () => void;
     __getLayerImageData?: (layerId: string) => Promise<string | undefined>;
     __getLayerImageBytes?: (layerId: string) => Promise<number[] | undefined>;
@@ -230,9 +225,6 @@ declare global {
     __brushTailTaperDebug?: () => StrokeFinalizeDebugSnapshot | null;
     __brushStrokeFinalizeDebug?: () => StrokeFinalizeDebugSnapshot | null;
     __canvasOpenFreeTransform?: () => boolean | Promise<boolean>;
-    __canvasOpenSelectionFeatherDialog?: () => void;
-    __canvasCommitTransformBeforeLayerSwitch?: (nextLayerId: string) => Promise<boolean>;
-    __canvasLoadLayerAlphaSelection?: (layerId: string) => Promise<LayerAlphaSelectionStatus>;
     __strokeDiagnostics?: {
       onPointBuffered: () => void;
       onStrokeStart: () => void;

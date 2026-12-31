@@ -1,3 +1,6 @@
+import { cancelSwitch } from '@/document/switchCancellation';
+import { quickColor, lastColor, copyImage, contextMenu } from '@/document/interactionActions';
+import { featherDialog, transformDialog } from '@/document/interactionActions';
 import { guardSelectionMutation } from '@/stores/canvasMutationGuard';
 import { requestMerge } from '@/document/mergeActions';
 import { removeActiveLayerOrClearSelection } from './deleteSelectionOrLayers';
@@ -32,15 +35,9 @@ type CommandWindow = Window & {
   __toggleBrushLibrary?: () => void;
   __openBrushLibrary?: () => void;
   __toggleDebugPanel?: () => void;
-  __canvasOpenContextMenu?: (x: number, y: number) => void;
-  __canvasOpenColorQuickPanel?: (x: number, y: number) => void;
-  __canvasOpenColorQuickPanelAtLastPointer?: () => void;
 
   __curvesShortcutSessionActive?: boolean;
-  __canvasOpenFreeTransform?: () => boolean;
-  __canvasOpenSelectionFeatherDialog?: () => void;
   __layerPanelStartRename?: () => void;
-  __canvasCopyImage?: () => void | Promise<void>;
 };
 
 function getCommandWindow(): CommandWindow {
@@ -89,7 +86,7 @@ const commandDefinitions = [
     run: (ctx) => {
       const event = ctx.event;
       if (event && 'clientX' in event && 'clientY' in event) {
-        getCommandWindow().__canvasOpenContextMenu?.(event.clientX, event.clientY);
+        contextMenu.get()?.(event.clientX, event.clientY);
       }
     },
   },
@@ -509,7 +506,7 @@ const commandDefinitions = [
     visibility: 'user',
     defaultBindings: { windows: ['Ctrl+C'], mac: ['Meta+C'] },
     run: () => {
-      void getCommandWindow().__canvasCopyImage?.();
+      void copyImage.get()?.();
     },
   },
   {
@@ -520,7 +517,7 @@ const commandDefinitions = [
     visibility: 'user',
     defaultBindings: { windows: [], mac: [] },
     run: () => {
-      getCommandWindow().__canvasOpenSelectionFeatherDialog?.();
+      featherDialog.get()?.();
     },
   },
   {
@@ -572,6 +569,7 @@ const commandDefinitions = [
     visibility: 'user',
     defaultBindings: { windows: ['Escape'], mac: ['Escape'] },
     run: () => {
+      if (cancelSwitch()) return;
       const transform = useTransformToolbarStore.getState();
       if (transform.isActive) {
         transform.onCancel();
@@ -690,7 +688,7 @@ const commandDefinitions = [
     visibility: 'user',
     defaultBindings: { windows: ['Ctrl+T', 'Ctrl+Alt+T'], mac: ['Meta+T'] },
     run: () => {
-      getCommandWindow().__canvasOpenFreeTransform?.();
+      transformDialog.get()?.();
     },
   },
   {
@@ -705,12 +703,11 @@ const commandDefinitions = [
     },
     run: (ctx) => {
       const event = ctx.event;
-      const win = getCommandWindow();
       if (event && 'clientX' in event && 'clientY' in event) {
-        win.__canvasOpenColorQuickPanel?.(event.clientX, event.clientY);
+        quickColor.get()?.(event.clientX, event.clientY);
         return;
       }
-      win.__canvasOpenColorQuickPanelAtLastPointer?.();
+      lastColor.get()?.();
     },
   },
   {

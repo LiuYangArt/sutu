@@ -27,16 +27,14 @@ export async function exerciseSurface(kind) {
   if (kind === 'clear') document.querySelector('[data-testid=layer-clear]').click();
   else if (kind === 'resize') {
     if (
-      !(await surfaceActions
-        .get()
-        .resize({
-          width: 173,
-          height: 187,
-          scaleContent: false,
-          anchor: 'center',
-          extensionColor: '#ffffff',
-          resampleMode: 'nearest',
-        }))
+      !(await surfaceActions.get().resize({
+        width: 173,
+        height: 187,
+        scaleContent: false,
+        anchor: 'center',
+        extensionColor: '#ffffff',
+        resampleMode: 'nearest',
+      }))
     )
       throw Error('RESIZE_REJECTED');
   } else {
@@ -99,4 +97,40 @@ export async function exerciseSurface(kind) {
       throw Error('DRIFT_' + dir + '_' + kind + '_' + live.slice(0, 4));
   }
   return { kind, bytes: before.length + after.length, pixel: Array.from(after.slice(0, 4)) };
+}
+
+export async function exerciseResizeBands() {
+  selection.getState().deselectAll();
+  const resize = (n) =>
+    surfaceActions
+      .get()
+      .resize({
+        width: n,
+        height: n,
+        anchor: 'center',
+        scaleContent: false,
+        extensionColor: '#ffffff',
+        resampleMode: 'nearest',
+      });
+  if (!(await resize(1025))) throw Error('EXPAND_FAILED');
+  await wait(500);
+  const before = await pixels();
+  if (!(await resize(513))) throw Error('CROP_FAILED');
+  await wait(500);
+  const after = await pixels();
+  const entry = history.getState().undoStack.slice(-1)[0];
+  const strips = entry.beforeLayers[0].imageData.strips;
+  if (!strips?.length || before.length !== 1025 ** 2 * 4 || after.length !== 513 ** 2 * 4)
+    throw Error('NO_BANDS');
+  for (const [dir, expected] of [
+    ['undo', before],
+    ['redo', after],
+  ]) {
+    document.querySelector('[data-testid=' + dir + '-btn]').click();
+    await wait(600);
+    const live = await pixels();
+    if (live.length !== expected.length || live.some((x, i) => x !== expected[i]))
+      throw Error('RESIZE_DRIFT_' + dir);
+  }
+  return { strips: strips.length, checked: before.length + after.length };
 }

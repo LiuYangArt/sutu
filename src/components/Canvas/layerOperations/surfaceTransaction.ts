@@ -13,6 +13,7 @@ import { useDocumentStore, type ResizeCanvasOptions } from '@/stores/document';
 import { useHistoryStore, createHistoryEntryId, type HistoryEntry } from '@/stores/history';
 import { useSelectionStore } from '@/stores/selection';
 import { getHistoryOwner } from '@/stores/desktopWorkspaceState';
+import { captureResizeBands, writeMergeImage } from './mergeBands';
 import { snapshotLayers } from './shared';
 import type { UseLayerHistoryNavigationParams as Runtime } from './types';
 type Base = Pick<
@@ -184,12 +185,14 @@ export async function resizeSurface(
     const before =
       replay?.direction === 'redo'
         ? replay.entry.beforeLayers
-        : snapshotLayers(renderer, doc.layers);
+        : doc.width * doc.height > 1048576
+          ? captureResizeBands(renderer, doc.width, doc.height, ids)
+          : snapshotLayers(renderer, doc.layers);
     if (!before) return false;
     const previous = selection.createSnapshot();
     const install = (width: number, height: number, images: Entry['beforeLayers']) => {
       renderer.resize(width, height);
-      for (const image of images) renderer.setLayerImageData(image.layerId, image.imageData);
+      for (const image of images) writeMergeImage(renderer, image.layerId, image.imageData);
     };
     const size = 'entry' in action ? next! : action;
     const refresh = (width: number, height: number) => {

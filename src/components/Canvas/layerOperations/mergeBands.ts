@@ -65,3 +65,23 @@ export function composeBands(
   }
   return { sources, result };
 }
+
+// Keep the exact pre-resize bytes. Avoid a full uncompressed ImageData per layer.
+export function captureResizeBands(
+  renderer: Pick<LayerRenderer, 'getLayerImageData'>,
+  width: number,
+  height: number,
+  ids: string[]
+) {
+  const rows = Math.max(1, Math.min(128, Math.floor(1048576 / width)));
+  return ids.map((layerId) => {
+    const imageData: BandImage = { width, height, strips: [] };
+    for (let y = 0; y < height; y += rows) {
+      const count = Math.min(rows, height - y);
+      const pixels = renderer.getLayerImageData(layerId, { x: 0, y, width, height: count });
+      if (!pixels || pixels.height !== count) throw Error('MISSING_RESIZE_STRIP');
+      append(imageData, pixels);
+    }
+    return { layerId, imageData };
+  });
+}

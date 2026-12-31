@@ -236,3 +236,14 @@ it('retains competing history and blocks saves on uncertain replay publication',
   expect(documentNeedsRecovery()).toBe(true);
   expect(committedSnapshotCurrent(origin)).toBe(false);
 });
+
+it('rejects selection history from a retired document without advancing the cursor', async () => {
+  const { useSelectionStore } = await import('@/stores/selection');
+  const before = useSelectionStore.getState().createSnapshot();
+  useHistoryStore.getState().pushSelection(before);
+  const h = useHistoryStore.getState();
+  bumpDocumentSessionEpoch();
+  expect(await replayStroke(runtime().layerRendererRef, 'undo', async () => true)).toBe(false);
+  expect(useHistoryStore.getState().undoStack).toBe(h.undoStack);
+  expect(documentWriteActive()).toBe(false);
+});

@@ -1,63 +1,27 @@
 {
-  "src/App.tsx": {
-    "__canvasResize": 1
-  },
   "src/appBridgeShared.ts": {
     "runtime probe": 1
   },
   "src/appExitDiagnostics.ts": {
     "runtime probe": 1
   },
-  "src/commands/registry.ts": {
-    "__canvasOpenContextMenu": 2,
-    "__canvasOpenColorQuickPanel": 2,
-    "__canvasOpenColorQuickPanelAtLastPointer": 2,
-    "__canvasOpenFreeTransform": 2,
-    "__canvasOpenSelectionFeatherDialog": 2,
-    "__canvasCopyImage": 2
-  },
   "src/components/Canvas/canvasRuntime/shared.ts": {
-    "__canvasCopyImage": 1,
-    "__canvasOpenColorQuickPanel": 1,
-    "__canvasOpenColorQuickPanelAtLastPointer": 1,
     "__canvasClearLayer": 1,
-    "__canvasOpenFreeTransform": 1,
-    "__canvasOpenSelectionFeatherDialog": 1,
-    "__canvasCommitTransformBeforeLayerSwitch": 1,
-    "__canvasLoadLayerAlphaSelection": 1
-  },
-  "src/components/Canvas/canvasRuntime/useLayerAlphaSelection.ts": {
-    "__canvasLoadLayerAlphaSelection": 5
+    "__canvasOpenFreeTransform": 1
   },
   "src/components/Canvas/canvasSession/useCanvasDebugBridge.ts": {
-    "__canvasOpenFreeTransform": 2,
-    "__canvasCommitTransformBeforeLayerSwitch": 2
-  },
-  "src/components/Canvas/canvasUi/CanvasSurface.tsx": {
-    "__canvasOpenSelectionFeatherDialog": 2
-  },
-  "src/components/Canvas/canvasUi/useCanvasUiInteractions.ts": {
-    "__canvasOpenContextMenu": 3,
-    "__canvasOpenColorQuickPanel": 3,
-    "__canvasOpenColorQuickPanelAtLastPointer": 3
+    "__canvasOpenFreeTransform": 2
   },
   "src/components/Canvas/useGlobalExports.ts": {
     "runtime probe": 1,
     "__canvasFillLayer": 3,
     "__canvasClearLayer": 3,
-    "__canvasCopyImage": 3,
     "__canvasPreviewLayerBlendMode": 3,
     "__canvasClearLayerBlendModePreview": 3,
     "__canvasResize": 3
   },
   "src/components/DebugPanel/hooks/useDebugPanelController.ts": {
     "runtime probe": 1
-  },
-  "src/components/LayerPanel/index.tsx": {
-    "__canvasClearLayerBlendModePreview": 2,
-    "__canvasPreviewLayerBlendMode": 2,
-    "__canvasLoadLayerAlphaSelection": 1,
-    "__canvasCommitTransformBeforeLayerSwitch": 2
   },
   "src/components/SettingsPanel/BridgeSettings.tsx": {
     "runtime probe": 1

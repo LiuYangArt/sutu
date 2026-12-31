@@ -85,6 +85,44 @@ export function replayStroke(
   const h = useHistoryStore.getState(),
     stack = direction === 'undo' ? h.undoStack : h.redoStack;
   const entry = stack[stack.length - 1];
+  if (entry?.type === 'selection') {
+    if (entry.owner !== undefined && entry.owner !== getHistoryOwner())
+      return Promise.resolve(false);
+    const state = useSelectionStore.getState();
+    const snapshot = direction === 'undo' ? entry.before : entry.after;
+    if (!snapshot || state.selectionMaskPending) return Promise.resolve(false);
+    const target = targetFor('');
+    const tx = prepareWrite(target, () => true);
+    if (!tx) return Promise.resolve(false);
+    try {
+      const previous = state.createSnapshot();
+      return Promise.resolve(
+        tx.commit(() => {
+          try {
+            state.applySnapshot(snapshot);
+            const latest = useHistoryStore.getState();
+            if (
+              latest.undoStack !== h.undoStack ||
+              latest.redoStack !== h.redoStack ||
+              h[direction]() !== entry
+            )
+              throw Error('STALE_SELECTION_CURSOR');
+            if (direction === 'undo') entry.after = previous;
+            return true;
+          } catch (error) {
+            try {
+              state.applySnapshot(previous);
+            } catch {
+              requireDocumentRecovery(target);
+            }
+            throw error;
+          }
+        })
+      );
+    } finally {
+      tx.abort();
+    }
+  }
   if (
     entry?.type !== 'transform' &&
     (entry?.type !== 'stroke' || entry.entryId.startsWith('image-placement-'))

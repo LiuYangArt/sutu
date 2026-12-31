@@ -1,4 +1,5 @@
-import { exerciseSurface } from './surface-ui.mjs';
+import { exerciseDrafts, checkInterruptedDraft } from './draft-ui.mjs';
+import { exerciseSurface, exerciseResizeBands } from './surface-ui.mjs';
 import { parkedDocument } from '/src/stores/parkedDocument.ts';
 import { exerciseBands } from './band-ui.mjs';
 import { waitForPersistIdle } from '/src/appExitSaveWait.ts';
@@ -113,6 +114,7 @@ async function start() {
   const inspect = () => call({ op: 'document.inspect', version: 1 });
   async function run({ name, args }) {
     guard();
+    if (selfTest && write && name === 'draftRestart') return checkInterruptedDraft(args.saved);
     if (selfTest && write && name === 'fault') {
       const error = await new Promise((resolve) => {
         const stop = useFileStore.subscribe((state) => {
@@ -130,6 +132,7 @@ async function start() {
       await waitForPersistIdle();
       return true;
     }
+    if (selfTest && write && name === 'resizeBands') return exerciseResizeBands();
     if (selfTest && write && name === 'surface') return exerciseSurface(args.kind);
     if (selfTest && write && name === 'bands') return exerciseBands();
     if (selfTest && write && name === 'imageStack') return exerciseImport(args.merge);
@@ -290,6 +293,7 @@ async function start() {
         if (doc.getState().filePath !== savePath || (await read()).some((v, i) => v !== a[i]))
           throw Error('ROLLBACK_FAILED');
         return {
+          drafts: await exerciseDrafts({ doc, files, second, read, a }),
           sessions: sessions.size,
           checked: a.length * 3 + b.length,
           colors: [a[0], b[0]],

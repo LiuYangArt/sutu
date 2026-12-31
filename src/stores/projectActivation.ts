@@ -1,3 +1,4 @@
+import { allowSwitchCancellation } from '@/document/switchCancellation';
 import type { ProjectDataV2 } from '@/platform/formats/types';
 import type { prepareClearUndo } from '@/document/clearHistoryRecovery';
 import type { Parked } from './parkedDocument';
@@ -72,6 +73,17 @@ export function createProjectLoader(clearWebDraftLayerExportCache: () => void) {
     };
 
     const release = beginHydration();
+    let cancelled = false;
+    const releaseCancel = previous
+      ? allowSwitchCancellation(() => {
+          if (getDocumentSessionEpoch() !== loadEpoch) return false;
+          cancelled = true;
+          return true;
+        })
+      : undefined;
+    const checkCancel = () => {
+      if (cancelled) throw Error('DOCUMENT_SWITCH_CANCELLED');
+    };
     let hydrationStatus: 'loaded' | 'deferred' | 'none' = 'none';
     const stale = () => {
       if (getDocumentSessionEpoch() === loadEpoch) return false;
@@ -114,6 +126,7 @@ export function createProjectLoader(clearWebDraftLayerExportCache: () => void) {
       await new Promise<void>((resolve) => setTimeout(resolve, 100));
 
       if (stale()) return false;
+      checkCancel();
       if (hasLayerImagePayload(projectData.layers)) {
         set({ loadingPhase: 'rendering' });
         hydrationStatus = await loadCanvasLayerImagesWhenReady(
@@ -144,6 +157,7 @@ export function createProjectLoader(clearWebDraftLayerExportCache: () => void) {
           }
         );
       }
+      checkCancel();
     } catch (error) {
       release();
       if (!stale()) {
@@ -174,6 +188,7 @@ export function createProjectLoader(clearWebDraftLayerExportCache: () => void) {
       }
       throw error;
     } finally {
+      releaseCancel?.();
       if (runtime !== 'tauri' || hydrationStatus !== 'deferred') release();
     }
     if (stale()) return false;

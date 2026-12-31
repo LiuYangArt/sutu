@@ -1,3 +1,4 @@
+import { quickColor, contextMenu } from '@/document/interactionActions';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   dispatchShortcutKeyboardEvent,
@@ -252,9 +253,7 @@ describe('resolvePointerShortcutGestures', () => {
   it('never runs the command and never touches DOM event controls', () => {
     bindCommandIds({ 'pointer:click:Shift+MouseRight': ['color.openQuickPicker'] });
     const openQuickPanel = vi.fn();
-    (
-      window as { __canvasOpenColorQuickPanel?: (x: number, y: number) => void }
-    ).__canvasOpenColorQuickPanel = openQuickPanel;
+    const release = quickColor.register(openQuickPanel);
 
     const event = createPointerEvent({ button: 2, shiftKey: true });
     const resolution = resolvePointerShortcutGestures(event);
@@ -264,7 +263,7 @@ describe('resolvePointerShortcutGestures', () => {
     expect(event.preventDefault).not.toHaveBeenCalled();
     expect(event.stopPropagation).not.toHaveBeenCalled();
 
-    delete (window as { __canvasOpenColorQuickPanel?: unknown }).__canvasOpenColorQuickPanel;
+    release();
   });
 });
 
@@ -280,9 +279,7 @@ describe('executeResolvedPointerShortcut', () => {
 
   it('executes the resolved click command with the pointerup event', () => {
     const openQuickPanel = vi.fn();
-    (
-      window as { __canvasOpenColorQuickPanel?: (x: number, y: number) => void }
-    ).__canvasOpenColorQuickPanel = openQuickPanel;
+    const release = quickColor.register(openQuickPanel);
 
     const resolution = resolvePointerShortcutGestures(
       createPointerEvent({ button: 2, shiftKey: true, clientX: 10, clientY: 20 })
@@ -297,14 +294,12 @@ describe('executeResolvedPointerShortcut', () => {
     expect(executed).toBe(true);
     expect(openQuickPanel).toHaveBeenCalledWith(12, 24);
 
-    delete (window as { __canvasOpenColorQuickPanel?: unknown }).__canvasOpenColorQuickPanel;
+    release();
   });
 
   it('executes without re-running the pointerdown gates', () => {
     const openContextMenu = vi.fn();
-    (
-      window as { __canvasOpenContextMenu?: (x: number, y: number) => void }
-    ).__canvasOpenContextMenu = openContextMenu;
+    const release = contextMenu.register(openContextMenu);
 
     const resolution = resolvePointerShortcutGestures(createPointerEvent({ button: 2 }));
     expect(resolution?.click?.commandId).toBe('canvas.contextMenu');
@@ -319,7 +314,7 @@ describe('executeResolvedPointerShortcut', () => {
     ).toBe(true);
     expect(openContextMenu).toHaveBeenCalledWith(5, 6);
 
-    delete (window as { __canvasOpenContextMenu?: unknown }).__canvasOpenContextMenu;
+    release();
   });
 
   it('returns false for an unknown command id', () => {
@@ -400,7 +395,7 @@ describe('app exit shortcut gating', () => {
 
   it('blocks keyboard shortcuts, direct commands, and pointer shortcuts while appExit phase is non-idle and restores on reset', () => {
     const openContextMenu = vi.fn();
-    (window as { __canvasOpenContextMenu?: unknown }).__canvasOpenContextMenu = openContextMenu;
+    const release = contextMenu.register(openContextMenu);
 
     const resolvedBeforeExit = resolvePointerShortcutGestures(createPointerEvent({ button: 2 }));
     expect(resolvedBeforeExit?.click?.commandId).toBe('canvas.contextMenu');
@@ -441,6 +436,6 @@ describe('app exit shortcut gating', () => {
     ).toBe(true);
     expect(openContextMenu).toHaveBeenCalledWith(12, 16);
 
-    delete (window as { __canvasOpenContextMenu?: unknown }).__canvasOpenContextMenu;
+    release();
   });
 });

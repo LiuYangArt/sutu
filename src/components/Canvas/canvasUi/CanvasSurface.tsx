@@ -1,3 +1,4 @@
+import { featherDialog } from '@/document/interactionActions';
 import React, { useCallback, useEffect, useState } from 'react';
 import type { DocumentKind } from '@/stores/document';
 import { useViewportStore } from '@/stores/viewport';
@@ -219,15 +220,12 @@ export function CanvasSurface({
   const previewOffsetY = tilingPreviewLayout === 'panoramaX' ? 0 : -height;
 
   useEffect(() => {
-    window.__canvasOpenSelectionFeatherDialog = () => {
+    return featherDialog.register(() => {
       if (documentKind === 'skysphere') return;
       const selection = useSelectionStore.getState();
       if (!selection.hasSelection || selection.selectionMaskPending) return;
       setSelectionFeatherDialogOpen(true);
-    };
-    return () => {
-      delete window.__canvasOpenSelectionFeatherDialog;
-    };
+    });
   }, [documentKind]);
 
   useEffect(() => {

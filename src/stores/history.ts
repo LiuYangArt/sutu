@@ -168,7 +168,7 @@ interface LayerPropsEntry {
 
 interface ResizeCanvasLayerSnapshot {
   layerId: string;
-  imageData: ImageData;
+  imageData: ImageData | BandImage;
 }
 
 interface ResizeCanvasEntry {
@@ -182,6 +182,7 @@ interface ResizeCanvasEntry {
 }
 
 interface SelectionEntry {
+  owner?: number;
   type: 'selection';
   before: SelectionSnapshot;
   after?: SelectionSnapshot; // Filled during undo, used for redo
@@ -271,7 +272,10 @@ function cloneImageData(imageData: ImageData): ImageData {
 }
 
 function cloneLayerSnapshots(layers: ResizeCanvasLayerSnapshot[]): ResizeCanvasLayerSnapshot[] {
-  return layers.map((l) => ({ layerId: l.layerId, imageData: cloneImageData(l.imageData) }));
+  return layers.map((l) => ({
+    layerId: l.layerId,
+    imageData: 'strips' in l.imageData ? structuredClone(l.imageData) : cloneImageData(l.imageData),
+  }));
 }
 
 function cloneRemovedLayerSnapshot(layer: RemovedLayerSnapshot): RemovedLayerSnapshot {
@@ -542,6 +546,7 @@ export const useHistoryStore = create<HistoryState>((set, get) => {
     pushSelection: (before) => {
       pushEntry({
         type: 'selection',
+        owner: getHistoryOwner(),
         before,
         timestamp: Date.now(),
       });

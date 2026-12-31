@@ -5,7 +5,7 @@ import { getCurrentWindow, isTauriRuntime } from '@/platform/adapter';
 import { ArtboardWorkspace } from './components/Artboard/ArtboardWorkspace';
 import type { NewFileCreateValues } from './components/NewFilePanel';
 import type { CanvasSizePrefill } from './components/CanvasSizePanel/CanvasSizePanel';
-import { useDocumentStore, type ResizeCanvasOptions } from './stores/document';
+import { useDocumentStore } from './stores/document';
 import type { DocumentKind } from '@/platform/formats/types';
 import { useSelectionStore } from './stores/selection';
 import { desktopInput } from '@/platform/runtime';
@@ -68,7 +68,6 @@ declare global {
     __requestNewFile?: (mode?: DocumentKind) => void;
     __requestAppExit?: () => void;
 
-    __canvasResize?: (options: ResizeCanvasOptions) => void;
     __prepareCanvasSnapshot?: () => Promise<void>;
     __loadLayerImages?: (
       layersData: Array<{

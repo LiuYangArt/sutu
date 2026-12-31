@@ -1,3 +1,4 @@
+import { alphaSelection } from '@/document/interactionActions';
 import { waitForCanvasEdits } from '../layerOperations/canvasEditOrder';
 import { useEffect, useRef, type RefObject } from 'react';
 import type { GpuCanvasRenderer } from '@/gpu';
@@ -23,25 +24,7 @@ interface UseLayerAlphaSelectionParams {
   t: (key: string) => string;
 }
 
-type LayerAlphaSelectionBridge = NonNullable<Window['__canvasLoadLayerAlphaSelection']>;
-const mountedLayerAlphaSelectionBridges = new Set<LayerAlphaSelectionBridge>();
-
-function registerLayerAlphaSelectionBridge(bridge: LayerAlphaSelectionBridge): () => void {
-  mountedLayerAlphaSelectionBridges.add(bridge);
-  window.__canvasLoadLayerAlphaSelection = bridge;
-  return () => {
-    mountedLayerAlphaSelectionBridges.delete(bridge);
-    if (window.__canvasLoadLayerAlphaSelection !== bridge) return;
-    const remaining = Array.from(mountedLayerAlphaSelectionBridges);
-    const fallback = remaining[remaining.length - 1];
-    if (fallback) {
-      window.__canvasLoadLayerAlphaSelection = fallback;
-    } else {
-      delete window.__canvasLoadLayerAlphaSelection;
-    }
-  };
-}
-
+import { documentTarget, prepareWrite, sameDocument } from '@/document/transactions';
 /**
  * Installs the LayerPanel -> Canvas bridge that replaces the current selection
  * with a layer's raw pixel alpha. This is an explicit user-triggered edit, so
@@ -86,9 +69,12 @@ export function useLayerAlphaSelection(params: UseLayerAlphaSelectionParams): vo
     };
 
     const loadLayerAlphaSelection = async (layerId: string): Promise<LayerAlphaSelectionStatus> => {
+      const origin = documentTarget();
+      const renderer = paramsRef.current.layerRendererRef.current;
       const prior = waitForCanvasEdits(paramsRef.current.layerRendererRef);
       if (prior) await prior;
-      if (disposedRef.current) return 'stale';
+      if (disposedRef.current || !sameDocument(origin)) return 'stale';
+      const target = documentTarget();
       const { requestId, before } = useSelectionStore.getState().beginLayerAlphaSelection();
       inFlightRef.current = { requestId, before, phase: 'readback-or-mask' };
       const { width, height, gpuDisplayActive } = paramsRef.current;
@@ -102,10 +88,41 @@ export function useLayerAlphaSelection(params: UseLayerAlphaSelectionParams): vo
       try {
         const source = await readLayerPixels(layerId);
         markLayerAlphaSelectionPerfAt(requestId, 'readbackMs');
-        if (disposedRef.current) return 'stale';
+        if (disposedRef.current || documentTarget().docId !== origin.docId) return 'stale';
         const store = useSelectionStore.getState();
         if (store.selectionMaskBuildId !== requestId) return 'stale';
-        const status = await store.commitLayerAlphaSelection(requestId, source, width, height);
+        const status = await store.commitLayerAlphaSelection(
+          requestId,
+          source,
+          width,
+          height,
+          (publish) => {
+            const tx = prepareWrite(
+              {
+                ...target,
+                layerId,
+                selectionGeneration: requestId,
+                expectedSelectionRevision: null,
+              },
+              () =>
+                !disposedRef.current &&
+                renderer === paramsRef.current.layerRendererRef.current &&
+                useSelectionStore.getState().selectionMaskBuildId === requestId
+            );
+            try {
+              return (
+                tx?.commit(() => {
+                  publish();
+                  return true;
+                }) ?? false
+              );
+            } finally {
+              tx?.abort();
+            }
+          }
+        );
+        if (status === 'stale' && documentTarget().docId === origin.docId)
+          store.failLayerAlphaSelection(requestId, before);
         if (status !== 'stale' && inFlightRef.current?.requestId === requestId) {
           inFlightRef.current.phase = 'outline';
         }
@@ -113,7 +130,7 @@ export function useLayerAlphaSelection(params: UseLayerAlphaSelectionParams): vo
         markLayerAlphaSelectionPerf(requestId, { status });
         return status;
       } catch (error) {
-        if (disposedRef.current) return 'stale';
+        if (disposedRef.current || documentTarget().docId !== origin.docId) return 'stale';
         const store = useSelectionStore.getState();
         if (store.selectionMaskBuildId !== requestId) return 'stale';
         store.failLayerAlphaSelection(requestId, before);
@@ -144,7 +161,7 @@ export function useLayerAlphaSelection(params: UseLayerAlphaSelectionParams): vo
       }
     };
 
-    const unregisterBridge = registerLayerAlphaSelectionBridge(loadLayerAlphaSelection);
+    const unregisterBridge = alphaSelection.register(loadLayerAlphaSelection);
     return () => {
       disposedRef.current = true;
       const inFlight = inFlightRef.current;

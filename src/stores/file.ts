@@ -1,6 +1,8 @@
+import { createDesktopSwitch } from './desktopSwitch';
+import { readDraft } from './switchDrafts';
 import { createProjectLoader } from './projectActivation';
 import { prepareClearUndo } from '@/document/clearHistoryRecovery';
-import { capturePrevious, parkPrevious, parkedDocument, type Parked } from './parkedDocument';
+import { parkedDocument } from './parkedDocument';
 import {
   notifyWebDraftSaveIssue,
   notifyWebDraftRestoreFailure,
@@ -152,7 +154,7 @@ const webDraftLayerExportCache = new Map<string, WebDraftLayerExportCacheEntry>(
 
 export type FileLoadingPhase = 'opening' | 'decoding' | 'preparing' | 'rendering';
 
-interface FileState {
+export interface FileState {
   isSaving: boolean;
   isLoading: boolean;
   loadingPhase: FileLoadingPhase | null;
@@ -160,6 +162,7 @@ interface FileState {
   webDraftStrokeActive: boolean;
   save: (saveAs?: boolean) => Promise<boolean>;
   open: () => Promise<boolean>;
+  openSwitchDraft: (id: string) => Promise<boolean>;
   openPreviousCopy: () => Promise<boolean>;
   openPath: (path: string, options?: OpenPathOptions) => Promise<boolean>;
   pruneMissingRecentFiles: () => Promise<void>;
@@ -419,81 +422,7 @@ async function persistCurrentWebDraft(
   }
 }
 
-async function loadProjectIntoDocument(
-  filePath: string,
-  options: OpenPathOptions,
-  set: (partial: Partial<FileState>) => void,
-  copy?: Parked
-): Promise<boolean> {
-  const runtime = getRuntimeAdapterKind();
-  if (runtime !== 'tauri') {
-    const message = '[file] openPath is unavailable in web runtime';
-    set({ error: message });
-    return false;
-  }
-
-  const owns = reserveOpen();
-  return await enqueueDesktopPersistTask('load', async ({ markLoadFailure }) => {
-    if (!owns()) return false;
-    set({ isLoading: true, loadingPhase: 'opening', error: null });
-
-    try {
-      set({ loadingPhase: 'decoding' });
-      const ipcStart = performance.now();
-      const projectData =
-        copy?.project ?? (await invoke<ProjectDataV2>('load_project_v2', { path: filePath }));
-      const ipcTransferMs = performance.now() - ipcStart;
-      if (!owns()) {
-        set({ isLoading: false, loadingPhase: null });
-        return false;
-      }
-
-      if (projectData.benchmark?.sessionId) {
-        invoke('report_benchmark', {
-          sessionId: projectData.benchmark.sessionId,
-          phase: 'ipc_transfer',
-          durationMs: ipcTransferMs,
-        });
-      }
-      const previous = await capturePrevious(owns);
-      if (!owns() || (copy && parkedDocument() !== copy)) {
-        set({ isLoading: false, loadingPhase: null });
-        return false;
-      }
-      const opened = await loadProjectDataIntoDocument(
-        filePath,
-        projectData,
-        options,
-        'tauri',
-        set,
-        previous
-      );
-      if (opened) parkPrevious(previous);
-      return opened;
-    } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
-      markLoadFailure(errorMessage);
-      set({ isLoading: false, loadingPhase: null, error: errorMessage });
-      if (!options.suppressErrorLog) {
-        console.error('Open failed:', error);
-      }
-
-      if (options.trackRecent) {
-        try {
-          const stillExists = await exists(filePath);
-          if (!stillExists) {
-            useSettingsStore.getState().removeRecentFile(filePath);
-          }
-        } catch {
-          // Keep recent entry when file existence cannot be verified.
-        }
-      }
-
-      return false;
-    }
-  });
-}
-
+const loadProjectIntoDocument = createDesktopSwitch(reserveOpen, loadProjectDataIntoDocument);
 async function loadWorkspacePayloadIntoDocument(
   payload: {
     sourceFilePath: string | null;
@@ -787,6 +716,23 @@ export const useFileStore = create<FileState>((set, get) => ({
       rememberAsLastSaved: true,
       clearUnsavedTemp: true,
     });
+  },
+  openSwitchDraft: async (id) => {
+    const origin = documentTarget();
+    const item = await readDraft(id);
+    if (!item || !committedSnapshotCurrent(origin)) return false;
+    return loadProjectIntoDocument(
+      'draft.ora',
+      normalizeOpenPathOptions({
+        asUntitled: true,
+        markDocumentDirty: true,
+        trackRecent: false,
+        rememberAsLastSaved: false,
+        clearUnsavedTemp: false,
+      }),
+      set,
+      item
+    );
   },
   openPreviousCopy: async () => {
     const previous = parkedDocument();
@@ -1203,6 +1149,7 @@ export const useFileStore = create<FileState>((set, get) => ({
         return await loadWorkspacePayloadIntoDocument(payload, set);
       } catch (error) {
         const errorMessage = error instanceof Error ? error.message : String(error);
+        useToastStore.getState().pushToast(errorMessage, { variant: 'error' });
         markLoadFailure(errorMessage);
         set({ isLoading: false, loadingPhase: null, error: errorMessage });
         console.error('[file] Failed to open workspace checkpoint', error);

@@ -1,3 +1,5 @@
+import { copyImage } from '@/document/interactionActions';
+import { blendPreview } from '@/document/interactionActions';
 import { surfaceActions } from '@/document/surfaceActions';
 import type { WriteTarget } from '@/document/transactions';
 import { registerDocumentActions, registerLayerActions } from '@/document/actions';
@@ -325,7 +327,6 @@ export function useGlobalExports({
       __getThumbnailBytes?: () => Promise<number[] | undefined>;
 
       __canvasClearLayer?: () => void;
-      __canvasCopyImage?: () => void | Promise<void>;
       __canvasPreviewLayerBlendMode?: (ids: string[], blendMode: BlendMode) => number;
       __canvasClearLayerBlendModePreview?: () => number;
       __canvasResize?: (options: ResizeCanvasOptions) => void;
@@ -421,13 +422,15 @@ export function useGlobalExports({
       resize: handleResizeCanvas,
     });
     if (import.meta.env.DEV) win.__canvasClearLayer = handleClearLayer;
-    if (handleCopyImage) {
-      win.__canvasCopyImage = handleCopyImage;
-    }
-    if (handlePreviewLayerBlendMode) {
+    const releaseCopy = handleCopyImage ? copyImage.register(handleCopyImage) : undefined;
+    const releasePreview = blendPreview.register({
+      preview: handlePreviewLayerBlendMode,
+      clear: handleClearLayerBlendModePreview,
+    });
+    if (import.meta.env.DEV && handlePreviewLayerBlendMode) {
       win.__canvasPreviewLayerBlendMode = handlePreviewLayerBlendMode;
     }
-    if (handleClearLayerBlendModePreview) {
+    if (import.meta.env.DEV && handleClearLayerBlendModePreview) {
       win.__canvasClearLayerBlendModePreview = handleClearLayerBlendModePreview;
     }
     const unregisterLayers = registerLayerActions((action) =>
@@ -894,9 +897,10 @@ export function useGlobalExports({
       unregisterHistory();
 
       if (import.meta.env.DEV) delete win.__canvasClearLayer;
-      delete win.__canvasCopyImage;
-      delete win.__canvasPreviewLayerBlendMode;
-      delete win.__canvasClearLayerBlendModePreview;
+      releaseCopy?.();
+      releasePreview();
+      if (import.meta.env.DEV) delete win.__canvasPreviewLayerBlendMode;
+      if (import.meta.env.DEV) delete win.__canvasClearLayerBlendModePreview;
       if (import.meta.env.DEV) delete win.__canvasResize;
       delete win.__gpuM0Baseline;
       delete win.__gpuFormatCompare;

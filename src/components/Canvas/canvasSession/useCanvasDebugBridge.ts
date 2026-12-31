@@ -1,3 +1,4 @@
+import { transformDialog, beforeSwitch } from '@/document/interactionActions';
 import { useEffect } from 'react';
 import type { MutableRefObject } from 'react';
 import type { GpuTransformDiagEvent, GpuTransformDiagSnapshot } from '../transformGpuDiag';
@@ -217,19 +218,18 @@ export function useCanvasDebugBridge({
   }, []);
 
   useEffect(() => {
-    window.__canvasOpenFreeTransform = () => openFreeTransform();
+    const release = transformDialog.register(openFreeTransform);
+    if (import.meta.env.DEV) window.__canvasOpenFreeTransform = () => openFreeTransform();
     return () => {
-      delete window.__canvasOpenFreeTransform;
+      release();
+      if (import.meta.env.DEV) delete window.__canvasOpenFreeTransform;
     };
   }, [openFreeTransform]);
 
   useEffect(() => {
-    window.__canvasCommitTransformBeforeLayerSwitch = async (_nextLayerId: string) => {
+    return beforeSwitch.register(async () => {
       if (!isFreeTransformActive) return true;
       return commitFreeTransformSession({ restorePreviousTool: true });
-    };
-    return () => {
-      delete window.__canvasCommitTransformBeforeLayerSwitch;
-    };
+    });
   }, [commitFreeTransformSession, isFreeTransformActive]);
 }

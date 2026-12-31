@@ -1,3 +1,5 @@
+import { documentTarget, sameDocument } from '@/document/transactions';
+import { alphaSelection, beforeSwitch, blendPreview } from '@/document/interactionActions';
 import { surfaceActions } from '@/document/surfaceActions';
 import { guardCanvasMutation } from '@/stores/canvasMutationGuard';
 import { requestMerge } from '@/document/mergeActions';
@@ -114,10 +116,7 @@ export function LayerPanel(): JSX.Element {
     setContextMenu((prev) => ({ ...prev, visible: false }));
   }, []);
   const clearBlendModePreview = useCallback(() => {
-    const win = window as Window & {
-      __canvasClearLayerBlendModePreview?: () => number;
-    };
-    win.__canvasClearLayerBlendModePreview?.();
+    blendPreview.get()?.clear?.();
   }, []);
   const closeBlendModeMenu = useCallback(() => {
     clearBlendModePreview();
@@ -326,10 +325,8 @@ export function LayerPanel(): JSX.Element {
     (ids: string[], blendMode: BlendMode) => {
       const uniqueIds = getUniqueLayerIds(ids);
       if (uniqueIds.length === 0) return;
-      const win = window as Window & {
-        __canvasPreviewLayerBlendMode?: (layerIds: string[], value: BlendMode) => number;
-      };
-      win.__canvasPreviewLayerBlendMode?.(uniqueIds, blendMode);
+
+      blendPreview.get()?.preview?.(uniqueIds, blendMode);
     },
     [getUniqueLayerIds]
   );
@@ -517,7 +514,7 @@ export function LayerPanel(): JSX.Element {
 
   const handleLoadAlphaSelection = useCallback(
     (layerId: string) => {
-      const loadAlphaSelection = window.__canvasLoadLayerAlphaSelection;
+      const loadAlphaSelection = alphaSelection.get();
       if (!loadAlphaSelection) {
         pushToast(t('selection.layerAlpha.error'), { variant: 'error' });
         return;
@@ -572,17 +569,16 @@ export function LayerPanel(): JSX.Element {
         return;
       }
 
-      const win = window as Window & {
-        __canvasCommitTransformBeforeLayerSwitch?: (nextLayerId: string) => Promise<boolean>;
-      };
-      const commitBeforeLayerSwitch = win.__canvasCommitTransformBeforeLayerSwitch;
+      const commitBeforeLayerSwitch = beforeSwitch.get();
       if (!commitBeforeLayerSwitch) {
         setActiveLayer(layerId);
         return;
       }
 
+      const origin = documentTarget();
       void commitBeforeLayerSwitch(layerId)
         .then((canSwitch) => {
+          if (!sameDocument(origin)) return;
           if (!canSwitch) {
             pushToast(t('transform.toast.commitFailed'), { variant: 'error' });
             return;

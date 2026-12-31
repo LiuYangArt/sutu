@@ -1,5 +1,9 @@
 import { LayerRenderer } from '@/utils/layerRenderer';
-import { composeBands, writeMergeImage } from '@/components/Canvas/layerOperations/mergeBands';
+import {
+  captureResizeBands,
+  composeBands,
+  writeMergeImage,
+} from '@/components/Canvas/layerOperations/mergeBands';
 export function run(width, height) {
   const start = performance.now();
   const layers = [
@@ -70,6 +74,19 @@ export function run(width, height) {
   verify('a', sources[0]);
   verify('b', sources[1]);
   verify('merged', result);
+  const resize = captureResizeBands(
+    {
+      getLayerImageData(id, r) {
+        const p = pixels(id, r.y, r.height);
+        maxRead = Math.max(maxRead, p.data.length);
+        return p;
+      },
+    },
+    width,
+    height,
+    ['a']
+  );
+  verify('a', resize[0].imageData);
   if (Math.max(maxWrite, maxRead) > 4194304) throw Error('oversized');
   return {
     width,
@@ -78,6 +95,7 @@ export function run(width, height) {
     maxWrite,
     checked,
     strips: result.strips.length,
+    resizePayload: resize[0].imageData.strips.reduce((n, s) => n + s.bytes.length, 0),
     historyPayload: [...sources, result]
       .flatMap((s) => s.strips)
       .reduce((sum, s) => sum + s.bytes.length, 0),

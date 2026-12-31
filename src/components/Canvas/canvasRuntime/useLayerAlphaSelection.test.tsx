@@ -1,3 +1,4 @@
+import { alphaSelection } from '@/document/interactionActions';
 import { renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RefObject } from 'react';
@@ -84,13 +85,12 @@ describe('useLayerAlphaSelection', () => {
       showMarchingAnts: true,
     });
     useHistoryStore.getState().clear();
-    delete window.__canvasLoadLayerAlphaSelection;
   });
 
   afterEach(() => {
     cancelActiveSelectionMaskOperation('test-cleanup');
     setSelectionMaskOperationAdapterForTests(null);
-    delete window.__canvasLoadLayerAlphaSelection;
+
     useSelectionStore.getState().deselectAll();
     useHistoryStore.getState().clear();
   });
@@ -105,7 +105,7 @@ describe('useLayerAlphaSelection', () => {
     });
     renderHook(() => useLayerAlphaSelection(params));
 
-    const status = await window.__canvasLoadLayerAlphaSelection!('layer_a');
+    const status = await alphaSelection.get()!('layer_a');
 
     expect(status).toBe('applied');
     expect(readbackLayerExport).toHaveBeenCalledTimes(1);
@@ -134,21 +134,21 @@ describe('useLayerAlphaSelection', () => {
 
     rerender({ ...params });
     expect(readbackLayerExport).not.toHaveBeenCalled();
-    expect(typeof window.__canvasLoadLayerAlphaSelection).toBe('function');
+    expect(typeof alphaSelection.get()).toBe('function');
   });
 
   it('restores the bridge owned by the surviving canvas when the latest canvas unmounts', () => {
     const params = createParams();
     const older = renderHook(() => useLayerAlphaSelection(params));
-    const olderBridge = window.__canvasLoadLayerAlphaSelection;
+    const olderBridge = alphaSelection.get();
     const newer = renderHook(() => useLayerAlphaSelection(params));
-    expect(window.__canvasLoadLayerAlphaSelection).not.toBe(olderBridge);
+    expect(alphaSelection.get()).not.toBe(olderBridge);
 
     newer.unmount();
 
-    expect(window.__canvasLoadLayerAlphaSelection).toBe(olderBridge);
+    expect(alphaSelection.get()).toBe(olderBridge);
     older.unmount();
-    expect(window.__canvasLoadLayerAlphaSelection).toBeUndefined();
+    expect(alphaSelection.get()).toBeUndefined();
   });
 
   it('syncs once and reads the layer ctx when GPU display is inactive', async () => {
@@ -162,7 +162,7 @@ describe('useLayerAlphaSelection', () => {
     });
     renderHook(() => useLayerAlphaSelection(params));
 
-    const status = await window.__canvasLoadLayerAlphaSelection!('layer_b');
+    const status = await alphaSelection.get()!('layer_b');
 
     expect(status).toBe('applied');
     expect(params.syncGpuLayerToCpu).toHaveBeenCalledTimes(1);
@@ -182,9 +182,7 @@ describe('useLayerAlphaSelection', () => {
     });
     renderHook(() => useLayerAlphaSelection(params));
 
-    await expect(window.__canvasLoadLayerAlphaSelection!('missing')).rejects.toThrow(
-      /Layer not found/
-    );
+    await expect(alphaSelection.get()!('missing')).rejects.toThrow(/Layer not found/);
 
     expect(params.pushToast).toHaveBeenCalledWith('selection.layerAlpha.error', {
       variant: 'error',
@@ -206,7 +204,7 @@ describe('useLayerAlphaSelection', () => {
     });
     renderHook(() => useLayerAlphaSelection(params));
 
-    await expect(window.__canvasLoadLayerAlphaSelection!('layer_a')).rejects.toThrow(/gpu lost/);
+    await expect(alphaSelection.get()!('layer_a')).rejects.toThrow(/gpu lost/);
 
     expect(params.syncGpuLayerToCpu).not.toHaveBeenCalled();
     expect(params.pushToast).toHaveBeenCalledWith('selection.layerAlpha.error', {
@@ -231,8 +229,8 @@ describe('useLayerAlphaSelection', () => {
     });
     renderHook(() => useLayerAlphaSelection(params));
 
-    const statusAPromise = window.__canvasLoadLayerAlphaSelection!('layer_a');
-    const statusBPromise = window.__canvasLoadLayerAlphaSelection!('layer_b');
+    const statusAPromise = alphaSelection.get()!('layer_a');
+    const statusBPromise = alphaSelection.get()!('layer_b');
 
     fastB.resolve(sourceB());
     await expect(statusBPromise).resolves.toBe('applied');
@@ -263,12 +261,12 @@ describe('useLayerAlphaSelection', () => {
     });
     const { unmount } = renderHook(() => useLayerAlphaSelection(params));
 
-    const statusPromise = window.__canvasLoadLayerAlphaSelection!('layer_a');
+    const statusPromise = alphaSelection.get()!('layer_a');
     expect(useSelectionStore.getState().selectionMaskPending).toBe(true);
 
     unmount();
 
-    expect(window.__canvasLoadLayerAlphaSelection).toBeUndefined();
+    expect(alphaSelection.get()).toBeUndefined();
     // Unmount cancels the in-flight request and restores the stable selection.
     const restored = useSelectionStore.getState();
     expect(restored.selectionMaskPending).toBe(false);
@@ -306,7 +304,7 @@ describe('useLayerAlphaSelection', () => {
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const { unmount } = renderHook(() => useLayerAlphaSelection(params));
 
-    await expect(window.__canvasLoadLayerAlphaSelection!('layer_a')).resolves.toBe('applied');
+    await expect(alphaSelection.get()!('layer_a')).resolves.toBe('applied');
     expect(useSelectionStore.getState().selectionMask).toBe(mask);
 
     unmount();

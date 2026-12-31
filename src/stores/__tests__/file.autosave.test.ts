@@ -1,3 +1,4 @@
+import * as switchDrafts from '../switchDrafts';
 import { documentTarget, prepareWrite } from '@/document/transactions';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
@@ -1004,11 +1005,35 @@ describe('file store autosave and startup restore', () => {
     expect(decodeWorkspaceRawFrame(frame).header.project.layers[0]?.visible).toBe(false);
   });
 
+  function mockDraftStore() {
+    mockRecoveryLoader();
+    (window as ExportWindow).__getLayerImagePng = vi
+      .fn()
+      .mockResolvedValue({ bytes: makeFakePngBytes(1), source: 'gpu' });
+    const store = vi.spyOn(switchDrafts, 'storeDraft').mockResolvedValue(undefined);
+    onTestFinished(() => {
+      store.mockRestore();
+    });
+    return store;
+  }
+  it('keeps the dirty document mounted when draft storage refuses the write', async () => {
+    seedSingleRasterDocument();
+    const initial = useDocumentStore.getState();
+    const store = mockDraftStore().mockRejectedValueOnce(Error('quota'));
+    expect(
+      await useFileStore.getState().openPath('C:/work/B.ora', { suppressErrorLog: true })
+    ).toBe(false);
+    expect(store).toHaveBeenCalledOnce();
+    expect(useDocumentStore.getState().layers).toBe(initial.layers);
+    expect(useDocumentStore.getState().isDirty).toBe(true);
+    expect(useFileStore.getState().error).toBeTruthy();
+  });
   it.each(['edit', 'supersede', 'failed'])(
     'preserves the live document on %s during decode',
     async (mode) => {
       seedSingleRasterDocument();
       const initial = useDocumentStore.getState().layers;
+      const store = mockDraftStore();
       let release!: () => void;
       const gate = new Promise<void>((r) => {
         release = r;
@@ -1035,6 +1060,7 @@ describe('file store autosave and startup restore', () => {
       expect(await first).toBe(false);
       if (second) {
         expect(await second).toBe(true);
+        expect(store).toHaveBeenCalledOnce();
         expect(useDocumentStore.getState().filePath).toBe('C:/work/B.ora');
       } else expect(useDocumentStore.getState().layers).toBe(initial);
       expect(useFileStore.getState().isLoading).toBe(false);
@@ -1042,6 +1068,7 @@ describe('file store autosave and startup restore', () => {
   );
 
   it('dismisses the previous canvas recovery head only on clean exit after switching files', async () => {
+    const draft = mockDraftStore();
     seedSingleRasterDocument();
     markLayerContentChanged('layer_1');
     (window as ExportWindow).__getLayerImagePng = vi.fn().mockResolvedValue({
@@ -1050,6 +1077,7 @@ describe('file store autosave and startup restore', () => {
     });
     expect(await useFileStore.getState().runAutoSaveTick('idle')).toBe(true);
     expect(await useFileStore.getState().openPath('C:/work/other.ora')).toBe(true);
+    expect(draft).toHaveBeenCalledOnce();
     expect(getInvokeCalls('dismiss_workspace_recovery')).toHaveLength(0);
     expect(await useFileStore.getState().runAutoSaveTick('beforeunload', true)).toBe(true);
     expect(getInvokeCalls('dismiss_workspace_recovery')[0]?.[1]).toEqual({

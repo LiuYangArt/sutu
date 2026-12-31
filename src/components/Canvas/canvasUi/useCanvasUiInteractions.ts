@@ -1,3 +1,4 @@
+import { quickColor, lastColor, contextMenu } from '@/document/interactionActions';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   dispatchGlobalContextMenuOpened,
@@ -257,25 +258,14 @@ export function useCanvasUiInteractions({
   }, [isBrushQuickPanelTool]);
 
   useEffect(() => {
-    const win = window as Window & {
-      __canvasOpenContextMenu?: (x: number, y: number) => void;
-    };
-    win.__canvasOpenContextMenu = openCurrentContextMenu;
-    return () => {
-      delete win.__canvasOpenContextMenu;
-    };
+    return contextMenu.register(openCurrentContextMenu);
   }, [openCurrentContextMenu]);
-
   useEffect(() => {
-    const win = window as Window & {
-      __canvasOpenColorQuickPanel?: (x: number, y: number) => void;
-      __canvasOpenColorQuickPanelAtLastPointer?: () => void;
-    };
-    win.__canvasOpenColorQuickPanel = openColorQuickPanel;
-    win.__canvasOpenColorQuickPanelAtLastPointer = openColorQuickPanelAtLastPointer;
+    const release = quickColor.register(openColorQuickPanel);
+    const end = lastColor.register(openColorQuickPanelAtLastPointer);
     return () => {
-      delete win.__canvasOpenColorQuickPanel;
-      delete win.__canvasOpenColorQuickPanelAtLastPointer;
+      release();
+      end();
     };
   }, [openColorQuickPanel, openColorQuickPanelAtLastPointer]);
 

@@ -1,3 +1,11 @@
+import { copyImage } from '@/document/interactionActions';
+const releases: Array<() => void> = [];
+import {
+  alphaSelection,
+  beforeSwitch,
+  blendPreview,
+  transformDialog,
+} from '@/document/interactionActions';
 import {
   registerCanvasMutationGuard,
   resetCanvasMutationGuardForTests,
@@ -27,16 +35,8 @@ describe('LayerPanel multi selection', () => {
   beforeEach(() => {
     useDocumentStore.getState().reset();
     useToastStore.setState({ toasts: [] });
-    const win = window as Window & {
-      __canvasPreviewLayerBlendMode?: (ids: string[], value: Layer['blendMode']) => number;
-      __canvasClearLayerBlendModePreview?: () => number;
-      __canvasCommitTransformBeforeLayerSwitch?: (nextLayerId: string) => Promise<boolean>;
-    };
-    delete win.__canvasPreviewLayerBlendMode;
-    delete win.__canvasClearLayerBlendModePreview;
-    delete win.__canvasCommitTransformBeforeLayerSwitch;
     resetCanvasMutationGuardForTests();
-
+    releases.splice(0).forEach((fn) => fn());
     const layers: Layer[] = [
       createLayer('layer_a', 'A'),
       createLayer('layer_b', 'B', { isBackground: true }),
@@ -123,8 +123,8 @@ describe('LayerPanel multi selection', () => {
 
   it('invokes canvas free transform entry from context menu', () => {
     const openTransformSpy = vi.fn(() => true);
-    const win = window as Window & { __canvasOpenFreeTransform?: () => boolean };
-    win.__canvasOpenFreeTransform = openTransformSpy;
+
+    releases.push(transformDialog.register(openTransformSpy));
 
     render(<LayerPanel />);
     const items = screen.getAllByTestId('layer-item');
@@ -141,8 +141,7 @@ describe('LayerPanel multi selection', () => {
 
   it('invokes canvas copy image entry from context menu', () => {
     const copyImageSpy = vi.fn();
-    const win = window as Window & { __canvasCopyImage?: () => void };
-    win.__canvasCopyImage = copyImageSpy;
+    releases.push(copyImage.register(copyImageSpy));
 
     render(<LayerPanel />);
     const items = screen.getAllByTestId('layer-item');
@@ -251,12 +250,8 @@ describe('LayerPanel multi selection', () => {
   it('previews blend mode on hover and clears preview when leaving dropdown', () => {
     const previewSpy = vi.fn(() => 1);
     const clearSpy = vi.fn(() => 1);
-    const win = window as Window & {
-      __canvasPreviewLayerBlendMode?: (ids: string[], value: Layer['blendMode']) => number;
-      __canvasClearLayerBlendModePreview?: () => number;
-    };
-    win.__canvasPreviewLayerBlendMode = previewSpy;
-    win.__canvasClearLayerBlendModePreview = clearSpy;
+
+    releases.push(blendPreview.register({ preview: previewSpy, clear: clearSpy }));
 
     render(<LayerPanel />);
 
@@ -274,10 +269,8 @@ describe('LayerPanel multi selection', () => {
 
   it('commits active free transform before switching layer', async () => {
     const commitSpy = vi.fn(async () => true);
-    const win = window as Window & {
-      __canvasCommitTransformBeforeLayerSwitch?: (nextLayerId: string) => Promise<boolean>;
-    };
-    win.__canvasCommitTransformBeforeLayerSwitch = commitSpy;
+
+    releases.push(beforeSwitch.register(commitSpy));
 
     render(<LayerPanel />);
 
@@ -292,10 +285,8 @@ describe('LayerPanel multi selection', () => {
 
   it('blocks layer switch when free transform auto-commit fails', async () => {
     const commitSpy = vi.fn(async () => false);
-    const win = window as Window & {
-      __canvasCommitTransformBeforeLayerSwitch?: (nextLayerId: string) => Promise<boolean>;
-    };
-    win.__canvasCommitTransformBeforeLayerSwitch = commitSpy;
+
+    releases.push(beforeSwitch.register(commitSpy));
 
     render(<LayerPanel />);
 
@@ -319,7 +310,7 @@ describe('LayerPanel multi selection', () => {
 
   it('loads alpha selection on Ctrl+thumbnail click without changing layer selection', () => {
     const loadAlphaSpy = vi.fn(async () => 'applied' as const);
-    window.__canvasLoadLayerAlphaSelection = loadAlphaSpy;
+    releases.push(alphaSelection.register(loadAlphaSpy));
 
     render(<LayerPanel />);
     const thumbnails = screen.getAllByTestId('layer-thumbnail');
@@ -334,12 +325,12 @@ describe('LayerPanel multi selection', () => {
     expect(state.layerSelectionAnchorId).toBe('layer_d');
     expect(useToastStore.getState().toasts).toHaveLength(0);
 
-    delete window.__canvasLoadLayerAlphaSelection;
+    releases.pop()?.();
   });
 
   it('treats Meta+thumbnail click the same as Ctrl', () => {
     const loadAlphaSpy = vi.fn(async () => 'applied' as const);
-    window.__canvasLoadLayerAlphaSelection = loadAlphaSpy;
+    releases.push(alphaSelection.register(loadAlphaSpy));
 
     render(<LayerPanel />);
     const thumbnails = screen.getAllByTestId('layer-thumbnail');
@@ -349,12 +340,12 @@ describe('LayerPanel multi selection', () => {
     expect(loadAlphaSpy).toHaveBeenCalledWith('layer_b');
     expect(useDocumentStore.getState().activeLayerId).toBe('layer_d');
 
-    delete window.__canvasLoadLayerAlphaSelection;
+    releases.pop()?.();
   });
 
   it('loads alpha for hidden layers too', () => {
     const loadAlphaSpy = vi.fn(async () => 'applied' as const);
-    window.__canvasLoadLayerAlphaSelection = loadAlphaSpy;
+    releases.push(alphaSelection.register(loadAlphaSpy));
     useDocumentStore.setState((state) => ({
       layers: state.layers.map((layer) =>
         layer.id === 'layer_b' ? { ...layer, visible: false } : layer
@@ -367,12 +358,12 @@ describe('LayerPanel multi selection', () => {
 
     expect(loadAlphaSpy).toHaveBeenCalledWith('layer_b');
 
-    delete window.__canvasLoadLayerAlphaSelection;
+    releases.pop()?.();
   });
 
   it('keeps range selection on Shift+thumbnail click', () => {
     const loadAlphaSpy = vi.fn(async () => 'applied' as const);
-    window.__canvasLoadLayerAlphaSelection = loadAlphaSpy;
+    releases.push(alphaSelection.register(loadAlphaSpy));
 
     render(<LayerPanel />);
     const thumbnails = screen.getAllByTestId('layer-thumbnail');
@@ -381,12 +372,12 @@ describe('LayerPanel multi selection', () => {
     expect(loadAlphaSpy).not.toHaveBeenCalled();
     expect(useDocumentStore.getState().selectedLayerIds).toEqual(['layer_d', 'layer_c']);
 
-    delete window.__canvasLoadLayerAlphaSelection;
+    releases.pop()?.();
   });
 
   it('ignores Ctrl+Shift+thumbnail for alpha loading and keeps row semantics', () => {
     const loadAlphaSpy = vi.fn(async () => 'applied' as const);
-    window.__canvasLoadLayerAlphaSelection = loadAlphaSpy;
+    releases.push(alphaSelection.register(loadAlphaSpy));
 
     render(<LayerPanel />);
     const thumbnails = screen.getAllByTestId('layer-thumbnail');
@@ -395,7 +386,7 @@ describe('LayerPanel multi selection', () => {
     expect(loadAlphaSpy).not.toHaveBeenCalled();
     expect(useDocumentStore.getState().selectedLayerIds).toEqual(['layer_d', 'layer_c', 'layer_b']);
 
-    delete window.__canvasLoadLayerAlphaSelection;
+    releases.pop()?.();
   });
 
   it('shows an error toast when the canvas bridge is missing', () => {
