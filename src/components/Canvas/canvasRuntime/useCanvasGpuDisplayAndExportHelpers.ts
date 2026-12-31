@@ -1,3 +1,5 @@
+import { registerRegionReader } from '@/document/patch';
+import { encodeImageDataToPngBytes } from '@/utils/pngEncode';
 import { waitForCanvasEdits } from '../layerOperations/canvasEditOrder';
 import { useCallback, useEffect, type MutableRefObject, type RefObject } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
@@ -290,6 +292,28 @@ export function useCanvasGpuDisplayAndExportHelpers({
     compositeAndRender,
     tilingPreviewLayout,
   });
+
+  useEffect(
+    () =>
+      registerRegionReader(async (layerId, region) => {
+        const renderer = layerRendererRef.current;
+        if (!renderer) throw Error('NO_RENDERER');
+        await waitForCanvasEdits(layerRendererRef);
+        if (renderer !== layerRendererRef.current) throw Error('STALE_SNAPSHOT');
+        const gpu = gpuRendererRef.current;
+        if (gpuDisplayActive && !gpu) throw Error('DEVICE_LOST');
+        const image =
+          gpuDisplayActive && gpu
+            ? await gpu.readbackLayerExport({ layerId, region })
+            : renderer.getLayerImageData(layerId, region);
+        if (!image || image.width !== region.width || image.height !== region.height)
+          throw Error('INVALID_REGION');
+        const bytes = await encodeImageDataToPngBytes(image);
+        if (!bytes) throw Error('ENCODE_FAILED');
+        return bytes;
+      }),
+    [layerRendererRef, gpuDisplayActive, gpuRendererRef]
+  );
 
   const exportGpuLayerImageData = useCallback(
     async (layerId: string, purpose?: 'recovery'): Promise<ImageData | null> => {

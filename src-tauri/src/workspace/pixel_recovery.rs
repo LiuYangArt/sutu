@@ -2,7 +2,7 @@ use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use std::io::Cursor;
 
-// A single absolute rectangle per checkpoint. Newer revisions must retain its footprint.
+// Absolute RGBA rectangles replay in commit order.
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PixelPatch {
@@ -49,8 +49,8 @@ impl PixelPatch {
         }
         Ok(())
     }
-    pub fn apply(&self, png: &[u8], w: u32, h: u32) -> Result<Vec<u8>, String> {
-        if !self.valid(w, h) {
+    pub fn apply_all(patches: &[&Self], png: &[u8], w: u32, h: u32) -> Result<Vec<u8>, String> {
+        if !patches.iter().all(|p| p.valid(w, h)) {
             return Err("Invalid recovery region".into());
         }
         let reader = image::ImageReader::with_format(Cursor::new(png), image::ImageFormat::Png);
@@ -60,10 +60,12 @@ impl PixelPatch {
         let mut decoded = image::load_from_memory_with_format(png, image::ImageFormat::Png)
             .map_err(|e| e.to_string())?
             .into_rgba8();
-        let stride = self.width as usize * 4;
-        for (row, src) in self.rgba.chunks_exact(stride).enumerate() {
-            let start = ((self.y as usize + row) * w as usize + self.x as usize) * 4;
-            decoded.as_mut()[start..start + stride].copy_from_slice(src);
+        for patch in patches {
+            let stride = patch.width as usize * 4;
+            for (row, src) in patch.rgba.chunks_exact(stride).enumerate() {
+                let start = ((patch.y as usize + row) * w as usize + patch.x as usize) * 4;
+                decoded.as_mut()[start..start + stride].copy_from_slice(src);
+            }
         }
         let mut out = Cursor::new(Vec::new());
         decoded

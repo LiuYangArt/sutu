@@ -111,6 +111,16 @@ node scripts/v2/patch-stdio.mjs --allow-fixture-write
 
 证据位于 artifacts/v2/macos/round7。patch-final.log 包含 stdio 测试与三次独立应用启动结果，audit.log 和 integrity.log 记录授权及数据库检查。原始会话分别为 artifacts/v2/tauri/patch-FVVZv0、patch-rFIBZV、patch-757zqZ。最后一组只在初始状态触发完整保存。四次逐字节比对活动图层 PNG 与恢复 PNG 的解码结果，每次 262144 字节，检查点保持 ws_bench_6b364d5a1a5d0dd0，历史深度为 1、2、1、2，日志序号最终为 3。v2.log、panel-final.log、workspace.log、large.log 和 strict-final.log 对应自动回归。未复测真实笔、Present 或 Windows 真机。
 
+### 第八轮 · 本地逐次授权、区域读回和多层恢复
+
+在图层面板选中未锁定的非背景光栅层，完成选区后打开「用 PNG 替换选区」按钮。选择本地 PNG 并按读取按钮，核对目标图层、版本、选区范围和前后图像。只有再次确认才把结果按原始 R8 蒙版写入当前层，形成一条历史。默认等比覆盖，也可选完整适配。预览限当前图层，不包含其余图层合成效果。正式入口不启动 MCP、网络或生成服务。第七轮的 stdio 工具仍只接受隔离画布。
+
+- `src/components/LayerPanel/PatchDialog.tsx` 和 `src/document/patchApproval.ts` 每次打开都创建独立授权。取消、Esc、关闭、失效、完成均终止授权。读取和发布分别核对文档身份、代次、修订、图层、选区及设备。文件限 8 MiB，PNG 和选区各限 1,048,576 像素、单边 8192。每个对话框仅一个快照、一个待置入结果，快照有效 30 秒。内存保留最近 128 条事件，不含路径、文件名或像素。尚无永久授权、外部插件沙箱或跨会话资产库。
+- `src/document/localApi.ts` 的 selection 快照直接调用挂载画布的区域读取器。局部接口限 4,194,304 像素，完整导出原有上限不变。CPU 读取矩形，GPU 仅请求相交瓦片并按纹理起点和行对齐复制。模拟 8192² 画布上跨四块瓦片的 4×2 选区只读回两块有内容的瓦片。该测试验证寻址与分配，未测真实 8K GPU 延迟。提交和历史仍需 GPU 同步。
+- `src-tauri/src/workspace/layer_recovery.rs` 兼容读取 schema 1、2。schema 3 在同一检查点内按提交顺序应用绝对矩形，仅合并同层同位置同尺寸的旧记录。每层只解码一次，全部成功后发布。最多 4 层、8 个矩形、合计 65,536 像素，底图每层至多 16,777,216 像素，要求无偏移可编辑光栅层。超过预算保留上次可恢复状态，后续依赖下一次完整自动保存。独立 Rust 子进程写入两层、重叠和替换区域，填满八个矩形，拒绝第九个后在未提交的 SQL 更新中直接退出。父进程两次重开均恢复最后确认的像素和属性。尚未验证掉电、应用整进程强杀或任意笔画日志。
+- `packages/contracts/board.ts` 是 Sutu 内可执行的协议 v1 参考实现。通过只读资产目录核对 ID、修订、尺寸和格式，支持 independent、full_version、region_patch。按板串行更新，保留最近 128 次确认，重复请求先查载荷再查板版本，版本冲突返回最新快照。来源修订独立于板版本。补丁必须携带 R8 资产引用和正确的逆矩阵映射，归一化单图批注投影到文档，世界坐标及跨图批注留在侧栏语义。测试包含 JSON 重开及冲突重试。当前只校验资产描述，未传输二进制、实现 daemon、连接外部项目或修改已有画板数据。
+- 复现用 `pnpm verify:v2`、`pnpm v2:patch`、`pnpm verify:strict`、`cargo test --locked --manifest-path src-tauri/Cargo.toml --lib workspace`，大画布单独用同一 cargo 命令把 workspace 替换为 `large_canvas_recovery_preserves_every_pixel -- --ignored`。日志在 `artifacts/v2/macos/round8/` 的 verify-v2.log、patch-final.log、strict-tree.log、workspace-final.log、large.log。打包 Tauri 隔离 UI 会话在 `artifacts/v2/tauri/patch-1PoeVX/`。WKWebView 用生成的文件和 DOM 点击验证无效输入、超限、预览、取消、过期拒绝与单次确认。基线、写入、撤销、重做各核对 262144 字节，检查点保持 ws_bench_6b364fe44e41ef8。未操作真实文档或系统文件选择器。
+
 ### 里程碑跟踪
 
 | 范围 | 当前交付 | 下一步与依赖 |
@@ -118,10 +128,10 @@ node scripts/v2/patch-stdio.mjs --allow-fixture-write
 | 宿主与输入 | 第 1 至 4 轮隔离原型、回放和采集校验 | 先补可审计的真实 Present 关联，再做双平台实笔、焦点和性能验收。默认宿主保持 Tauri |
 | 格式与构建 | 第 3 轮共享核心、ABR 和 WASM 边界 | 逐格式迁移剩余宿主适配，维持兼容文件和 ABI 回归 |
 | 四层写入口 | selection.clear、layer.opacity、layer.blendMode、属性历史、layer.fill、image.commit | 补通用历史、移动与多图层事务。移动需先区分既有浮动历史失败 |
-| 保存与恢复 | 已提交检查点、图层属性、单区域像素增量 | 扩展多区域原子发布、空间预算、掉电与重启验证 |
-| API、AI 与 SDK | 本地查询、局部快照、置入、隔离 stdio MCP 与审计 | 用户文档需显式授权、预览、撤权与资产保留。先做隔离回归 |
+| 保存与恢复 | 检查点、属性和有界多层像素日志、子进程中断恢复 | 扩展大底图瓦片检查点、超限转存和整应用中断测试 |
+| API、AI 与 SDK | 本地 PNG 逐次授权、选区预览和置入、隔离 stdio MCP | 先做新图层事务和跨会话资产清理，外部客户端仍需独立身份和授权 |
 | UI 原语 | 不透明度输入、混合模式选项、历史跳转接口 | 补对话框与面板生命周期，保留键盘和可访问性测试 |
-| ArtBoard | 本轮未接入外部项目 | 等待 SDK 权限、独立进程协议与隔离测试，再单独交付 daemon 和插件 |
+| ArtBoard | Sutu 内 v1 增量操作、资产校验、幂等重试和坐标合同 | 独立验证资产字节、裁切变换和旧数据适配。daemon 与插件另行交付 |
 
 ### 真机入口和证据门槛
 

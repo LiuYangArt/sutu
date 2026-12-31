@@ -30,17 +30,7 @@ function metadata(layers: Cursor['layers']) {
 export function beginPixelEdit(id: string, region: Rect) {
   const base = cursor;
   if (!base) return;
-  const { pixel } = base;
-  if (
-    region.width * region.height > 65536 ||
-    base.width * base.height > 16777216 ||
-    (pixel &&
-      (pixel.layerId !== id ||
-        pixel.x !== region.x ||
-        pixel.y !== region.y ||
-        pixel.width !== region.width ||
-        pixel.height !== region.height))
-  ) {
+  if (region.width * region.height > 65536 || base.width * base.height > 16777216) {
     cursor = undefined;
     return;
   }
@@ -90,7 +80,7 @@ export function beginLayerEdit() {
       return;
     }
     const request = {
-      schema: base.pixel ? 2 : 1,
+      schema: base.pixel ? 3 : 1,
       pixel: base.pixel,
       checkpointId: base.checkpointId,
       docId: base.target.docId,

@@ -1,3 +1,4 @@
+import { PatchButton } from './PatchDialog';
 import { BlendModeOptions } from '@/components/BlendModeOptions';
 import { OpacityRange } from '@/components/OpacityRange';
 import { dispatchLayerAction } from '@/document/actions';
@@ -1037,6 +1038,11 @@ export function LayerPanel(): JSX.Element {
           >
             {activeLayer?.locked ? <Lock size={16} /> : <Unlock size={16} />}
           </button>
+          <PatchButton
+            editable={
+              activeLayer?.type === 'raster' && !activeLayer.locked && !activeLayer.isBackground
+            }
+          />
           <button
             className="toolbar-btn danger"
             onClick={handleDeleteActiveLayer}

@@ -1,4 +1,4 @@
-import { cropSnapshot, placeImage, type ResultImage } from './patch';
+import { readRegion, placeImage, type ResultImage } from './patch';
 import { authorize, type Authority } from '../../packages/contracts/access';
 import { checkPlacement, patchToSource } from '../../packages/contracts/snapshot';
 import { useDocumentStore } from '@/stores/document';
@@ -146,18 +146,26 @@ export function createLocalApi(authority: () => Authority, now = () => performan
     const { doc, selection, target, t } = state;
     if (!doc.layers.some((l) => l.id === target.layerId && l.type === 'raster'))
       throw Error('UNSUPPORTED_LAYER');
-    if (doc.width * doc.height > 16777216) throw Error('LIMIT');
+    if (
+      local &&
+      state.view.selectionBounds &&
+      state.view.selectionBounds.width * state.view.selectionBounds.height > 4194304
+    )
+      throw Error('LIMIT');
+    if (!local && doc.width * doc.height > 16777216) throw Error('LIMIT');
     const mask = maskFor(state);
     if (local && (!mask || !state.view.selectionBounds)) throw Error('NO_SELECTION');
     const region = local
       ? state.view.selectionBounds!
       : { x: 0, y: 0, width: doc.width, height: doc.height };
-    const png = await getCanvasLayerPng(target.layerId, 'recovery');
+    const png = local
+      ? { bytes: await readRegion(target.layerId, region) }
+      : await getCanvasLayerPng(target.layerId, 'recovery');
     check('layer.snapshot');
     if (!unchanged(state, inspectState())) throw Error('STALE_SNAPSHOT');
     if (!png?.bytes.length || png.bytes.length + (mask?.length ?? 0) > 64 * 1024 * 1024)
       throw Error('ASSET_UNAVAILABLE');
-    const bytes = local ? await cropSnapshot(png.bytes, region) : png.bytes.slice();
+    const bytes = png.bytes.slice();
     const lease = {
       ...target,
       baseRevision: t.expectedRevision,

@@ -20,28 +20,28 @@ export function placeImage(p: Placement) {
   return handler?.(p) ?? Promise.resolve(false);
 }
 
-export async function cropSnapshot(bytes: Uint8Array, region: Rect) {
-  const bitmap = await createImageBitmap(new Blob([bytes.slice()], { type: 'image/png' }));
-  try {
-    const canvas = document.createElement('canvas');
-    const { x, y, width, height } = region;
-    if (x + width > bitmap.width || y + height > bitmap.height) throw Error('INVALID_REGION');
-    canvas.width = width;
-    canvas.height = height;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) throw Error('NO_CONTEXT');
-    ctx.drawImage(bitmap, x, y, width, height, 0, 0, width, height);
-    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
-    if (!blob) throw Error('ENCODE_FAILED');
-    return new Uint8Array(await blob.arrayBuffer());
-  } finally {
-    bitmap.close();
-  }
+type RegionReader = (id: string, region: Rect) => Promise<Uint8Array>;
+let reader: RegionReader | undefined;
+export function registerRegionReader(next: RegionReader) {
+  reader = next;
+  return () => {
+    if (reader === next) reader = undefined;
+  };
+}
+export async function readRegion(id: string, region: Rect) {
+  const active = reader;
+  if (!active) throw Error('NO_RENDERER');
+  const bytes = await active(id, region);
+  if (active !== reader) throw Error('STALE_SNAPSHOT');
+  return bytes;
 }
 
 // Replace inside the original R8 mask, interpolating premultiplied colors once.
 // Nearest pixel centers. Fit leaves uncovered destination pixels unchanged.
-export function stagePlacement(before: ImageData, { region, mask, image, policy }: Placement) {
+export function stagePlacement(
+  before: ImageData,
+  { region, mask, image, policy }: Omit<Placement, 'target'>
+) {
   const { width: w, height: h } = region;
   const { width: sw, height: sh, rgba } = image;
   if (

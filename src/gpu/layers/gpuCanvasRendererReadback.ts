@@ -43,6 +43,7 @@ export interface ReadbackTarget {
 }
 
 export interface ReadbackLayerExportParams {
+  region?: { x: number; y: number; width: number; height: number };
   layerId: string;
   chunkSize?: number;
   targetCtx?: CanvasRenderingContext2D;
@@ -210,31 +211,52 @@ export async function readbackLayerExport(
   ctx: GpuCanvasRendererReadbackContext,
   params: ReadbackLayerExportParams
 ): Promise<ImageData> {
-  const { layerId, targetCtx } = params;
-  const out = new Uint8ClampedArray(ctx.width * ctx.height * 4);
-
-  ctx.ensureEvictedTilesResident?.(layerId);
-  const allocatedTiles = ctx.layerStore
-    .listTiles(layerId)
-    .map((tile) => tile.coord)
-    .sort((a, b) => a.y - b.y || a.x - b.x);
-  recordLastGpuLayerReadbackTileCount(layerId, allocatedTiles.length);
-
-  for (const coord of allocatedTiles) {
-    const rect = ctx.layerStore.getTileRect(coord);
-    if (rect.width <= 0 || rect.height <= 0) continue;
+  const { layerId, targetCtx, region } = params;
+  const { x, y, width, height } = region ?? { x: 0, y: 0, width: ctx.width, height: ctx.height };
+  if (
+    ![x, y, width, height].every(Number.isSafeInteger) ||
+    x < 0 ||
+    y < 0 ||
+    width <= 0 ||
+    height <= 0 ||
+    x + width > ctx.width ||
+    y + height > ctx.height
+  )
+    throw Error('INVALID_REGION');
+  const out = new Uint8ClampedArray(width * height * 4);
+  const requested = region
+    ? ctx.getTilesForRect({ left: x, top: y, right: x + width, bottom: y + height })
+    : undefined;
+  ctx.ensureEvictedTilesResident?.(layerId, requested);
+  const coords =
+    requested ??
+    ctx.layerStore
+      .listTiles(layerId)
+      .map((tile) => tile.coord)
+      .sort((a, b) => a.y - b.y || a.x - b.x);
+  let count = 0;
+  for (const coord of coords) {
     const tile = ctx.layerStore.getTile(layerId, coord);
     if (!tile) continue;
+    const r = ctx.layerStore.getTileRect(coord);
+    const left = Math.max(x, r.originX),
+      top = Math.max(y, r.originY);
+    const w = Math.min(x + width, r.originX + r.width) - left,
+      h = Math.min(y + height, r.originY + r.height) - top;
+    if (w <= 0 || h <= 0) continue;
+    count++;
     await readbackTextureRectToImageData(ctx, {
       texture: tile.texture,
-      rect,
+      rect: { originX: left - x, originY: top - y, width: w, height: h },
+      source: { x: left - r.originX, y: top - r.originY },
+      destWidth: width,
       out,
       destroyTextureAfterReadback: false,
     });
   }
-
-  const image = new ImageData(out, ctx.width, ctx.height);
-  targetCtx?.putImageData(image, 0, 0);
+  recordLastGpuLayerReadbackTileCount(layerId, count);
+  const image = new ImageData(out, width, height);
+  targetCtx?.putImageData(image, x, y);
   return image;
 }
 
@@ -330,6 +352,8 @@ async function readbackTextureRectToImageData(
   args: {
     texture: GPUTexture;
     rect: TileRect;
+    source?: { x: number; y: number };
+    destWidth?: number;
     out: Uint8ClampedArray;
     destroyTextureAfterReadback: boolean;
   }
@@ -346,7 +370,7 @@ async function readbackTextureRectToImageData(
   try {
     const encoder = ctx.device.createCommandEncoder();
     encoder.copyTextureToBuffer(
-      { texture, origin: { x: 0, y: 0 } },
+      { texture, origin: args.source ?? { x: 0, y: 0 } },
       { buffer: readbackBuffer, bytesPerRow },
       [rect.width, rect.height]
     );
@@ -359,7 +383,7 @@ async function readbackTextureRectToImageData(
       width: rect.width,
       height: rect.height,
       dest: out,
-      destWidth: ctx.width,
+      destWidth: args.destWidth ?? ctx.width,
       destX: rect.originX,
       destY: rect.originY,
     });

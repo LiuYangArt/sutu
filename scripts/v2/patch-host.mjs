@@ -1,3 +1,4 @@
+import { exerciseUi } from './patch-ui.mjs';
 import { getCanvasLayerPng } from '/src/stores/fileCanvasExport.ts';
 import { waitForDesktopPersistIdle } from '/src/stores/desktopPersistenceQueue.ts';
 // Entry point injected only into the bundled phase0-probe fixture.
@@ -88,6 +89,7 @@ async function start() {
   const inspect = () => call({ op: 'document.inspect', version: 1 });
   async function run({ name, args }) {
     guard();
+    if (selfTest && write && name === 'ui') return exerciseUi();
     if (name === 'inspect') return inspect();
     if (name === 'snapshot') {
       const { target } = await inspect();

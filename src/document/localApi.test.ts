@@ -139,7 +139,7 @@ it('rechecks revocation at publication and rejects unknown fields and target cha
 
 it('binds staged bytes to one asset, permits recovery after selection drift, and releases it', async () => {
   const patch = await import('./patch');
-  const crop = vi.spyOn(patch, 'cropSnapshot').mockResolvedValue(new Uint8Array([5, 6]));
+  const crop = patch.registerRegionReader(async () => new Uint8Array([5, 6]));
   try {
     host.capabilities = [...host.capabilities, 'image.stage', 'image.commit'];
     const { call, query } = await setup();
@@ -176,6 +176,6 @@ it('binds staged bytes to one asset, permits recovery after selection drift, and
     await call({ ...ref, op: 'snapshot.release' });
     await expect(call(readResult)).rejects.toThrow('UNKNOWN_ASSET');
   } finally {
-    crop.mockRestore();
+    crop();
   }
 });

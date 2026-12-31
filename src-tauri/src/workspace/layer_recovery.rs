@@ -31,8 +31,31 @@ pub struct LayerRevision {
 
 #[derive(Serialize, Deserialize)]
 struct Journal {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    prior: Vec<PixelPatch>,
     latest: LayerRevision,
     values: BTreeMap<String, Property>,
+}
+
+fn valid_schema(r: &LayerRevision) -> bool {
+    matches!((r.schema, r.pixel.is_some()), (1, false) | (2 | 3, true))
+}
+
+impl Journal {
+    fn patches(&self) -> impl Iterator<Item = &PixelPatch> {
+        self.prior.iter().chain(self.latest.pixel.iter())
+    }
+    fn within_budget(&self) -> bool {
+        (self.latest.schema == 3 || self.prior.is_empty())
+            && self.prior.len() < 8
+            && self.patches().map(|p| p.rgba.len()).sum::<usize>() <= 65536 * 4
+            && self
+                .patches()
+                .map(|p| &p.layer_id)
+                .collect::<HashSet<_>>()
+                .len()
+                <= 4
+    }
 }
 
 fn valid(p: &Property) -> bool {
@@ -87,7 +110,8 @@ fn read(db: &Connection, base: &str) -> Result<Option<Journal>, String> {
         return Err("Damaged recovery journal".into());
     }
     let j: Journal = serde_json::from_str(&json).map_err(|e| e.to_string())?;
-    if j.latest.schema != if j.latest.pixel.is_some() { 2 } else { 1 }
+    if !valid_schema(&j.latest)
+        || !j.within_budget()
         || j.latest.checkpoint_id != base
         || j.values
             .iter()
@@ -103,7 +127,7 @@ pub fn append_layer_revision(request: LayerRevision) -> Result<u64, String> {
 }
 
 pub(super) fn append(path: &Path, request: LayerRevision) -> Result<u64, String> {
-    if request.schema != if request.pixel.is_some() { 2 } else { 1 }
+    if !valid_schema(&request)
         || request.doc_id.is_empty()
         || request.doc_id.len() > 128
         || request.epoch == 0
@@ -128,6 +152,7 @@ pub(super) fn append(path: &Path, request: LayerRevision) -> Result<u64, String>
     {
         return Err("Superseded recovery checkpoint".into());
     }
+    let mut prior = Vec::new();
     let mut values = match read(&tx, base)? {
         Some(j) if j.latest == request => return Ok(request.revision),
         Some(j)
@@ -135,13 +160,19 @@ pub(super) fn append(path: &Path, request: LayerRevision) -> Result<u64, String>
                 && j.latest.epoch == request.epoch
                 && j.latest.revision == request.expected_revision =>
         {
-            if let Some(previous) = &j.latest.pixel {
-                if !request
-                    .pixel
-                    .as_ref()
-                    .is_some_and(|p| previous.same_region(p))
-                {
-                    return Err("Changed journal region".into());
+            if j.latest.schema > request.schema {
+                return Err("Recovery schema downgrade".into());
+            }
+            prior = j.prior;
+            if let Some(previous) = j.latest.pixel {
+                let next = request.pixel.as_ref().ok_or("Missing pixel")?;
+                if !previous.same_region(next) {
+                    if request.schema != 3 {
+                        return Err("Changed journal region".into());
+                    }
+                    // Only an exact absolute replacement supersedes an earlier rectangle.
+                    prior.retain(|p| !p.same_region(next));
+                    prior.push(previous);
                 }
             }
             j.values
@@ -171,9 +202,13 @@ pub(super) fn append(path: &Path, request: LayerRevision) -> Result<u64, String>
     }
     let revision = request.revision;
     let journal = Journal {
+        prior,
         latest: request,
         values,
     };
+    if !journal.within_budget() {
+        return Err("Pixel journal budget exceeded".into());
+    }
     let json = serde_json::to_string(&journal).map_err(|e| e.to_string())?;
     let digest = hex_encode(Sha256::digest(json.as_bytes()));
     tx.execute(
@@ -197,18 +232,29 @@ pub(super) fn replay(
     if ids.len() != project.layers.len() || !j.values.keys().all(|id| ids.contains(id)) {
         return Err("Invalid recovery layer identity".into());
     }
-    if let Some(p) = &j.latest.pixel {
+    let mut groups = BTreeMap::<&str, Vec<&PixelPatch>>::new();
+    for p in j.patches() {
         p.check(db, base)?;
-        let layer = project
+        groups.entry(&p.layer_id).or_default().push(p);
+    }
+    let mut staged = Vec::new();
+    for (id, patches) in groups {
+        let index = project
             .layers
-            .iter_mut()
-            .find(|l| l.id == p.layer_id)
+            .iter()
+            .position(|l| l.id == id)
             .ok_or("Missing pixel layer")?;
-        let bytes = layer
+        let bytes = project.layers[index]
             .layer_png_bytes
             .as_deref()
             .ok_or("Missing pixel source")?;
-        layer.layer_png_bytes = Some(p.apply(bytes, project.width, project.height)?);
+        staged.push((
+            index,
+            PixelPatch::apply_all(&patches, bytes, project.width, project.height)?,
+        ));
+    }
+    for (index, bytes) in staged {
+        project.layers[index].layer_png_bytes = Some(bytes);
     }
     for layer in &mut project.layers {
         if let Some(p) = j.values.get(&layer.id) {
