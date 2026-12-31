@@ -1,3 +1,4 @@
+import { waitForCanvasEdits } from './layerOperations/canvasEditOrder';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useTabletStore } from '@/stores/tablet';
 import { isAppExitBlockingInput } from '@/stores/appExit';
@@ -609,6 +610,7 @@ export function usePointerHandlers({
       canvasY: number,
       sampleSize: EyedropperSampleSize
     ): Promise<string | null> => {
+      await waitForCanvasEdits(layerRendererRef);
       const x = Math.floor(canvasX);
       const y = Math.floor(canvasY);
       if (x < 0 || x >= width || y < 0 || y >= height) return null;

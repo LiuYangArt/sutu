@@ -1,7 +1,7 @@
 import { updateWhenLayerReady } from './canvasRuntime/gpuBackgroundSyncScheduler';
 import { useCallback, useRef } from 'react';
 import { useSelectionStore } from '@/stores/selection';
-import { toNativeImageData } from '@/stores/compactSelectionMask';
+import { requestClear } from './layerOperations/clearSelectionRuntime';
 import { useDocumentStore, type Layer, type ResizeCanvasOptions } from '@/stores/document';
 import { createHistoryEntryId, type LayerPropsChange, useHistoryStore } from '@/stores/history';
 import { isZeroLengthGradient, renderGradientToImageData } from '@/utils/gradientRenderer';
@@ -51,6 +51,7 @@ export type {
 } from './layerOperations/types';
 
 export function useLayerOperations({
+  clearRuntime,
   layerRendererRef,
   activeLayerId,
   layers,
@@ -533,79 +534,22 @@ export function useLayerOperations({
   );
 
   // Clear selection content from active layer
-  const handleClearSelection = useCallback(() => {
-    if (!activeLayerId) return;
-    void (async () => {
-      await syncGpuLayerForHistory?.(activeLayerId);
-
-      const renderer = layerRendererRef.current;
-      if (!renderer) return;
-
-      // Check if layer is locked
-      const layerState = layers.find((l) => l.id === activeLayerId);
-      if (!layerState || layerState.locked) return;
-
-      const layer = renderer.getLayer(activeLayerId);
-      if (!layer) return;
-
-      onBeforeCanvasMutation?.();
-
-      // Check for active selection
-      const { hasSelection, selectionMask } = useSelectionStore.getState();
-      if (!hasSelection || !selectionMask) return;
-
-      // Capture before image for undo
-      const beforeImage = renderer.getLayerImageData(activeLayerId);
-      if (!beforeImage) return;
-
-      // Create temp canvas for the mask
-      const maskCanvas = document.createElement('canvas');
-      maskCanvas.width = width;
-      maskCanvas.height = height;
-      const maskCtx = maskCanvas.getContext('2d');
-      if (!maskCtx) return;
-
-      // Put the mask data
-      maskCtx.putImageData(toNativeImageData(selectionMask), 0, 0);
-
-      // Composite: Destination-Out to erase where mask is defined
-      const ctx = layer.ctx;
-      ctx.save();
-      ctx.globalCompositeOperation = 'destination-out';
-      ctx.drawImage(maskCanvas, 0, 0);
-      ctx.restore();
-
-      // Save to history
-      pushCpuStrokeHistory(activeLayerId, beforeImage, createHistoryEntryId('clear-selection'));
-      setDocumentDirty(true);
-
-      // Update thumbnail and re-render
-      markLayerDirty(activeLayerId);
-      updateThumbnail(activeLayerId);
-      compositeAndRender();
-    })();
-  }, [
-    activeLayerId,
-    layers,
-    width,
-    height,
-    pushCpuStrokeHistory,
-    markLayerDirty,
-    updateThumbnail,
-    compositeAndRender,
-    syncGpuLayerForHistory,
-    layerRendererRef,
-    onBeforeCanvasMutation,
-    syncGpuLayerForHistory,
-    setDocumentDirty,
-  ]);
-
   const updateHistoryThumbnail = useCallback(
     (id: string) =>
       updateWhenLayerReady(layerRendererRef, id, hasPendingGpuCpuSyncTiles, updateThumbnail),
     [layerRendererRef, hasPendingGpuCpuSyncTiles, updateThumbnail]
   );
+  const handleClearSelection = useCallback(
+    () => requestClear({
+      layerRendererRef, clearRuntime, markLayerDirty, compositeAndRender, onBeforeCanvasMutation,
+      syncGpuLayerForHistory, hasPendingGpuCpuSyncTiles, updateThumbnail: updateHistoryThumbnail,
+    }),
+    [layerRendererRef, clearRuntime, markLayerDirty, compositeAndRender, onBeforeCanvasMutation,
+      syncGpuLayerForHistory, hasPendingGpuCpuSyncTiles, updateHistoryThumbnail]
+  );
   const { handleUndo, handleRedo, jumpToHistoryIndex } = useLayerHistoryNavigation({
+    clearRuntime,
+    hasPendingGpuCpuSyncTiles,
     undo,
     redo,
     layers,

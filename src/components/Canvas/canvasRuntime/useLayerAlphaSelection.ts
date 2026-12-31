@@ -1,3 +1,4 @@
+import { waitForCanvasEdits } from '../layerOperations/canvasEditOrder';
 import { useEffect, useRef, type RefObject } from 'react';
 import type { GpuCanvasRenderer } from '@/gpu';
 import type { LayerRenderer } from '@/utils/layerRenderer';
@@ -85,6 +86,9 @@ export function useLayerAlphaSelection(params: UseLayerAlphaSelectionParams): vo
     };
 
     const loadLayerAlphaSelection = async (layerId: string): Promise<LayerAlphaSelectionStatus> => {
+      const prior = waitForCanvasEdits(paramsRef.current.layerRendererRef);
+      if (prior) await prior;
+      if (disposedRef.current) return 'stale';
       const { requestId, before } = useSelectionStore.getState().beginLayerAlphaSelection();
       inFlightRef.current = { requestId, before, phase: 'readback-or-mask' };
       const { width, height, gpuDisplayActive } = paramsRef.current;

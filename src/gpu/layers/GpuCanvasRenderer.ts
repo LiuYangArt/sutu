@@ -662,9 +662,11 @@ export class GpuCanvasRenderer {
   releaseTransformSources(sourceIds?: readonly string[]): void {
     releaseTransformSourceTextures(this.device, this.transformSourceTextures, sourceIds);
   }
+  hasLayerBaseline(layerId: string, revision: number): boolean {
+    return this.layerRevisions.get(layerId) === revision;
+  }
   syncEmptyLayer(layerId: string, revision: number): void {
-    const prevRevision = this.layerRevisions.get(layerId);
-    if (prevRevision === revision) return;
+    if (this.hasLayerBaseline(layerId, revision)) return;
     this.layerStore.removeLayer(layerId);
     this.layerStore.ensureLayer(layerId);
     this.layerRevisions.set(layerId, revision);
@@ -674,15 +676,13 @@ export class GpuCanvasRenderer {
 
   syncLayerFromCanvas(layerId: string, canvas: HTMLCanvasElement, revision: number): void {
     this.residencyHelper.rememberLayerCanvas(layerId, canvas);
-    const prevRevision = this.layerRevisions.get(layerId);
-    if (prevRevision === revision) return;
+    if (this.hasLayerBaseline(layerId, revision)) return;
     this.layerStore.uploadLayerFromCanvas(layerId, canvas);
     this.layerStore.unpinLayer(layerId);
     this.layerRevisions.set(layerId, revision);
     this.composedTileCache.markAllDirty();
     this.bumpLayerContentGeneration(layerId);
   }
-
   syncLayerTilesFromCanvas(layerId: string, canvas: HTMLCanvasElement, tiles: TileCoord[]): void {
     this.residencyHelper.rememberLayerCanvas(layerId, canvas);
     this.layerStore.uploadTilesFromCanvas(layerId, canvas, tiles);

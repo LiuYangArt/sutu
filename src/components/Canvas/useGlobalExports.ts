@@ -1,3 +1,4 @@
+import { waitForCanvasEdits } from './layerOperations/canvasEditOrder';
 import type { CanvasLayerPng } from '@/stores/fileCanvasExport';
 import { useEffect, useRef, type RefObject } from 'react';
 import {
@@ -729,6 +730,7 @@ export function useGlobalExports({
     };
 
     const finalizeFloatingSelectionForReadback = async (): Promise<void> => {
+      await waitForCanvasEdits(layerRendererRef);
       if (!floatingEditSessionStore.hasActive()) return;
       logMoveSelectionPerfDiag('flatten-forced', { reason: 'export-readback' });
       finalizeFloatingSelectionSession?.('export-readback');
@@ -781,6 +783,7 @@ export function useGlobalExports({
       purpose?: 'recovery'
     ): Promise<CanvasLayerPng | undefined> => {
       if (purpose !== 'recovery') await finalizeFloatingSelectionForReadback();
+      else await waitForCanvasEdits(layerRendererRef);
       if (exportGpuLayerImageData) {
         try {
           const readbackStart = performance.now();
@@ -836,6 +839,7 @@ export function useGlobalExports({
       layerId: string,
       tiles: ArtboardManagedDirtyTileCoord[]
     ): Promise<ArtboardManagedDirtyTileRasterPayload[]> => {
+      await waitForCanvasEdits(layerRendererRef);
       if (tiles.length === 0) {
         return [];
       }

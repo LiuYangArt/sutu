@@ -7,6 +7,11 @@ import type { LayerRenderer } from '@/utils/layerRenderer';
 import type { LayerPropsChange, StrokeEntry, StrokeSnapshotMode } from '@/stores/history';
 
 export interface UseLayerOperationsParams {
+  clearRuntime?: {
+    finish: () => Promise<void>;
+    busy: () => boolean;
+    upload: (id: string, tiles: { x: number; y: number }[]) => boolean;
+  };
   layerRendererRef: RefObject<LayerRenderer | null>;
   activeLayerId: string | null;
   layers: Layer[];

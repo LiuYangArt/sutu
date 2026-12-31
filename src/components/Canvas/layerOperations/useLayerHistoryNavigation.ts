@@ -1,3 +1,7 @@
+import { getDocumentSessionEpoch } from '@/stores/desktopWorkspaceState';
+import { replayClear } from './clearSelectionRuntime';
+import { orderCanvasEdit } from './canvasEditOrder';
+import type { UseLayerOperationsParams } from './types';
 import { useCallback, useRef } from 'react';
 import type React from 'react';
 import { useSelectionStore, type SelectionSnapshot } from '@/stores/selection';
@@ -22,6 +26,8 @@ function describeHistoryEntry(entry: HistoryEntry | null): object | null {
   return { type: entry.type };
 }
 interface UseLayerHistoryNavigationParams {
+  clearRuntime?: UseLayerOperationsParams['clearRuntime'];
+  hasPendingGpuCpuSyncTiles?: (id: string) => boolean;
   undo: ReturnType<typeof useHistoryStore.getState>['undo'];
   redo: ReturnType<typeof useHistoryStore.getState>['redo'];
   layers: Layer[];
@@ -41,6 +47,8 @@ interface UseLayerHistoryNavigationParams {
 }
 
 export function useLayerHistoryNavigation({
+  clearRuntime,
+  hasPendingGpuCpuSyncTiles,
   undo,
   redo,
   layers,
@@ -134,8 +142,37 @@ export function useLayerHistoryNavigation({
     },
     [compositeAndRender]
   );
+  const replay = useCallback(
+    (direction: 'undo' | 'redo') =>
+      replayClear(
+        {
+          layerRendererRef,
+          clearRuntime,
+          hasPendingGpuCpuSyncTiles,
+          markLayerDirty,
+          compositeAndRender,
+          updateThumbnail,
+          syncGpuLayerForHistory,
+        },
+        direction,
+        direction === 'undo' ? undo : redo
+      ),
+    [
+      layerRendererRef,
+      clearRuntime,
+      hasPendingGpuCpuSyncTiles,
+      markLayerDirty,
+      compositeAndRender,
+      updateThumbnail,
+      syncGpuLayerForHistory,
+      undo,
+      redo,
+    ]
+  );
   const applyUndoStep = useCallback(async (): Promise<boolean> => {
     onBeforeCanvasMutation?.('history-undo');
+    const clear = replay('undo');
+    if (clear) return clear;
     let entry = undo();
     while (entry) {
       while (entry && (entry.type === 'stroke' || entry.type === 'transform')) {
@@ -496,6 +533,7 @@ export function useLayerHistoryNavigation({
     return false;
   }, [
     undo,
+    replay,
     layers,
     onBeforeCanvasMutation,
     layerRendererRef,
@@ -510,6 +548,8 @@ export function useLayerHistoryNavigation({
 
   const applyRedoStep = useCallback(async (): Promise<boolean> => {
     onBeforeCanvasMutation?.('history-redo');
+    const clear = replay('redo');
+    if (clear) return clear;
     const entry = redo();
     if (!entry) return false;
 
@@ -775,6 +815,7 @@ export function useLayerHistoryNavigation({
     return true;
   }, [
     redo,
+    replay,
     onBeforeCanvasMutation,
     layerRendererRef,
     restorePoppedRedoEntry,
@@ -786,59 +827,76 @@ export function useLayerHistoryNavigation({
     updateThumbnailWithSize,
   ]);
 
+  const enqueue = useCallback(
+    (fn: () => Promise<boolean>) =>
+      orderCanvasEdit(
+        layerRendererRef,
+        async () => {
+          const epoch = getDocumentSessionEpoch();
+          const renderer = layerRendererRef.current;
+          if (clearRuntime) await clearRuntime.finish();
+          if (epoch !== getDocumentSessionEpoch() || renderer !== layerRendererRef.current)
+            return false;
+          return fn();
+        },
+        false
+      ),
+    [layerRendererRef, clearRuntime]
+  );
   const handleUndo = useCallback(() => {
     const startedAt = performance.now();
     operationStartedAtRef.current.undo = startedAt;
     logMoveSelectionPerfDiag('undo-start');
-    void applyUndoStep().finally(() => {
+    return enqueue(applyUndoStep).finally(() => {
       logMoveSelectionPerfPhaseEnd('undo-end', startedAt);
     });
-  }, [applyUndoStep]);
+  }, [applyUndoStep, enqueue]);
 
   const handleRedo = useCallback(() => {
     const startedAt = performance.now();
     operationStartedAtRef.current.redo = startedAt;
     logMoveSelectionPerfDiag('redo-start');
-    void applyRedoStep().finally(() => {
+    return enqueue(applyRedoStep).finally(() => {
       logMoveSelectionPerfPhaseEnd('redo-end', startedAt);
     });
-  }, [applyRedoStep]);
+  }, [applyRedoStep, enqueue]);
 
   const jumpToHistoryIndex = useCallback(
-    async (targetIndex: number): Promise<boolean> => {
-      if (!Number.isInteger(targetIndex)) return false;
+    (targetIndex: number): Promise<boolean> =>
+      enqueue(async () => {
+        if (!Number.isInteger(targetIndex)) return false;
 
-      const getCurrentIndex = (): number => useHistoryStore.getState().undoStack.length - 1;
-      const getMaxIndex = (): number => {
-        const state = useHistoryStore.getState();
-        return state.undoStack.length + state.redoStack.length - 1;
-      };
+        const getCurrentIndex = (): number => useHistoryStore.getState().undoStack.length - 1;
+        const getMaxIndex = (): number => {
+          const state = useHistoryStore.getState();
+          return state.undoStack.length + state.redoStack.length - 1;
+        };
 
-      const clampedTarget = Math.max(-1, Math.min(targetIndex, getMaxIndex()));
-      let currentIndex = getCurrentIndex();
-      if (clampedTarget === currentIndex) return true;
+        const clampedTarget = Math.max(-1, Math.min(targetIndex, getMaxIndex()));
+        let currentIndex = getCurrentIndex();
+        if (clampedTarget === currentIndex) return true;
 
-      if (clampedTarget < currentIndex) {
-        while (currentIndex > clampedTarget) {
-          const applied = await applyUndoStep();
+        if (clampedTarget < currentIndex) {
+          while (currentIndex > clampedTarget) {
+            const applied = await applyUndoStep();
+            if (!applied) return false;
+            const nextIndex = getCurrentIndex();
+            if (nextIndex === currentIndex) return false;
+            currentIndex = nextIndex;
+          }
+          return true;
+        }
+
+        while (currentIndex < clampedTarget) {
+          const applied = await applyRedoStep();
           if (!applied) return false;
           const nextIndex = getCurrentIndex();
           if (nextIndex === currentIndex) return false;
           currentIndex = nextIndex;
         }
         return true;
-      }
-
-      while (currentIndex < clampedTarget) {
-        const applied = await applyRedoStep();
-        if (!applied) return false;
-        const nextIndex = getCurrentIndex();
-        if (nextIndex === currentIndex) return false;
-        currentIndex = nextIndex;
-      }
-      return true;
-    },
-    [applyRedoStep, applyUndoStep]
+      }),
+    [applyRedoStep, applyUndoStep, enqueue]
   );
 
   return {

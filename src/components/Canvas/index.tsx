@@ -1,3 +1,4 @@
+import { getDocumentSessionEpoch } from '@/stores/desktopWorkspaceState';
 import React, { useEffect, useRef, useCallback, useMemo, useState } from 'react';
 import { ToolType } from '@/stores/tool';
 import { useDocumentStore } from '@/stores/document';
@@ -543,6 +544,31 @@ export function Canvas() {
     handleMergeAllLayers,
     handleResizeCanvas,
   } = useLayerOperations({
+    clearRuntime: {
+      finish: async () => {
+        const epoch = getDocumentSessionEpoch();
+        await finishCurrentStroke();
+        while (strokeStateRef.current === 'starting' || strokeStateRef.current === 'finishing') {
+          if (!layerRendererRef.current || getDocumentSessionEpoch() !== epoch) return;
+          await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+        }
+      },
+      busy: () => isDrawingRef.current || hasFloatingSelectionSessionRef.current(),
+      upload: (id, tiles) => {
+        useFileStore.getState().invalidateWebDraftLayerExportCache(id);
+        const gpu = gpuRendererRef.current;
+        const layer = layerRendererRef.current?.getLayer(id);
+        const doc = useDocumentStore.getState();
+        if (!gpuDisplayActive || !gpu || !layer || doc.activeLayerId !== id ||
+            !doc.layers.some((item) => item.id === id && item.visible) ||
+            activeGpuGradientPreviewRef.current || activeGpuTransformPreviewRef.current ||
+            hasPendingGpuCpuSyncTiles(id) || !gpu.hasLayerBaseline(id, getLayerRevision(id))) {
+          return false;
+        }
+        gpu.syncLayerTilesFromCanvas(id, layer.canvas, tiles);
+        return true;
+      },
+    },
     layerRendererRef,
     activeLayerId,
     layers,

@@ -1,3 +1,5 @@
+import { getDocumentSessionEpoch } from '@/stores/desktopWorkspaceState';
+
 export type HistoryThumbnailDirection = 'undo' | 'redo';
 
 type IdleWindow = Window &
@@ -8,7 +10,7 @@ type IdleWindow = Window &
 
 interface ThumbnailTask {
   layerId: string;
-  direction: HistoryThumbnailDirection;
+  direction: HistoryThumbnailDirection | 'clear';
   run: () => void;
 }
 
@@ -16,8 +18,8 @@ const pendingTasks = new Map<string, ThumbnailTask>();
 let scheduledHandle: number | ReturnType<typeof setTimeout> | null = null;
 let scheduledWithIdleCallback = false;
 
-function taskKey(direction: HistoryThumbnailDirection, layerId: string): string {
-  return `${direction}:${layerId}`;
+function taskKey(direction: ThumbnailTask['direction'], layerId: string): string {
+  return `${getDocumentSessionEpoch()}:${direction}:${layerId}`;
 }
 
 function drainPendingTasks(): void {
