@@ -1,6 +1,5 @@
 {
   "src/App.tsx": {
-    "__canvasFillLayer": 2,
     "__canvasRemoveLayer": 2,
     "__canvasRemoveLayers": 2,
     "__canvasBeforeSelectionMutation": 1,
@@ -19,7 +18,6 @@
     "__canvasOpenContextMenu": 2,
     "__canvasOpenColorQuickPanel": 2,
     "__canvasOpenColorQuickPanelAtLastPointer": 2,
-    "__canvasFillLayer": 2,
     "__canvasRemoveLayer": 2,
     "__canvasRemoveLayers": 2,
     "__canvasDuplicateLayer": 1,
@@ -32,7 +30,6 @@
     "__canvasBeforeSelectionMutation": 2
   },
   "src/components/Canvas/canvasRuntime/shared.ts": {
-    "__canvasFillLayer": 1,
     "__canvasCopyImage": 1,
     "__canvasOpenColorQuickPanel": 1,
     "__canvasOpenColorQuickPanelAtLastPointer": 1,

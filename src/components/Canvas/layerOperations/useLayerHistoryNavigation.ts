@@ -1,4 +1,4 @@
-import { beginLayerEdit } from '@/document/layerRecovery';
+import { replayLayerProperties } from '@/document/layerProperties';
 import { getDocumentSessionEpoch } from '@/stores/desktopWorkspaceState';
 import { replayClear } from './clearSelectionRuntime';
 import { orderCanvasEdit, selectionCommitInProgress, waitForCanvasEdits } from './canvasEditOrder';
@@ -144,8 +144,16 @@ export function useLayerHistoryNavigation({
     [compositeAndRender]
   );
   const replay = useCallback(
-    (direction: 'undo' | 'redo') =>
-      replayClear(
+    (direction: 'undo' | 'redo') => {
+      const result = replayLayerProperties(direction, {
+        renderer: layerRendererRef.current,
+        refresh: (ids) => {
+          renderStableFrame(direction);
+          markLayerDirty(ids);
+        },
+      });
+      if (result !== undefined) return Promise.resolve(result);
+      return replayClear(
         {
           layerRendererRef,
           clearRuntime,
@@ -157,8 +165,10 @@ export function useLayerHistoryNavigation({
         },
         direction,
         direction === 'undo' ? undo : redo
-      ),
+      );
+    },
     [
+      renderStableFrame,
       layerRendererRef,
       clearRuntime,
       hasPendingGpuCpuSyncTiles,
@@ -336,32 +346,10 @@ export function useLayerHistoryNavigation({
           }
           break;
         }
-        case 'layerProps': {
-          const journal = beginLayerEdit();
-          const changeMap = new Map(entry.changes.map((change) => [change.layerId, change]));
-          useDocumentStore.setState((state) => ({
-            layers: state.layers.map((layer) => {
-              const change = changeMap.get(layer.id);
-              if (!change) return layer;
-              return {
-                ...layer,
-                opacity: change.beforeOpacity,
-                blendMode: change.beforeBlendMode,
-              };
-            }),
-            isDirty: true,
-          }));
-          for (const change of entry.changes) {
-            renderer.updateLayer(change.layerId, {
-              opacity: change.beforeOpacity,
-              blendMode: change.beforeBlendMode,
-            });
-          }
-          renderStableFrame('undo');
-          markLayerDirty(entry.changes.map((change) => change.layerId));
-          journal?.(entry.changes.map((change) => change.layerId));
-          break;
-        }
+        case 'layerProps':
+          // Skipping an orphaned pixel step can expose a property step after the initial peek.
+          if (!restorePoppedUndoEntry(entry)) return false;
+          return replay('undo') ?? false;
         case 'resizeCanvas': {
           const docState = useDocumentStore.getState();
           const afterLayers = snapshotLayers(renderer, docState.layers);
@@ -675,32 +663,10 @@ export function useLayerHistoryNavigation({
         }
         break;
       }
-      case 'layerProps': {
-        const journal = beginLayerEdit();
-        const changeMap = new Map(entry.changes.map((change) => [change.layerId, change]));
-        useDocumentStore.setState((state) => ({
-          layers: state.layers.map((layer) => {
-            const change = changeMap.get(layer.id);
-            if (!change) return layer;
-            return {
-              ...layer,
-              opacity: change.afterOpacity,
-              blendMode: change.afterBlendMode,
-            };
-          }),
-          isDirty: true,
-        }));
-        for (const change of entry.changes) {
-          renderer.updateLayer(change.layerId, {
-            opacity: change.afterOpacity,
-            blendMode: change.afterBlendMode,
-          });
-        }
-        renderStableFrame('redo');
-        markLayerDirty(entry.changes.map((change) => change.layerId));
-        journal?.(entry.changes.map((change) => change.layerId));
-        break;
-      }
+      case 'layerProps':
+        // Skipping an orphaned pixel step can expose a property step after the initial peek.
+        if (!restorePoppedRedoEntry(entry)) return false;
+        return replay('redo') ?? false;
       case 'resizeCanvas': {
         if (!entry.after) return false;
         const after = entry.after;

@@ -31,7 +31,6 @@ type CommandWindow = Window & {
   __canvasOpenContextMenu?: (x: number, y: number) => void;
   __canvasOpenColorQuickPanel?: (x: number, y: number) => void;
   __canvasOpenColorQuickPanelAtLastPointer?: () => void;
-  __canvasFillLayer?: (color: string) => void;
   __canvasRemoveLayer?: (id: string) => void;
   __canvasRemoveLayers?: (ids: string[]) => void;
   __canvasDuplicateLayer?: (from: string, to: string) => void;
@@ -696,7 +695,7 @@ const commandDefinitions = [
     defaultBindings: { windows: ['Alt+Backspace'], mac: ['Alt+Backspace'] },
     run: () => {
       const brushColor = useToolStore.getState().brushColor;
-      getCommandWindow().__canvasFillLayer?.(brushColor);
+      void dispatchDocumentAction({ type: 'layer.fill', color: brushColor });
     },
   },
   {

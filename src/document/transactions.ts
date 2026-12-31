@@ -38,6 +38,7 @@ export type WriteTarget = ReturnType<typeof documentTarget> & {
   layerId: string;
   selectionGeneration: number;
   expectedSelectionRevision: number | null;
+  authorized?: () => boolean;
 };
 
 export function sameDocument(target: ReturnType<typeof documentTarget>) {
@@ -74,6 +75,7 @@ export function prepareWrite(target: WriteTarget, validate: () => boolean) {
     sameDocument(target) &&
     s.revision === target.expectedRevision &&
     target.contentVersion === getCanvasContentChangeCount() &&
+    (target.authorized?.() ?? true) &&
     !isAppExitBlockingInput() &&
     !getPaintInputActivity().strokeActive &&
     validate();

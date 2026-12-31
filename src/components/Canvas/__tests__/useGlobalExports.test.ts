@@ -377,7 +377,7 @@ describe('useGlobalExports', () => {
     expect(typeof win.__gpuM4ParityGate).toBe('function');
 
     act(() => {
-      win.__canvasFillLayer('#ffffff');
+      void dispatchDocumentAction({ type: 'layer.fill', color: '#ffffff' });
       void dispatchDocumentAction({ type: 'selection.clear' });
       runCanvasHistory('undo');
       runCanvasHistory('redo');

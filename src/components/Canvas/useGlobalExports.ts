@@ -76,7 +76,7 @@ type KritaPressureGateModule = typeof import('@/engine/kritaParityInput/testing/
 interface UseGlobalExportsParams {
   layerRendererRef: RefObject<LayerRenderer | null>;
   compositeAndRender: () => void;
-  fillActiveLayer: (color: string) => void;
+  fillActiveLayer: (color: string) => void | Promise<boolean>;
   handleClearSelection: (target?: Readonly<WriteTarget>) => void | Promise<boolean>;
   handleUndo: () => void;
   handleRedo: () => void;
@@ -417,9 +417,12 @@ export function useGlobalExports({
       return kritaPressureGateModulePromise;
     };
 
-    win.__canvasFillLayer = fillActiveLayer;
+    // Compatibility for development-only benchmark and transform fixtures.
+    if (import.meta.env.DEV) win.__canvasFillLayer = fillActiveLayer;
     const unregisterClear = registerDocumentActions((action) =>
-      handleClearSelection(action.target)
+      action.type === 'layer.fill'
+        ? fillActiveLayer(action.color)
+        : handleClearSelection(action.target)
     );
     const unregisterHistory = registerCanvasHistory({ undo: handleUndo, redo: handleRedo });
     win.__canvasHistoryJumpTo = async (targetIndex: number) => {
@@ -899,7 +902,7 @@ export function useGlobalExports({
     };
 
     return () => {
-      delete win.__canvasFillLayer;
+      if (import.meta.env.DEV) delete win.__canvasFillLayer;
       unregisterClear();
       unregisterLayers();
       delete win.__getLayerImageData;

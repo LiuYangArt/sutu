@@ -103,7 +103,6 @@ export function drawGradientGuideOverlay(
 
 declare global {
   interface Window {
-    __canvasFillLayer?: (color: string) => void;
     __canvasCopyImage?: () => void | Promise<void>;
     __canvasOpenColorQuickPanel?: (x: number, y: number) => void;
     __canvasOpenColorQuickPanelAtLastPointer?: () => void;

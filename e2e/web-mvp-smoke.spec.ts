@@ -468,3 +468,25 @@ test('layer panel commits opacity and blend mode through toolbar history', async
   await page.getByTestId('redo-btn').click();
   await expect(blend).toHaveText(/multiply/i);
 });
+
+test('Alt+Backspace publishes one fill and toolbar undo restores pixels', async ({ page }) => {
+  await waitForWebAppReady(page);
+  const before = await getFlattenedImage(page);
+  const state = () =>
+    page.evaluate(async () => {
+      const path = '/src/stores/history.ts';
+      const stack = (await import(path)).useHistoryStore.getState().undoStack;
+      return {
+        depth: stack.length,
+        fill: stack.at(-1)?.entryId?.startsWith('fill-layer-') === true,
+      };
+    });
+  const initial = await state();
+  await page.locator('.canvas-container').focus();
+  await page.keyboard.press('Alt+Backspace');
+  await expect.poll(state).toEqual({ depth: initial.depth + 1, fill: true });
+  await expect.poll(async () => (await getFlattenedImage(page)) !== before).toBe(true);
+  await page.getByTestId('undo-btn').click();
+  await expect.poll(async () => (await getFlattenedImage(page)) === before).toBe(true);
+  await expect.poll(state).toEqual(initial);
+});

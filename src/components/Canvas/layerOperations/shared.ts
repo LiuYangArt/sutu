@@ -76,7 +76,7 @@ export function fillWithMask(
   height: number
 ): void {
   const maskLayer = createCanvasContext2D(width, height);
-  if (!maskLayer) return;
+  if (!maskLayer) throw Error('Fill mask allocation failed');
 
   maskLayer.ctx.putImageData(toNativeImageData(mask), 0, 0);
   maskLayer.ctx.globalCompositeOperation = 'source-in';

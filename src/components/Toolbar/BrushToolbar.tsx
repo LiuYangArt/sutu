@@ -1,3 +1,4 @@
+import { OpacityRange } from '@/components/OpacityRange';
 import { isToneTool } from '@/utils/toneStroke';
 import { ToneOptions } from './ToneOptions';
 import { Eye, Paintbrush, PenTool, Ruler, SlidersHorizontal, Waves } from 'lucide-react';
@@ -157,13 +158,6 @@ export function BrushToolbar(): JSX.Element {
     onValueChange: setBrushFlow,
     onValueCommit: () => commitBrushConfigRevision(),
   });
-  const opacityRangeInput = useStableRangeInput({
-    min: UNIT_VALUE_MIN,
-    max: UNIT_VALUE_MAX,
-    step: UNIT_VALUE_STEP,
-    onValueChange: setBrushOpacity,
-    onValueCommit: () => commitBrushConfigRevision(),
-  });
 
   const roundedCurrentSize = Math.round(currentSize);
   const flowPercent = Math.round(brushFlow * 100);
@@ -290,15 +284,14 @@ export function BrushToolbar(): JSX.Element {
                 t('toolbar.brush.pressureAffectsOpacity')
               )}
             />
-            <input
-              ref={opacityRangeInput.inputRef}
-              type="range"
+            <OpacityRange
+              label={t('toolbar.brush.opacity')}
               min={UNIT_VALUE_MIN}
               max={UNIT_VALUE_MAX}
               step={UNIT_VALUE_STEP}
               value={brushOpacity}
-              onChange={(e) => setBrushOpacity(Number(e.target.value))}
-              {...opacityRangeInput.events}
+              onValueChange={setBrushOpacity}
+              onValueCommit={() => commitBrushConfigRevision()}
             />
             <EditableNumericValue
               value={opacityPercent}

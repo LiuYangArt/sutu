@@ -1,4 +1,4 @@
-import { commitLayerProperties } from '@/document/layerProperties';
+import { commitLayerProperties, replayLayerProperties } from '@/document/layerProperties';
 import { documentTarget, documentWriteActive, prepareWrite } from '@/document/transactions';
 import { bindLayerCheckpoint, beginLayerEdit } from '@/document/layerRecovery';
 import { markLayerContentChanged } from '@/stores/canvasContentActivity';
@@ -89,6 +89,23 @@ describe('useLayerOperations layer props history', () => {
     } finally {
       bindLayerCheckpoint(null);
     }
+  });
+  it('advances the property history cursor only after successful publication', () => {
+    useDocumentStore.setState({ layers: [createLayer('a', 'A')] });
+    const renderer = { updateLayer: vi.fn() } as unknown as LayerRenderer;
+    const effects = { renderer, refresh: vi.fn() };
+    expect(commitLayerProperties(['a'], { opacity: 40 }, effects)).toBe(1);
+    const prior = documentTarget();
+    vi.mocked(renderer.updateLayer).mockImplementationOnce(() => {
+      throw Error('lost');
+    });
+    expect(() => replayLayerProperties('undo', effects)).toThrow('lost');
+    expect(useHistoryStore.getState().undoStack).toHaveLength(1);
+    expect(useDocumentStore.getState().layers[0]?.opacity).toBe(40);
+    expect(documentTarget()).toEqual(prior);
+    expect(replayLayerProperties('undo', effects)).toBe(true);
+    expect(replayLayerProperties('redo', effects)).toBe(true);
+    expect(documentTarget().expectedRevision).toBe(prior.expectedRevision + 2);
   });
   it('records opacity/blend changes and supports undo/redo', () => {
     const layerA = createLayer('layerA', 'Layer A');

@@ -77,16 +77,28 @@ pnpm v2:verify:mac
 
 复现与证据位于 artifacts/v2/macos/round5。运行 `pnpm verify:v2`、`pnpm test:e2e:nightly`、`pnpm v2:recovery` 和 `pnpm verify:strict`，分别查看 v2.log、e2e.log、recovery.log 和 strict.log。恢复探针使用独立 Tauri 会话和真实 SQLite，初始保存由测试主动触发。运行 `cargo test --locked --manifest-path src-tauri/Cargo.toml --lib workspace` 查看 workspace.log，单独运行 `cargo test --locked --manifest-path src-tauri/Cargo.toml --lib large_canvas_recovery_preserves_every_pixel -- --ignored` 查看 large.log。
 
+### 第六轮 · 本地文档适配器、属性历史和填充
+
+基线 dcdfabfb。运行 `pnpm v2:api` 启动一次独立的 Tauri 测试会话。开发服务器只监听回环地址。脚本在新建的 256×256 画布上调用 src/document/localApi.ts 的 createLocalApi，打印结果后退出。没有注册全局 API、加载外部插件或开放 MCP 服务。
+
+1. 宿主传入返回可信身份、代次、声明权限、实际授权和支持能力的函数。packages/contracts/access.ts 逐项检查。示例中的授权切换只用于内置测试。真正的外部写请求仍需要宿主授权界面和审计。
+2. 发送 `{version: 1, op: 'document.inspect'}` 获取当前提交态文档和图层清单。返回的 target 含 workspaceId、docId、文档世代、动作 revision、设备世代、内容版本、选区代次、尺寸和活动图层。元数据只包含允许字段，不返回路径、缩略图或 store 引用。图层不透明度为 0 到 1。未维护内容包围盒，contentBounds 返回 null。
+3. 将原样 target 传给 layer.snapshot。沿用恢复读取，不强制收笔或确认变换。仅支持普通画布活动栅格层的完整 PNG，选区使用有界 R8，坐标按文档像素对齐。最多 16,777,216 像素，PNG 加蒙版上限 64 MiB。每个实例只保留一个快照，按本地单调时钟 30 秒到期。asset.read 需要 target、snapshotId 和 assetId，返回独立字节副本。
+4. selection.clear 只接受 version、op、target、snapshotId。需要 canvas:read、canvas:write 和对应能力。进入已有选区事务，在提交前重新检查授权、代次与目标。忙碌或过期时拒绝，成功后旧快照失效。没有实现生成图写入、资产固定、跨进程传输、完整色彩配置或不可信代码沙箱。
+5. App 和命令注册表通过 layer.fill 执行 Alt+Backspace。fillLayer.ts 复用画布队列、选区等待、GPU 同步和写令牌，失败恢复 CPU 像素。仍使用整层历史快照，未实现增量像素日志。旧填充桥只在开发构建服务既有测试。属性历史通过 layerProperties.ts 的共享提交函数推进，渲染器失败保留原历史游标。图层面板与笔刷工具栏共用 OpacityRange。
+
+证据位于 artifacts/v2/macos/round6。v2-final.log 记录 `pnpm verify:v2`，e2e.log 记录 `pnpm test:e2e:nightly`，strict-final.log 记录 `pnpm verify:strict`。api-final.log 和 recovery.log 分别对应 `pnpm v2:api`、`pnpm v2:recovery`。原始报告位于 artifacts/v2/tauri/session-wLITQO/report.json 和 artifacts/v2/tauri/session-S1nby8/report.json。前者记录了从 [20,100,200,255] 到透明再撤销到原值的取样和 65536 字节实测蒙版。设备失效仍为注入测试，未验收真实 Present 或数位板。
+
 ### 里程碑跟踪
 
 | 范围 | 当前交付 | 下一步与依赖 |
 | --- | --- | --- |
 | 宿主与输入 | 第 1 至 4 轮隔离原型、回放和采集校验 | 先补可审计的真实 Present 关联，再做双平台实笔、焦点和性能验收。默认宿主保持 Tauri |
 | 格式与构建 | 第 3 轮共享核心、ABR 和 WASM 边界 | 逐格式迁移剩余宿主适配，维持兼容文件和 ABI 回归 |
-| 四层写入口 | selection.clear、layer.opacity、layer.blendMode | 先迁移属性历史，再处理填充和移动。移动需先区分既有浮动历史失败 |
+| 四层写入口 | selection.clear、layer.opacity、layer.blendMode、属性历史、layer.fill | 补通用历史、移动与多图层事务。移动需先区分既有浮动历史失败 |
 | 保存与恢复 | 已提交检查点和图层属性增量 | 接入像素瓦片需原子发布、空间预算、故障注入及重启验证 |
-| API、AI 与 SDK | 共享快照契约及校验 | 可先实现只读文档及图层查询和过期快照拒绝。外部写入仍需权限、代次、审计与事务 |
-| UI 原语 | 现有面板已接动作 | 可独立抽取不透明度与混合菜单，保留键盘、悬停取消和可访问性测试 |
+| API、AI 与 SDK | 本地查询、PNG/R8 租约、权限与清空选区 | 补显式授权和审计、局部导出及快照图像置入，再接 MCP |
+| UI 原语 | 图层与笔刷共用不透明度输入 | 抽取混合菜单，保留键盘、悬停取消和可访问性测试 |
 | ArtBoard | 本轮未接入外部项目 | 等待 SDK 权限、独立进程协议与隔离测试，再单独交付 daemon 和插件 |
 
 ### 真机入口和证据门槛

@@ -6,7 +6,7 @@ import { useSelectionStore } from '@/stores/selection';
 import { useTransformToolbarStore } from '@/stores/transformToolbar';
 import type { LayerRenderer } from '@/utils/layerRenderer';
 import { BLEND_MODE_MENU_ITEMS } from '@/utils/blendModeMenu';
-import { beginLayerEdit } from './layerRecovery';
+import { beginLayerEdit, layerPreviewActive } from './layerRecovery';
 import { documentTarget, prepareWrite, sameDocument, documentWriteActive } from './transactions';
 
 type Patch = { opacity: number } | { blendMode: Layer['blendMode'] };
@@ -66,6 +66,59 @@ export function commitLayerProperties(ids: string[], patch: Patch, effects: Laye
     return { ...layer, opacity, blendMode };
   });
   if (!changes.length) return 0;
+  return publish(doc, target, changes, next, effects);
+}
+
+export function replayLayerProperties(direction: 'undo' | 'redo', effects: LayerEffects) {
+  const history = useHistoryStore.getState();
+  const stack = direction === 'undo' ? history.undoStack : history.redoStack;
+  const entry = stack[stack.length - 1];
+  if (entry?.type !== 'layerProps') return undefined;
+  if (!effects.renderer || layerPreviewActive() || !entry.changes.length) return false;
+  const doc = useDocumentStore.getState(),
+    selection = useSelectionStore.getState();
+  const target = {
+    ...documentTarget(),
+    layerId: entry.changes[0]!.layerId,
+    selectionGeneration: selection.selectionMaskBuildId,
+    expectedSelectionRevision: selection.selectionMaskRevision,
+  };
+  const changes: LayerPropsChange[] = [];
+  const next = doc.layers.map((layer) => {
+    const c = entry.changes.find((item) => item.layerId === layer.id);
+    if (!c) return layer;
+    const opacity = direction === 'undo' ? c.beforeOpacity : c.afterOpacity;
+    const blendMode = direction === 'undo' ? c.beforeBlendMode : c.afterBlendMode;
+    changes.push({
+      layerId: layer.id,
+      beforeOpacity: layer.opacity,
+      beforeBlendMode: layer.blendMode,
+      afterOpacity: opacity,
+      afterBlendMode: blendMode,
+    });
+    return { ...layer, opacity, blendMode };
+  });
+  if (changes.length !== entry.changes.length) return false;
+  return (
+    publish(
+      doc,
+      target,
+      changes,
+      next,
+      { ...effects, busy: () => useHistoryStore.getState() !== history || !!effects.busy?.() },
+      () => history[direction]() === entry
+    ) > 0
+  );
+}
+
+function publish(
+  doc: ReturnType<typeof useDocumentStore.getState>,
+  target: import('./transactions').WriteTarget,
+  changes: LayerPropsChange[],
+  next: Layer[],
+  effects: LayerEffects,
+  advance?: () => boolean
+) {
   const tx = prepareWrite(target, () => {
     const mask = useSelectionStore.getState();
     return (
@@ -93,7 +146,9 @@ export function commitLayerProperties(ids: string[], patch: Patch, effects: Laye
         }
         if (!tx.valid()) throw Error('Stale layer metadata');
         useDocumentStore.setState({ layers: next, isDirty: true });
-        history.pushLayerProps(changes);
+        if (advance) {
+          if (!advance()) throw Error('Stale history');
+        } else history.pushLayerProps(changes);
         if (useHistoryStore.getState().undoStack === history.undoStack)
           throw Error('Layer history missing');
       } catch (error) {

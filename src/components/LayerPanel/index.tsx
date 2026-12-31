@@ -1,3 +1,4 @@
+import { OpacityRange } from '@/components/OpacityRange';
 import { dispatchLayerAction } from '@/document/actions';
 import { commitLayerProperties } from '@/document/layerProperties';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
@@ -10,7 +11,7 @@ import { useShortcutLabel, useShortcutStore } from '@/shortcuts/store';
 import { BLEND_MODE_MENU_ITEMS, getBlendModeLabelKey } from '@/utils/blendModeMenu';
 import { getNextAutoLayerName } from '@/utils/layerName';
 import { useStableScrollbarDrag } from '@/hooks/useStableScrollbarDrag';
-import { useStableRangeInput } from '@/hooks/useStableRangeInput';
+
 import {
   dispatchGlobalContextMenuOpened,
   subscribeGlobalContextMenuOpened,
@@ -99,13 +100,7 @@ export function LayerPanel(): JSX.Element {
   const layerListScroll = useStableScrollbarDrag<HTMLDivElement>();
   const blendDropdownScroll = useStableScrollbarDrag<HTMLDivElement>();
   const activeLayer = layers.find((l) => l.id === activeLayerId);
-  const opacityRangeInput = useStableRangeInput({
-    min: 0,
-    max: 100,
-    step: 1,
-    disabled: !activeLayer,
-    onValueChange: (nextValue) => applyBatchLayerOpacity(Math.round(nextValue)),
-  });
+
   const activeBlendMode = activeLayer?.blendMode ?? 'normal';
   const activeBlendModeLabel = t(getBlendModeLabelKey(activeBlendMode));
   const displayLayers = [...layers].reverse();
@@ -1016,17 +1011,14 @@ export function LayerPanel(): JSX.Element {
 
         <label className="opacity-control">
           <span>{t('layerPanel.opacity')}</span>
-          <input
-            ref={opacityRangeInput.inputRef}
-            type="range"
-            min="0"
-            max="100"
-            value={activeLayer?.opacity ?? 100}
-            onChange={(e) => {
-              applyBatchLayerOpacity(Number(e.target.value));
-            }}
+          <OpacityRange
+            label={t('layerPanel.opacity')}
+            min={0}
+            max={100}
+            step={1}
             disabled={!activeLayer}
-            {...opacityRangeInput.events}
+            value={activeLayer?.opacity ?? 100}
+            onValueChange={(n) => applyBatchLayerOpacity(Math.round(n))}
           />
           <span>{activeLayer?.opacity ?? 100}%</span>
         </label>

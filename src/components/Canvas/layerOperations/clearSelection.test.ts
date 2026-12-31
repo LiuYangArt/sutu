@@ -1,3 +1,4 @@
+import { requestFill } from './fillLayer';
 import {
   documentTarget,
   documentWriteActive,
@@ -87,10 +88,58 @@ describe('Delete selection', () => {
       updateThumbnail: vi.fn(),
     };
     const remove = vi.fn();
-    detach = registerDocumentActions((action) => requestClear(runtime, action.target));
+    detach = registerDocumentActions((action) =>
+      action.type === 'selection.clear' ? requestClear(runtime, action.target) : undefined
+    );
     vi.stubGlobal('__canvasRemoveLayer', remove);
     return { runtime, layer, remove };
   }
+  it.each(['layer', 'mask', 'readback'])(
+    'rejects a fill after a change to %s during readback',
+    async (reason) => {
+      const { runtime } = setup();
+      const revision = documentTarget().expectedRevision;
+      const getPixels = vi.spyOn(runtime.layerRendererRef.current, 'getLayerImageData');
+      const result = await requestFill(
+        {
+          ...runtime,
+          syncGpuLayerForHistory: async () => {
+            if (reason === 'layer') useDocumentStore.setState({ activeLayerId: 'other' });
+            if (reason === 'mask') useSelectionStore.getState().deselectAll();
+            return true;
+          },
+          hasPendingGpuCpuSyncTiles: () => reason === 'readback',
+        },
+        '#112233'
+      );
+      expect(result).toBe(false);
+      expect(documentTarget().expectedRevision).toBe(revision);
+      expect(documentWriteActive()).toBe(false);
+      expect(getPixels).not.toHaveBeenCalled();
+      expect(useHistoryStore.getState().undoStack).toHaveLength(0);
+    }
+  );
+  it('restores fill pixels on failed history publication', async () => {
+    const { runtime, layer } = setup();
+    const fillRect = vi.fn();
+    Object.defineProperty(layer, 'ctx', { value: { fillRect } });
+    useSelectionStore.getState().deselectAll();
+    const renderer = runtime.layerRendererRef.current;
+    const before = new ImageData(4, 4);
+    vi.spyOn(renderer, 'getLayerImageData').mockReturnValue(before);
+    const restore = vi.spyOn(renderer, 'setLayerImageData').mockImplementation(() => {});
+    const fail = vi.spyOn(useHistoryStore.getState(), 'pushStroke').mockImplementation(() => {
+      throw Error('injected');
+    });
+    try {
+      await expect(requestFill(runtime, '#112233')).rejects.toThrow('injected');
+      expect(fillRect).toHaveBeenCalledWith(0, 0, 4, 4);
+      expect(restore).toHaveBeenCalledWith('a', before);
+      expect(documentWriteActive()).toBe(false);
+    } finally {
+      fail.mockRestore();
+    }
+  });
   it('stages only intersecting changed tiles across two rows without mutating the snapshot', () => {
     const source = new ImageData(1026, 2);
     source.data.fill(255);

@@ -1,3 +1,4 @@
+import { requestFill } from './layerOperations/fillLayer';
 import { commitLayerProperties } from '@/document/layerProperties';
 import { beginLayerEdit, setLayerPreview } from '@/document/layerRecovery';
 import { documentWriteActive, documentTarget, sameDocument } from '@/document/transactions';
@@ -20,7 +21,6 @@ import type {
   UseLayerOperationsParams,
 } from './layerOperations/types';
 import {
-  fillWithMask,
   resolveSelectionFillDirtyRect,
   snapshotLayers,
   toPushStrokeParams,
@@ -316,67 +316,29 @@ export function useLayerOperations({
 
   // Fill active layer with a color (Alt+Backspace shortcut)
   const fillActiveLayer = useCallback(
-    (color: string) => {
-      if (!activeLayerId) return;
-      void (async () => {
-        await syncGpuLayerForHistory?.(activeLayerId);
-
-        const renderer = layerRendererRef.current;
-        if (!renderer) return;
-
-        // Check if layer is locked
-        const layerState = layers.find((l) => l.id === activeLayerId);
-        if (!layerState || layerState.locked) return;
-
-        const layer = renderer.getLayer(activeLayerId);
-        if (!layer) return;
-
-        onBeforeCanvasMutation?.();
-
-        // Capture before image for undo
-        const beforeImage = renderer.getLayerImageData(activeLayerId);
-        if (!beforeImage) return;
-
-        // Check for active selection
-        const { hasSelection, selectionMask } = useSelectionStore.getState();
-
-        const isSelectionFill = hasSelection && !!selectionMask;
-        if (isSelectionFill && selectionMask) {
-          fillWithMask(layer.ctx, selectionMask, color, width, height);
-        } else if (!hasSelection) {
-          // Only fill if NO selection. If hasSelection is true but no mask (shouldn't happen), do nothing safely
-          // Fill the entire layer
-          layer.ctx.fillStyle = color;
-          layer.ctx.fillRect(0, 0, width, height);
-        }
-
-        // Save to history
-        pushCpuStrokeHistory(
-          activeLayerId,
-          beforeImage,
-          createHistoryEntryId(isSelectionFill ? 'fill-selection' : 'fill-layer')
-        );
-        setDocumentDirty(true);
-
-        // Update thumbnail and re-render
-        markLayerDirty(activeLayerId);
-        updateThumbnail(activeLayerId);
-        compositeAndRender();
-      })();
-    },
+    (color: string) =>
+      requestFill(
+        {
+          clearRuntime,
+          layerRendererRef,
+          markLayerDirty,
+          compositeAndRender,
+          syncGpuLayerForHistory,
+          hasPendingGpuCpuSyncTiles,
+          onBeforeCanvasMutation,
+          updateThumbnail,
+        },
+        color
+      ),
     [
-      activeLayerId,
-      layers,
-      width,
-      height,
-      pushCpuStrokeHistory,
+      clearRuntime,
+      layerRendererRef,
       markLayerDirty,
-      updateThumbnail,
       compositeAndRender,
       syncGpuLayerForHistory,
-      layerRendererRef,
+      hasPendingGpuCpuSyncTiles,
       onBeforeCanvasMutation,
-      setDocumentDirty,
+      updateThumbnail,
     ]
   );
 

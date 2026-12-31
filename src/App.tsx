@@ -66,7 +66,6 @@ declare global {
     __openQuickExportPanel?: () => void;
     __requestNewFile?: (mode?: DocumentKind) => void;
     __requestAppExit?: () => void;
-    __canvasFillLayer?: (color: string) => void;
     __canvasRemoveLayer?: (id: string) => void;
     __canvasRemoveLayers?: (ids: string[]) => void;
     __canvasBeforeSelectionMutation?: (reason?: string) => void;
@@ -282,7 +281,7 @@ function App() {
       if (e.key === 'Backspace' && e.altKey && !e.ctrlKey && !e.shiftKey) {
         e.preventDefault();
         const brushColor = useToolStore.getState().brushColor;
-        window.__canvasFillLayer?.(brushColor);
+        void dispatchDocumentAction({ type: 'layer.fill', color: brushColor });
         return;
       }
 
