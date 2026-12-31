@@ -1,4 +1,4 @@
-import { exerciseProof } from './proof-ui.mjs';
+import { exerciseProof, exerciseIcc, exerciseQuickExport } from './proof-ui.mjs';
 import { exerciseRebuild } from './rebuild-ui.mjs';
 import { exerciseSelection } from './selection-ui.mjs';
 import { exerciseDrafts, checkInterruptedDraft } from './draft-ui.mjs';
@@ -142,6 +142,9 @@ async function start() {
       await waitForPersistIdle();
       return true;
     }
+    if (selfTest && write && restored && name === 'exportP3' && savePath?.endsWith('/fixture.ora'))
+      return exerciseQuickExport(savePath.slice(0, -11) + 'fixture.png');
+    if (selfTest && write && name === 'icc') return exerciseIcc();
     if (selfTest && write && name === 'proof') return exerciseProof();
     if (selfTest && write && name === 'rebuild') return exerciseRebuild();
     if (selfTest && write && name === 'selection') return exerciseSelection();
@@ -150,7 +153,7 @@ async function start() {
     if (selfTest && write && name === 'bands') return exerciseBands();
     if (selfTest && write && name === 'imageStack') return exerciseImport(args.merge);
     if (selfTest && write && name === 'stack') return exerciseStack();
-    if (selfTest && write && name === 'ui') return exerciseUi(args.newLayer);
+    if (selfTest && write && name === 'ui') return exerciseUi(args.newLayer, args.opacity);
     if (selfTest && write && name === 'overflow') {
       const checkpoints = [];
       for (let i = 0; i < 9; i++) {
@@ -398,6 +401,8 @@ async function start() {
       if (mismatch !== -1) throw Error('PIXEL_DRIFT_' + mismatch);
       const stack = history.getState().undoStack;
       return {
+        opacity: layer.opacity,
+        liveOpacity: doc.getState().layers.find((l) => l.id === activeId)?.opacity,
         layerIds,
         activeId,
         depth: stack.length,

@@ -301,6 +301,7 @@ export function createLocalApi(authority: () => Authority, now = () => performan
               sizeMismatchPolicy: ['fit', 'cover', 'reject'],
               featherPolicy: ['reuse_mask'],
               destinations: ['replace', 'new-layer'],
+              newLayerOpacity: { min: 0.01, max: 1, step: 0.01 },
             }
           : null,
       };
@@ -372,7 +373,12 @@ export function createLocalApi(authority: () => Authority, now = () => performan
             'sizeMismatchPolicy',
             'featherPolicy',
             ...((input as { destination?: unknown }).destination === 'new-layer'
-              ? ['destination']
+              ? [
+                  'destination',
+                  ...(Object.prototype.hasOwnProperty.call(input, 'layerOpacity')
+                    ? ['layerOpacity']
+                    : []),
+                ]
               : []),
           ]
         : []),
@@ -478,6 +484,17 @@ export function createLocalApi(authority: () => Authority, now = () => performan
     }
     let ok: boolean;
     if (op === 'image.commit') {
+      const opacity = input.layerOpacity;
+      if (
+        opacity !== undefined &&
+        (input.destination !== 'new-layer' ||
+          typeof opacity !== 'number' ||
+          !Number.isFinite(opacity) ||
+          opacity < 0.01 ||
+          opacity > 1 ||
+          Math.round(opacity * 100) / 100 !== opacity)
+      )
+        throw Error('INVALID_OPACITY');
       const policy = input.sizeMismatchPolicy;
       if (
         !record.local ||
@@ -500,6 +517,7 @@ export function createLocalApi(authority: () => Authority, now = () => performan
       ok = await placeImage({
         target: bound,
         newLayer: input.destination === 'new-layer',
+        layerOpacity: opacity === undefined ? undefined : Math.round(opacity * 100),
         image: staged.image,
         region,
         mask: record.mask,

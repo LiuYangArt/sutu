@@ -268,6 +268,7 @@
     "layerPanel.toolbar.lockLayer": "Lock Layer",
     "layerPanel.toolbar.newGroup": "New Group",
     "patch.title": "Place PNG in selection",
+    "patch.opacity": "Layer opacity (preview shows raw pixels)",
     "patch.layer": "Place on a new layer above",
     "patch.layerHint": "The right preview shows the new layer alone. Apply the selection mask once and preserve the original layer. Access expires after 30 seconds.",
     "patch.before": "Current layer",

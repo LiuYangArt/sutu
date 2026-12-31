@@ -268,6 +268,7 @@
     "layerPanel.toolbar.lockLayer": "锁定图层",
     "layerPanel.toolbar.newGroup": "新建组",
     "patch.title": "将 PNG 置入选区",
+    "patch.opacity": "新图层不透明度（预览为原始像素）",
     "patch.layer": "置入上方新图层",
     "patch.layerHint": "右侧仅预览新图层。保留原图层，按选区蒙版一次置入。授权 30 秒后失效。",
     "patch.before": "当前图层",

@@ -172,6 +172,11 @@ it('binds staged bytes to one asset, permits recovery after selection drift, and
       featherPolicy: 'reuse_mask',
     };
     await expect(call({ ...commit, assetId: first.assetId })).rejects.toThrow('UNKNOWN_ASSET');
+    for (const invalid of [0, -1, 0.105, 63, NaN, '0.63'])
+      await expect(
+        call({ ...commit, destination: 'new-layer', layerOpacity: invalid })
+      ).rejects.toThrow('INVALID_OPACITY');
+    await expect(call({ ...commit, layerOpacity: 0.63 })).rejects.toThrow('INVALID_REQUEST');
     await expect(call(commit)).rejects.toThrow('SIZE_MISMATCH');
     useSelectionStore.getState().deselectAll();
     await expect(call({ ...commit, sizeMismatchPolicy: 'cover' })).rejects.toThrow(

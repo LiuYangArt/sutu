@@ -40,7 +40,7 @@ function publishNewLayer(
     type: 'raster' as const,
     visible: true,
     locked: false,
-    opacity: 100,
+    opacity: patch.layerOpacity ?? 100,
     blendMode: 'normal' as const,
   };
   const layers = doc.layers.slice();
@@ -88,6 +88,14 @@ function publishNewLayer(
   return true;
 }
 export function requestPlacement(runtime: Runtime, patch: Placement) {
+  if (
+    patch.layerOpacity !== undefined &&
+    (!patch.newLayer ||
+      !Number.isInteger(patch.layerOpacity) ||
+      patch.layerOpacity < 1 ||
+      patch.layerOpacity > 100)
+  )
+    return Promise.resolve(false);
   const { target, region } = patch;
   const id = target.layerId;
   const renderer = runtime.layerRendererRef.current,

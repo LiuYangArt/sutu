@@ -4,6 +4,7 @@ export type ResultImage = { width: number; height: number; rgba: Uint8Array };
 export type Placement = {
   target: WriteTarget;
   newLayer?: boolean;
+  layerOpacity?: number;
   region: Rect;
   mask: Uint8Array;
   image: ResultImage;

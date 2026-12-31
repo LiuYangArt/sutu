@@ -1,4 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
+import { save, invoke } from '@/platform/adapter';
+import { rescueCpuLayer } from '@/document/cpuRescue';
+import { useDocumentStore } from '@/stores/document';
 import { flushSync } from 'react-dom';
 import { documentTarget, requireDocumentRecovery, sameDocument } from '@/document/transactions';
 import { rebuildFromCheckpoint } from '@/stores/file';
@@ -29,6 +32,32 @@ export function DeviceRecovery({ remount }: { remount: () => void }) {
     if (owner && !paused) dialog.current?.showModal();
   }, [owner, paused]);
   if (!owner) return null;
+  async function salvage() {
+    if (!owner || running.current) return;
+    running.current = true;
+    setStatus('正在读取当前图层的 CPU 副本…');
+    try {
+      const id = useDocumentStore.getState().activeLayerId;
+      if (!id) throw Error('NO_ACTIVE_LAYER');
+      const blob = await rescueCpuLayer(owner, id);
+      const path = await save({
+        defaultPath: 'CPU-recovery-' + Date.now() + '.png',
+        filters: [{ name: 'PNG', extensions: ['png'] }],
+      });
+      if (!path) {
+        setStatus('已取消另存。');
+        return;
+      }
+      if (!sameDocument(owner) || !path.toLowerCase().endsWith('.png'))
+        throw Error('INVALID_TARGET');
+      await invoke('write_binary_file', { path, bytes: new Uint8Array(await blob.arrayBuffer()) });
+      setStatus('已另存 CPU 副本，请检查图像。当前文档仍暂停写入。');
+    } catch (error) {
+      setStatus('另存失败。' + String(error));
+    } finally {
+      running.current = false;
+    }
+  }
   async function recover() {
     if (running.current || !owner) return;
     running.current = true;
@@ -71,6 +100,12 @@ export function DeviceRecovery({ remount }: { remount: () => void }) {
       <p>
         已暂停写入。重新加载会替换当前画布。只能恢复此文档最近可用的本地检查点和有效日志，近期编辑和撤销记录可能丢失。
       </p>
+      <p>
+        没有恢复点时也可单独抢救当前栅格层。CPU 副本可能过期、空白或不完整，不含其他图层和历史。
+      </p>
+      <button onClick={() => void salvage()} disabled={running.current}>
+        另存当前层 CPU 副本为 PNG
+      </button>
       <p role="status">{status}</p>
       <button
         data-testid="recover-device"

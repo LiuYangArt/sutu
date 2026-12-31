@@ -31,6 +31,7 @@ sutu-core-formats = { path = "../crates/sutu-core-formats" }
 # Image processing
 image = "0.25"
 png = "0.18"
+moxcms = "0.7.11"
 
 # Binary parsing
 byteorder = "1.5"

@@ -61,6 +61,12 @@ export async function exerciseRebuild() {
     await wait(50);
   if (!documentNeedsRecovery() || dispatchLayerBatch(plan, documentTarget()))
     throw Error('NOT_FROZEN');
+  const { rescueCpuLayer } = await import('/src/document/cpuRescue.ts');
+  const copy = await rescueCpuLayer(documentTarget(), id);
+  const bitmap = await createImageBitmap(copy);
+  if (bitmap.width !== 256 || bitmap.height !== 256 || !documentNeedsRecovery())
+    throw Error('SALVAGE_FAILED');
+  bitmap.close();
   document.querySelector('[data-testid=recover-device]').click();
   for (let i = 0; i < 200 && document.querySelector('[data-testid=recover-device]'); i++)
     await wait(60);
@@ -79,6 +85,7 @@ export async function exerciseRebuild() {
   if (!dispatchLayerBatch([{ ...plan[0], value: 61 }], documentTarget()))
     throw Error('NOT_WRITABLE');
   return {
+    cpuBytes: copy.size,
     loss: device ? 'GPUDevice.destroy' : 'injected event',
     newDevice: !!ctx.device,
     rgba: after.length,

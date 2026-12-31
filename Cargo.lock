@@ -4269,6 +4269,7 @@ dependencies = [
  "image",
  "indexmap 2.13.0",
  "lz4_flex",
+ "moxcms",
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",

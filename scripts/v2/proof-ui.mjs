@@ -85,3 +85,49 @@ export async function exerciseProof() {
   await toggle(true);
   return samples;
 }
+
+export async function exerciseIcc() {
+  const { displayP3Png } = await import('/src/utils/displayP3.ts');
+  const canvas = document.createElement('canvas');
+  canvas.width = 4;
+  canvas.height = 1;
+  const ctx = canvas.getContext('2d');
+  ctx.putImageData(
+    new ImageData(
+      new Uint8ClampedArray([255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 0, 0, 0, 74]),
+      4,
+      1
+    ),
+    0,
+    0
+  );
+  return [...(await displayP3Png(ctx))];
+}
+
+export async function exerciseQuickExport(target) {
+  const find = async (selector) => {
+    for (let i = 0; i < 100; i++) {
+      const el = document.querySelector(selector);
+      if (el && !el.disabled) return el;
+      await wait(50);
+    }
+    throw Error('Missing ' + selector);
+  };
+  (await find('.app-menu .menu-btn')).click();
+  (await find('.menu-item .lucide-share')).closest('button').click();
+  const input = await find('.quick-export-path-input');
+  await wait(100);
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, target);
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  const p3 = await find('.quick-export-field input[type=checkbox]');
+  if (p3.checked || !p3.parentElement.textContent.includes('Display P3'))
+    throw Error('P3_NOT_OPT_IN');
+  p3.click();
+  await wait(100);
+  const run = await find('.quick-export-run-btn');
+  if (!p3.checked || input.value !== target) throw Error('INVALID_EXPORT_TARGET');
+  run.click();
+  await wait(150);
+  await find('.quick-export-run-btn');
+  return target;
+}

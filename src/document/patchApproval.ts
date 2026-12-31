@@ -133,7 +133,12 @@ export function createApproval() {
     phase = 'preview';
     return { result, expiresAt: snap.expiresAt };
   }
-  async function preview(file: File, policy: 'fit' | 'cover', newLayer = false) {
+  async function preview(
+    file: File,
+    policy: 'fit' | 'cover',
+    newLayer = false,
+    layerOpacity = 100
+  ) {
     if (phase !== 'new' || !valid()) throw Error('STALE_SNAPSHOT');
     const region = selection.bounds;
     if (
@@ -209,7 +214,7 @@ export function createApproval() {
           assetId: staged.assetId,
           sizeMismatchPolicy: policy,
           featherPolicy: 'reuse_mask',
-          ...(newLayer ? { destination: 'new-layer' } : {}),
+          ...(newLayer ? { destination: 'new-layer', layerOpacity: layerOpacity / 100 } : {}),
         });
 
         revoke('committed');

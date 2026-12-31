@@ -1,3 +1,4 @@
+import { registerRescueSurface } from '@/document/cpuRescue';
 import { resizeSurface } from './layerOperations/surfaceTransaction';
 import { captureStrokeOwner } from './layerOperations/strokeWrite';
 import { registerStackActions } from '@/document/stackActions';
@@ -739,6 +740,7 @@ export function useLayerOperations({
       ),
     [layerRendererRef, compositeAndRender, markLayerDirty]
   );
+  useEffect(() => registerRescueSurface(layerRendererRef), [layerRendererRef]);
   const handleSetLayerOpacity = useCallback(
     (ids: string[], opacity: number) => edit(ids, { opacity }),
     [edit]

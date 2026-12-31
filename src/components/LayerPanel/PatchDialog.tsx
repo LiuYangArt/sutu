@@ -25,6 +25,7 @@ function PatchDialog({ close }: { close: () => void }) {
   const [session] = useState(createApproval);
   const [reference, setReference] = useState<{ result: ImageData; expiresAt: number }>();
   const [file, setFile] = useState<File>();
+  const [opacity, setOpacity] = useState(100);
   const [newLayer, setNewLayer] = useState(false);
   const [fit, setFit] = useState(false);
   const [preview, setPreview] = useState<Preview>();
@@ -86,7 +87,7 @@ function PatchDialog({ close }: { close: () => void }) {
         await preview.apply();
         close();
       } else {
-        const result = await session.preview(file, fit ? 'fit' : 'cover', newLayer);
+        const result = await session.preview(file, fit ? 'fit' : 'cover', newLayer, opacity);
         if (!closed.current) setPreview(result);
       }
     } catch (e) {
@@ -145,7 +146,10 @@ function PatchDialog({ close }: { close: () => void }) {
             <Sample pixels={preview.before} label={t('patch.before')} />
             <Sample pixels={preview.after} label={t('patch.after')} />
           </div>
-          <p>{t(newLayer ? 'patch.layerHint' : 'patch.commitHint')}</p>
+          <p>
+            {t(newLayer ? 'patch.layerHint' : 'patch.commitHint')}
+            {newLayer && ' · ' + t('patch.opacity') + ' ' + opacity + '%'}
+          </p>
         </>
       ) : (
         <>
@@ -184,6 +188,21 @@ function PatchDialog({ close }: { close: () => void }) {
             />
             {t('patch.layer')}
           </label>
+          {newLayer && (
+            <label>
+              {t('patch.opacity')}{' '}
+              <input
+                type="range"
+                min={1}
+                max={100}
+                disabled={busy}
+                data-testid="patch-opacity"
+                value={opacity}
+                onChange={(e) => setOpacity(Number(e.target.value))}
+              />
+              {opacity}%
+            </label>
+          )}
         </>
       )}
       <footer>

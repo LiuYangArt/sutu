@@ -1,3 +1,4 @@
+import { displayP3Png } from '@/utils/displayP3';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { X, Share, FolderOpen, ArrowUp, Copy } from 'lucide-react';
 import { getRuntimeAdapterKind, invoke, save, writeFile } from '@/platform/adapter';
@@ -124,6 +125,7 @@ export function QuickExportPanel({ isOpen, onClose }: QuickExportPanelProps): JS
   const documentMaxSize = Math.max(doc.width, doc.height);
 
   const [maxSizeInput, setMaxSizeInput] = useState(String(documentMaxSize));
+  const [p3, setP3] = useState(false);
   const [format, setFormat] = useState<QuickExportFormat>('png');
   const [exportPath, setExportPath] = useState('');
   const [transparentBackground, setTransparentBackground] = useState(true);
@@ -144,6 +146,7 @@ export function QuickExportPanel({ isOpen, onClose }: QuickExportPanelProps): JS
     const initialPath = normalizeExportPath(quickExport.lastPath || fallbackPath, initialFormat);
 
     setMaxSizeInput(String(initialMaxSize));
+    setP3(false);
     setFormat(initialFormat);
     setExportPath(initialPath);
     setTransparentBackground(initialFormat === 'jpg' ? false : quickExport.transparentBackground);
@@ -172,6 +175,7 @@ export function QuickExportPanel({ isOpen, onClose }: QuickExportPanelProps): JS
   const handleFormatChange = (nextFormat: QuickExportFormat) => {
     const nextPath = exportPath ? replacePathExtension(exportPath, nextFormat) : exportPath;
     const nextTransparent = nextFormat === 'jpg' ? false : transparentBackground;
+    setP3(false);
     setFormat(nextFormat);
     setExportPath(nextPath);
     setTransparentBackground(nextTransparent);
@@ -361,11 +365,14 @@ export function QuickExportPanel({ isOpen, onClose }: QuickExportPanelProps): JS
       ctx.drawImage(image, 0, 0, outputSize.width, outputSize.height);
 
       const mimeType = getMimeTypeForQuickExportFormat(format);
-      const bytes = await canvasToBytes(
-        exportCanvas,
-        mimeType,
-        format === 'png' ? undefined : ENCODE_QUALITY
-      );
+      const bytes =
+        p3 && !isWebRuntime && format === 'png'
+          ? await displayP3Png(ctx)
+          : await canvasToBytes(
+              exportCanvas,
+              mimeType,
+              format === 'png' ? undefined : ENCODE_QUALITY
+            );
 
       await writeQuickExportFile(outputPath, bytes, isWebRuntime);
       const pngBytesForClipboard = isWebRuntime
@@ -507,6 +514,17 @@ export function QuickExportPanel({ isOpen, onClose }: QuickExportPanelProps): JS
 
           <div className="quick-export-field">
             <label>{t('quickExport.outputSize')}</label>
+            {!isWebRuntime && format === 'png' && (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={p3}
+                  disabled={isExporting}
+                  onChange={(e) => setP3(e.target.checked)}
+                />
+                Display P3 · ICC (RGBA8 ≤ 16 Mi px)
+              </label>
+            )}
             <div className="quick-export-current">
               {resolvedOutputSize.width} × {resolvedOutputSize.height} px
             </div>

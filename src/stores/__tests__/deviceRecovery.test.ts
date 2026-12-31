@@ -50,3 +50,48 @@ it('reports a damaged journal and never resurrects its undo image', async () => 
     toast.mockRestore();
   }
 });
+
+it('salvages a frozen CPU layer without a checkpoint and rejects late copies', async () => {
+  const { registerRescueSurface, rescueCpuLayer } = await import('@/document/cpuRescue');
+  const { useDocumentStore } = await import('../document');
+  const prior = useDocumentStore.getState();
+  const layer = { canvas: document.createElement('canvas') };
+  const blob = new Blob(['fixture'], { type: 'image/png' });
+  let finish: BlobCallback = () => {};
+  layer.canvas.toBlob = (cb) => {
+    finish = cb;
+  };
+  const detach = registerRescueSurface({
+    current: { getLayer: () => layer } as unknown as import('@/utils/layerRenderer').LayerRenderer,
+  });
+  try {
+    useDocumentStore.setState({
+      layers: [
+        {
+          name: 'test',
+          visible: true,
+          locked: false,
+          opacity: 100,
+          blendMode: 'normal',
+          id: 'cpu',
+          type: 'raster',
+        },
+      ],
+    });
+    bindLayerCheckpoint(null);
+    const owner = documentTarget();
+    await expect(rescueCpuLayer(owner, 'cpu')).rejects.toThrow('NO_CPU_LAYER');
+    requireDocumentRecovery(owner);
+    const copy = rescueCpuLayer(owner, 'cpu');
+    finish(blob);
+    expect(await copy).toBe(blob);
+    expect(documentNeedsRecovery()).toBe(true);
+    const stale = rescueCpuLayer(owner, 'cpu');
+    bumpDocumentSessionEpoch();
+    finish(blob);
+    await expect(stale).rejects.toThrow('CPU_COPY_UNAVAILABLE');
+  } finally {
+    detach();
+    useDocumentStore.setState(prior);
+  }
+});

@@ -13,6 +13,7 @@ pub mod brush;
 pub mod commands;
 pub mod core;
 pub mod file;
+mod icc_export;
 pub mod input;
 pub mod pattern;
 pub mod workspace;
@@ -224,6 +225,7 @@ pub fn run() {
             build_not_found()
         })
         .invoke_handler(tauri::generate_handler![
+            icc_export::encode_display_p3,
             commands::fixture_exchange,
             commands::v2_monotonic_us,
             commands::init_tablet,

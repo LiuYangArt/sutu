@@ -23,7 +23,14 @@ await build({
   ],
 });
 const config = JSON.parse(readFileSync('src-tauri/tauri.conf.json', 'utf8'));
-const windows = [{ ...config.app.windows[0], title: 'Sutu isolated test fixture', visible: false }];
+const windows = [
+  {
+    ...config.app.windows[0],
+    title: 'Sutu isolated test fixture',
+    visible: false,
+    ...(process.platform === 'darwin' ? { backgroundThrottling: 'disabled' } : {}),
+  },
+];
 const override = {
   identifier: 'com.sutu.phase0.patch.' + randomUUID(),
   build: { frontendDist: outDir },
