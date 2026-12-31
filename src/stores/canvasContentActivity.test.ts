@@ -122,8 +122,9 @@ describe('pixel write entry points', () => {
   it('marks every GPU layer texture write in the renderer', () => {
     const renderer = source('/src/gpu/layers/GpuCanvasRenderer.ts');
     expect(blockAfter(renderer, 'private bumpLayerContentGeneration(')).toContain(
-      'markLayerContentChanged(layerId)'
+      'markLayerContentChanged(layerId, baselineUpload)'
     );
+    expect(countMatches(renderer, /this\.bumpLayerContentGeneration\(layerId, true\)/g)).toBe(2);
     expect(blockAfter(renderer, '  resize(width: number, height: number): void {')).toContain(
       'markLayerContentChanged()'
     );

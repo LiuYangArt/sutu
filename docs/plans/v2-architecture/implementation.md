@@ -65,6 +65,30 @@ pnpm v2:verify:mac
 
 扩展回归见 artifacts/v2/macos/round4。移动工具全套无界面 7 通过、6 失败，有窗口 9 通过、4 失败。用 Vite 读入第三轮 14a3f141 的修改前源码与原测试，分别为 6 通过、6 失败和 8 通过、4 失败。两种模式各自的失败用例与基线完全一致。本轮新增套索删除在两种模式都通过。无界面实例未取得 WebGPU 适配器，存在预览计数与浮动历史失败。有窗口实例出现画布取样透明及混合模式比较失败。保留原断言。对应日志为 move.log、baseline.log、headed.log 和 base-headed.log。runner.log 指向串行验证目录。
 
+### 第五轮 · 图层写入和桌面增量恢复
+
+基线为 70cd8d9d。以下路径在现有 Tauri 应用和 Web 画布生效，SQLite 恢复只在桌面启用。
+
+- [x] 图层面板的不透明度、混合模式通过 src/document/actions.ts 的 layer.opacity 和 layer.blendMode 进入 src/document/layerProperties.ts。移除这两项 window 写入口。保留未挂载画布时的同一文档写入逻辑，挂载后拒绝的请求不会绕回备用路径。
+- [x] 多选去重、整批校验、写令牌、渲染器失败回滚、历史合并及提交版本递增。悬停预览不进入历史和增量记录，预览期间阻止快照。属性撤销与重做沿用现有历史队列并记录结果，尚未将通用历史跳转迁入写令牌。
+- [x] src/stores/file.ts 在完整自动保存成功并确认文档未漂移后绑定检查点。src/document/layerRecovery.ts 仅跟踪连续属性变更，按桌面持久化队列发送已发布的绝对值。Tauri 实测第二次属性写入曾因 GPU 基线重传被误判为新编辑。保留全量纹理版本供快照校验，另外计数逻辑编辑，CPU 基线同步不重复计入。
+- [x] src-tauri/src/workspace/layer_recovery.rs 使用 SQLite 立即事务和 schema 1 聚合每层最新属性。检查活动及恢复头，首条绑定文档与世代，后续按检查点内连续序号写入，最后一条完全相同的重试幂等。恢复在同一读事务中覆盖副本并去除过期合成图和缩略图。历史检查点保持原值。完整保存同事务清除旧增量。
+- [ ] 尚无通用像素日志、跨会话写者租约或完整设备重建。未获 SQLite 确认的变更可能丢失。其它像素写入、图层结构或设备世代变化会中断增量链，等待下次完整保存。损坏记录会告警并退回基线，尚无用户界面提示。设备世代测试只注入失效信号。
+
+复现与证据位于 artifacts/v2/macos/round5。运行 `pnpm verify:v2`、`pnpm test:e2e:nightly`、`pnpm v2:recovery` 和 `pnpm verify:strict`，分别查看 v2.log、e2e.log、recovery.log 和 strict.log。恢复探针使用独立 Tauri 会话和真实 SQLite，初始保存由测试主动触发。运行 `cargo test --locked --manifest-path src-tauri/Cargo.toml --lib workspace` 查看 workspace.log，单独运行 `cargo test --locked --manifest-path src-tauri/Cargo.toml --lib large_canvas_recovery_preserves_every_pixel -- --ignored` 查看 large.log。
+
+### 里程碑跟踪
+
+| 范围 | 当前交付 | 下一步与依赖 |
+| --- | --- | --- |
+| 宿主与输入 | 第 1 至 4 轮隔离原型、回放和采集校验 | 先补可审计的真实 Present 关联，再做双平台实笔、焦点和性能验收。默认宿主保持 Tauri |
+| 格式与构建 | 第 3 轮共享核心、ABR 和 WASM 边界 | 逐格式迁移剩余宿主适配，维持兼容文件和 ABI 回归 |
+| 四层写入口 | selection.clear、layer.opacity、layer.blendMode | 先迁移属性历史，再处理填充和移动。移动需先区分既有浮动历史失败 |
+| 保存与恢复 | 已提交检查点和图层属性增量 | 接入像素瓦片需原子发布、空间预算、故障注入及重启验证 |
+| API、AI 与 SDK | 共享快照契约及校验 | 可先实现只读文档及图层查询和过期快照拒绝。外部写入仍需权限、代次、审计与事务 |
+| UI 原语 | 现有面板已接动作 | 可独立抽取不透明度与混合菜单，保留键盘、悬停取消和可访问性测试 |
+| ArtBoard | 本轮未接入外部项目 | 等待 SDK 权限、独立进程协议与隔离测试，再单独交付 daemon 和插件 |
+
 ### 真机入口和证据门槛
 
 先从同一会话采集渲染进程 User Timing 与系统显示跟踪，保留设备、显示器、进程、窗口及校准记录。macOS 用 Web Inspector 或 Chromium DevTools 记录标记，配合 Instruments Metal System Trace 与 Core Animation 审核合成链。必须能从持有实际 drawable 的进程取得 presentedTime。Windows 用 Chromium 或 WebView2 跟踪的 User Timing 和 Viz 合成帧标识，结合 ETW 的对应交换链、Displayed QPC 与最终状态。保存原始文件为单个归档，使用 `shasum -a 256` 或 Get-FileHash 将摘要填入 osTraceSha256。归档摘要只检验文件一致性。

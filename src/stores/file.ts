@@ -1,3 +1,4 @@
+import { bindLayerCheckpoint, layerPreviewActive } from '@/document/layerRecovery';
 import {
   documentTarget,
   committedSnapshotCurrent,
@@ -353,6 +354,7 @@ async function buildLayerSnapshotData(
 function isBackgroundAutosaveBlockedByEdit(): boolean {
   return (
     documentWriteActive() ||
+    layerPreviewActive() ||
     webDraftStrokeActive ||
     hasFloatingSelectionSession() ||
     useTransformToolbarStore.getState().isActive
@@ -517,6 +519,7 @@ async function persistCurrentWebDraft(
   if (
     !docStore.isDirty ||
     documentWriteActive() ||
+    layerPreviewActive() ||
     (!options?.force && isBackgroundAutosaveBlockedByEdit())
   )
     return false;
@@ -682,6 +685,8 @@ async function saveProjectToTarget(
       const includeThumbnail = options.includeThumbnail ?? targetFormat === 'ora';
       const includeFlattenedImage = options.includeFlattenedImage ?? targetFormat === 'psd';
       await prepareCanvasSnapshot();
+      if (documentWriteActive() || layerPreviewActive())
+        throw Error('[file] Layer edit in progress');
       const preSaveEpoch = getDocumentSessionEpoch();
       const preSaveDoc = useDocumentStore.getState();
       const preSaveVersions = captureRasterLayerContentVersions(preSaveDoc.layers);
@@ -741,7 +746,10 @@ async function saveProjectToTarget(
       if (runtime === 'tauri') {
         setLastRecoverableCheckpointFingerprint(null);
         setLastCleanFileFingerprint(null);
-        if (workspaceSynced !== false) observedRecoveryId = null;
+        if (workspaceSynced !== false) {
+          observedRecoveryId = null;
+          bindLayerCheckpoint(null);
+        }
         if (getDocumentSessionEpoch() !== preSaveEpoch) {
           set({ isSaving: false });
           return { success: true };
@@ -962,6 +970,7 @@ export const useFileStore = create<FileState>((set, get) => ({
     return await enqueueDesktopPersistTask(
       taskKind,
       async () => {
+        if (documentWriteActive() || layerPreviewActive()) return false;
         const currentFileState = get();
         if (!force) {
           if (useAppExitStore.getState().phase === 'saving') return false;
@@ -1006,6 +1015,7 @@ export const useFileStore = create<FileState>((set, get) => ({
               const start = performance.now();
               await invoke('dismiss_workspace_recovery', { checkpointId: observedRecoveryId });
               observedRecoveryId = null;
+              bindLayerCheckpoint(null);
               setLastRecoverableCheckpointFingerprint(null);
               ipcMs = performance.now() - start;
             }
@@ -1103,6 +1113,7 @@ export const useFileStore = create<FileState>((set, get) => ({
           await recordDesktopWorkspaceSaveMetrics(metrics);
           if (!hasDesktopDocumentDrifted(captureResult)) {
             setLastRecoverableCheckpointFingerprint(capturedFingerprint);
+            bindLayerCheckpoint(outcome.result.checkpointId);
           } else if (force) {
             throw new Error('[file] Document changed while committing workspace recovery');
           }
@@ -1293,6 +1304,7 @@ export const useFileStore = create<FileState>((set, get) => ({
     resetWebDraftSaveQueue();
     resetDesktopWorkspaceStateForTests();
     observedRecoveryId = null;
+    bindLayerCheckpoint(null);
     resetDesktopWorkspaceMetricsForTests();
     resetDesktopPersistenceQueueForTests();
     resetDesktopWorkspaceCheckpointTransportForTests();

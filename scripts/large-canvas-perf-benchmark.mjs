@@ -233,7 +233,8 @@ async function runScenarioS1(page) {
 
 async function runScenarioS2(page) {
   await ensureDocumentSize(page, 6000, 6000);
-  await page.evaluate(() => {
+  await page.evaluate(async () => {
+    const {dispatchLayerAction}=await import('/src/document/actions.ts');
     const { useSelectionStore, useDocumentStore } = window.__benchModules;
     useSelectionStore.getState().deselectAll();
     const doc = useDocumentStore.getState();
@@ -257,7 +258,7 @@ async function runScenarioS2(page) {
       if (!target) continue;
       doc.setActiveLayer(target.id);
       window.__canvasFillLayer?.(i % 2 === 0 ? '#113355' : '#335511');
-      window.__canvasSetLayerOpacity?.([target.id], 20);
+      if(!dispatchLayerAction({type:'layer.opacity',ids:[target.id],value:20}))throw Error('Benchmark opacity rejected');
     }
     if (activeLayer) doc.setActiveLayer(activeLayer.id);
   });

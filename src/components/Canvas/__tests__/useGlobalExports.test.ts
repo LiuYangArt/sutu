@@ -1,3 +1,4 @@
+import { dispatchLayerAction } from '@/document/actions';
 import { dispatchDocumentAction } from '@/document/actions';
 import { runCanvasHistory } from '@/commands/canvasHistory';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -338,8 +339,8 @@ describe('useGlobalExports', () => {
     expect(typeof win.__canvasDuplicateActiveLayer).toBe('function');
     expect(typeof win.__canvasPreviewLayerBlendMode).toBe('function');
     expect(typeof win.__canvasClearLayerBlendModePreview).toBe('function');
-    expect(typeof win.__canvasSetLayerOpacity).toBe('function');
-    expect(typeof win.__canvasSetLayerBlendMode).toBe('function');
+    expect(win.__canvasSetLayerOpacity).toBeUndefined();
+    expect(win.__canvasSetLayerBlendMode).toBeUndefined();
     expect(typeof win.__canvasRemoveLayer).toBe('function');
     expect(typeof win.__canvasRemoveLayers).toBe('function');
     expect(typeof win.__canvasMergeSelectedLayers).toBe('function');
@@ -385,8 +386,8 @@ describe('useGlobalExports', () => {
       win.__canvasDuplicateActiveLayer();
       win.__canvasPreviewLayerBlendMode(['id'], 'screen');
       win.__canvasClearLayerBlendModePreview();
-      win.__canvasSetLayerOpacity(['id'], 66);
-      win.__canvasSetLayerBlendMode(['id'], 'multiply');
+      dispatchLayerAction({ type: 'layer.opacity', ids: ['id'], value: 66 });
+      dispatchLayerAction({ type: 'layer.blendMode', ids: ['id'], value: 'multiply' });
       win.__canvasRemoveLayer('id');
       win.__canvasRemoveLayers(['a', 'b']);
       win.__canvasMergeSelectedLayers(['a', 'b']);
@@ -507,6 +508,7 @@ describe('useGlobalExports', () => {
     expect(win.__canvasDuplicateActiveLayer).toBeUndefined();
     expect(win.__canvasPreviewLayerBlendMode).toBeUndefined();
     expect(win.__canvasClearLayerBlendModePreview).toBeUndefined();
+    expect(dispatchLayerAction({ type: 'layer.opacity', ids: ['id'], value: 66 })).toBeUndefined();
     expect(win.__canvasSetLayerOpacity).toBeUndefined();
     expect(win.__canvasSetLayerBlendMode).toBeUndefined();
     expect(win.__canvasRemoveLayer).toBeUndefined();

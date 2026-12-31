@@ -88,8 +88,6 @@
     "__canvasCopyImage": 3,
     "__canvasPreviewLayerBlendMode": 3,
     "__canvasClearLayerBlendModePreview": 3,
-    "__canvasSetLayerOpacity": 3,
-    "__canvasSetLayerBlendMode": 3,
     "__canvasRemoveLayer": 3,
     "__canvasRemoveLayers": 3,
     "__canvasMergeSelectedLayers": 3,
@@ -117,8 +115,6 @@
     "__canvasRemoveLayers": 3,
     "__canvasMergeSelectedLayers": 2,
     "__canvasMergeAllLayers": 3,
-    "__canvasSetLayerOpacity": 3,
-    "__canvasSetLayerBlendMode": 3,
     "__canvasPreviewLayerBlendMode": 2,
     "__canvasLoadLayerAlphaSelection": 1,
     "__canvasCommitTransformBeforeLayerSwitch": 2,
@@ -179,7 +175,6 @@
   "scripts/large-canvas-perf-benchmark.mjs": {
     "__canvasRemoveLayer": 3,
     "__canvasFillLayer": 1,
-    "__canvasSetLayerOpacity": 1,
     "__canvasLoadLayerAlphaSelection": 1
   },
   "scripts/large-canvas-perf-phase5-kernel.mjs": {

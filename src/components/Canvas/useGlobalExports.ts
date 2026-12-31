@@ -1,5 +1,5 @@
 import type { WriteTarget } from '@/document/transactions';
-import { registerDocumentActions } from '@/document/actions';
+import { registerDocumentActions, registerLayerActions } from '@/document/actions';
 import { registerCanvasHistory } from '@/commands/canvasHistory';
 import { waitForCanvasEdits } from './layerOperations/canvasEditOrder';
 import type { CanvasLayerPng } from '@/stores/fileCanvasExport';
@@ -337,8 +337,6 @@ export function useGlobalExports({
       __canvasCopyImage?: () => void | Promise<void>;
       __canvasPreviewLayerBlendMode?: (ids: string[], blendMode: BlendMode) => number;
       __canvasClearLayerBlendModePreview?: () => number;
-      __canvasSetLayerOpacity?: (ids: string[], opacity: number) => number;
-      __canvasSetLayerBlendMode?: (ids: string[], blendMode: BlendMode) => number;
       __canvasRemoveLayer?: (id: string) => void;
       __canvasRemoveLayers?: (ids: string[]) => number;
       __canvasMergeSelectedLayers?: (ids?: string[]) => number;
@@ -442,12 +440,11 @@ export function useGlobalExports({
     if (handleClearLayerBlendModePreview) {
       win.__canvasClearLayerBlendModePreview = handleClearLayerBlendModePreview;
     }
-    if (handleSetLayerOpacity) {
-      win.__canvasSetLayerOpacity = handleSetLayerOpacity;
-    }
-    if (handleSetLayerBlendMode) {
-      win.__canvasSetLayerBlendMode = handleSetLayerBlendMode;
-    }
+    const unregisterLayers = registerLayerActions((action) =>
+      action.type === 'layer.opacity'
+        ? (handleSetLayerOpacity?.(action.ids, action.value) ?? 0)
+        : (handleSetLayerBlendMode?.(action.ids, action.value) ?? 0)
+    );
     win.__canvasRemoveLayer = handleRemoveLayer;
     if (handleRemoveLayers) {
       win.__canvasRemoveLayers = handleRemoveLayers;
@@ -904,6 +901,7 @@ export function useGlobalExports({
     return () => {
       delete win.__canvasFillLayer;
       unregisterClear();
+      unregisterLayers();
       delete win.__getLayerImageData;
       delete win.__getLayerImageBytes;
       delete win.__getLayerImagePng;
@@ -925,8 +923,6 @@ export function useGlobalExports({
       delete win.__canvasCopyImage;
       delete win.__canvasPreviewLayerBlendMode;
       delete win.__canvasClearLayerBlendModePreview;
-      delete win.__canvasSetLayerOpacity;
-      delete win.__canvasSetLayerBlendMode;
       delete win.__canvasRemoveLayer;
       delete win.__canvasRemoveLayers;
       delete win.__canvasMergeSelectedLayers;

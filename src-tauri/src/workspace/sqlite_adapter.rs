@@ -1,3 +1,5 @@
+#[path = "layer_recovery.rs"]
+mod layer_recovery;
 use super::schema::{
     WorkspaceCheckpointReason, WorkspaceCheckpointSaveRequest, WorkspaceCheckpointSaveResult,
     WorkspaceCheckpointSummary, WorkspaceRecoveryPayload, HEAD_ACTIVE, HEAD_LAST_MANUAL_SYNC,
@@ -6,6 +8,7 @@ use super::schema::{
 use crate::app_meta::{APP_CONFIG_DIR_NAME, APP_DISPLAY_NAME, APP_IDENTIFIER, APP_LOG_TARGET};
 use crate::file::FileFormat;
 use hex::encode as hex_encode;
+pub use layer_recovery::{append_layer_revision, LayerRevision};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
@@ -231,6 +234,8 @@ fn save_workspace_checkpoint_to_path_with_metrics(
         .map_err(|err| err.to_string())?;
     }
 
+    tx.execute("DELETE FROM layer_recovery", [])
+        .map_err(|e| e.to_string())?;
     upsert_head(&tx, HEAD_ACTIVE, &checkpoint_id, now_ms)?;
     if request.clear_recoverable {
         delete_head(&tx, HEAD_RECOVERABLE)?;
@@ -303,17 +308,21 @@ fn load_workspace_recovery_from_path(
         return Ok(None);
     }
 
-    let connection = open_workspace_connection(db_path)?;
+    let db = open_workspace_connection(db_path)?;
+    let connection = db.unchecked_transaction().map_err(|e| e.to_string())?;
     let recoverable_checkpoint_id =
         get_head_checkpoint_id_from_connection(&connection, HEAD_RECOVERABLE)?;
     let Some(checkpoint_id) = recoverable_checkpoint_id else {
         return Ok(None);
     };
 
-    let (reason, created_at_ms, source_file_path, source_format_hint, project) =
+    let (reason, created_at_ms, source_file_path, source_format_hint, mut project) =
         load_checkpoint_project(&connection, &checkpoint_id)?;
     let (meta_source_file_path, meta_source_format_hint) = load_workspace_meta(&connection)?;
 
+    if let Err(error) = layer_recovery::replay(&connection, &checkpoint_id, &mut project) {
+        tracing::warn!(target: APP_LOG_TARGET,"Layer journal unavailable, recovering base checkpoint: {}",error);
+    }
     Ok(Some(WorkspaceRecoveryPayload {
         checkpoint_id,
         reason,
@@ -362,6 +371,9 @@ fn open_workspace_connection(db_path: &Path) -> Result<Connection, String> {
                 source_format_hint TEXT,
                 thumbnail_blob_id TEXT,
                 flattened_blob_id TEXT
+            );
+            CREATE TABLE IF NOT EXISTS layer_recovery (
+                checkpoint_id TEXT PRIMARY KEY, payload TEXT NOT NULL, digest TEXT NOT NULL
             );
             CREATE TABLE IF NOT EXISTS checkpoint_layers (
                 checkpoint_id TEXT NOT NULL,
@@ -991,6 +1003,98 @@ mod tests {
             let _ = fs::create_dir_all(parent);
         }
         path
+    }
+
+    #[test]
+    fn layer_journal_reopens_replays_and_fences_writers() {
+        use layer_recovery::{append, Property};
+        let db = temp_workspace_db_path("layer-journal");
+        let save = || {
+            save_workspace_checkpoint_to_path(
+                &db,
+                &WorkspaceCheckpointSaveRequest {
+                    project: sample_project(44),
+                    reason: WorkspaceCheckpointReason::Autosave,
+                    source_file_path: None,
+                    source_format_hint: None,
+                    clear_recoverable: false,
+                    keep_autosave_count: Some(3),
+                },
+            )
+            .expect("checkpoint")
+            .checkpoint_id
+        };
+        let base = save();
+        let revision = |n: u64, opacity: f32| LayerRevision {
+            schema: 1,
+            checkpoint_id: base.clone(),
+            doc_id: "doc".into(),
+            epoch: 7,
+            expected_revision: n - 1,
+            revision: n,
+            properties: vec![Property {
+                layer_id: "layer_1".into(),
+                opacity,
+                blend_mode: "multiply".into(),
+            }],
+        };
+        let load = || {
+            load_workspace_recovery_from_path(&db)
+                .expect("read")
+                .expect("head")
+                .project
+        };
+        assert_eq!(append(&db, revision(1, 0.6)), Ok(1));
+        assert_eq!(append(&db, revision(1, 0.6)), Ok(1));
+        assert!(append(&db, revision(1, 0.9)).is_err());
+        assert!(append(&db, revision(3, 0.2)).is_err());
+        let mut stale = revision(2, 0.1);
+        stale.epoch += 1;
+        assert!(append(&db, stale).is_err());
+        let mut invalid = revision(2, 0.1);
+        invalid.properties.push(Property {
+            layer_id: "missing".into(),
+            opacity: 0.5,
+            blend_mode: "screen".into(),
+        });
+        assert!(append(&db, invalid).is_err());
+        for _ in 0..2 {
+            let p = load();
+            assert_eq!(p.layers[0].opacity, 0.6);
+            assert_eq!(p.layers[0].blend_mode, "multiply");
+            assert_eq!(
+                p.layers[0].layer_png_bytes,
+                sample_project(44).layers[0].layer_png_bytes
+            );
+            assert!(p.thumbnail_png_bytes.is_none());
+        }
+        open_workspace_connection(&db).expect("open").execute_batch("CREATE TRIGGER failed_journal BEFORE INSERT ON layer_recovery BEGIN SELECT RAISE(ABORT,'write fault'); END;").expect("inject");
+        assert!(append(&db, revision(2, 0.1)).is_err());
+        assert_eq!(load().layers[0].opacity, 0.6);
+        open_workspace_connection(&db)
+            .expect("open")
+            .execute_batch("DROP TRIGGER failed_journal;")
+            .expect("restore");
+        assert_eq!(append(&db, revision(2, 0.3)), Ok(2));
+        assert_eq!(load().layers[0].opacity, 0.3);
+        assert_eq!(
+            load_workspace_checkpoint_from_path(&db, &base)
+                .expect("immutable")
+                .expect("existing checkpoint")
+                .project
+                .layers[0]
+                .opacity,
+            1.0
+        );
+        open_workspace_connection(&db)
+            .expect("open")
+            .execute_batch("UPDATE layer_recovery SET payload='damaged'")
+            .expect("damage");
+        assert_eq!(load().layers[0].opacity, 1.0);
+        assert_ne!(save(), base);
+        assert!(append(&db, revision(3, 0.2)).is_err());
+        assert_eq!(load().layers[0].opacity, 1.0);
+        let _ = fs::remove_file(db);
     }
 
     #[test]

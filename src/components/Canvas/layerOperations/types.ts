@@ -131,14 +131,6 @@ export interface PasteImageOptions extends ImportImageOptions {
   allowSystemClipboardRead?: boolean;
 }
 
-export interface ApplyLayerPropsOptions {
-  pushHistory?: boolean;
-  markDirty?: boolean;
-  notifyBeforeCanvasMutation?: boolean;
-  render?: boolean;
-  markLayerDirty?: boolean;
-}
-
 export interface DecodedImageSource {
   source: CanvasImageSource;
   width: number;

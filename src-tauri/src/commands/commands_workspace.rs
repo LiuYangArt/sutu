@@ -160,3 +160,14 @@ fn unix_timestamp_ms() -> i64 {
         .map(|duration| duration.as_millis() as i64)
         .unwrap_or_default()
 }
+
+#[tauri::command]
+pub async fn append_layer_revision(
+    request: crate::workspace::sqlite_adapter::LayerRevision,
+) -> Result<u64, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::workspace::sqlite_adapter::append_layer_revision(request)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}

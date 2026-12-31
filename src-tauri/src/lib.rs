@@ -251,6 +251,7 @@ pub fn run() {
             commands::save_workspace_checkpoint,
             commands::save_workspace_checkpoint_raw,
             commands::load_workspace_recovery,
+            commands::append_layer_revision,
             commands::dismiss_workspace_recovery,
             commands::list_workspace_checkpoints,
             commands::load_workspace_checkpoint,

@@ -1,3 +1,4 @@
+import { beginLayerEdit } from '@/document/layerRecovery';
 import { getDocumentSessionEpoch } from '@/stores/desktopWorkspaceState';
 import { replayClear } from './clearSelectionRuntime';
 import { orderCanvasEdit, selectionCommitInProgress, waitForCanvasEdits } from './canvasEditOrder';
@@ -336,6 +337,7 @@ export function useLayerHistoryNavigation({
           break;
         }
         case 'layerProps': {
+          const journal = beginLayerEdit();
           const changeMap = new Map(entry.changes.map((change) => [change.layerId, change]));
           useDocumentStore.setState((state) => ({
             layers: state.layers.map((layer) => {
@@ -357,6 +359,7 @@ export function useLayerHistoryNavigation({
           }
           renderStableFrame('undo');
           markLayerDirty(entry.changes.map((change) => change.layerId));
+          journal?.(entry.changes.map((change) => change.layerId));
           break;
         }
         case 'resizeCanvas': {
@@ -673,6 +676,7 @@ export function useLayerHistoryNavigation({
         break;
       }
       case 'layerProps': {
+        const journal = beginLayerEdit();
         const changeMap = new Map(entry.changes.map((change) => [change.layerId, change]));
         useDocumentStore.setState((state) => ({
           layers: state.layers.map((layer) => {
@@ -694,6 +698,7 @@ export function useLayerHistoryNavigation({
         }
         renderStableFrame('redo');
         markLayerDirty(entry.changes.map((change) => change.layerId));
+        journal?.(entry.changes.map((change) => change.layerId));
         break;
       }
       case 'resizeCanvas': {

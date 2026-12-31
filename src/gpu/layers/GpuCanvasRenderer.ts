@@ -607,7 +607,7 @@ export class GpuCanvasRenderer {
     this.layerStore.ensureLayer(layerId);
     this.layerRevisions.set(layerId, revision);
     this.composedTileCache.markAllDirty();
-    this.bumpLayerContentGeneration(layerId);
+    this.bumpLayerContentGeneration(layerId, true);
   }
 
   syncLayerFromCanvas(layerId: string, canvas: HTMLCanvasElement, revision: number): void {
@@ -617,7 +617,7 @@ export class GpuCanvasRenderer {
     this.layerStore.unpinLayer(layerId);
     this.layerRevisions.set(layerId, revision);
     this.composedTileCache.markAllDirty();
-    this.bumpLayerContentGeneration(layerId);
+    this.bumpLayerContentGeneration(layerId, true);
   }
   syncLayerTilesFromCanvas(layerId: string, canvas: HTMLCanvasElement, tiles: TileCoord[]): void {
     this.residencyHelper.rememberLayerCanvas(layerId, canvas);
@@ -1808,9 +1808,9 @@ export class GpuCanvasRenderer {
     return this.layerContentGenerations.get(layerId) ?? 0;
   }
 
-  private bumpLayerContentGeneration(layerId: string): void {
+  private bumpLayerContentGeneration(layerId: string, baselineUpload = false): void {
     this.layerContentGenerations.set(layerId, this.getLayerContentGeneration(layerId) + 1);
-    markLayerContentChanged(layerId);
+    markLayerContentChanged(layerId, baselineUpload);
   }
 
   private pruneLayerRevisionState(layers: readonly GpuRenderableLayer[]): void {

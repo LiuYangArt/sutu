@@ -447,3 +447,24 @@ test.describe('Web MVP smoke baseline', () => {
     expect(filterCriticalErrors(errors)).toEqual([]);
   });
 });
+
+test('layer panel commits opacity and blend mode through toolbar history', async ({ page }) => {
+  await waitForWebAppReady(page);
+  await page.locator('.layer-toolbar button').first().click();
+  const slider = page.locator('.opacity-control input');
+  const blend = page.locator('.blend-mode-trigger');
+  await slider.press('ArrowLeft');
+  await expect(slider).toHaveValue('99');
+  await blend.click();
+  await page.getByRole('option', { name: /multiply/i }).click();
+  await expect(blend).toHaveText(/multiply/i);
+  await page.getByTestId('undo-btn').click();
+  await expect(blend).toHaveText(/normal/i);
+  await expect(slider).toHaveValue('99');
+  await page.getByTestId('undo-btn').click();
+  await expect(slider).toHaveValue('100');
+  await page.getByTestId('redo-btn').click();
+  await expect(slider).toHaveValue('99');
+  await page.getByTestId('redo-btn').click();
+  await expect(blend).toHaveText(/multiply/i);
+});

@@ -1,3 +1,7 @@
+import { commitLayerProperties } from '@/document/layerProperties';
+import { documentTarget, documentWriteActive, prepareWrite } from '@/document/transactions';
+import { bindLayerCheckpoint, beginLayerEdit } from '@/document/layerRecovery';
+import { markLayerContentChanged } from '@/stores/canvasContentActivity';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { useLayerOperations } from '../useLayerOperations';
@@ -36,6 +40,56 @@ describe('useLayerOperations layer props history', () => {
     });
   });
 
+  it('rolls back the entire batch on partial renderer failure and releases the writer', () => {
+    const layers = [createLayer('a', 'A'), createLayer('b', 'B')];
+    useDocumentStore.setState({ layers });
+    const prior = documentTarget();
+    const updateLayer = vi.fn((id: string, props: { opacity: number }) => {
+      if (id === 'b' && props.opacity === 50) throw Error('lost');
+    });
+    const effects = { renderer: { updateLayer } as unknown as LayerRenderer, refresh: vi.fn() };
+    expect(() => commitLayerProperties(['a', 'b'], { opacity: 50 }, effects)).toThrow('lost');
+    expect(updateLayer.mock.calls.map(([id, p]) => [id, p.opacity])).toEqual([
+      ['a', 50],
+      ['b', 50],
+      ['b', 100],
+      ['a', 100],
+    ]);
+    expect(documentWriteActive()).toBe(false);
+    expect(documentTarget()).toEqual(prior);
+    expect(useDocumentStore.getState().layers).toBe(layers);
+    expect(useHistoryStore.getState().undoStack).toHaveLength(0);
+    expect(effects.refresh).not.toHaveBeenCalled();
+  });
+  it('rejects overlapping writers and incomplete batches, then commits one revision', () => {
+    useDocumentStore.setState({ layers: [createLayer('a', 'A'), createLayer('b', 'B')] });
+    const prior = documentTarget();
+    const writer = prepareWrite(
+      { ...prior, layerId: 'a', selectionGeneration: 0, expectedSelectionRevision: null },
+      () => true
+    );
+    const effects = { renderer: null, refresh: vi.fn() };
+    try {
+      expect(commitLayerProperties(['a'], { opacity: 45 }, effects)).toBe(0);
+    } finally {
+      writer?.abort();
+    }
+    expect(commitLayerProperties(['a', 'missing'], { opacity: 45 }, effects)).toBe(0);
+    expect(commitLayerProperties(['a', 'b', 'a'], { opacity: 45 }, effects)).toBe(2);
+    expect(documentTarget().expectedRevision).toBe(prior.expectedRevision + 1);
+    expect(useHistoryStore.getState().undoStack).toHaveLength(1);
+  });
+  it('allows GPU baseline refresh but stops incremental recovery on pixel writes', () => {
+    bindLayerCheckpoint('test');
+    try {
+      markLayerContentChanged('a', true);
+      expect(beginLayerEdit()).toBeTypeOf('function');
+      markLayerContentChanged('a');
+      expect(beginLayerEdit()).toBeUndefined();
+    } finally {
+      bindLayerCheckpoint(null);
+    }
+  });
   it('records opacity/blend changes and supports undo/redo', () => {
     const layerA = createLayer('layerA', 'Layer A');
     useDocumentStore.setState({

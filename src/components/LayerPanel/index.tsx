@@ -1,3 +1,5 @@
+import { dispatchLayerAction } from '@/document/actions';
+import { commitLayerProperties } from '@/document/layerProperties';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { Plus, Trash2, Lock, Unlock, Eraser } from 'lucide-react';
 import { useDocumentStore, type BlendMode } from '@/stores/document';
@@ -68,8 +70,6 @@ export function LayerPanel(): JSX.Element {
     removeLayer,
     duplicateLayer,
     toggleLayerVisibility,
-    setLayerOpacity,
-    setLayerBlendMode,
     toggleLayerLock,
     renameLayer,
     moveLayer,
@@ -87,8 +87,6 @@ export function LayerPanel(): JSX.Element {
     removeLayer: s.removeLayer,
     duplicateLayer: s.duplicateLayer,
     toggleLayerVisibility: s.toggleLayerVisibility,
-    setLayerOpacity: s.setLayerOpacity,
-    setLayerBlendMode: s.setLayerBlendMode,
     toggleLayerLock: s.toggleLayerLock,
     renameLayer: s.renameLayer,
     moveLayer: s.moveLayer,
@@ -350,40 +348,38 @@ export function LayerPanel(): JSX.Element {
 
   const safeSetLayerOpacity = useCallback(
     (ids: string[], opacity: number) => {
-      const uniqueIds = getUniqueLayerIds(ids);
-      if (uniqueIds.length === 0) return;
-      const win = window as Window & {
-        __canvasSetLayerOpacity?: (layerIds: string[], value: number) => number;
-      };
-      if (win.__canvasSetLayerOpacity) {
-        win.__canvasSetLayerOpacity(uniqueIds, opacity);
-        return;
-      }
-      notifyBeforeLayerMutation('layer-opacity');
-      for (const layerId of uniqueIds) {
-        setLayerOpacity(layerId, opacity);
-      }
+      const unique = getUniqueLayerIds(ids);
+      if (dispatchLayerAction({ type: 'layer.opacity', ids: unique, value: opacity }) === undefined)
+        commitLayerProperties(
+          unique,
+          { opacity },
+          {
+            renderer: null,
+            before: () => notifyBeforeLayerMutation('layer-opacity'),
+            refresh: () => {},
+          }
+        );
     },
-    [getUniqueLayerIds, setLayerOpacity]
+    [getUniqueLayerIds]
   );
-
   const safeSetLayerBlendMode = useCallback(
     (ids: string[], blendMode: BlendMode) => {
-      const uniqueIds = getUniqueLayerIds(ids);
-      if (uniqueIds.length === 0) return;
-      const win = window as Window & {
-        __canvasSetLayerBlendMode?: (layerIds: string[], value: BlendMode) => number;
-      };
-      if (win.__canvasSetLayerBlendMode) {
-        win.__canvasSetLayerBlendMode(uniqueIds, blendMode);
-        return;
-      }
-      notifyBeforeLayerMutation('layer-blend-mode');
-      for (const layerId of uniqueIds) {
-        setLayerBlendMode(layerId, blendMode);
-      }
+      const unique = getUniqueLayerIds(ids);
+      if (
+        dispatchLayerAction({ type: 'layer.blendMode', ids: unique, value: blendMode }) ===
+        undefined
+      )
+        commitLayerProperties(
+          unique,
+          { blendMode },
+          {
+            renderer: null,
+            before: () => notifyBeforeLayerMutation('layer-blend-mode'),
+            refresh: () => {},
+          }
+        );
     },
-    [getUniqueLayerIds, setLayerBlendMode]
+    [getUniqueLayerIds]
   );
 
   const safePreviewLayerBlendMode = useCallback(

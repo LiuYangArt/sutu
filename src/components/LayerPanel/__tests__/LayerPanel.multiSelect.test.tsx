@@ -1,3 +1,4 @@
+import { registerLayerActions } from '@/document/actions';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { render, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { LayerPanel } from '../index';
@@ -25,15 +26,11 @@ describe('LayerPanel multi selection', () => {
       __canvasPreviewLayerBlendMode?: (ids: string[], value: Layer['blendMode']) => number;
       __canvasClearLayerBlendModePreview?: () => number;
       __canvasCommitTransformBeforeLayerSwitch?: (nextLayerId: string) => Promise<boolean>;
-      __canvasSetLayerOpacity?: (ids: string[], value: number) => number;
-      __canvasSetLayerBlendMode?: (ids: string[], value: Layer['blendMode']) => number;
       __canvasBeforeLayerMutation?: (reason?: string) => void;
     };
     delete win.__canvasPreviewLayerBlendMode;
     delete win.__canvasClearLayerBlendModePreview;
     delete win.__canvasCommitTransformBeforeLayerSwitch;
-    delete win.__canvasSetLayerOpacity;
-    delete win.__canvasSetLayerBlendMode;
     delete win.__canvasBeforeLayerMutation;
 
     const layers: Layer[] = [
@@ -216,22 +213,22 @@ describe('LayerPanel multi selection', () => {
   });
   it('does not double-anchor layer property edits when canvas handlers are registered', () => {
     const beforeLayerMutation = vi.fn();
-    const setOpacity = vi.fn(() => 1);
-    const setBlendMode = vi.fn(() => 1);
+    const setOpacity = vi.fn((_ids: string[], _value: number) => 1);
+    const setBlendMode = vi.fn((_ids: string[], _value: string) => 1);
     const win = window as Window & {
       __canvasBeforeLayerMutation?: (reason?: string) => void;
-      __canvasSetLayerOpacity?: (ids: string[], value: number) => number;
-      __canvasSetLayerBlendMode?: (ids: string[], value: Layer['blendMode']) => number;
     };
     win.__canvasBeforeLayerMutation = beforeLayerMutation;
-    win.__canvasSetLayerOpacity = setOpacity;
-    win.__canvasSetLayerBlendMode = setBlendMode;
+    const unregister = registerLayerActions((a) =>
+      a.type === 'layer.opacity' ? setOpacity(a.ids, a.value) : setBlendMode(a.ids, a.value)
+    );
 
     render(<LayerPanel />);
     fireEvent.change(screen.getByRole('slider'), { target: { value: '40' } });
     fireEvent.click(screen.getByRole('button', { name: /normal/i }));
     fireEvent.click(screen.getByRole('option', { name: /multiply/i }));
 
+    unregister();
     expect(setOpacity).toHaveBeenCalledWith(['layer_d'], 40);
     expect(setBlendMode).toHaveBeenCalledWith(['layer_d'], 'multiply');
     expect(beforeLayerMutation).not.toHaveBeenCalled();

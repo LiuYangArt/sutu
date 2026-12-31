@@ -16,13 +16,22 @@
  * document. A layer that was never marked has no version and must be read.
  */
 let changeCounter = 0;
+// Full GPU baseline uploads mirror CPU writes already counted by markLayerDirty.
+let editCounter = 0;
+export function getCanvasEditCount() {
+  return editCounter;
+}
 let allLayersVersion = 0;
 const layerVersions = new Map<string, number>();
 
 let strokeActive = false;
 let lastPaintInputAtMs = 0;
 
-export function markLayerContentChanged(layerIds?: string | readonly string[]): void {
+export function markLayerContentChanged(
+  layerIds?: string | readonly string[],
+  baselineUpload = false
+): void {
+  if (!baselineUpload && layerIds?.length !== 0) editCounter++;
   if (layerIds === undefined) {
     changeCounter += 1;
     allLayersVersion = changeCounter;
@@ -57,6 +66,7 @@ export function getPaintInputActivity(): { strokeActive: boolean; lastPaintInput
 
 export function resetCanvasContentActivityForTests(): void {
   changeCounter = 0;
+  editCounter = 0;
   allLayersVersion = 0;
   layerVersions.clear();
   strokeActive = false;

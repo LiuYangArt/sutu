@@ -12,7 +12,8 @@ const profile = mkdtempSync(output + '/session-');
 const endpoint = '/v2-report-' + randomUUID();
 const workload = process.argv.includes('--workload');
 const manual = process.argv.includes('--manual');
-if (workload && manual) throw Error('Incompatible modes');
+const recovery = process.argv.includes('--recovery');
+if ([manual, workload, recovery].filter(Boolean).length > 1) throw Error('Incompatible modes');
 let report;
 const server = await createServer({
   root,
@@ -28,7 +29,7 @@ const server = await createServer({
             tag: 'script',
             attrs: { type: 'module' },
             children: `import {probe} from '/scripts/v2/host-probe.mjs';
- probe('tauri')${workload ? ".then(async host=>(await import('/scripts/v2/tauri-exercise.mjs')).exercise(host))" : ''}.then(result=>fetch('${endpoint}',{method:'POST',body:JSON.stringify(result)}));`,
+ probe('tauri')${recovery ? ".then(async host=>(await import('/scripts/v2/recovery-exercise.mjs')).exercise(host))" : workload ? ".then(async host=>(await import('/scripts/v2/tauri-exercise.mjs')).exercise(host))" : ''}.then(result=>fetch('${endpoint}',{method:'POST',body:JSON.stringify(result)}));`,
           },
         ];
       },

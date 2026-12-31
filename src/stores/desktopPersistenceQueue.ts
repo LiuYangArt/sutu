@@ -1,6 +1,11 @@
 import { useAppExitStore } from '@/stores/appExit';
 
-export type DesktopPersistTaskKind = 'autosave' | 'exit-autosave' | 'manual-save' | 'load';
+export type DesktopPersistTaskKind =
+  | 'autosave'
+  | 'exit-autosave'
+  | 'manual-save'
+  | 'layer-journal'
+  | 'load';
 
 interface ActiveTaskRecord {
   kind: DesktopPersistTaskKind;
