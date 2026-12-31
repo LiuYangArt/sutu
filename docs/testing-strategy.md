@@ -35,5 +35,7 @@ pnpm benchmark:artboard-report -- --file 'artifacts/artboard-navigation/<fixture
 
 ## 3. CI 边界
 
+- **v2 迁移专项**　[Phase 0 验证清单](./plans/v2-architecture/phase-0.md) 收录入口和证据格式。运行 `pnpm verify:v2` 检查边界、输入与 SDK 示例。`.github/workflows/nightly-tests.yml` 对相关 PR 自动执行，并按路径增跑 Web 冒烟、共享格式和 ABR 一致性。手动触发执行全部专项任务。
+
 - **PR CI（`.github/workflows/ci.yml`）**：在 `ubuntu-latest` 运行 `typecheck`、`lint`、全部边界脚本、Vitest（`SKIP_DESKTOP_WEB_PARITY=1`）及 `pnpm build:dev`。
 - **GPU Hardware（`.github/workflows/gpu-hardware-tests.yml`）**：仅在带真实 GPU 的 self-hosted runner 上手动触发。

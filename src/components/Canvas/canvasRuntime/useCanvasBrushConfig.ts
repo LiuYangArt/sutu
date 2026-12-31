@@ -2,7 +2,8 @@ import { useCallback, useMemo } from 'react';
 import type { DocumentKind, Layer } from '@/stores/document';
 import type { SkysphereCamera } from '@/stores/viewport';
 import type { ToolType } from '@/stores/tool';
-import { LOCKED_NOISE_SETTINGS } from '@/stores/tool';
+import { createToneStroke, isToneTool, oppositeToneTool } from '@/utils/toneStroke';
+import { LOCKED_NOISE_SETTINGS, useToolStore } from '@/stores/tool';
 import { useSelectionStore } from '@/stores/selection';
 import type { BrushRenderConfig } from '../useBrushRenderer';
 
@@ -118,7 +119,15 @@ export function useCanvasBrushConfig({
     const isEraser = currentTool === 'eraser';
     const shouldPaintBackgroundColor =
       isEraser && isBackgroundLayer && eraserBackgroundMode === 'background-color';
-    let strokeCompositeMode: 'paint' | 'erase' = 'paint';
+    let strokeCompositeMode: BrushRenderConfig['strokeCompositeMode'] = 'paint';
+    const tone = isToneTool(currentTool);
+    if (tone) {
+      const { toneSettings, toneInverted } = useToolStore.getState();
+      strokeCompositeMode = createToneStroke(
+        toneInverted ? oppositeToneTool(currentTool) : currentTool,
+        toneSettings
+      );
+    }
     let strokeColor = brushColor;
     if (isEraser) {
       strokeCompositeMode = shouldPaintBackgroundColor ? 'paint' : 'erase';
@@ -139,8 +148,8 @@ export function useCanvasBrushConfig({
 
     return {
       size: currentSize,
-      flow: brushFlow,
-      opacity: brushOpacity,
+      flow: tone ? (buildupEnabled ? 0.12 : 1) : brushFlow,
+      opacity: tone ? 1 : brushOpacity,
       hardness: brushHardness,
       maskType: brushMaskType,
       spacing: brushSpacing,
@@ -149,7 +158,7 @@ export function useCanvasBrushConfig({
       color: strokeColor,
       backgroundColor,
       pressureSizeEnabled,
-      pressureFlowEnabled,
+      pressureFlowEnabled: !tone && pressureFlowEnabled,
       pressureOpacityEnabled,
       globalPressureLut,
       maxBrushSpeedPxPerMs,
@@ -163,7 +172,7 @@ export function useCanvasBrushConfig({
       shapeDynamics,
       scatterEnabled,
       scatter,
-      colorDynamicsEnabled,
+      colorDynamicsEnabled: !tone && colorDynamicsEnabled,
       colorDynamics,
       wetEdgeEnabled,
       wetEdge,

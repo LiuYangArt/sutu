@@ -1,3 +1,4 @@
+import { isToneTool } from '@/utils/toneStroke';
 import { useCanvasGpuSelectionClear } from './canvasRuntime/useCanvasGpuSelectionClear';
 import React, { useEffect, useRef, useCallback, useMemo, useState } from 'react';
 import { ToolType } from '@/stores/tool';
@@ -439,7 +440,8 @@ export function Canvas() {
     latencyProfiler: latencyProfilerRef.current,
     onPointBuffered: () => window.__strokeDiagnostics?.onPointBuffered(),
   });
-  const isLineToolActive = currentTool === 'brush' || currentTool === 'eraser';
+  const isLineToolActive =
+    currentTool === 'brush' || currentTool === 'eraser' || isToneTool(currentTool);
   const {
     requestRender,
     markLayerDirty,

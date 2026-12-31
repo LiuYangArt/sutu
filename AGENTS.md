@@ -15,6 +15,7 @@ Sutu（速涂）是轻量化数字绘画软件（Windows 为主，兼容 macOS�
 - **请求边界**：回答、分析、评审、诊断和方案请求只读取材料并报告结论，不进入实现。
 - **范围克制**：达到完成标准且最小必要验证通过后停止，不为顺手重构或改善措辞扩大范围；验证拉起的进程结束后须清理。
 - **Git 协作**：默认在当前分支做本地修改；未经用户明确要求，不新建备份/临时/`codex/*` 分支，也不执行 `git push`。
+- **正式发版**：用户说 `publish release` 或明确要求正式发版时，直接运行 `dev\publish_release.bat`。除非另有指定，使用脚本默认选项，保留内置检查，不额外审查、重复验证或逐包下载校验。脚本结束后简报实际结果，区分已触发构建和已正式发布。仅在出错或受阻时排查。
 - **验证入口**：前端/脚本改动跑 `pnpm verify:standard`；合并前跑 `pnpm verify:strict`（跑完 strict 不再重复 standard），且合并前 Windows 与 macOS Rust lint 均须通过；修改 `src-tauri/src/input/` 至少补跑 `cargo check --manifest-path src-tauri/Cargo.toml --lib`。
 
 ## 规范与运维技能入口

@@ -202,3 +202,56 @@
   gap: 4px;
   margin-left: auto;
 }
+
+.tone-group {
+  position: relative;
+}
+
+.tone-group > button::after {
+  content: '';
+  position: absolute;
+  bottom: 4px;
+  right: 4px;
+  border: 3px solid transparent;
+  border-right-color: currentColor;
+  border-bottom-color: currentColor;
+}
+
+.tone-menu {
+  position: absolute;
+  top: 0;
+  left: calc(100% + 10px);
+  min-width: 144px;
+  padding: 4px;
+  background: var(--mica-bg);
+  box-shadow: var(--mica-shadow);
+  border: 1px solid var(--mica-border);
+  border-radius: var(--radius-lg);
+}
+
+.tone-menu button {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  width: 100%;
+  padding: 8px;
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-md);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.tone-menu button[aria-checked='true'] {
+  color: var(--primary);
+  background: var(--primary-bg);
+}
+
+.tone-menu button:hover {
+  background: var(--surface-hover);
+}
+
+.tone-menu span {
+  margin-left: auto;
+  color: var(--text-secondary);
+}

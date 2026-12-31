@@ -1,3 +1,4 @@
+import { isToneTool } from '@/utils/toneStroke';
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { DEFAULT_TEXTURE_SETTINGS } from '@/components/BrushPanel/types';
@@ -57,6 +58,15 @@ export const useToolStore = create<ToolState>()(
 
       return {
         currentTool: 'brush',
+        lastToneTool: 'dodge',
+        toneProfile: { ...getDefaultBrushProfile(), size: 90, pressureOpacityEnabled: false },
+        toneSettings: { range: 'midtones', exposure: 50, protectTones: true },
+        setToneSettings: (patch) =>
+          set((state) => ({
+            toneSettings: { ...state.toneSettings, ...patch },
+          })),
+        toneInverted: false,
+        setToneInverted: (toneInverted) => set({ toneInverted }),
         brushProfile: getDefaultBrushProfile(),
         eraserProfile: getDefaultBrushProfile(),
         brushSize: 20,
@@ -128,9 +138,22 @@ export const useToolStore = create<ToolState>()(
               nextEraserProfile = snapshotProfileFromLiveState(state);
             }
 
+            if (isToneTool(tool)) {
+              const toneProfile = normalizeBrushProfile(state.toneProfile);
+              return {
+                currentTool: tool,
+                lastToneTool: tool,
+                toneInverted: false,
+                brushProfile: nextBrushProfile,
+                eraserProfile: nextEraserProfile,
+                ...applyProfileToLiveState(toneProfile),
+              };
+            }
             if (!nextIsBrushProfile) {
               return {
                 currentTool: tool,
+                toneInverted: false,
+                ...(isToneTool(state.currentTool) ? applyProfileToLiveState(nextBrushProfile) : {}),
                 brushProfile: nextBrushProfile,
                 eraserProfile: nextEraserProfile,
               };
@@ -147,6 +170,7 @@ export const useToolStore = create<ToolState>()(
 
             return {
               currentTool: tool,
+              toneInverted: false,
               brushProfile: nextBrushProfile,
               eraserProfile: nextEraserProfile,
               ...applyProfileToLiveState(targetProfile),
@@ -505,9 +529,16 @@ export const useToolStore = create<ToolState>()(
           noiseEnabled: state.noiseEnabled,
           noiseSettings: state.noiseSettings,
           dualBrushEnabled: state.dualBrushEnabled,
+          lastToneTool: state.lastToneTool,
+          toneSettings: state.toneSettings,
+          toneProfile: serializeProfile(state.toneProfile),
           brushProfile: serializeProfile(state.brushProfile),
           eraserProfile: serializeProfile(state.eraserProfile),
           dualBrush: serializeDualBrush(state.dualBrush),
+          // Startup always selects the regular brush.
+          ...(isToneTool(state.currentTool)
+            ? applyProfileToLiveState(serializeProfile(state.brushProfile))
+            : {}),
         }) as unknown as ToolState,
     }
   )

@@ -167,15 +167,21 @@ export function packTileCompositeUniform(
   view.setUint32(byteOffset + 28, toUintFlag(data.applyDither), true);
   view.setFloat32(byteOffset + 32, data.ditherStrength, true);
   view.setFloat32(byteOffset + 36, data.renderScale, true);
-  view.setUint32(byteOffset + 40, toUintFlag(data.compositeMode === 'erase'), true);
+  const tone = typeof data.compositeMode === 'object' ? data.compositeMode : null;
+  const op = tone ? (tone.protectTones ? 2 : 3) : toUintFlag(data.compositeMode === 'erase');
+  view.setUint32(byteOffset + 40, op, true);
   view.setUint32(byteOffset + 44, (data.selectionMode ?? 0) >>> 0, true);
   view.setUint32(byteOffset + 48, (data.selectionOriginX ?? 0) >>> 0, true);
   view.setUint32(byteOffset + 52, (data.selectionOriginY ?? 0) >>> 0, true);
   view.setUint32(byteOffset + 56, (data.selectionExtentPacked ?? 0) >>> 0, true);
-  view.setUint32(byteOffset + 60, 0, true);
+  view.setFloat32(byteOffset + 60, tone?.gain ?? 0, true);
   view.setUint32(byteOffset + 64, (data.scratchOriginX ?? 0) >>> 0, true);
   view.setUint32(byteOffset + 68, (data.scratchOriginY ?? 0) >>> 0, true);
-  view.setUint32(byteOffset + 72, 0, true);
+  view.setUint32(
+    byteOffset + 72,
+    tone?.range === 'shadows' ? 1 : tone?.range === 'highlights' ? 2 : 0,
+    true
+  );
   view.setUint32(byteOffset + 76, 0, true);
 }
 

@@ -1,3 +1,4 @@
+import { isToneTool } from '@/utils/toneStroke';
 /**
  * Canvas Click Drag adapters for the unified pointer shortcut gesture
  * session (src/shortcuts/pointerGestureSession.ts).
@@ -64,7 +65,12 @@ export function createBrushParameterAdjustAdapter(): PointerClickDragAdapter<Poi
   return {
     begin(downEvent, activationEvent) {
       const toolState = useToolStore.getState();
-      if (toolState.currentTool !== 'brush' && toolState.currentTool !== 'eraser') return false;
+      if (
+        toolState.currentTool !== 'brush' &&
+        toolState.currentTool !== 'eraser' &&
+        !isToneTool(toolState.currentTool)
+      )
+        return false;
       downClientX = downEvent.clientX;
       startSize = toolState.getCurrentSize();
       // Mirrors the legacy behavior: the threshold-crossing move already

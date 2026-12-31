@@ -1,4 +1,0 @@
-interface:
-  display_name: "Web Preview Deploy"
-  short_description: "Deploy current branch preview to Cloudflare Pages"
-  default_prompt: "Use $web-preview-deploy to publish the current Git branch as a Cloudflare Pages preview and report the URL."

@@ -1,4 +1,0 @@
-interface:
-  display_name: "iPad Device Deploy"
-  short_description: "Build, install, and launch SutuPad on iPad"
-  default_prompt: "Use $ipad-device-deploy to build, install, and launch the SutuPad iPad app on a connected device."

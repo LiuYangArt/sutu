@@ -1,6 +1,7 @@
 import type { MutableRefObject } from 'react';
 import { useFileStore } from '@/stores/file';
 import { useTabletStore } from '@/stores/tablet';
+import { isToneTool } from '@/utils/toneStroke';
 import { isStrokeTool, type BrushLineMode, type ToolType } from '@/stores/tool';
 import type { QueuedPoint, InputSessionSeedStateLabel, InputSessionDropReasonLabel } from './types';
 import type { ClassicGestureState } from './classicShiftSession';
@@ -22,7 +23,7 @@ interface PointerStrokeStartParams {
   rect: DOMRect;
   pointerCanvasPoint: { x: number; y: number };
   currentTool: ToolType;
-  layers: Array<{ id: string; visible: boolean }>;
+  layers: Array<{ id: string; visible: boolean; locked?: boolean; type?: string }>;
   activeLayerId: string | null;
   tabletStateSnapshot: ReturnType<typeof useTabletStore.getState>;
   lineMode: BrushLineMode;
@@ -150,7 +151,12 @@ export async function processPointerStrokeStart(
   } = params;
 
   const activeLayer = layers.find((l) => l.id === activeLayerId);
-  if (!activeLayerId || !activeLayer?.visible) {
+  if (
+    !activeLayerId ||
+    !activeLayer?.visible ||
+    (isToneTool(currentTool) &&
+      (activeLayer.locked || (activeLayer.type && activeLayer.type !== 'raster')))
+  ) {
     logTabletTrace('frontend.pointerdown.blocked_inactive_layer', {
       pointer_id: pe.pointerId,
       active_layer_id: activeLayerId,

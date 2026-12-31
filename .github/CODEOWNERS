@@ -7,4 +7,4 @@
 /src/stores/tablet.ts @LiuYangArt
 /scripts/debug/analyze-tablet-trace.mjs @LiuYangArt
 /scripts/debug/analyze-tablet-pipeline-lag.mjs @LiuYangArt
-/docs/postmortem/2026-02-20-macnative-v3-blocking-report-template.md @LiuYangArt
+/docs/_archive/postmortem/2026-02-20-macnative-v3-blocking-report-template.md @LiuYangArt

@@ -1,3 +1,4 @@
+import { isToneTool } from '@/utils/toneStroke';
 import { useEffect, useMemo, type RefObject } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useToolStore } from '@/stores/tool';
@@ -114,7 +115,8 @@ export function useCanvasStoreViewportRuntime({
     }))
   );
   const currentSize = currentTool === 'eraser' ? eraserSize : brushSize;
-  const isBrushQuickPanelTool = currentTool === 'brush' || currentTool === 'eraser';
+  const isBrushQuickPanelTool =
+    currentTool === 'brush' || currentTool === 'eraser' || isToneTool(currentTool);
   const isSelectionContextMenuTool = currentTool === 'select' || currentTool === 'lasso';
   const {
     renderMode,

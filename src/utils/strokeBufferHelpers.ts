@@ -7,7 +7,8 @@ import { calculateTextureInfluence } from './textureRendering';
 import type { Rect } from './strokeBuffer';
 import type { DabParams } from './strokeDabParams';
 
-export type StrokeCompositeMode = 'paint' | 'erase';
+import { tonePixel, type StrokeCompositeMode } from './toneStroke';
+export type { StrokeCompositeMode } from './toneStroke';
 
 type SelectionStateLike = {
   hasSelection: boolean;
@@ -66,6 +67,7 @@ export function compositeStrokePixel(args: {
 }): { r: number; g: number; b: number; alpha: number } {
   const { dstR, dstG, dstB, dstAlpha, srcR, srcG, srcB, srcAlpha, mode } = args;
 
+  if (typeof mode === 'object') return tonePixel(dstR, dstG, dstB, dstAlpha, srcAlpha, mode);
   if (mode === 'erase') {
     return {
       r: dstR,

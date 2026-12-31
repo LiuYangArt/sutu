@@ -88,7 +88,7 @@ export interface GpuScratchHandle {
   strokeSessionId?: number;
 }
 
-export type StrokeCompositeMode = 'paint' | 'erase';
+export type StrokeCompositeMode = import('@/utils/toneStroke').StrokeCompositeMode;
 
 export interface GpuStrokePrepareResult {
   dirtyRect: Rect | null;

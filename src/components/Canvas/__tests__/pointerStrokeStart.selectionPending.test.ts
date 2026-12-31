@@ -23,6 +23,8 @@ function createPointerDownEvent(x = 120, y = 140): PointerEvent {
 }
 
 function createHarness(options?: {
+  tool?: 'dodge' | 'burn';
+  locked?: boolean;
   onInitializeStroke?: (replayed: QueuedPoint[], pendingEnd: boolean) => void;
 }) {
   const isDrawingRef = { current: false };
@@ -106,8 +108,8 @@ function createHarness(options?: {
       canvas,
       rect,
       pointerCanvasPoint: { x: pe.clientX, y: pe.clientY },
-      currentTool: 'brush',
-      layers: [{ id: 'layer-1', visible: true }],
+      currentTool: options?.tool ?? 'brush',
+      layers: [{ id: 'layer-1', visible: true, locked: options?.locked }],
       activeLayerId: 'layer-1',
       tabletStateSnapshot: useTabletStore.getState(),
       lineMode: 'classic',
@@ -187,6 +189,18 @@ describe('processPointerStrokeStart selectionMaskPending gate', () => {
     useSelectionStore.getState().deselectAll();
     vi.restoreAllMocks();
   });
+
+  it.each(['dodge', 'burn'] as const)(
+    'routes %s once and respects a locked layer',
+    async (tool) => {
+      const allowed = createHarness({ tool });
+      await allowed.startStroke(createPointerDownEvent());
+      expect(allowed.emittedPoints).toHaveLength(1);
+      const blocked = createHarness({ tool, locked: true });
+      await blocked.startStroke(createPointerDownEvent());
+      expect(blocked.initializeBrushStroke).not.toHaveBeenCalled();
+    }
+  );
 
   it('waits for pending selection mask without dropping buffered points or leaking before mask lands', async () => {
     useSelectionStore.setState({

@@ -1,3 +1,4 @@
+import { isToneTool } from '@/utils/toneStroke';
 import { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import { ToolType } from '@/stores/tool';
 import { useSelectionStore } from '@/stores/selection';
@@ -49,6 +50,8 @@ const TOOL_CURSORS: Record<ToolType, string> = {
   brush: 'none',
   'fan-brush': 'crosshair',
   eraser: 'none',
+  dodge: 'none',
+  burn: 'none',
   eyedropper: 'none', // Custom SVG cursor is generated dynamically
   gradient: 'crosshair',
   transform: MOVE_TOOL_CURSOR,
@@ -502,7 +505,8 @@ export function useCursor({
   const isSelectionTool = currentTool === 'select' || currentTool === 'lasso';
   const isInteracting = spacePressed || isPanning;
   const screenBrushSize = currentSize * scale;
-  const isBrushTool = currentTool === 'brush' || currentTool === 'eraser';
+  const isBrushTool =
+    currentTool === 'brush' || currentTool === 'eraser' || isToneTool(currentTool);
   const isTransformCursorMode = currentTool === 'transform' && transformModeLock !== 'warp';
   const domResolvedCursorPath = useMemo(
     () => resolveCursorPathByOrder(brushTexture, ['lod0', 'lod1', 'lod2', 'legacy']),

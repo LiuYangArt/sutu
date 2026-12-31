@@ -8,7 +8,7 @@ export function useFanBrushRenderer(args: {
   backend: RenderBackend;
   gpuBufferRef: MutableRefObject<GPUStrokeAccumulator | null>;
   strokeOpacityRef: MutableRefObject<number>;
-  strokeCompositeModeRef: MutableRefObject<'paint' | 'erase'>;
+  strokeCompositeModeRef: MutableRefObject<import('@/gpu').StrokeCompositeMode>;
   lastDabPosRef: MutableRefObject<{ x: number; y: number } | null>;
   lastDabSampleRef: MutableRefObject<{ x: number; y: number; pressure: number } | null>;
 }) {

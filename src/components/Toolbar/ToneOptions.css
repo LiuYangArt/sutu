@@ -1,0 +1,57 @@
+.tone-settings {
+  --toolbar-setting-value-width: 34px;
+  gap: 8px;
+}
+
+.tone-settings .setting {
+  gap: 4px;
+}
+
+.tone-settings .setting-label {
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.tone-settings .toolbar-select {
+  min-width: 106px;
+}
+
+.tone-settings input[type='checkbox'] {
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+
+@media (max-width: 1450px) {
+  .tone-settings .tone-range-label {
+    display: none;
+  }
+
+  .tone-settings .setting input[type='range'] {
+    width: 56px;
+  }
+
+  .toolbar:has(.tone-settings) {
+    gap: 6px;
+  }
+
+  .toolbar:has(.tone-settings) .toolbar-section {
+    gap: 5px;
+  }
+}
+
+@media (max-width: 1279px) {
+  .toolbar:has(.tone-settings) {
+    flex-wrap: wrap;
+    height: auto;
+    padding-block: 5px;
+  }
+
+  .toolbar:has(.tone-settings) .tool-options {
+    min-width: 0;
+    flex: 1 1 780px;
+  }
+
+  .tone-settings {
+    flex-wrap: wrap;
+  }
+}

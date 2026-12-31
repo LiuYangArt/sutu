@@ -43,8 +43,6 @@ coverage/
 .nyc_output/
 
 # Tauri
-src-tauri/Cargo.lock
-crates/**/Cargo.lock
 src-tauri/gen/
 
 # Rust
@@ -90,6 +88,8 @@ PRN
 
 # Personal scripts
 run_claude_pwsh.bat
+docs_link_obsidian.bat
+debug_output/
 *.code-workspace
 .claude/settings.local.json
 *.lnk

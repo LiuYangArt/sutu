@@ -1,3 +1,5 @@
+import { isToneTool } from '@/utils/toneStroke';
+import { ToneOptions } from './ToneOptions';
 import { Eye, Paintbrush, PenTool, Ruler, SlidersHorizontal, Waves } from 'lucide-react';
 import { useNonLinearSlider } from '@/hooks/useNonLinearSlider';
 import { useStableRangeInput } from '@/hooks/useStableRangeInput';
@@ -206,7 +208,9 @@ export function BrushToolbar(): JSX.Element {
   }
 
   return (
-    <div className="toolbar-section brush-settings">
+    <div
+      className={`toolbar-section brush-settings${isToneTool(currentTool) ? ' tone-settings' : ''}`}
+    >
       <div className="setting">
         <span className="setting-label">{t('toolbar.brush.size')}</span>
         <PressureToggle
@@ -238,71 +242,79 @@ export function BrushToolbar(): JSX.Element {
         />
       </div>
 
-      <div className="setting">
-        <span className="setting-label">{t('toolbar.brush.flow')}</span>
-        <PressureToggle
-          enabled={pressureFlowEnabled}
-          onToggle={togglePressureFlow}
-          title={resolvePressureTitle(pressureFlowEnabled, t('toolbar.brush.pressureAffectsFlow'))}
-        />
-        <input
-          ref={flowRangeInput.inputRef}
-          type="range"
-          min={UNIT_VALUE_MIN}
-          max={UNIT_VALUE_MAX}
-          step={UNIT_VALUE_STEP}
-          value={brushFlow}
-          onChange={(e) => setBrushFlow(Number(e.target.value))}
-          {...flowRangeInput.events}
-        />
-        <EditableNumericValue
-          value={flowPercent}
-          displayValue={`${flowPercent}%`}
-          min={UNIT_PERCENT_MIN}
-          max={UNIT_PERCENT_MAX}
-          editTitle={t('common.clickToEditValue')}
-          inputAriaLabel={t('toolbar.brush.flow')}
-          onCommit={(nextValue) => {
-            setBrushFlow(percentToUnit(nextValue));
-            commitBrushConfigRevision();
-          }}
-        />
-      </div>
+      {isToneTool(currentTool) ? (
+        <ToneOptions />
+      ) : (
+        <>
+          <div className="setting">
+            <span className="setting-label">{t('toolbar.brush.flow')}</span>
+            <PressureToggle
+              enabled={pressureFlowEnabled}
+              onToggle={togglePressureFlow}
+              title={resolvePressureTitle(
+                pressureFlowEnabled,
+                t('toolbar.brush.pressureAffectsFlow')
+              )}
+            />
+            <input
+              ref={flowRangeInput.inputRef}
+              type="range"
+              min={UNIT_VALUE_MIN}
+              max={UNIT_VALUE_MAX}
+              step={UNIT_VALUE_STEP}
+              value={brushFlow}
+              onChange={(e) => setBrushFlow(Number(e.target.value))}
+              {...flowRangeInput.events}
+            />
+            <EditableNumericValue
+              value={flowPercent}
+              displayValue={`${flowPercent}%`}
+              min={UNIT_PERCENT_MIN}
+              max={UNIT_PERCENT_MAX}
+              editTitle={t('common.clickToEditValue')}
+              inputAriaLabel={t('toolbar.brush.flow')}
+              onCommit={(nextValue) => {
+                setBrushFlow(percentToUnit(nextValue));
+                commitBrushConfigRevision();
+              }}
+            />
+          </div>
 
-      <div className="setting">
-        <span className="setting-label">{t('toolbar.brush.opacity')}</span>
-        <PressureToggle
-          enabled={pressureOpacityEnabled}
-          onToggle={togglePressureOpacity}
-          title={resolvePressureTitle(
-            pressureOpacityEnabled,
-            t('toolbar.brush.pressureAffectsOpacity')
-          )}
-        />
-        <input
-          ref={opacityRangeInput.inputRef}
-          type="range"
-          min={UNIT_VALUE_MIN}
-          max={UNIT_VALUE_MAX}
-          step={UNIT_VALUE_STEP}
-          value={brushOpacity}
-          onChange={(e) => setBrushOpacity(Number(e.target.value))}
-          {...opacityRangeInput.events}
-        />
-        <EditableNumericValue
-          value={opacityPercent}
-          displayValue={`${opacityPercent}%`}
-          min={UNIT_PERCENT_MIN}
-          max={UNIT_PERCENT_MAX}
-          editTitle={t('common.clickToEditValue')}
-          inputAriaLabel={t('toolbar.brush.opacity')}
-          onCommit={(nextValue) => {
-            setBrushOpacity(percentToUnit(nextValue));
-            commitBrushConfigRevision();
-          }}
-        />
-      </div>
-
+          <div className="setting">
+            <span className="setting-label">{t('toolbar.brush.opacity')}</span>
+            <PressureToggle
+              enabled={pressureOpacityEnabled}
+              onToggle={togglePressureOpacity}
+              title={resolvePressureTitle(
+                pressureOpacityEnabled,
+                t('toolbar.brush.pressureAffectsOpacity')
+              )}
+            />
+            <input
+              ref={opacityRangeInput.inputRef}
+              type="range"
+              min={UNIT_VALUE_MIN}
+              max={UNIT_VALUE_MAX}
+              step={UNIT_VALUE_STEP}
+              value={brushOpacity}
+              onChange={(e) => setBrushOpacity(Number(e.target.value))}
+              {...opacityRangeInput.events}
+            />
+            <EditableNumericValue
+              value={opacityPercent}
+              displayValue={`${opacityPercent}%`}
+              min={UNIT_PERCENT_MIN}
+              max={UNIT_PERCENT_MAX}
+              editTitle={t('common.clickToEditValue')}
+              inputAriaLabel={t('toolbar.brush.opacity')}
+              onCommit={(nextValue) => {
+                setBrushOpacity(percentToUnit(nextValue));
+                commitBrushConfigRevision();
+              }}
+            />
+          </div>
+        </>
+      )}
       {currentTool === 'eraser' && (
         <button
           className="tool-option-btn"

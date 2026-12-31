@@ -16,6 +16,18 @@ describe('useAltEyedropper', () => {
     vi.restoreAllMocks();
   });
 
+  it.each(['dodge', 'burn'] as const)('temporarily inverts %s instead of sampling', (tool) => {
+    useToolStore.getState().setTool(tool);
+    renderHook(() => useAltEyedropper(previousToolRef));
+    for (const event of [createAltKeyEvent('keyup'), new Event('blur')]) {
+      window.dispatchEvent(createAltKeyEvent('keydown'));
+      expect(useToolStore.getState()).toMatchObject({ currentTool: tool, toneInverted: true });
+      window.dispatchEvent(event);
+      expect(useToolStore.getState()).toMatchObject({ currentTool: tool, toneInverted: false });
+    }
+    useToolStore.getState().setTool('brush');
+  });
+
   it('should switch to eyedropper when Alt is pressed with brush tool', () => {
     useToolStore.setState({ currentTool: 'brush' });
 

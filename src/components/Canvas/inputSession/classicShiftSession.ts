@@ -1,3 +1,4 @@
+import { isToneTool } from '@/utils/toneStroke';
 import { useCallback, useEffect, useRef, type MutableRefObject } from 'react';
 import { useTabletStore } from '@/stores/tablet';
 import type { BrushLineMode, ToolType } from '@/stores/tool';
@@ -35,7 +36,7 @@ const CLASSIC_SHIFT_AXIS_LOCK_THRESHOLD_SCREEN_PX = 4;
 const CLASSIC_SHIFT_CLICK_CANCEL_THRESHOLD_SCREEN_PX = 18;
 
 function isStrokeTool(tool: ToolType): boolean {
-  return tool === 'brush' || tool === 'eraser';
+  return tool === 'brush' || tool === 'eraser' || isToneTool(tool);
 }
 
 function clampUnitPressure(value: unknown, fallback = 0): number {

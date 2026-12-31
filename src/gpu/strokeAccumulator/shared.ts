@@ -1,5 +1,4 @@
 import type { GPURenderScaleMode } from '@/stores/settings';
-import type { StrokeCompositeMode } from '@/gpu/types';
 import type { Rect } from '@/utils/strokeBuffer';
 
 const FLOAT16_TO_FLOAT32_LUT = new Float32Array(65536);
@@ -60,29 +59,4 @@ export function hasStrokeAccumulatorRect(rect: Rect): boolean {
   return rect.right > rect.left && rect.bottom > rect.top;
 }
 
-export function compositeStrokePixel(args: {
-  dstR: number;
-  dstG: number;
-  dstB: number;
-  dstAlpha: number;
-  srcR: number;
-  srcG: number;
-  srcB: number;
-  srcAlpha: number;
-  mode: StrokeCompositeMode;
-}): { r: number; g: number; b: number; alpha: number } {
-  const { dstR, dstG, dstB, dstAlpha, srcR, srcG, srcB, srcAlpha, mode } = args;
-  if (mode === 'erase') {
-    return { r: dstR, g: dstG, b: dstB, alpha: dstAlpha * (1 - srcAlpha) };
-  }
-  const outAlpha = srcAlpha + dstAlpha * (1 - srcAlpha);
-  if (outAlpha <= 0) {
-    return { r: 0, g: 0, b: 0, alpha: 0 };
-  }
-  return {
-    r: (srcR * srcAlpha + dstR * dstAlpha * (1 - srcAlpha)) / outAlpha,
-    g: (srcG * srcAlpha + dstG * dstAlpha * (1 - srcAlpha)) / outAlpha,
-    b: (srcB * srcAlpha + dstB * dstAlpha * (1 - srcAlpha)) / outAlpha,
-    alpha: outAlpha,
-  };
-}
+export { compositeStrokePixel } from '@/utils/strokeBufferHelpers';

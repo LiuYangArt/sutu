@@ -15,6 +15,7 @@ import {
   ZoomIn as ZoomIcon,
   type LucideProps,
 } from 'lucide-react';
+import { ToneToolButton } from './ToneToolButton';
 import type { ComponentType } from 'react';
 import { useToolStore, ToolType } from '@/stores/tool';
 import { useSelectionStore, type SelectionShape } from '@/stores/selection';
@@ -32,6 +33,8 @@ const TOOL_COMMAND_IDS: Record<ToolType, CommandId> = {
   brush: 'tool.brush',
   'fan-brush': 'tool.fanBrush',
   eraser: 'tool.eraser',
+  dodge: 'tool.tone',
+  burn: 'tool.tone',
   eyedropper: 'tool.eyedropper',
   gradient: 'tool.gradient',
   transform: 'transform.free',
@@ -42,10 +45,11 @@ const TOOL_COMMAND_IDS: Record<ToolType, CommandId> = {
   zoom: 'tool.zoom',
 };
 
-const TOOLS: ToolItem[] = [
+const TOOLS: (ToolItem | 'tone')[] = [
   { id: 'brush', icon: Brush },
   { id: 'fan-brush', icon: Fan },
   { id: 'eraser', icon: Eraser },
+  'tone',
   { id: 'eyedropper', icon: Pipette },
   { id: 'gradient', icon: GradientToolIcon },
   { id: 'move', icon: Move },
@@ -122,6 +126,7 @@ export function LeftToolbar(): JSX.Element {
     <aside className="left-toolbar">
       <div className="toolbar-tools">
         {TOOLS.map((tool) => {
+          if (tool === 'tone') return <ToneToolButton key={tool} />;
           return (
             <ToolButton
               key={tool.id}

@@ -1,4 +1,0 @@
-interface:
-  display_name: "Web Preview Cleanup"
-  short_description: "Clean Cloudflare Pages preview deployments safely"
-  default_prompt: "Use $web-preview-cleanup to remove Cloudflare Pages preview deployments for a branch, including aliased deployments via API force delete when needed."

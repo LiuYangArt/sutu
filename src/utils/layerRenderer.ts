@@ -1,7 +1,7 @@
 import { BlendMode, type ResizeCanvasOptions } from '@/stores/document';
 import { compositePixelWithTransparentFallback, TRANSPARENT_BACKDROP_EPS } from './layerBlendMath';
 import { LazyLayerCanvas } from './lazyLayerCanvas';
-import type { StrokeCompositeMode } from './strokeBuffer';
+import { tonePixel, type StrokeCompositeMode } from './toneStroke';
 
 /**
  * Layer canvas data for rendering
@@ -259,6 +259,35 @@ export class LayerRenderer {
       compositeMode === 'erase' ? 'destination-out' : 'source-over';
     const { canvas: previewLayerCanvas, ctx } = this.ensurePreviewLayerCanvas();
     const normalizedRegion = normalizeCompositeRegion(region ?? undefined, this.width, this.height);
+
+    if (typeof compositeMode === 'object') {
+      // The CPU stroke preview already carries the selection in its alpha.
+      const { x, y, width, height } = normalizedRegion ?? {
+        x: 0,
+        y: 0,
+        width: this.width,
+        height: this.height,
+      };
+      const base = layerCanvas.getContext('2d')!.getImageData(x, y, width, height);
+      const mask = previewCanvas.getContext('2d')!.getImageData(x, y, width, height).data;
+      const data = base.data;
+      for (let i = 0; i < data.length; i += 4) {
+        if (!mask[i + 3] || !data[i + 3]) continue;
+        const pixel = tonePixel(
+          data[i]!,
+          data[i + 1]!,
+          data[i + 2]!,
+          data[i + 3]! / 255,
+          (opacity * mask[i + 3]!) / 255,
+          compositeMode
+        );
+        data[i] = Math.round(pixel.r);
+        data[i + 1] = Math.round(pixel.g);
+        data[i + 2] = Math.round(pixel.b);
+      }
+      ctx.putImageData(base, x, y);
+      return previewLayerCanvas;
+    }
 
     if (!normalizedRegion) {
       // Copy layer content including transparent pixels

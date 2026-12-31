@@ -27,7 +27,7 @@ function emptyCommitResult(dirtyRect: Rect | null = null): GpuStrokeCommitResult
 }
 
 function normalizeCompositeMode(mode: StrokeCompositeMode): StrokeCompositeMode {
-  return mode === 'erase' ? 'erase' : 'paint';
+  return typeof mode === 'object' || mode === 'erase' ? mode : 'paint';
 }
 
 export type GpuStrokeCommitTargetLayer =

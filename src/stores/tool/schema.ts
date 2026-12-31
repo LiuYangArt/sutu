@@ -2,7 +2,10 @@ import type { PatternInfo, TextureSettings } from '@/components/BrushPanel/types
 import type { ToolSmoothingMode } from '@/engine/kritaParityInput/toolSmoothing/types';
 export { MIN_BRUSH_SIZE, MAX_BRUSH_SIZE } from '@/utils/sliderScales';
 
+import { isToneTool, type ToneSettings, type ToneTool } from '@/utils/toneStroke';
+
 export type ToolType =
+  | ToneTool
   | 'brush'
   | 'fan-brush'
   | 'eraser'
@@ -16,7 +19,7 @@ export type ToolType =
   | 'zoom';
 
 export function isStrokeTool(tool: ToolType | null | undefined): tool is ToolType {
-  return tool === 'brush' || tool === 'eraser' || tool === 'fan-brush';
+  return isToneTool(tool) || tool === 'brush' || tool === 'eraser' || tool === 'fan-brush';
 }
 
 export function supportsTemporaryEyedropper(tool: ToolType | null | undefined): boolean {
@@ -245,6 +248,12 @@ export interface BrushToolProfile {
 
 export interface ToolState {
   currentTool: ToolType;
+  toneProfile: BrushToolProfile;
+  lastToneTool: ToneTool;
+  toneSettings: ToneSettings;
+  setToneSettings: (patch: Partial<ToneSettings>) => void;
+  toneInverted: boolean;
+  setToneInverted: (inverted: boolean) => void;
   brushSize: number;
   brushFlow: number;
   brushOpacity: number;

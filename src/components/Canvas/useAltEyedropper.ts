@@ -1,3 +1,4 @@
+import { isToneTool } from '@/utils/toneStroke';
 import { useEffect } from 'react';
 import { supportsTemporaryEyedropper, useToolStore, type ToolType } from '@/stores/tool';
 
@@ -30,6 +31,11 @@ export function useAltEyedropper(
     const handleKeyDown = (e: KeyboardEvent) => {
       if (!isAltKeyEvent(e) || e.repeat) return;
       const store = useToolStore.getState();
+      if (isToneTool(store.currentTool)) {
+        e.preventDefault();
+        store.setToneInverted(true);
+        return;
+      }
       if (!supportsTemporaryEyedropper(store.currentTool)) return;
       e.preventDefault();
       // Texture lasso cancels itself when the temporary tool switch occurs.
@@ -43,6 +49,7 @@ export function useAltEyedropper(
     const handleKeyUp = (e: KeyboardEvent) => {
       if (!isAltKeyEvent(e)) return;
       const store = useToolStore.getState();
+      if (store.toneInverted) store.setToneInverted(false);
       const previousTool = mutablePreviousToolRef.current;
       if (!previousTool) return;
       if (store.currentTool === 'eyedropper') {
@@ -51,9 +58,15 @@ export function useAltEyedropper(
       mutablePreviousToolRef.current = null;
     };
 
+    const clearInversion = () => {
+      const store = useToolStore.getState();
+      if (store.toneInverted) store.setToneInverted(false);
+    };
+    window.addEventListener('blur', clearInversion);
     window.addEventListener('keydown', handleKeyDown, listenerOptions);
     window.addEventListener('keyup', handleKeyUp, listenerOptions);
     return () => {
+      window.removeEventListener('blur', clearInversion);
       window.removeEventListener('keydown', handleKeyDown, listenerOptions);
       window.removeEventListener('keyup', handleKeyUp, listenerOptions);
     };

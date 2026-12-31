@@ -220,7 +220,7 @@ export function compositePreviewToLayer(args: {
   const rectHeight = rect.bottom - rect.top;
   if (rectWidth <= 0 || rectHeight <= 0) return;
 
-  if (!args.selectionMask) {
+  if (!args.selectionMask && typeof args.compositeMode !== 'object') {
     const clampedOpacity = Math.max(0, Math.min(1, args.opacity));
     if (clampedOpacity <= 0) return;
     args.layerCtx.save();
@@ -257,17 +257,12 @@ export function compositePreviewToLayer(args: {
     const localY = Math.floor(pixelIndex / rectWidth);
     const globalX = rect.left + localX;
     const globalY = rect.top + localY;
-    if (
-      globalX < 0 ||
-      globalX >= args.selectionMask.width ||
-      globalY < 0 ||
-      globalY >= args.selectionMask.height
-    ) {
+    const mask = args.selectionMask;
+    if (mask && (globalX < 0 || globalX >= mask.width || globalY < 0 || globalY >= mask.height)) {
       continue;
     }
 
-    const maskIdx = (globalY * args.selectionMask.width + globalX) * 4 + 3;
-    const maskAlpha = args.selectionMask.data[maskIdx] ?? 0;
+    const maskAlpha = mask ? (mask.data[(globalY * mask.width + globalX) * 4 + 3] ?? 0) : 255;
     if (maskAlpha === 0) continue;
     const srcAlpha = strokeA * args.opacity * (maskAlpha / 255);
 

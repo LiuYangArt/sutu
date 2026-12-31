@@ -3,6 +3,8 @@ import { isStrokeTool, supportsTemporaryEyedropper } from './schema';
 
 describe('stroke tool classification', () => {
   it.each([
+    ['dodge', true],
+    ['burn', true],
     ['brush', true],
     ['eraser', true],
     ['fan-brush', true],
@@ -18,6 +20,8 @@ describe('temporary eyedropper capability', () => {
     ['eraser', true],
     ['fan-brush', true],
     ['texture-lasso', true],
+    ['dodge', false],
+    ['burn', false],
     ['lasso', false],
   ] as const)('%s => %s', (tool, expected) => {
     expect(supportsTemporaryEyedropper(tool)).toBe(expected);

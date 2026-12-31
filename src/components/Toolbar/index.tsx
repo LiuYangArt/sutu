@@ -9,6 +9,7 @@ import {
   CornerUpLeft,
   Globe2,
 } from 'lucide-react';
+import { isToneTool } from '@/utils/toneStroke';
 import { useToolStore } from '@/stores/tool';
 import { useViewportStore } from '@/stores/viewport';
 import { useHistoryStore } from '@/stores/history';
@@ -139,7 +140,9 @@ export function Toolbar(): JSX.Element {
       <div className="toolbar-divider" />
 
       <div className="toolbar-section tool-options">
-        {(currentTool === 'brush' || currentTool === 'eraser') && <BrushToolbar />}
+        {(currentTool === 'brush' || currentTool === 'eraser' || isToneTool(currentTool)) && (
+          <BrushToolbar />
+        )}
         {currentTool === 'fan-brush' && <FanBrushToolbar />}
         {currentTool === 'gradient' && <GradientToolbar />}
         {currentTool === 'eyedropper' && <EyedropperToolbar />}

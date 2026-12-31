@@ -21,7 +21,9 @@ import {
   type ToolType,
 } from './schema';
 
-type BrushProfileTool = 'brush' | 'eraser';
+import { isToneTool } from '@/utils/toneStroke';
+
+type BrushProfileTool = 'brush' | 'eraser' | 'tone';
 
 export const clampSize = (size: number): number =>
   Math.max(MIN_BRUSH_SIZE, Math.min(MAX_BRUSH_SIZE, size));
@@ -73,6 +75,7 @@ export function applyPressureCurve(pressure: number, curve: PressureCurve): numb
 }
 
 function toBrushProfileTool(tool: ToolType): BrushProfileTool | null {
+  if (isToneTool(tool)) return 'tone';
   if (tool === 'brush' || tool === 'eraser') {
     return tool;
   }
@@ -297,6 +300,7 @@ export function syncActiveProfilePatch(
   }
   const nextLike = { ...state, ...patch } as ToolState;
   const snapshot = snapshotProfileFromLiveState(nextLike);
+  if (tool === 'tone') return { ...patch, toneProfile: snapshot };
   if (tool === 'brush') {
     return { ...patch, brushProfile: snapshot };
   }

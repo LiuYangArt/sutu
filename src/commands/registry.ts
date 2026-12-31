@@ -1,3 +1,5 @@
+import { toneCommands } from './toneCommands';
+import { isToneTool } from '@/utils/toneStroke';
 import type { CommandDefinition } from '@/commands/types';
 import { getArtboardWorkspaceAction } from '@/artboard/actionBridge';
 import { useDocumentStore } from '@/stores/document';
@@ -147,7 +149,7 @@ const commandDefinitions = [
     },
     when: () => {
       const tool = useToolStore.getState().currentTool;
-      return tool === 'brush' || tool === 'eraser';
+      return tool === 'brush' || tool === 'eraser' || isToneTool(tool);
     },
     // Resolve-only authorization marker: size updates are driven by
     // the canvas-registered Click Drag adapter.
@@ -773,6 +775,7 @@ const commandDefinitions = [
       setCurrentTool('fan-brush');
     },
   },
+  ...toneCommands,
   {
     id: 'tool.eraser',
     titleKey: 'leftToolbar.tool.eraser',

@@ -10,9 +10,10 @@ struct Uniforms {
   selection_mode: u32,
   selection_origin: vec2<u32>,
   selection_extent_packed: u32,
-  _padding: u32,
+  tone_gain: f32,
   scratch_origin: vec2<u32>,
-  _scratch_pad: vec2<u32>,
+  tone_range: u32,
+  _scratch_pad: u32,
 };
 
 @group(0) @binding(0) var<uniform> uniforms: Uniforms;
@@ -93,6 +94,25 @@ fn sample_selection_mask(global_xy: vec2<u32>) -> f32 {
   return textureLoad(selection_tex, vec2<i32>(i32(tex_x), i32(tex_y)), 0).r;
 }
 
+// Matches tonePixel in utils/toneStroke.ts. Range 0/1/2 = midtones/shadows/highlights.
+fn tone_weight(v: vec3<f32>) -> vec3<f32> {
+  if (uniforms.tone_range == 1u) { return 1.0 - v; }
+  if (uniforms.tone_range == 2u) { return v; }
+  return vec3<f32>(1.0);
+}
+
+fn tone_rgb(rgb: vec3<f32>) -> vec3<f32> {
+  let gain = uniforms.tone_gain;
+  let lift = gain > 0.0;
+  if (uniforms.composite_mode == 3u) {
+    let delta = gain * tone_weight(rgb) * select(1.0 - rgb, rgb, lift);
+    return clamp(rgb + delta, vec3<f32>(0.0), vec3<f32>(1.0));
+  }
+  let luma = dot(rgb, vec3<f32>(0.299, 0.587, 0.114));
+  let k = abs(gain) * tone_weight(vec3<f32>(luma)).x * select(1.0 - luma, luma, lift);
+  return mix(rgb, vec3<f32>(select(0.0, 1.0, lift)), k / (1.0 + k));
+}
+
 fn composite_pixel(pos: vec4<f32>) -> vec4<f32> {
   let pos_u = vec2<u32>(u32(pos.x), u32(pos.y));
   let global = pos_u + uniforms.position_origin;
@@ -149,6 +169,11 @@ fn composite_pixel(pos: vec4<f32>) -> vec4<f32> {
   if (uniforms.composite_mode == 1u) {
     let out_alpha = dst.a * (1.0 - src_alpha);
     return vec4<f32>(dst.rgb, out_alpha);
+  }
+
+  if (uniforms.composite_mode >= 2u) {
+    if (dst.a == 0.0) { return dst; }
+    return vec4<f32>(mix(dst.rgb, tone_rgb(dst.rgb), src_alpha), dst.a);
   }
 
   let dst_alpha = dst.a;

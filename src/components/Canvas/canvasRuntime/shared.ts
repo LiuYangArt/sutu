@@ -1,3 +1,4 @@
+import { isToneTool } from '@/utils/toneStroke';
 import type { ToolType } from '@/stores/tool';
 import type { Rect, StrokeFinalizeDebugSnapshot } from '@/utils/strokeBuffer';
 import type { StrokeCaptureData, StrokeReplayOptions } from '@/test/StrokeCapture';
@@ -324,7 +325,7 @@ export interface PendingSelectionAutoFillPreview {
 }
 
 export function isLineTool(tool: ToolType | null): boolean {
-  return tool === 'brush' || tool === 'eraser';
+  return tool === 'brush' || tool === 'eraser' || isToneTool(tool);
 }
 
 export function tileCoordKey(x: number, y: number): string {
