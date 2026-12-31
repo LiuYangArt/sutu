@@ -1,6 +1,6 @@
 # Sutu v2 架构审计与集中验收
 
-审计基线为本地分支 `v2/architecture-refactor` 的第二十四轮，平台研究起点 `21b1f398`，R23 功能验收提交 `659dacb3a5428f809a776108226b7c73ef3f6692`，R22 事务与恢复提交 `892b35d24dcb16b0bd30203b97d0c98a79a2fe3b`，R21 功能验证提交 `addf4137e248de0c5dc4401a764a0e42dcce6a60`，完整回放基线 `c93f01ff`。本文与 [实施记录](implementation.md) 配套。主架构是候选目标，SDK 是草案。每行的「已实现」只覆盖该行描述的范围。证据缩写 Rn 指 `/Users/apple/CodeProjects/sutu/artifacts/v2/macos/round<n>/`，旧轮次保留当时的构建和结果。命令均从仓库根目录运行。没有实际证据的条目不计通过。
+审计基线为本地分支 `v2/architecture-refactor` 的第二十五轮，原生原型基线 `7e3ca9ac`，平台研究起点 `21b1f398`，R23 功能验收提交 `659dacb3a5428f809a776108226b7c73ef3f6692`，R22 事务与恢复提交 `892b35d24dcb16b0bd30203b97d0c98a79a2fe3b`，R21 功能验证提交 `addf4137e248de0c5dc4401a764a0e42dcce6a60`，完整回放基线 `c93f01ff`。本文与 [实施记录](implementation.md) 配套。主架构是候选目标，SDK 是草案。每行的「已实现」只覆盖该行描述的范围。证据缩写 Rn 指 `/Users/apple/CodeProjects/sutu/artifacts/v2/macos/round<n>/`，旧轮次保留当时的构建和结果。命令均从仓库根目录运行。没有实际证据的条目不计通过。
 
 **结论**　保留 Tauri。正式迁移还缺内容帧到实际显示的可审计关联、两平台实笔对照和实时分组下的一致性证据。软件层也仍有独立交付，不能把剩余工作归结为手感验收。
 
@@ -96,6 +96,8 @@
 在有本地编译工具和锁定依赖的仓库根目录执行一次 `node scripts/v2/acceptance.mjs --functional`。R21 已在 Mac 执行。R22 另行执行了置入、故障及重建专项，见实施记录。脚本打印独立的 `artifacts/v2/functional-*/`。查看 summary.json 的 head、dirty、tauri 与六个 steps，并保留同目录日志。它使用带测试入口的 Tauri 构建和隔离生成数据，不依赖个人画稿。依次检查构建、色卡与实际快速导出、新图层像素和透明度一次撤销及强制重开、局部置入确认和撤权、带来源 ICC 的 ORA 重开、显示 LUT 隔离、设备销毁后的 CPU 副本和恢复。Apple 平台额外通过 ImageIO 读取嵌入配置。真实故障、系统另存对话框、签名安装包和物理呈现均不在覆盖范围。任何步骤失败检查对应日志。成功只表示这组 Tauri 功能通过，electronReplacement 仍为 blocked。
 
 ### Electron 替换前的平台研发
+
+**R25 原生最终交换链。** [可行性与 Windows 验证设计](native-final.md)。独立 Metal 窗口中 IOSurface 共享、跨队列事件等待、最终 drawable 拷贝和三个像素标记均通过。三个 addPresentedHandler 回执的 presentedTime 均为 0。独立程序已拒绝这组显示证据。没有拿到应用 WebGPU 纹理、真实显示或物理输入证据。现有宿主和验收结论不变。
 
 **R24 的平台结论。** 已在 `21b1f398` 上核对两个宿主的公开能力与源码。保留 Tauri，暂缓邀请用户测试。常规跟踪开关即使增加事件数量，也无法把预测的显示时间变成实际回执。没有安装或编译浏览器。复核入口与 8K 诊断见 [实施记录](implementation.md)。
 

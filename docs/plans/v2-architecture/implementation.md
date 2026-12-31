@@ -459,6 +459,12 @@ SUTU_TILE_PRECISION=primary node scripts/v2/tauri-smoke.mjs --first-tile --step
 
 R24 的 v2.log 对应 `pnpm verify:v2` 485 项通过，strict.log 对应 `pnpm verify:strict` 2508 项通过、2 跳过、8 待办，ESLint 126 个警告，Mac Clippy 通过。解析器负例使用测试数据，未产生任何有效硬件回执。
 
+#### R25 · 原生最终交换链可行性验证
+
+- 代码在 `scripts/v2/swapchain/`。在 Mac 运行 `sh scripts/v2/swapchain/run.sh`。Clang 以 -Wall -Werror 编译成功，独立程序创建真实 CAMetalLayer 和两个 GPU 队列。原始记录位于 `artifacts/v2/tauri/native-final-Fp3kBd/frames.jsonl`，同目录 summary.json 为离线判定。
+- 三帧分别为合成输入 41、42、43，内容版本 91、92、93，drawableID 0、1、2。共享事件值和目标像素均匹配。每帧一次 61440 字节 GPU 拷贝和一次单像素诊断。回执均为零，退出码 4，handoff=true、allDisplayed=false、webGpuContent=false、hardwareApproval=false。没有生成 WebView ledger。
+- `artifacts/v2/macos/round25/` 中 probe.log、probe.exit 保存原型输出，v2.log 对应 `pnpm verify:v2` 503 项通过，strict.log 对应 `pnpm verify:strict` 2526 项通过、2 跳过、8 待办，126 条 ESLint 警告，Mac Clippy 通过。解析器 18 项测试包含人为构造的成功回执和过期、丢帧、预测、错配负例。真实窗口没有获得正时间。Windows 未编译运行。后续依赖和退出条件见 [原生交换链评审](native-final.md)。
+
 #### 后续交付顺序与完成定义
 
 按独立可验收的用户流程推进。已通过的入口转为固定回归。只有涉及输入、窗口、显示或性能路径时才重跑双宿主负载。
