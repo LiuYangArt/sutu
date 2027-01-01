@@ -1,0 +1,16 @@
+# Tauri 合并候选
+
+从 master cabceb01 单独提取 21b1f39 的生产功能，首个源码提交 bd7f99f6。保留默认 Tauri、V3 输入、共享格式和 WASM、文档事务与历史、草稿恢复、受控本地图像置入、颜色与面板。保留原有笔输入基线依赖的离线证据校验，排除 Electron、双宿主采集、外部画板协议和 R24 以后的实验。根 Cargo.lock 锁定工作区，产物仍在 src-tauri/target。测试宿主仅由 phase0-probe 构建，正式构建不启用。
+
+## Mac 复验
+
+- pnpm install --frozen-lockfile 后运行 pnpm exec tauri build --no-bundle。默认发布构建成功，不启动正式资料目录。
+- pnpm verify:v2 通过 452 项。pnpm verify:strict 通过 2475 项，跳过 2 项，待写 8 项。pnpm test:e2e:nightly 通过 9 项。
+- pnpm v2:formats 通过 42 项，pnpm v2:abr 通过。cargo test --locked -p sutu-input --lib 通过 31 项。cargo test --locked -p sutu --lib 通过 105 项，忽略 1 项。
+- node scripts/v2/acceptance.mjs --functional 在干净的 bd7f99f6 上通过六步，含生成色卡、逐次授权、像素撤销重做、图层恢复、软打样和设备故障注入。结果写入 artifacts/v2/functional-*/summary.json。注入不能证明真实设备失效恢复。
+
+## Windows 验收条件
+
+只有推送 v2/tauri-merge-candidate 才触发 tauri-candidate.yml。以相同提交的两个 Windows 作业都成功为前提。回归使用正式配置。便携版在临时检出中同步独立应用名、标识、配置目录和临时文件前缀，拒绝继承数据库及 WebView 等重定向。仅启动无安装器 release 程序，验证新工作区目录、WebView 数据、正常退出以及未创建正式路径。通过后 Actions 将 EXE 和 identity.txt 打入 ZIP。用 Get-FileHash 核对解压后的 EXE。
+
+目录检查不覆盖企业策略、目录链接或用户主动指定的外部文件。隔离无法确认时仅在干净账户或虚拟机使用生成素材。不得打开真实画稿。手验只需确认数位板压感、倾角、移窗切焦后的首笔和收笔、大画布手感、保存重开与退出提示。实笔、显示器校准和实际 Present 未测。Electron 替换仍关闭，另行评估。

@@ -1,0 +1,50 @@
+name: Tauri candidate Windows
+on:
+  push:
+    branches: [v2/tauri-merge-candidate]
+permissions:
+  contents: read
+env:
+  HUSKY: '0'
+  CARGO_TERM_COLOR: never
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        task: [regression, portable]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.29.3
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: rustup default stable
+      - run: pnpm install --frozen-lockfile
+      - if: matrix.task == 'regression'
+        run: pnpm build:dev
+      - if: matrix.task == 'regression'
+        run: pnpm verify:v2
+      - if: matrix.task == 'regression'
+        run: cargo check --locked --manifest-path src-tauri/Cargo.toml --lib
+      - if: matrix.task == 'regression'
+        run: cargo test --locked -p sutu-input -p sutu-core-formats -p sutu --lib
+      - if: matrix.task == 'regression'
+        run: pnpm v2:abr
+      - if: matrix.task == 'regression'
+        run: pnpm verify:strict
+      - if: matrix.task == 'portable'
+        run: ./scripts/v2/windows-candidate.ps1
+      - if: matrix.task == 'portable'
+        uses: actions/upload-artifact@v4
+        with:
+          name: SutuCandidate-win-x64-${{ github.sha }}
+          path: candidate-output/
+          if-no-files-found: error
+          retention-days: 7
