@@ -1,0 +1,446 @@
+//! Shared command/state adapter for streamed live panels and the offscreen peer.
+#[cfg(feature = "native-window")]
+use super::ElementGallery;
+use super::{show_state, Panel};
+use slint::ComponentHandle;
+#[cfg(any(feature = "native-window", test))]
+use std::collections::VecDeque;
+#[cfg(feature = "native-window")]
+use std::{cell::RefCell, rc::Rc};
+use std::{
+    io::{self, BufReader},
+    sync::{
+        mpsc::{self, SyncSender},
+        Arc, Mutex,
+    },
+};
+use sutu_native_protocol::{
+    read_frame, write_frame, HostState, PanelAction, PanelReply, PanelRequest, PanelUpdate,
+};
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+#[derive(Default)]
+struct Client {
+    state: Option<HostState>,
+    accepting: bool,
+    pending: Option<u64>,
+    next_id: u64,
+}
+impl Client {
+    fn display(&self, panel: &Panel) {
+        if let Some(state) = &self.state {
+            show_state(panel, state);
+        }
+        panel.set_command_pending(!self.accepting || self.pending.is_some());
+    }
+    fn apply(&mut self, panel: &Panel, update: PanelUpdate) -> Result<()> {
+        match update {
+            PanelUpdate::State {
+                state,
+                accepting_commands,
+            } => {
+                if self.state.as_ref().is_some_and(|old| {
+                    old.document != state.document
+                        || old.panel_lease != state.panel_lease
+                        || old.doc_revision > state.doc_revision
+                        || old.config_revision > state.config_revision
+                }) {
+                    return Err("panel state regressed or session changed unexpectedly".into());
+                }
+                self.state = Some(state);
+                self.accepting = accepting_commands;
+            }
+            PanelUpdate::Reply { request_id, reply } => {
+                if self.pending != Some(request_id) {
+                    return Err("unexpected reply identity".into());
+                }
+                self.pending = None;
+                let (state, status) = match reply {
+                    PanelReply::Accepted { state } => (state, String::new()),
+                    PanelReply::Rejected { state, error } => {
+                        (state, format!("Command rejected: {error:?}"))
+                    }
+                };
+                if self.state.as_ref().is_none_or(|old| {
+                    old.document != state.document || old.panel_lease != state.panel_lease
+                }) {
+                    return Err("reply session changed unexpectedly".into());
+                }
+                // An idempotent reply can be older than a streamed state.
+                if self.state.as_ref().is_some_and(|old| {
+                    old.document == state.document
+                        && old.panel_lease == state.panel_lease
+                        && old.doc_revision <= state.doc_revision
+                        && old.config_revision <= state.config_revision
+                }) {
+                    self.state = Some(state);
+                }
+                panel.set_status_text(status.into());
+            }
+        }
+        self.display(panel);
+        Ok(())
+    }
+    fn submit(&mut self, panel: &Panel, tx: &SyncSender<PanelRequest>, action: PanelAction) {
+        let Some(state) = self.state.as_ref() else {
+            return;
+        };
+        if !self.accepting || self.pending.is_some() {
+            return;
+        }
+        let Some(id) = self.next_id.checked_add(1) else {
+            panel.set_status_text("Request ID exhausted".into());
+            return;
+        };
+        let request = PanelRequest {
+            document: state.document,
+            panel_lease: state.panel_lease,
+            request_id: id,
+            action,
+        };
+        if let Err(error) = tx.try_send(request) {
+            panel.set_status_text(format!("Panel transport: {error:?}").into());
+            return;
+        }
+        self.next_id = id;
+        self.pending = Some(id);
+        self.display(panel);
+    }
+}
+fn setup(panel: &Panel, model: Arc<Mutex<Client>>, tx: SyncSender<PanelRequest>) {
+    panel.set_command_pending(true);
+    panel.set_build_label(
+        option_env!("SUTU_NATIVE_PANEL_GENERATION")
+            .unwrap_or("A")
+            .into(),
+    );
+    let weak = panel.as_weak();
+    let button_model = model.clone();
+    let button_tx = tx.clone();
+    panel.on_command(move |command| {
+        let Some(panel) = weak.upgrade() else {
+            return;
+        };
+        let Ok(mut m) = button_model.lock() else {
+            return;
+        };
+        let Some(state) = m.state.as_ref() else {
+            return;
+        };
+        let action = match command.as_str() {
+            "plus" => PanelAction::SetBrushSize {
+                expected_config_revision: state.config_revision,
+                diameter: state.brush_size.saturating_add(8),
+            },
+            "undo" => PanelAction::Undo {
+                expected_doc_revision: state.doc_revision,
+            },
+            "redo" => PanelAction::Redo {
+                expected_doc_revision: state.doc_revision,
+            },
+            _ => return,
+        };
+        m.submit(&panel, &button_tx, action);
+    });
+    let weak = panel.as_weak();
+    panel.on_brush_committed(move |size| {
+        let Some(panel) = weak.upgrade() else {
+            return;
+        };
+        let Ok(mut m) = model.lock() else {
+            return;
+        };
+        let Some(state) = m.state.as_ref() else {
+            return;
+        };
+        let Ok(diameter) = u16::try_from(size) else {
+            return;
+        };
+        let action = PanelAction::SetBrushSize {
+            expected_config_revision: state.config_revision,
+            diameter,
+        };
+        m.submit(&panel, &tx, action);
+    });
+}
+/// The UI event loop is also bounded: neighbouring state snapshots can be
+/// replaced by the newest state, but never replace or drop a reply.
+#[cfg(any(feature = "native-window", test))]
+#[derive(Default)]
+struct Inbox {
+    queue: VecDeque<PanelUpdate>,
+    scheduled: bool,
+}
+#[cfg(any(feature = "native-window", test))]
+impl Inbox {
+    fn push(&mut self, update: PanelUpdate) -> std::result::Result<bool, &'static str> {
+        if matches!(update, PanelUpdate::State { .. })
+            && matches!(self.queue.back(), Some(PanelUpdate::State { .. }))
+        {
+            self.queue.pop_back();
+        }
+        if self.queue.len() >= 16 {
+            return Err("Panel UI update queue exhausted");
+        }
+        self.queue.push_back(update);
+        let schedule = !self.scheduled;
+        self.scheduled = true;
+        Ok(schedule)
+    }
+    fn take(&mut self) -> VecDeque<PanelUpdate> {
+        self.scheduled = false;
+        std::mem::take(&mut self.queue)
+    }
+}
+#[cfg(feature = "native-window")]
+pub fn run_live(dev_mode: bool) -> Result<()> {
+    let panel = Panel::new()?;
+    panel.set_dev_mode(dev_mode);
+    let gallery = Rc::new(RefCell::new(None::<ElementGallery>));
+    let stored = gallery.clone();
+    let weak = panel.as_weak();
+    panel.on_open_library(move || {
+        let mut gallery = stored.borrow_mut();
+        if gallery.is_none() {
+            match ElementGallery::new() {
+                Ok(g) => *gallery = Some(g),
+                Err(error) => {
+                    if let Some(panel) = weak.upgrade() {
+                        panel.set_status_text(error.to_string().into());
+                    }
+                }
+            }
+        }
+        if let Some(g) = gallery.as_ref() {
+            if let Err(error) = g.show() {
+                if let Some(panel) = weak.upgrade() {
+                    panel.set_status_text(error.to_string().into());
+                }
+            }
+        }
+    });
+    let (tx, rx) = mpsc::sync_channel::<PanelRequest>(1);
+    let model = Arc::new(Mutex::new(Client::default()));
+    setup(&panel, model.clone(), tx);
+    let read_model = model;
+    let weak = panel.as_weak();
+    let inbox = Arc::new(Mutex::new(Inbox::default()));
+    std::thread::Builder::new()
+        .name("sutu-panel-reader".into())
+        .spawn(move || {
+            let mut input = BufReader::new(io::stdin().lock());
+            loop {
+                match read_frame::<PanelUpdate>(&mut input) {
+                    Ok(Some(update)) => {
+                        let schedule = match inbox
+                            .lock()
+                            .map_err(|_| "panel inbox poisoned")
+                            .and_then(|mut q| q.push(update))
+                        {
+                            Ok(schedule) => schedule,
+                            Err(error) => {
+                                eprintln!("panel: {error}");
+                                let _ = slint::quit_event_loop();
+                                break;
+                            }
+                        };
+                        if !schedule {
+                            continue;
+                        }
+                        let weak = weak.clone();
+                        let model = read_model.clone();
+                        let inbox = inbox.clone();
+                        if slint::invoke_from_event_loop(move || {
+                            if let Some(panel) = weak.upgrade() {
+                                let updates = match inbox.lock() {
+                                    Ok(mut q) => q.take(),
+                                    Err(_) => {
+                                        let _ = slint::quit_event_loop();
+                                        return;
+                                    }
+                                };
+                                for update in updates {
+                                    let result = model
+                                        .lock()
+                                        .map_err(|_| "panel model poisoned".into())
+                                        .and_then(|mut m| m.apply(&panel, update));
+                                    if let Err(error) = result {
+                                        panel.set_status_text(error.to_string().into());
+                                        panel.set_command_pending(true);
+                                        let _ = slint::quit_event_loop();
+                                        break;
+                                    }
+                                }
+                            }
+                        })
+                        .is_err()
+                        {
+                            break;
+                        }
+                    }
+                    Ok(None) => {
+                        let _ = slint::quit_event_loop();
+                        break;
+                    }
+                    Err(error) => {
+                        eprintln!("panel read: {error}");
+                        let _ = slint::quit_event_loop();
+                        break;
+                    }
+                }
+            }
+        })?;
+    std::thread::Builder::new()
+        .name("sutu-panel-writer".into())
+        .spawn(move || {
+            let mut output = io::stdout().lock();
+            while let Ok(request) = rx.recv() {
+                if let Err(error) = write_frame(&mut output, &request) {
+                    eprintln!("panel write: {error}");
+                    let _ = slint::quit_event_loop();
+                    break;
+                }
+            }
+        })?;
+    panel.window().on_close_requested(move || {
+        if let Some(g) = gallery.borrow().as_ref() {
+            let _ = g.hide();
+        }
+        let _ = slint::quit_event_loop();
+        slint::CloseRequestResponse::HideWindow
+    });
+    panel.show()?;
+    slint::run_event_loop()?;
+    Ok(())
+}
+
+pub fn run_stream_probe() -> Result<()> {
+    let panel = Panel::new()?;
+    panel.window().set_size(slint::PhysicalSize::new(300, 264));
+    panel.show()?;
+    let model = Arc::new(Mutex::new(Client::default()));
+    let (tx, rx) = mpsc::sync_channel(1);
+    setup(&panel, model.clone(), tx);
+    let mut input = BufReader::new(io::stdin().lock());
+    let mut output = io::stdout().lock();
+    let mut stage = 0;
+    let mut saw_final = false;
+    while let Some(update) = read_frame::<PanelUpdate>(&mut input)? {
+        model
+            .lock()
+            .map_err(|_| "panel model poisoned")?
+            .apply(&panel, update)?;
+        let ready = {
+            let m = model.lock().map_err(|_| "panel model poisoned")?;
+            m.accepting && m.pending.is_none()
+        };
+        if ready && stage == 0 && panel.get_brush_size() == 16 {
+            super::tap(panel.window(), 225., 57.);
+            stage = 1;
+        } else if ready && stage == 1 && panel.get_brush_size() == 24 {
+            super::tap(panel.window(), 111., 185.);
+            stage = 2;
+        } else if ready && stage == 2 && panel.get_brush_size() == 100 {
+            stage = 3;
+        }
+        if panel.get_revision() == "2"
+            && panel.get_undo_count() == 2
+            && panel.get_brush_size() == 100
+        {
+            saw_final = true;
+        }
+        while let Ok(request) = rx.try_recv() {
+            write_frame(&mut output, &request)?;
+        }
+    }
+    if stage != 3 || !saw_final {
+        return Err(
+            format!("live panel stream incomplete: stage={stage} final={saw_final}").into(),
+        );
+    }
+    panel.hide()?;
+    eprintln!("PASS live Slint peer: async state/reply, actual slider/plus commands, final rev2 undo2, no visible window");
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn state(revision: u64) -> HostState {
+        HostState {
+            panel_lease: 1,
+            document: 7,
+            doc_revision: revision,
+            config_revision: 0,
+            brush_size: 16,
+            undo: 0,
+            redo: 0,
+            drawing: false,
+        }
+    }
+    #[test]
+    fn coalesced_inbox_keeps_reply_order_and_only_one_scheduled_wake() {
+        let mut inbox = Inbox::default();
+        for revision in 0..1000 {
+            assert_eq!(
+                inbox
+                    .push(PanelUpdate::State {
+                        state: state(revision),
+                        accepting_commands: true
+                    })
+                    .unwrap(),
+                revision == 0
+            );
+        }
+        let reply = PanelUpdate::Reply {
+            request_id: 1,
+            reply: PanelReply::Accepted { state: state(999) },
+        };
+        assert!(!inbox.push(reply.clone()).unwrap());
+        for revision in 1000..2000 {
+            assert!(!inbox
+                .push(PanelUpdate::State {
+                    state: state(revision),
+                    accepting_commands: false
+                })
+                .unwrap());
+        }
+        let items = inbox.take();
+        assert_eq!(items.len(), 3);
+        assert_eq!(
+            items[0],
+            PanelUpdate::State {
+                state: state(999),
+                accepting_commands: true
+            }
+        );
+        assert_eq!(items[1], reply);
+        assert_eq!(
+            items[2],
+            PanelUpdate::State {
+                state: state(1999),
+                accepting_commands: false
+            }
+        );
+        assert!(inbox
+            .push(PanelUpdate::State {
+                state: state(2000),
+                accepting_commands: true
+            })
+            .unwrap());
+        for id in 2..=16 {
+            inbox
+                .push(PanelUpdate::Reply {
+                    request_id: id,
+                    reply: PanelReply::Accepted { state: state(2000) },
+                })
+                .unwrap();
+        }
+        assert!(inbox
+            .push(PanelUpdate::Reply {
+                request_id: 17,
+                reply: PanelReply::Accepted { state: state(2000) }
+            })
+            .is_err());
+        assert_eq!(inbox.take().len(), 16);
+    }
+}

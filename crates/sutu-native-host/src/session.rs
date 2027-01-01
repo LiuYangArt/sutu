@@ -27,6 +27,7 @@ pub struct HostSession<T: TileData = CpuTile> {
     config_revision: u64,
     panel_lease: u64,
     replies: BTreeMap<u64, (PanelRequest, PanelReply)>,
+    last_panel_request: u64,
     next_stroke: u64,
     in_flight: Option<Ticket>,
 }
@@ -43,6 +44,7 @@ impl<T: TileData> HostSession<T> {
             config_revision: 0,
             panel_lease: 0,
             replies: BTreeMap::new(),
+            last_panel_request: 0,
             next_stroke: 1,
             in_flight: None,
         }
@@ -54,6 +56,7 @@ impl<T: TileData> HostSession<T> {
             .checked_add(1)
             .ok_or(HostError::InvalidLease)?;
         self.replies.clear();
+        self.last_panel_request = 0;
         Ok(self.state())
     }
 
@@ -235,6 +238,9 @@ impl<T: TileData> HostSession<T> {
     }
 
     pub fn panel(&mut self, request: PanelRequest) -> PanelReply {
+        self.panel_gated(request, true)
+    }
+    pub fn panel_gated(&mut self, request: PanelRequest, accepting: bool) -> PanelReply {
         if self.panel_lease == 0 || request.panel_lease != self.panel_lease {
             return self.reject(PanelError::StalePanel);
         }
@@ -248,10 +254,21 @@ impl<T: TileData> HostSession<T> {
                 self.reject(PanelError::RequestIdReused)
             };
         }
-        if self.replies.len() >= PANEL_REQUEST_LIMIT {
-            return self.reject(PanelError::Budget);
+        // A long-lived panel can exceed the bounded replay window. Older
+        // retired IDs can never execute again, even after their cache eviction.
+        if request.request_id <= self.last_panel_request {
+            return self.reject(PanelError::RequestIdReused);
         }
-        let reply = match self.apply(&request) {
+        self.last_panel_request = request.request_id;
+        if self.replies.len() >= PANEL_REQUEST_LIMIT {
+            self.replies.pop_first();
+        }
+        let result = if accepting {
+            self.apply(&request)
+        } else {
+            Err(PanelError::Busy)
+        };
+        let reply = match result {
             Ok(()) => PanelReply::Accepted {
                 state: self.state(),
             },

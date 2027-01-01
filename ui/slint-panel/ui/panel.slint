@@ -3,7 +3,7 @@ import { SutuButton, ButtonVariant } from "components/button.slint";
 import { SliderField } from "components/slider-field.slint";
 export component Panel inherits Window {
     title: "Sutu Native Panel";
-    width: 300px; height: 244px;
+    width: 300px; height: 264px;
     background: SutuTheme.background;
     in property <int> brush-size;
     in property <string> revision;
@@ -13,6 +13,7 @@ export component Panel inherits Window {
     in property <string> build-label;
     in property <bool> dev-mode: false;
     in property <bool> command-pending: false;
+    in property <string> status-text;
     callback command(string);
     callback brush-committed(int);
     callback open-library();
@@ -23,6 +24,7 @@ export component Panel inherits Window {
     SutuButton { x:14px; y:120px; width:126px; height:39px; label:"Undo " + root.undo-count; enabled:!root.drawing && !root.command-pending && root.undo-count > 0; activated => { root.command("undo"); } }
     SutuButton { x:160px; y:120px; width:126px; height:39px; label:"Redo " + root.redo-count; enabled:!root.drawing && !root.command-pending && root.redo-count > 0; activated => { root.command("redo"); } }
     SliderField { x:14px; y:170px; width:272px; height:30px; minimum:1; maximum:512; midpoint:100; exponent:2.5; value:root.brush-size; unit:"px"; label:"Brush size"; enabled:!root.command-pending; committed(v) => { root.brush-committed(v); } }
+    Text { x:14px; y:240px; width:272px; height:20px; color:SutuTheme.secondary; text:root.status-text; overflow:elide; }
     if root.dev-mode : SutuButton { x:14px; y:208px; width:272px; height:28px; label:"UI Element Library"; activated => { root.open-library(); } }
 }
 export component ElementGallery inherits Window {

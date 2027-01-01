@@ -37,6 +37,10 @@ jobs:
         run: ./scripts/v2/native-panel-proof.ps1
       - shell: pwsh
         run: cargo clippy --locked --manifest-path ui/slint-panel/Cargo.toml --target-dir target -- -D warnings
+      - shell: pwsh
+        run: cargo clippy --locked --manifest-path ui/slint-panel/Cargo.toml --features native-window --target-dir target -- -D warnings
+      - shell: pwsh
+        run: cargo test --locked --manifest-path ui/slint-panel/Cargo.toml --target-dir target
       # Panel/host builds cover a subset; warm the default tree before offline audit.
       - shell: pwsh
         run: cargo tree --locked --workspace --edges normal --prefix none | Out-Null

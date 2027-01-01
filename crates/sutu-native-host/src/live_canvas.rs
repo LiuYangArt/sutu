@@ -78,6 +78,9 @@ impl LiveCanvas {
             .attach_panel()
             .map_err(|e| format!("{e:?}").into())
     }
+    pub fn reject_panel_while_closed(&mut self, request: PanelRequest) -> PanelReply {
+        self.session.panel_gated(request, false)
+    }
     pub fn panel(&mut self, worker: &GpuWorker, request: PanelRequest) -> Result<PanelReply> {
         let before = self.session.snapshot().revision();
         let reply = self.session.panel(request);

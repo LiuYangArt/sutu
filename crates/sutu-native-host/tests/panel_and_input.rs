@@ -603,3 +603,86 @@ fn close_failed_accepted_edit_cannot_be_mistaken_for_untouched_canvas() {
     assert!(guard.cancel());
     assert!(guard.admits_input());
 }
+
+#[test]
+fn long_lived_panel_can_continue_after_bounded_replay_window_without_reexecuting_retired_id() {
+    let mut h = host();
+    let lease = h.attach_panel().unwrap().panel_lease;
+    let first = req(
+        lease,
+        1,
+        PanelAction::SetBrushSize {
+            expected_config_revision: 0,
+            diameter: 32,
+        },
+    );
+    let accepted = h.panel(first.clone());
+    assert!(matches!(accepted, PanelReply::Accepted { .. }));
+    assert_eq!(h.panel(first.clone()), accepted);
+    for id in 2..=2050 {
+        assert!(matches!(
+            h.panel(req(lease, id, PanelAction::Inspect)),
+            PanelReply::Accepted { .. }
+        ));
+    }
+    assert!(matches!(
+        h.panel(first),
+        PanelReply::Rejected {
+            error: PanelError::RequestIdReused,
+            ..
+        }
+    ));
+    assert_eq!(h.state().brush_size, 32);
+    assert!(matches!(
+        h.panel(req(
+            lease,
+            2051,
+            PanelAction::SetBrushSize {
+                expected_config_revision: 1,
+                diameter: 48
+            }
+        )),
+        PanelReply::Accepted { .. }
+    ));
+    let replacement = h.attach_panel().unwrap();
+    assert!(matches!(
+        h.panel(req(replacement.panel_lease, 1, PanelAction::Inspect)),
+        PanelReply::Accepted { .. }
+    ));
+    assert_eq!(h.state().brush_size, 48);
+}
+
+#[test]
+fn panel_command_rejected_while_closing_is_not_replayed_as_new_edit_after_cancel() {
+    let mut host = host();
+    let lease = host.attach_panel().unwrap().panel_lease;
+    let request = req(
+        lease,
+        1,
+        PanelAction::SetBrushSize {
+            expected_config_revision: 0,
+            diameter: 48,
+        },
+    );
+    let rejected = host.panel_gated(request.clone(), false);
+    assert!(matches!(
+        rejected,
+        PanelReply::Rejected {
+            error: PanelError::Busy,
+            ..
+        }
+    ));
+    assert_eq!(host.panel(request), rejected);
+    assert_eq!(host.state().brush_size, 16);
+    assert!(matches!(
+        host.panel(req(
+            lease,
+            2,
+            PanelAction::SetBrushSize {
+                expected_config_revision: 0,
+                diameter: 48
+            }
+        )),
+        PanelReply::Accepted { .. }
+    ));
+}

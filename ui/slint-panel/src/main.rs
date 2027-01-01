@@ -3,6 +3,7 @@ use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferTyp
 use slint::platform::{Platform, PlatformError, PointerEventButton, WindowAdapter, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition};
 mod gallery_probe;
+mod stream;
 use std::{
     cell::{Cell, RefCell},
     io,
@@ -42,6 +43,14 @@ fn tap(window: &slint::Window, x: f32, y: f32) {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mode = std::env::args().nth(1).ok_or("start through host")?;
+    #[cfg(feature = "native-window")]
+    if mode == "--live" {
+        return stream::run_live(std::env::args().any(|arg| arg == "--dev-mode"));
+    }
+    if mode == "--stream-probe" {
+        slint::platform::set_platform(Box::new(Offscreen))?;
+        return stream::run_stream_probe();
+    }
     if mode == "--library-probe" {
         slint::platform::set_platform(Box::new(Offscreen))?;
         return gallery_probe::run();

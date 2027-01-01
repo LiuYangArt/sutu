@@ -14,7 +14,9 @@ use windows::Win32::{
     UI::WindowsAndMessaging::*,
 };
 mod lifetime;
-use lifetime::{placement, post, run, title, Context, Event, CANCEL, CONFIRM, WAKE};
+mod panel_bridge;
+use lifetime::{placement, post, run, title, Context, Event, CANCEL, CONFIRM, PANEL_WAKE, WAKE};
+use panel_bridge::{PanelBridge, PanelLaunch};
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const SIZE: [u32; 2] = [1024, 768];
 
@@ -54,9 +56,15 @@ struct Application {
     started: bool,
     frozen: Option<String>,
     frozen_close: bool,
+    panel: Option<PanelBridge>,
 }
 impl Application {
-    fn create(hwnd: HWND, gpu: &GpuWorker, path: PathBuf) -> Result<Self> {
+    fn create(
+        hwnd: HWND,
+        gpu: &GpuWorker,
+        path: PathBuf,
+        launch: Option<PanelLaunch>,
+    ) -> Result<Self> {
         let geom = CanvasGeometry::new(1, placement(hwnd)?).map_err(|e| format!("{e:?}"))?;
         let live = LiveCanvas::new(
             Engine::<GpuTile>::new_with_tiles(
@@ -79,7 +87,16 @@ impl Application {
             started: false,
             frozen: None,
             frozen_close: false,
+            panel: None,
         };
+        if let Some(launch) = launch {
+            let hwnd_value = hwnd.0;
+            let mut bridge = PanelBridge::start(launch, move || {
+                unsafe { PostMessageW(HWND(hwnd_value), PANEL_WAKE, WPARAM(0), LPARAM(0)) }.is_ok()
+            })?;
+            bridge.publish(app.live.attach_panel()?, false);
+            app.panel = Some(bridge);
+        }
         app.live.refresh(gpu)?;
         Ok(app)
     }
@@ -133,6 +150,36 @@ impl Application {
         }
         Ok(())
     }
+    fn publish_panel(&mut self) {
+        if let Some(panel) = self.panel.as_mut() {
+            panel.publish(
+                self.live.state(),
+                self.started && self.frozen.is_none() && self.close.admits_input(),
+            );
+        }
+    }
+    fn panel_wake(&mut self, gpu: &GpuWorker) -> Result<()> {
+        let Some(panel) = self.panel.as_mut() else {
+            return Ok(());
+        };
+        for _ in 0..8 {
+            let Some(request) = panel.poll() else {
+                break;
+            };
+            let id = request.request_id;
+            let reply = if self.started && self.frozen.is_none() && self.close.admits_input() {
+                self.live.panel(gpu, request)?
+            } else {
+                self.live.reject_panel_while_closed(request)
+            };
+            panel.reply(id, reply);
+        }
+        if panel.is_disconnected() && !panel.succeeded() {
+            self.capture_warning =
+                Some("Independent panel disconnected; canvas remains live".into());
+        }
+        Ok(())
+    }
     fn advance(&mut self, hwnd: HWND, gpu: &GpuWorker) -> Result<bool> {
         self.recovery.refresh(&mut self.live, gpu)?;
         if self.live.edit_failure().is_some() {
@@ -145,20 +192,24 @@ impl Application {
             self.recovery.warning().is_some(),
         )?;
         self.update_title(hwnd)?;
+        self.publish_panel();
         Ok(matches!(self.close.state(), CloseState::Ready { .. }))
     }
     fn event(&mut self, event: Event, hwnd: HWND, ctx: &Context, gpu: &GpuWorker) -> Result<bool> {
         if self.frozen.is_some() {
             match event {
+                Event::PanelWake => self.panel_wake(gpu)?,
                 Event::Close => self.frozen_close = true,
                 Event::Confirm if self.frozen_close => return Ok(true),
                 Event::Cancel => self.frozen_close = false,
                 _ => {}
             }
             self.update_title(hwnd)?;
+            self.publish_panel();
             return Ok(false);
         }
         match event {
+            Event::PanelWake => self.panel_wake(gpu)?,
             Event::Wake => {
                 self.live.gpu_wake(gpu)?;
                 self.recovery.wake(&mut self.live, gpu)?;
@@ -223,15 +274,24 @@ impl Application {
         self.advance(hwnd, gpu)
     }
 }
+struct RunOptions {
+    path: PathBuf,
+    hidden: bool,
+    launch: Option<PanelLaunch>,
+}
 fn run_loop(
     hwnd: HWND,
     ctx: &Context,
     rx: &Receiver<Event>,
     gpu: &mut GpuWorker,
     app: &mut Option<Application>,
-    path: PathBuf,
-    hidden: bool,
+    options: RunOptions,
 ) -> Result<()> {
+    let RunOptions {
+        path,
+        hidden,
+        launch,
+    } = options;
     let mut probe = Probe::Start;
     let mut msg = MSG::default();
     loop {
@@ -270,6 +330,7 @@ fn run_loop(
                         owner.frozen = Some(error.to_string());
                         owner.frozen_close = false;
                         owner.update_title(hwnd)?;
+                        owner.publish_panel();
                         false
                     }
                 };
@@ -280,6 +341,7 @@ fn run_loop(
                             || owner.live.durability().saved.is_some()
                             || owner.live.state().undo != 2
                             || owner.live.geometry().revision() <= 1
+                            || (launch.is_some() && owner.live.state().brush_size != 100)
                             || unsafe { IsWindowVisible(hwnd).as_bool() }
                         {
                             return Err("hidden native application close state mismatch".into());
@@ -290,7 +352,10 @@ fn run_loop(
                 }
                 if hidden {
                     match (probe, owner.close.state()) {
-                        (Probe::Start, CloseState::Open) if owner.started => {
+                        (Probe::Start, CloseState::Open)
+                            if owner.started
+                                && (launch.is_none() || owner.live.state().brush_size == 100) =>
+                        {
                             admit_fixture(&mut owner.live, gpu, ctx, 0..3)?;
                             post(hwnd, WM_CLOSE, 0)?;
                             post(hwnd, WM_CLOSE, 0)?;
@@ -333,7 +398,8 @@ fn run_loop(
                 match event {
                     Event::Wake => {
                         if gpu.poll_ready()?.is_some() {
-                            let mut owner = Application::create(hwnd, gpu, path.clone())?;
+                            let mut owner =
+                                Application::create(hwnd, gpu, path.clone(), launch.clone())?;
                             owner.live.fence(gpu, ctx.epoch.get())?;
                             ctx.placement.set(Some(owner.live.geometry().placement()));
                             if !hidden {
@@ -353,9 +419,30 @@ fn run_loop(
     }
 }
 pub fn run_native_paint(path: PathBuf) -> Result<()> {
-    run(path, false)
+    run(path, false, None)
+}
+pub fn run_native_paint_with_panel(path: PathBuf, panel: PathBuf, dev_mode: bool) -> Result<()> {
+    run(
+        path,
+        false,
+        Some(PanelLaunch {
+            path: panel,
+            dev_mode,
+            probe: false,
+        }),
+    )
 }
 pub fn run_hidden_native_window_probe() -> Result<()> {
+    run_hidden(None)
+}
+pub fn run_hidden_native_panel_window_probe(panel: PathBuf) -> Result<()> {
+    run_hidden(Some(PanelLaunch {
+        path: panel,
+        dev_mode: false,
+        probe: true,
+    }))
+}
+fn run_hidden(launch: Option<PanelLaunch>) -> Result<()> {
     use std::time::{SystemTime, UNIX_EPOCH};
     let n = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
     let dir = std::env::temp_dir().join(format!(
@@ -364,7 +451,7 @@ pub fn run_hidden_native_window_probe() -> Result<()> {
     ));
     std::fs::create_dir(&dir)?;
     let path = dir.join("canvas.sqlite");
-    let result = run(path.clone(), true).and_then(|()| {
+    let result = run(path.clone(), true, launch).and_then(|()| {
         let image = sutu_native_storage::recovery::read_recovery(&path, RecoveryBudget::default())?
             .ok_or("no recovery")?;
         if image.head.document != 7 || image.head.revision != 2 || image.tiles.is_empty() {

@@ -1,5 +1,5 @@
 //! Win32 window and worker lifetime, with no drawing in WndProc.
-use super::{run_loop, Result};
+use super::{run_loop, PanelBridge, PanelLaunch, Result, RunOptions};
 use crate::{
     windows_capture::{PointerBatch, PointerHistory},
     CanvasPlacement, LiveRecovery,
@@ -32,11 +32,13 @@ use windows::{
     },
 };
 pub(super) const WAKE: u32 = WM_APP + 20;
+pub(super) const PANEL_WAKE: u32 = WM_APP + 21;
 pub(super) const CONFIRM: usize = 13;
 pub(super) const CANCEL: usize = 27;
 
 pub(super) enum Event {
     Wake,
+    PanelWake,
     Pen(u64, PointerBatch),
     Fence(u64),
     Geometry(u64, CanvasPlacement),
@@ -188,6 +190,10 @@ unsafe extern "system" fn procedure(
                 ctx.deliver(Event::Cancel);
                 return LRESULT(0);
             }
+            PANEL_WAKE => {
+                ctx.deliver(Event::PanelWake);
+                return LRESULT(0);
+            }
             WAKE => {
                 ctx.deliver(Event::Wake);
                 return LRESULT(0);
@@ -215,16 +221,28 @@ pub(super) fn title(hwnd: HWND, text: &str) -> Result<()> {
     }
     Ok(())
 }
-fn pump_shutdown(ctx: &Context, gpu: &mut GpuWorker, recovery: Option<&mut LiveRecovery>) {
+fn pump_shutdown(
+    ctx: &Context,
+    gpu: &mut GpuWorker,
+    recovery: Option<&mut LiveRecovery>,
+    panel: Option<&mut PanelBridge>,
+) {
     ctx.stopping.set(true);
     ctx.input.set(false);
     let mut recovery = recovery;
+    let mut panel = panel;
+    if let Some(p) = panel.as_mut() {
+        p.begin_shutdown();
+    }
     if let Some(r) = recovery.as_mut() {
         r.begin_shutdown();
     }
     gpu.begin_shutdown();
     // Never destroy HWND while DXGI may make a synchronous window call.
-    while !gpu.is_finished() || recovery.as_ref().is_some_and(|r| !r.is_finished()) {
+    while !gpu.is_finished()
+        || recovery.as_ref().is_some_and(|r| !r.is_finished())
+        || panel.as_ref().is_some_and(|p| !p.is_finished())
+    {
         let mut msg = MSG::default();
         while unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE) }.as_bool() {
             unsafe {
@@ -243,7 +261,7 @@ pub(super) fn post(hwnd: HWND, message: u32, key: usize) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn run(path: PathBuf, hidden: bool) -> Result<()> {
+pub(super) fn run(path: PathBuf, hidden: bool, launch: Option<PanelLaunch>) -> Result<()> {
     if path.exists() {
         return Err("recovery path must be a new file, not an existing document".into());
     }
@@ -300,8 +318,34 @@ pub(super) fn run(path: PathBuf, hidden: bool) -> Result<()> {
                     PostMessageW(HWND(hwnd_value), WAKE, WPARAM(0), LPARAM(0)).is_ok()
                 })?;
             let mut app = None;
-            let result = run_loop(hwnd, &ctx, &rx, &mut gpu, &mut app, path, hidden);
-            pump_shutdown(&ctx, &mut gpu, app.as_mut().map(|a| &mut a.recovery));
+            let result = run_loop(
+                hwnd,
+                &ctx,
+                &rx,
+                &mut gpu,
+                &mut app,
+                RunOptions {
+                    path,
+                    hidden,
+                    launch: launch.clone(),
+                },
+            );
+            let (recovery, panel) = if let Some(a) = app.as_mut() {
+                (Some(&mut a.recovery), a.panel.as_mut())
+            } else {
+                (None, None)
+            };
+            pump_shutdown(&ctx, &mut gpu, recovery, panel);
+            if result.is_ok()
+                && hidden
+                && launch.is_some()
+                && !app
+                    .as_ref()
+                    .and_then(|a| a.panel.as_ref())
+                    .is_some_and(|p| p.succeeded())
+            {
+                return Err("hidden live panel did not complete".into());
+            }
             result
         })();
         if hidden {

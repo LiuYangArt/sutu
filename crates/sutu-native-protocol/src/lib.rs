@@ -63,6 +63,22 @@ pub enum PanelReply {
     Rejected { error: PanelError, state: HostState },
 }
 
+/// Stream mode sends current authoritative state independently of requests.
+/// The associated reply may be an idempotent replay and must not roll back the
+/// latest snapshot shown by the panel.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum PanelUpdate {
+    State {
+        state: HostState,
+        accepting_commands: bool,
+    },
+    Reply {
+        request_id: u64,
+        reply: PanelReply,
+    },
+}
+
 /// Bounded command-plane frames only. Pixels never cross this interface.
 pub fn parse_panel_request(frame: &[u8]) -> Result<PanelRequest, PanelError> {
     if frame.len() > MAX_PANEL_FRAME {

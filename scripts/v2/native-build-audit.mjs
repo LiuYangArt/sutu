@@ -112,12 +112,15 @@ if (process.argv.includes('--panel')) {
   const panelRoot = path.join(root, 'ui/slint-panel');
   const panelMeta = JSON.parse(execFileSync('cargo', ['metadata','--offline','--locked','--no-deps','--format-version','1'], { cwd: panelRoot, encoding: 'utf8' }));
   if (relative(panelMeta.target_directory) !== 'target') throw new Error('Slint must use the shared target directory.');
-  const uiTree = run('cargo', ['tree','--offline','--locked','--manifest-path','ui/slint-panel/Cargo.toml','--edges','normal','--prefix','none']);
-  if (/^\s*(sutu-native-(?:engine|host|storage)|sutu-input|sutu-core-formats|tauri(?:-[\w-]+)?|webview2(?:-[\w-]+)?|wry) v/m.test(uiTree)) {
-    throw new Error('Slint UI has acquired a document engine or legacy runtime dependency.');
+  for (const features of [[], ['--features','native-window']]) {
+    const uiTree = run('cargo', ['tree','--offline','--locked','--manifest-path','ui/slint-panel/Cargo.toml','--edges','normal','--prefix','none', ...features]);
+    if (/^\s*(sutu-native-(?:engine|host|storage)|sutu-input|sutu-core-formats|tauri(?:-[\w-]+)?|webview2(?:-[\w-]+)?|wry) v/m.test(uiTree)) {
+      throw new Error('Slint UI has acquired a document engine or legacy runtime dependency.');
+    }
   }
   panelInfo.panelLockPackageCount = (readFileSync(path.join(panelRoot,'Cargo.lock'),'utf8').match(/^\[\[package\]\]/gm) ?? []).length;
   panelInfo.panelHasEngineDependency = false;
+  panelInfo.nativeWindowPanelHasEngineDependency = false;
   panelInfo.panelTarget = relative(panelMeta.target_directory);
   walk(path.join(panelRoot,'src'), p => {
     if (p.endsWith('.rs') && readFileSync(p,'utf8').split(/\r?\n/).length > 800) throw new Error('Oversize panel file: ' + relative(p));

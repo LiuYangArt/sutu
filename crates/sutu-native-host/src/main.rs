@@ -9,7 +9,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let path = std::env::args_os()
             .nth(2)
             .ok_or("expected new internal recovery file path")?;
+        if std::env::args().nth(3).as_deref() == Some("--panel") {
+            let panel = std::env::args_os()
+                .nth(4)
+                .ok_or("expected native panel executable")?;
+            let dev = std::env::args().any(|arg| arg == "--dev-mode");
+            return sutu_native_host::windows_capture::run_native_paint_with_panel(
+                path.into(),
+                panel.into(),
+                dev,
+            );
+        }
         return sutu_native_host::windows_capture::run_native_paint(path.into());
+    }
+    #[cfg(all(windows, feature = "gpu-recovery"))]
+    if std::env::args().nth(1).as_deref() == Some("--hidden-native-panel-window-probe") {
+        let panel = std::env::args_os()
+            .nth(2)
+            .ok_or("expected panel executable")?;
+        return sutu_native_host::windows_capture::run_hidden_native_panel_window_probe(
+            panel.into(),
+        );
     }
     #[cfg(all(windows, feature = "gpu-recovery"))]
     if std::env::args().nth(1).as_deref() == Some("--hidden-native-window-probe") {
