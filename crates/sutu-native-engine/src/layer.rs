@@ -1,7 +1,7 @@
 //! Bounded, immutable raster-layer topology shared by document history and jobs.
 //! No presentation or persistence policy lives here.
 use crate::tile::{TileCoord, TileData, TileMap};
-use crate::{EngineError, PixelSelectionState};
+use crate::{EngineError, LayerBlend, PixelSelectionState};
 use std::{collections::BTreeMap, sync::Arc};
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -24,6 +24,7 @@ pub struct LayerInfo {
     pub id: LayerId,
     pub name: String,
     pub opacity: u8,
+    pub blend: LayerBlend,
     pub visible: bool,
     pub locked: bool,
 }
@@ -33,6 +34,7 @@ impl LayerInfo {
             id,
             name,
             opacity: u8::MAX,
+            blend: LayerBlend::Normal,
             visible: true,
             locked: false,
         }
@@ -108,6 +110,7 @@ impl LayerManifest {
             && self.layers[0].id == LayerId::BASE
             && self.layers[0].name == "Layer 1"
             && self.layers[0].opacity == u8::MAX
+            && self.layers[0].blend == LayerBlend::Normal
             && self.layers[0].visible
             && !self.layers[0].locked
     }
@@ -118,6 +121,7 @@ impl LayerManifest {
 pub enum LayerEdit {
     Rename(String),
     Opacity(u8),
+    Blend(LayerBlend),
     Visible(bool),
     Locked(bool),
     MoveTo(usize),

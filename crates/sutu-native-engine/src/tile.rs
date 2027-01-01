@@ -1,7 +1,7 @@
 use crate::layer::{LayerRoot, RasterLayer};
 use crate::{
-    CanvasSize, DocumentProfile, EngineError, LayerId, LayerInfo, LayerManifest, LayerTileKey,
-    PixelSelection, PixelSelectionState,
+    CanvasSize, DocumentProfile, EngineError, LayerBlend, LayerId, LayerInfo, LayerManifest,
+    LayerTileKey, PixelSelection, PixelSelectionState,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -117,6 +117,7 @@ impl<T: TileData> Snapshot<T> {
             && self.layers[0].info.id == LayerId::BASE
             && self.layers[0].info.name == "Layer 1"
             && self.layers[0].info.opacity == u8::MAX
+            && self.layers[0].info.blend == LayerBlend::Normal
             && self.layers[0].info.visible
             && !self.layers[0].info.locked
     }
@@ -219,7 +220,7 @@ impl<T: TileData> Snapshot<T> {
             .ok_or(EngineError::InvalidLayer)?;
         Ok(layer.tiles.iter().map(|(&coord, tile)| (coord, tile)))
     }
-    pub fn visible_tiles(&self) -> impl Iterator<Item = (TileCoord, &T, u8)> {
+    pub fn visible_tiles(&self) -> impl Iterator<Item = (TileCoord, &T, u8, LayerBlend)> {
         self.layers
             .iter()
             .filter(|v| v.info.visible && v.info.opacity != 0)
@@ -227,7 +228,7 @@ impl<T: TileData> Snapshot<T> {
                 layer
                     .tiles
                     .iter()
-                    .map(move |(&coord, tile)| (coord, tile, layer.info.opacity))
+                    .map(move |(&coord, tile)| (coord, tile, layer.info.opacity, layer.info.blend))
             })
     }
     pub fn tile_count(&self) -> usize {
@@ -342,7 +343,7 @@ impl Snapshot<CpuTile> {
         }
         self.layer_rgba8(byte_budget)
     }
-    /// Explicit normal source-over reference, independent of the selected layer.
+    /// Explicit layer composite reference, independent of the selected layer.
     /// Bound output bytes and visited texels before doing any work.
     pub fn composite_rgba8(
         &self,
@@ -394,7 +395,34 @@ impl Snapshot<CpuTile> {
                         }
                         let src = [tile[i], tile[i + 1], tile[i + 2], alpha as u8];
                         let dst = [out[j], out[j + 1], out[j + 2], out[j + 3]];
-                        out[j..j + 4].copy_from_slice(&crate::paint::over(dst, src));
+                        if layer.info.blend == LayerBlend::Normal {
+                            out[j..j + 4].copy_from_slice(&crate::paint::over(dst, src));
+                        } else {
+                            let premul = |p: [u8; 4]| {
+                                let a = f64::from(p[3]) / 255.;
+                                [
+                                    f64::from(p[0]) / 255. * a,
+                                    f64::from(p[1]) / 255. * a,
+                                    f64::from(p[2]) / 255. * a,
+                                    a,
+                                ]
+                            };
+                            let src_original = [tile[i], tile[i + 1], tile[i + 2], tile[i + 3]];
+                            let p = crate::composite_layer_reference(
+                                layer.info.blend,
+                                premul(dst),
+                                premul(src_original),
+                                f64::from(layer.info.opacity) / 255.,
+                            );
+                            let a = p[3];
+                            let value = |n: f64| (n * 255.).round().clamp(0., 255.) as u8;
+                            out[j..j + 4].copy_from_slice(&[
+                                if a > 0. { value(p[0] / a) } else { 0 },
+                                if a > 0. { value(p[1] / a) } else { 0 },
+                                if a > 0. { value(p[2] / a) } else { 0 },
+                                value(a),
+                            ]);
+                        }
                     }
                 }
             }

@@ -10,6 +10,7 @@ pub(crate) struct BlendParams {
     pub mode: LayerBlend,
     pub opacity: f32,
     pub extent: [u32; 2],
+    pub reset: bool,
 }
 pub(crate) struct BlendPipeline(wgpu::ComputePipeline);
 impl BlendPipeline {
@@ -37,7 +38,40 @@ impl BlendPipeline {
         Ok(Self(pipeline))
     }
 
+    #[cfg(feature = "recovery-runtime")]
     pub fn encode(
+        &self,
+        gpu: &Executor,
+        encoder: &mut wgpu::CommandEncoder,
+        dst: &Tile,
+        src: &Tile,
+        out: &Tile,
+        params: BlendParams,
+    ) -> Result<()> {
+        if dst.origin() != src.origin() || dst.origin() != out.origin() {
+            return Err("layer blend tile origin mismatch".into());
+        }
+        self.encode_inner(gpu, encoder, dst, src, out, params)
+    }
+
+    // Scratch tiles have a coordinate-independent address; actual document
+    // origin is checked by the caller grouping the ordered visible stack.
+    pub(crate) fn encode_scratch(
+        &self,
+        gpu: &Executor,
+        encoder: &mut wgpu::CommandEncoder,
+        dst: &Tile,
+        src: &Tile,
+        out: &Tile,
+        params: BlendParams,
+    ) -> Result<()> {
+        if dst.origin() != [0, 0] || out.origin() != [0, 0] {
+            return Err("invalid layer scratch origin".into());
+        }
+        self.encode_inner(gpu, encoder, dst, src, out, params)
+    }
+
+    fn encode_inner(
         &self,
         gpu: &Executor,
         encoder: &mut wgpu::CommandEncoder,
@@ -51,8 +85,6 @@ impl BlendPipeline {
         gpu.owns(out)?;
         if std::ptr::eq(dst, out)
             || std::ptr::eq(src, out)
-            || dst.origin() != src.origin()
-            || dst.origin() != out.origin()
             || !params.opacity.is_finite()
             || !(0.0..=1.0).contains(&params.opacity)
             || params.extent.into_iter().any(|v| v == 0 || v > EDGE)
@@ -70,6 +102,10 @@ impl BlendPipeline {
             params.opacity.to_bits(),
             params.extent[0],
             params.extent[1],
+            u32::from(params.reset),
+            0,
+            0,
+            0,
         ]
         .into_iter()
         .flat_map(u32::to_le_bytes)

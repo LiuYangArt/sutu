@@ -4,6 +4,10 @@ struct Params {
     mode: u32,
     opacity: f32,
     valid_extent: vec2<u32>,
+    reset: u32,
+    padding0:u32,
+    padding1:u32,
+    padding2:u32,
 }
 @group(0) @binding(0) var backdrop: texture_2d<f32>;
 @group(0) @binding(1) var source: texture_2d<f32>;
@@ -29,7 +33,8 @@ fn composite(@builtin(global_invocation_id) id:vec3<u32>){
         textureStore(output_tile,coord,vec4<f32>(0.0));
         return;
     }
-    let d=textureLoad(backdrop,coord,0);
+    var d=vec4<f32>(0.0);
+    if params.reset==0u {d=textureLoad(backdrop,coord,0);}
     let s=textureLoad(source,coord,0);
     let da=clamp(d.a,0.0,1.0);
     let sa=clamp(s.a,0.0,1.0)*params.opacity;

@@ -24,6 +24,7 @@ pub(super) fn prepare(path: PathBuf, ctx: &Context, events: &Receiver<Event>) ->
             .enumerate()
             .map(|(i, v)| {
                 Ok(LayerInfo {
+                    blend: sutu_native_engine::LayerBlend::Normal,
                     id: LayerId::from_raw((i + 1) as u64)?,
                     name: v.name.clone(),
                     opacity: v.opacity,

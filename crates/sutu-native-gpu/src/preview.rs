@@ -4,7 +4,7 @@ use crate::{
     executor::Executor,
 };
 use std::collections::BTreeMap;
-use sutu_native_engine::{EngineError, PreviewKey, PreviewWork, Snapshot, TileCoord};
+use sutu_native_engine::{EngineError, LayerBlend, PreviewKey, PreviewWork, Snapshot, TileCoord};
 
 #[derive(Clone)]
 pub struct PreviewFrame {
@@ -21,7 +21,9 @@ impl PreviewFrame {
     }
     /// Replace only the target layer and keep its exact stack position.
     /// Appending the preview after the topmost layer would paint through it.
-    pub(crate) fn visible_tiles(&self) -> impl Iterator<Item = (TileCoord, &GpuTile, u8)> {
+    pub(crate) fn visible_tiles(
+        &self,
+    ) -> impl Iterator<Item = (TileCoord, &GpuTile, u8, LayerBlend)> {
         self.base
             .layer_info()
             .filter(|info| info.visible && info.opacity != 0)
@@ -37,7 +39,7 @@ impl PreviewFrame {
                             .filter(move |_| target)
                             .map(|(&coord, tile)| (coord, tile)),
                     )
-                    .map(move |(coord, tile)| (coord, tile, info.opacity))
+                    .map(move |(coord, tile)| (coord, tile, info.opacity, info.blend))
             })
     }
 }

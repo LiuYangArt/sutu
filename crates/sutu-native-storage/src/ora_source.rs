@@ -75,6 +75,7 @@ impl ImportedRasterOra {
             .enumerate()
             .map(|(i, l)| {
                 Ok(LayerInfo {
+                    blend: sutu_native_engine::LayerBlend::Normal,
                     id: LayerId::from_raw(i as u64 + 1)?,
                     name: l.name.clone(),
                     opacity: l.opacity,

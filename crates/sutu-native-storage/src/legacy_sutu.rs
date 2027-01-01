@@ -72,6 +72,7 @@ impl LegacyCanvas {
                 return Err(format!("legacy layer '{}' has blend/background/opacity semantics not yet losslessly supported",layer.name).into());
             }
             Ok(LayerInfo {
+                    blend:sutu_native_engine::LayerBlend::Normal,
                 id:LayerId::from_raw(i as u64+1)?,
                 name:layer.name.clone(),opacity:opacity.round() as u8,
                 visible:layer.visible,locked:layer.locked,

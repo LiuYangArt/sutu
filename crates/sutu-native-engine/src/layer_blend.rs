@@ -1,13 +1,25 @@
-//! CPU oracle for the existing Sutu layer compositing semantics. No document or
-//! renderer enables these modes until storage, GPU composition and preview agree.
+//! Stable modes for the existing Sutu layer compositing semantics and CPU oracle.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u8)]
 pub enum LayerBlend {
-    Normal,
-    Multiply,
-    Screen,
-    Overlay,
+    Normal = 0,
+    Multiply = 1,
+    Screen = 2,
+    Overlay = 3,
 }
 impl LayerBlend {
+    pub const fn code(self) -> u8 {
+        self as u8
+    }
+    pub fn from_code(code: u8) -> Option<Self> {
+        match code {
+            0 => Some(Self::Normal),
+            1 => Some(Self::Multiply),
+            2 => Some(Self::Screen),
+            3 => Some(Self::Overlay),
+            _ => None,
+        }
+    }
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Normal => "normal",

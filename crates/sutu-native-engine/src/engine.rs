@@ -186,6 +186,12 @@ impl<T: TileData> Engine<T> {
                 }
                 info.opacity = value;
             }
+            LayerEdit::Blend(mode) => {
+                if info.blend == mode {
+                    return Ok(false);
+                }
+                info.blend = mode;
+            }
             LayerEdit::Visible(value) => {
                 if info.visible == value {
                     return Ok(false);

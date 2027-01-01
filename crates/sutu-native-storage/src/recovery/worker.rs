@@ -323,6 +323,7 @@ mod tests {
         let top = sutu_native_engine::LayerId::from_raw(2).unwrap();
         layered.manifest.next_layer = 3;
         layered.manifest.layers.push(sutu_native_engine::LayerInfo {
+            blend: sutu_native_engine::LayerBlend::Normal,
             id: top,
             name: "Top".into(),
             opacity: 90,

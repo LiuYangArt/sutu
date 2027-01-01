@@ -8,16 +8,17 @@ use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBeha
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, fs::OpenOptions, path::Path, time::Duration};
 use sutu_native_engine::{
-    CanvasSize, DocumentFormat, DocumentProfile, LayerId, LayerInfo, LayerManifest, LayerTileKey,
-    PixelRect, PixelSelection, PixelSelectionState, TileCoord,
+    CanvasSize, DocumentFormat, DocumentProfile, LayerBlend, LayerId, LayerInfo, LayerManifest,
+    LayerTileKey, PixelRect, PixelSelection, PixelSelectionState, TileCoord,
 };
 
 const APP_ID: i64 = 0x53555452; // SUTR, distinct from legacy .sutu
-const VERSION: i64 = 4;
+const VERSION: i64 = 5;
 const READ_ONLY_VERSION: i64 = 3;
+const SELECTION_VERSION: i64 = 4;
 const SCHEMA: &str = r#"
 PRAGMA application_id=1398101074;
-PRAGMA user_version=4;
+PRAGMA user_version=5;
 CREATE TABLE recovery_head(
  singleton INTEGER PRIMARY KEY CHECK(singleton=1),
  document INTEGER NOT NULL, revision INTEGER NOT NULL,
@@ -33,7 +34,7 @@ CREATE TABLE recovery_manifest(
 ) STRICT;
 CREATE TABLE recovery_layer(
  layer INTEGER PRIMARY KEY, position INTEGER NOT NULL UNIQUE,
- name TEXT NOT NULL, opacity INTEGER NOT NULL, visible INTEGER NOT NULL, locked INTEGER NOT NULL
+ name TEXT NOT NULL, opacity INTEGER NOT NULL, visible INTEGER NOT NULL, locked INTEGER NOT NULL, blend INTEGER NOT NULL CHECK(blend BETWEEN 0 AND 3)
 ) STRICT;
 CREATE TABLE recovery_tile(
  layer INTEGER NOT NULL, x INTEGER NOT NULL, y INTEGER NOT NULL,
@@ -45,7 +46,7 @@ CREATE TABLE recovery_tile(
 fn inspect(conn: &Connection) -> RecoveryResult<i64> {
     let app: i64 = conn.query_row("PRAGMA application_id", [], |r| r.get(0))?;
     let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    if app != APP_ID || !matches!(version, VERSION | READ_ONLY_VERSION) {
+    if app != APP_ID || !matches!(version, VERSION | SELECTION_VERSION | READ_ONLY_VERSION) {
         return Err(RecoveryError::Unsupported);
     }
     Ok(version)
@@ -165,8 +166,11 @@ fn manifest_digest(manifest: &LayerManifest, version: i64) -> [u8; 32] {
             u8::from(layer.visible),
             u8::from(layer.locked),
         ]);
+        if version == VERSION {
+            h.update([layer.blend.code()]);
+        }
     }
-    if version == VERSION {
+    if version >= SELECTION_VERSION {
         let (kind, revision, coords) = selection_fields(manifest.pixel_selection);
         h.update([kind]);
         h.update(revision.to_le_bytes());
@@ -202,9 +206,12 @@ fn read_manifest(conn: &Connection) -> RecoveryResult<Option<LayerManifest>> {
         }
         return Ok(None);
     };
-    let mut stmt = conn.prepare(
-        "SELECT layer,position,name,opacity,visible,locked FROM recovery_layer ORDER BY position",
-    )?;
+    let sql = if version == VERSION {
+        "SELECT layer,position,name,opacity,visible,locked,blend FROM recovery_layer ORDER BY position"
+    } else {
+        "SELECT layer,position,name,opacity,visible,locked FROM recovery_layer ORDER BY position"
+    };
+    let mut stmt = conn.prepare(sql)?;
     let mut rows = stmt.query([])?;
     let mut layers = Vec::new();
     while let Some(row) = rows.next()? {
@@ -227,11 +234,16 @@ fn read_manifest(conn: &Connection) -> RecoveryResult<Option<LayerManifest>> {
             id: layer_id(row.get(0)?)?,
             name: name.to_owned(),
             opacity: row.get(3)?,
+            blend: if version == VERSION {
+                LayerBlend::from_code(row.get(6)?).ok_or(RecoveryError::Corrupt)?
+            } else {
+                LayerBlend::Normal
+            },
             visible: visible != 0,
             locked: locked != 0,
         });
     }
-    let pixel_selection = if version == VERSION {
+    let pixel_selection = if version >= SELECTION_VERSION {
         let (kind,revision,x0,y0,x1,y1)=conn.query_row("SELECT selection_kind,selection_revision,x0,y0,x1,y1 FROM recovery_manifest WHERE singleton=1",[],|r|Ok((r.get::<_,u8>(0)?,r.get::<_,i64>(1)?,r.get::<_,u32>(2)?,r.get::<_,u32>(3)?,r.get::<_,u32>(4)?,r.get::<_,u32>(5)?)))?;
         let shape = match kind {
             0 if [x0, y0, x1, y1] == [0; 4] => PixelSelection::Unrestricted,
@@ -265,14 +277,15 @@ fn save_manifest(conn: &Connection, manifest: &LayerManifest) -> RecoveryResult<
     conn.execute("DELETE FROM recovery_layer", [])?;
     for (i, layer) in manifest.layers.iter().enumerate() {
         conn.execute(
-            "INSERT INTO recovery_layer VALUES(?1,?2,?3,?4,?5,?6)",
+            "INSERT INTO recovery_layer VALUES(?1,?2,?3,?4,?5,?6,?7)",
             params![
                 layer.id.get() as i64,
                 i as i64,
                 layer.name,
                 layer.opacity,
                 u8::from(layer.visible),
-                u8::from(layer.locked)
+                u8::from(layer.locked),
+                layer.blend.code()
             ],
         )?;
     }

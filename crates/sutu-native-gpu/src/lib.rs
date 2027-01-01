@@ -29,7 +29,7 @@ pub use worker::{GpuCompletion, GpuPreviewCompletion, GpuWorker};
 mod display;
 #[cfg(all(windows, feature = "runtime"))]
 mod display_proof;
-#[cfg(all(windows, feature = "recovery-runtime"))]
+#[cfg(all(windows, feature = "runtime"))]
 mod layer_blend;
 #[cfg(all(windows, feature = "recovery-runtime"))]
 mod layer_blend_proof;

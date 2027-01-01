@@ -41,6 +41,21 @@ impl Drop for Scratch {
         let _ = fs::remove_dir(&self.0);
     }
 }
+pub(crate) fn persisted_fixture(
+    image: &sutu_native_storage::recovery::RecoveryImage,
+    budget: RecoveryBudget,
+) -> Result<sutu_native_storage::recovery::RecoveryImage> {
+    let scratch = Scratch::new()?;
+    let path = scratch.file();
+    let mut writer = RecoveryWriter::create(&path, budget)?;
+    writer.checkpoint(None, image)?;
+    drop(writer);
+    let saved = read_recovery(&path, budget)?.ok_or("fresh v5 checkpoint absent")?;
+    if &saved != image {
+        return Err("fresh v5 checkpoint lost blend manifest or F16 pixels".into());
+    }
+    Ok(saved)
+}
 fn stroke(color: [u8; 4], points: &[[u32; 2]]) -> Stroke {
     Stroke {
         color,
@@ -343,6 +358,7 @@ fn verify_layered_psd8_conversion(gpu: &Executor, budget: RecoveryBudget) -> Res
         pixel_selection: Default::default(),
         layers: vec![
             LayerInfo {
+                blend: sutu_native_engine::LayerBlend::Normal,
                 id: LayerId::BASE,
                 name: "Lower 画稿".into(),
                 opacity: 255,
@@ -350,6 +366,7 @@ fn verify_layered_psd8_conversion(gpu: &Executor, budget: RecoveryBudget) -> Res
                 locked: false,
             },
             LayerInfo {
+                blend: sutu_native_engine::LayerBlend::Normal,
                 id: top,
                 name: "Hidden".into(),
                 opacity: 113,

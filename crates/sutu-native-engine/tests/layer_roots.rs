@@ -208,3 +208,40 @@ fn ordered_layer_metadata_composite_and_history() {
     assert_eq!(composite_pixel(&mixed), [127, 0, 128, 255]);
     assert_eq!(mixed.revision(), 4);
 }
+
+#[test]
+fn layer_blend_is_versioned_metadata_with_independent_pixels_and_undo() {
+    let mut e = Engine::new(9, CanvasSize::new(32, 32).unwrap(), Limits::default());
+    assert_eq!(publish(&mut e, 1, RED), Complete::Published(1));
+    let top = e.add_raster_layer("Top".into()).unwrap();
+    assert_eq!(publish(&mut e, 2, BLUE), Complete::Published(3));
+    let normal = e.snapshot();
+    let index = (12 * 32 + 12) * 4;
+    let composite =
+        |root: &Snapshot| root.composite_rgba8(4096, 2048).unwrap()[index..index + 4].to_vec();
+    assert_eq!(composite(&normal), BLUE);
+    assert!(e
+        .edit_layer(3, top, LayerEdit::Blend(LayerBlend::Multiply))
+        .unwrap());
+    let multiply = e.snapshot();
+    assert_eq!(composite(&multiply), [0, 0, 0, 255]);
+    assert_eq!(pixel(&multiply, top), BLUE);
+    assert_eq!(pixel(&multiply, LayerId::BASE), RED);
+    assert_eq!(composite(&normal), BLUE);
+    assert!(!e
+        .edit_layer(4, top, LayerEdit::Blend(LayerBlend::Multiply))
+        .unwrap());
+    assert!(e
+        .edit_layer(4, top, LayerEdit::Blend(LayerBlend::Screen))
+        .unwrap());
+    assert_eq!(composite(&e.snapshot()), [255, 0, 255, 255]);
+    e.undo().unwrap();
+    assert_eq!(
+        e.snapshot().manifest().layers[1].blend,
+        LayerBlend::Multiply
+    );
+    assert_eq!(composite(&e.snapshot()), [0, 0, 0, 255]);
+    e.redo().unwrap();
+    assert_eq!(e.snapshot().manifest().layers[1].blend, LayerBlend::Screen);
+    assert_eq!(composite(&e.snapshot()), [255, 0, 255, 255]);
+}

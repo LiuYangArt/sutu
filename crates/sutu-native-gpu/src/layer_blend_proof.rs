@@ -49,6 +49,7 @@ pub fn run_gpu_layer_blend_probe() -> Result<()> {
             mode,
             opacity,
             extent,
+            reset: false,
         };
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         if count == 0 {
@@ -153,6 +154,7 @@ fn verify_stack(gpu: &Executor, pipeline: &BlendPipeline) -> Result<()> {
                 mode: modes[i],
                 opacity: opacities[i],
                 extent,
+                reset: false,
             },
         )?;
     }

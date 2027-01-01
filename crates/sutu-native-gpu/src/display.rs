@@ -4,10 +4,10 @@
 use crate::preview::PreviewFrame;
 use crate::{
     document::GpuTile,
-    executor::{Executor, EDGE},
+    executor::{Executor, Tile, EDGE},
 };
-use std::time::Duration;
-use sutu_native_engine::{PixelRect, PreviewKey, Snapshot, TileCoord};
+use std::{cell::OnceCell, collections::BTreeMap, time::Duration};
+use sutu_native_engine::{CanvasSize, LayerBlend, PixelRect, PreviewKey, Snapshot, TileCoord};
 use wgpu::util::DeviceExt;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -78,6 +78,12 @@ pub(crate) struct DisplayRenderer {
     outline: crate::selection_outline::SelectionOutline,
     format: wgpu::TextureFormat,
     gate: FrameGate,
+    blend_scratch: OnceCell<BlendScratch>,
+}
+struct BlendScratch {
+    pipeline: crate::layer_blend::BlendPipeline,
+    front: Tile,
+    back: Tile,
 }
 impl DisplayRenderer {
     pub fn new(gpu: &Executor, format: wgpu::TextureFormat) -> Result<Self> {
@@ -124,6 +130,7 @@ impl DisplayRenderer {
             outline,
             format,
             gate: FrameGate::default(),
+            blend_scratch: OnceCell::new(),
         })
     }
 
@@ -149,7 +156,21 @@ impl DisplayRenderer {
         if !self.admits(snapshot, view.geometry_revision) {
             return Err("stale display root".into());
         }
-        self.encode_tiles(gpu, snapshot.visible_tiles(), view, target, clear)
+        if snapshot
+            .layer_info()
+            .any(|l| l.visible && l.opacity != 0 && l.blend != LayerBlend::Normal)
+        {
+            self.encode_blended_tiles(
+                gpu,
+                snapshot.visible_tiles(),
+                snapshot.size(),
+                view,
+                target,
+                clear,
+            )
+        } else {
+            self.encode_tiles(gpu, snapshot.visible_tiles(), view, target, clear)
+        }
     }
 
     pub(crate) fn encode_preview(
@@ -167,13 +188,28 @@ impl DisplayRenderer {
         {
             return Err("stale display preview".into());
         }
-        self.encode_tiles(gpu, preview.visible_tiles(), view, target, clear)
+        if preview
+            .base()
+            .layer_info()
+            .any(|l| l.visible && l.opacity != 0 && l.blend != LayerBlend::Normal)
+        {
+            self.encode_blended_tiles(
+                gpu,
+                preview.visible_tiles(),
+                preview.base().size(),
+                view,
+                target,
+                clear,
+            )
+        } else {
+            self.encode_tiles(gpu, preview.visible_tiles(), view, target, clear)
+        }
     }
 
     fn encode_tiles<'a>(
         &self,
         gpu: &Executor,
-        tiles: impl Iterator<Item = (TileCoord, &'a GpuTile, u8)>,
+        tiles: impl Iterator<Item = (TileCoord, &'a GpuTile, u8, LayerBlend)>,
         view: RenderView,
         target: &wgpu::TextureView,
         clear: wgpu::Color,
@@ -183,7 +219,10 @@ impl DisplayRenderer {
         }
         view.validate(gpu)?;
         let mut groups = Vec::new();
-        for (i, (coord, tile, opacity)) in tiles.enumerate() {
+        for (i, (coord, tile, opacity, mode)) in tiles.enumerate() {
+            if mode != LayerBlend::Normal {
+                return Err("non-normal tile in normal renderer".into());
+            }
             if i >= 4096 {
                 return Err("display tile budget exceeded".into());
             }
@@ -192,44 +231,65 @@ impl DisplayRenderer {
             if !view.intersects(origin) {
                 continue;
             }
-            let bytes: Vec<u8> = [
-                origin[0] as f32,
-                origin[1] as f32,
-                view.document_origin[0],
-                view.document_origin[1],
-                view.extent[0] as f32,
-                view.extent[1] as f32,
-                view.zoom,
-                f32::from(opacity) / 255.0,
-            ]
-            .into_iter()
-            .flat_map(f32::to_le_bytes)
-            .collect();
-            let uniform = gpu
-                .device
-                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("tile display coordinates"),
-                    contents: &bytes,
-                    usage: wgpu::BufferUsages::UNIFORM,
-                });
-            let texture = tile.tile().view();
-            let group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("display tile"),
-                layout: &self.pipeline.get_bind_group_layout(0),
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::TextureView(&texture),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: uniform.as_entire_binding(),
-                    },
-                ],
-            });
-            groups.push(group);
+            groups.push(self.tile_group(gpu, tile.tile(), origin, view, opacity));
         }
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        self.draw_groups(&mut encoder, target, wgpu::LoadOp::Clear(clear), &groups);
+        Ok((encoder.finish(), groups.len()))
+    }
+
+    fn tile_group(
+        &self,
+        gpu: &Executor,
+        tile: &Tile,
+        origin: [u32; 2],
+        view: RenderView,
+        opacity: u8,
+    ) -> wgpu::BindGroup {
+        let bytes: Vec<u8> = [
+            origin[0] as f32,
+            origin[1] as f32,
+            view.document_origin[0],
+            view.document_origin[1],
+            view.extent[0] as f32,
+            view.extent[1] as f32,
+            view.zoom,
+            f32::from(opacity) / 255.0,
+        ]
+        .into_iter()
+        .flat_map(f32::to_le_bytes)
+        .collect();
+        let uniform = gpu
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("tile display coordinates"),
+                contents: &bytes,
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+        let texture = tile.view();
+        let group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("display tile"),
+            layout: &self.pipeline.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&texture),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: uniform.as_entire_binding(),
+                },
+            ],
+        });
+        group
+    }
+    fn draw_groups(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+        load: wgpu::LoadOp<wgpu::Color>,
+        groups: &[wgpu::BindGroup],
+    ) {
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("composite immutable tiles"),
@@ -238,21 +298,118 @@ impl DisplayRenderer {
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(clear),
+                        load,
                         store: wgpu::StoreOp::Store,
                     },
                 })],
                 ..Default::default()
             });
             pass.set_pipeline(&self.pipeline);
-            for group in &groups {
+            for group in groups {
                 pass.set_bind_group(0, group, &[]);
                 pass.draw(0..6, 0..1);
             }
         }
-        Ok((encoder.finish(), groups.len()))
     }
 
+    fn scratch(&self, gpu: &Executor) -> Result<&BlendScratch> {
+        if self.blend_scratch.get().is_none() {
+            let resources = BlendScratch {
+                pipeline: crate::layer_blend::BlendPipeline::new(gpu)?,
+                front: gpu.blank([0, 0])?,
+                back: gpu.blank([0, 0])?,
+            };
+            self.blend_scratch
+                .set(resources)
+                .map_err(|_| "duplicate blend scratch")?;
+        }
+        self.blend_scratch
+            .get()
+            .ok_or_else(|| "blend scratch absent".into())
+    }
+    fn encode_blended_tiles<'a>(
+        &self,
+        gpu: &Executor,
+        tiles: impl Iterator<Item = (TileCoord, &'a GpuTile, u8, LayerBlend)>,
+        size: CanvasSize,
+        view: RenderView,
+        target: &wgpu::TextureView,
+        clear: wgpu::Color,
+    ) -> Result<(wgpu::CommandBuffer, usize)> {
+        if gpu.is_lost() {
+            return Err("GPU device lost".into());
+        }
+        view.validate(gpu)?;
+        let mut stack: BTreeMap<TileCoord, Vec<(&GpuTile, u8, LayerBlend)>> = BTreeMap::new();
+        for (i, (coord, tile, opacity, mode)) in tiles.enumerate() {
+            if i >= 4096 {
+                return Err("display tile budget exceeded".into());
+            }
+            let origin = [coord.0 * EDGE, coord.1 * EDGE];
+            gpu.owns(tile.tile())?;
+            if tile.tile().origin() != origin || !size.contains(origin[0], origin[1]) {
+                return Err("invalid display tile origin".into());
+            }
+            if view.intersects(origin) {
+                stack.entry(coord).or_default().push((tile, opacity, mode));
+            }
+        }
+        let mut groups = Vec::new();
+        let mut blended = Vec::new();
+        for (coord, layers) in stack {
+            let origin = [coord.0 * EDGE, coord.1 * EDGE];
+            if layers.iter().any(|l| l.2 != LayerBlend::Normal) {
+                blended.push((origin, layers));
+            } else {
+                for (tile, opacity, _) in layers {
+                    groups.push(self.tile_group(gpu, tile.tile(), origin, view, opacity));
+                }
+            }
+        }
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        self.draw_groups(&mut encoder, target, wgpu::LoadOp::Clear(clear), &groups);
+        let mut draws = groups.len();
+        // Allocate exactly two reused scratch tiles only if a visible
+        // overlap needs a non-normal blend; normal-only frames stay fast.
+        if !blended.is_empty() {
+            let scratch = self.scratch(gpu)?;
+            for (origin, layers) in blended {
+                let extent = [
+                    (size.width() - origin[0]).min(EDGE),
+                    (size.height() - origin[1]).min(EDGE),
+                ];
+                for (i, (tile, opacity, mode)) in layers.iter().enumerate() {
+                    let (from, to) = if i % 2 == 0 {
+                        (&scratch.front, &scratch.back)
+                    } else {
+                        (&scratch.back, &scratch.front)
+                    };
+                    scratch.pipeline.encode_scratch(
+                        gpu,
+                        &mut encoder,
+                        from,
+                        tile.tile(),
+                        to,
+                        crate::layer_blend::BlendParams {
+                            mode: *mode,
+                            opacity: f32::from(*opacity) / 255.,
+                            extent,
+                            reset: i == 0,
+                        },
+                    )?;
+                }
+                let complete = if layers.len() % 2 == 0 {
+                    &scratch.front
+                } else {
+                    &scratch.back
+                };
+                let group = self.tile_group(gpu, complete, origin, view, 255);
+                self.draw_groups(&mut encoder, target, wgpu::LoadOp::Load, &[group]);
+                draws += 1;
+            }
+        }
+        Ok((encoder.finish(), draws))
+    }
     pub(crate) fn encode_outline(
         &self,
         gpu: &Executor,

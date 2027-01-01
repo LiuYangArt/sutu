@@ -38,6 +38,7 @@ pub(super) fn run() -> Result<()> {
             pixel_selection: Default::default(),
             layers: vec![
                 LayerInfo {
+                    blend: sutu_native_engine::LayerBlend::Normal,
                     id: ids[0],
                     name: "Locked source".into(),
                     opacity: 194,
@@ -45,6 +46,7 @@ pub(super) fn run() -> Result<()> {
                     locked: true,
                 },
                 LayerInfo {
+                    blend: sutu_native_engine::LayerBlend::Normal,
                     id: ids[1],
                     name: "Active source".into(),
                     opacity: 230,
@@ -52,6 +54,7 @@ pub(super) fn run() -> Result<()> {
                     locked: false,
                 },
                 LayerInfo {
+                    blend: sutu_native_engine::LayerBlend::Normal,
                     id: ids[2],
                     name: "Hidden source".into(),
                     opacity: 80,
