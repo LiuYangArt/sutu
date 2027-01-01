@@ -59,3 +59,10 @@
 - 用户参考 [Akash 的 Safe Triangle 演示](https://x.com/a1x45h/status/2115805964725367180)；当前 AppMenu 的 `onMouseEnter/onMouseLeave` 立即开关子菜单，`AppMenu.css` 用 `right:-8px; width:12px` 伪元素桥接，不能保护从 Open Recent 斜向子菜单后半段经过 Restore Checkpoint 等兄弟项的轨迹。新 UI 不使用菜单视觉重叠或扩大不可见命中区来绕过此问题。
 - 共用 Menu / MenuItem 实现采用动态安全三角形（参考 [Floating UI safePolygon](https://floating-ui.com/docs/usehover#safepolygon)，仅借鉴交互，不引入 React 或外部运行库）：由指针最后位于激活父项的位置和实际已布局子菜单靠近父项一侧的两角形成；鼠标向目标移动且在三角形内时保持原子菜单与高亮，禁止路过兄弟项自动切换；离开三角形、反向或停止后恢复普通 hover。建议初始小间距 4–6 逻辑像素、短上限约 250–350ms（需交互验收，不是确定参数）。点击、键盘导航、Esc、屏外关闭不受延时限制。靠右屏边时翻转向左并重新计算几何；不得覆盖父菜单、鼠标点击或画布输入路由。
 - 原生验证覆盖斜向上下穿越兄弟项、直接纵向切换、停顿/撤回、空/长子菜单、左开及 DPI/缩放、Esc/键盘/笔作为离散点击输入。安全区不是真实控件和全局遮罩，仅影响菜单 hover 切换。避免引入每帧轮询、画布线程或自定义绘画相关依赖。Dev Mode 展厅与实际菜单共享这一交互；现版 Tauri 暂不改。
+
+## 第五轮审阅：独立 Dockable Panels（2027-01-01）
+
+- 用户希望截图中的 Color / Layers 不被同一侧栏容器绑死，能单独收起、折叠、停靠侧边、拆开或组合。默认布局仍保留现版右侧 Color + Layers；面板自身使用稳定 PanelId 与统一 PanelShell（标题栏、拖动柄、折叠、隐藏、菜单），不持有 Dock 逻辑。
+- 建议轻量 DockLayout：描述左右停靠区、水平/垂直 split 比例、tab group + active tab、collapsed / floating / hidden；布局变更以 Move / Split / Group / Collapse / Float / Hide / Reset 等明确事件作用于单一状态模型。独立布局配置版本化、启动恢复和非法/缺失 panel ID 的默认回退，不写入绘画文档或 Undo 历史，不产生第二份面板业务状态。隐藏/重新挂载后当前文档、色值、图层选择与笔刷状态不丢失。
+- 第一版在主窗口同窗完成：标题栏拖动、目标边缘预览、上下组合或标签组合、分隔条调整、折叠、显示/隐藏、同窗悬浮、恢复默认布局。跨 OS 窗口与多显示器停靠以后单独验证，不为 Dock 引入其他 UI 框架。Slint 使用已有布局和 pointer 事件（[布局](https://docs.slint.dev/latest/docs/slint/guide/language/coding/positioning-and-layouts/)、[自定义控件](https://docs.slint.dev/latest/docs/slint/guide/development/custom-controls/)），不先做万能窗口管理器。
+- 仅改 UI 布局及带 layout version、DPI 的热区/视口；调整面板不得重建文档、清理 GPU 权威瓦片、阻塞笔采样或产生绘画历史。拖动从 Down 到 Up/Cancel 始终由 UI session 拥有；布局改变/面板关闭/失焦时 fence，仍按住的 pointer 不得穿透画布。原生验收包括组合/拆分/折叠/停靠、取消拖拽、保存恢复、小窗口和 DPI、绘画时布局变更、无额外笔画/画布像素不变。Dev Mode 展厅引用同一 PanelShell 与 Dock 组件。
