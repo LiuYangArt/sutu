@@ -364,6 +364,7 @@ mod layered_tests {
             let mut rgba8 = vec![0; n];
             rgba8[at..at + 4].copy_from_slice(&color);
             NativeRasterLayer {
+                blend: sutu_native_engine::LayerBlend::Normal,
                 name: name.into(),
                 opacity,
                 visible,
@@ -421,7 +422,51 @@ mod layered_tests {
         protected[position + 10] |= 1;
         assert!(read_native_raster_psd(&protected, 65536).is_err());
         let mut unknown = bytes.clone();
-        unknown[position + 4..position + 8].copy_from_slice(b"mul ");
+        unknown[position + 4..position + 8].copy_from_slice(b"sLit");
         assert!(read_native_raster_psd(&unknown, 65536).is_err());
+    }
+    #[test]
+    fn supported_blend_modes_roundtrip_editable_psd_and_exact_composite() {
+        use sutu_core_formats::{
+            load_project_core_from_bytes, read_native_raster_psd, read_native_single_layer_psd,
+            NativeRasterLayer,
+        };
+        use sutu_native_engine::LayerBlend;
+        let size = CanvasSize::new(2, 1).unwrap();
+        let layers = vec![
+            NativeRasterLayer {
+                name: "Base".into(),
+                opacity: 255,
+                visible: true,
+                blend: LayerBlend::Normal,
+                rgba8: vec![255, 0, 0, 255, 0, 0, 0, 0],
+            },
+            NativeRasterLayer {
+                name: "Top".into(),
+                opacity: 128,
+                visible: true,
+                blend: LayerBlend::Normal,
+                rgba8: vec![0, 0, 255, 255, 0, 20, 30, 127],
+            },
+        ];
+        for (mode, expected) in [
+            (LayerBlend::Multiply, [127, 0, 0, 255]),
+            (LayerBlend::Screen, [255, 0, 128, 255]),
+            (LayerBlend::Overlay, [255, 0, 0, 255]),
+        ] {
+            let mut mixed = layers.clone();
+            mixed[1].blend = mode;
+            let bytes = encode_psd8_raster_document(size, 180, &mixed, 1 << 20).unwrap();
+            let decoded = read_native_raster_psd(&bytes, 1 << 20).unwrap();
+            assert_eq!(decoded.layers, mixed);
+            assert_eq!(&decoded.composite_rgba8[..4], &expected);
+            assert_eq!(&decoded.composite_rgba8[4..8], &[0, 20, 30, 64]);
+            let old = load_project_core_from_bytes(&bytes, Some("mixed.psd")).unwrap();
+            assert!(old
+                .layers
+                .iter()
+                .any(|l| l.name == "Top" && l.blend_mode == mode.as_str()));
+            assert!(read_native_single_layer_psd(&bytes, 1 << 20).is_err());
+        }
     }
 }

@@ -19,7 +19,7 @@ fn fixture() -> Vec<u8> {
             visible: true,
             locked,
             opacity: 1.,
-            blend_mode: "normal".into(),
+            blend_mode: if id == "upper" { "screen" } else { "normal" }.into(),
             is_background: Some(false),
             offset_x: x,
             offset_y: y,
@@ -80,6 +80,10 @@ fn bounded_ora_source_preserves_sha_and_exact_manifest() {
     assert_eq!(opened.dpi, 72);
     let manifest = opened.native_manifest().unwrap();
     assert!(manifest.layers[0].locked);
+    assert_eq!(
+        manifest.layers[1].blend,
+        sutu_native_engine::LayerBlend::Screen
+    );
     assert_eq!(manifest.active, manifest.layers[1].id);
     assert_eq!(
         &opened.layers[1].rgba8[(259 * 520 + 519) * 4..],
@@ -107,6 +111,7 @@ fn quantized_ora_copy_roundtrips_and_cannot_clobber() {
         dpi: 180,
         layers: vec![
             NativeOraLayer {
+                blend: sutu_native_engine::LayerBlend::Normal,
                 name: "Base".into(),
                 opacity: 255,
                 visible: true,
@@ -114,6 +119,7 @@ fn quantized_ora_copy_roundtrips_and_cannot_clobber() {
                 rgba8: vec![11, 22, 33, 255, 0, 0, 0, 0],
             },
             NativeOraLayer {
+                blend: sutu_native_engine::LayerBlend::Normal,
                 name: "Hidden".into(),
                 opacity: 127,
                 visible: false,

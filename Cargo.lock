@@ -945,6 +945,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
+name = "sutu-core-color"
+version = "0.1.0"
+
+[[package]]
 name = "sutu-core-formats"
 version = "0.1.0"
 dependencies = [
@@ -960,6 +964,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "sutu-core-color",
  "thiserror 1.0.69",
  "tracing",
  "uuid",
@@ -982,6 +987,9 @@ dependencies = [
 [[package]]
 name = "sutu-native-engine"
 version = "0.1.0"
+dependencies = [
+ "sutu-core-color",
+]
 
 [[package]]
 name = "sutu-native-gpu"

@@ -4227,6 +4227,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "sutu-core-color"
+version = "0.1.0"
+
+[[package]]
 name = "sutu-core-formats"
 version = "0.1.0"
 dependencies = [
@@ -4236,6 +4240,7 @@ dependencies = [
  "psd",
  "quick-xml 0.31.0",
  "serde",
+ "sutu-core-color",
  "thiserror 1.0.69",
  "tracing",
  "zip",

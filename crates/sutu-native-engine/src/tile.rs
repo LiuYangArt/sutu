@@ -388,41 +388,14 @@ impl Snapshot<CpuTile> {
                     for col in 0..cols {
                         let i = (row * edge + col) * 4;
                         let j = ((y + row) * width + x + col) * 4;
-                        let alpha =
-                            (u32::from(tile[i + 3]) * u32::from(layer.info.opacity) + 127) / 255;
-                        if alpha == 0 {
-                            continue;
-                        }
-                        let src = [tile[i], tile[i + 1], tile[i + 2], alpha as u8];
+                        let src = [tile[i], tile[i + 1], tile[i + 2], tile[i + 3]];
                         let dst = [out[j], out[j + 1], out[j + 2], out[j + 3]];
-                        if layer.info.blend == LayerBlend::Normal {
-                            out[j..j + 4].copy_from_slice(&crate::paint::over(dst, src));
-                        } else {
-                            let premul = |p: [u8; 4]| {
-                                let a = f64::from(p[3]) / 255.;
-                                [
-                                    f64::from(p[0]) / 255. * a,
-                                    f64::from(p[1]) / 255. * a,
-                                    f64::from(p[2]) / 255. * a,
-                                    a,
-                                ]
-                            };
-                            let src_original = [tile[i], tile[i + 1], tile[i + 2], tile[i + 3]];
-                            let p = crate::composite_layer_reference(
-                                layer.info.blend,
-                                premul(dst),
-                                premul(src_original),
-                                f64::from(layer.info.opacity) / 255.,
-                            );
-                            let a = p[3];
-                            let value = |n: f64| (n * 255.).round().clamp(0., 255.) as u8;
-                            out[j..j + 4].copy_from_slice(&[
-                                if a > 0. { value(p[0] / a) } else { 0 },
-                                if a > 0. { value(p[1] / a) } else { 0 },
-                                if a > 0. { value(p[2] / a) } else { 0 },
-                                value(a),
-                            ]);
-                        }
+                        out[j..j + 4].copy_from_slice(&sutu_core_color::composite_layer_rgba8(
+                            layer.info.blend,
+                            dst,
+                            src,
+                            layer.info.opacity,
+                        ));
                     }
                 }
             }

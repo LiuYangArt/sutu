@@ -359,9 +359,12 @@ fn verify_blended(gpu: &Executor) -> Result<()> {
         let budget = sutu_native_storage::recovery::RecoveryBudget::default();
         let image = crate::recovery::capture(gpu, &g.snapshot(), budget)?;
         if image.manifest.layers[1].blend != LayerBlend::Screen
-            || crate::recovery::compatibility_layers_rgba8(&image, budget, 16 * 1024 * 1024).is_ok()
+            || crate::recovery::compatibility_layers_rgba8(&image, budget, 16 * 1024 * 1024)?[1]
+                .0
+                .blend
+                != LayerBlend::Screen
         {
-            return Err("blend metadata lost or interchange silently degraded".into());
+            return Err("blend metadata lost on capture or interchange conversion".into());
         }
         let saved = crate::recovery_proof::persisted_fixture(&image, budget)?;
         let restored = crate::recovery::restore(gpu, &saved, 73, budget)?;
@@ -372,6 +375,6 @@ fn verify_blended(gpu: &Executor) -> Result<()> {
             return Err("blend restored root or frame differs".into());
         }
     }
-    println!("PASS actual GPU non-normal display: Multiply/Screen/Overlay, isolated Screen on transparent not white, two reused scratch tiles, lower-layer preview==commit, history and independent layer bytes, frame bytes={}; if recovery enabled actual v5 checkpoint/restore and interchange rejection verified; no visible Present",commit.len());
+    println!("PASS actual GPU non-normal display: Multiply/Screen/Overlay, isolated Screen on transparent not white, two reused scratch tiles, lower-layer preview==commit, history and independent layer bytes, frame bytes={}; if recovery enabled actual v5 checkpoint/restore and interchange metadata verified; no visible Present",commit.len());
     Ok(())
 }

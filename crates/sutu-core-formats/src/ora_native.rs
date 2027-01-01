@@ -10,12 +10,14 @@ use std::{
     collections::{BTreeMap, HashSet},
     io::{Cursor, Read},
 };
+use sutu_core_color::LayerBlend;
 use zip::ZipArchive;
 
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct NativeOraLayer {
     pub name: String,
     pub opacity: u8,
+    pub blend: LayerBlend,
     pub visible: bool,
     pub locked: bool,
     pub rgba8: Vec<u8>,
@@ -172,6 +174,7 @@ struct Layer {
     x: i32,
     y: i32,
     opacity: u8,
+    blend: LayerBlend,
     visible: bool,
     locked: bool,
 }
@@ -200,8 +203,14 @@ fn layer(e: &BytesStart<'_>) -> Result<Layer> {
     if name.is_empty() || name.len() > 256 || name.contains('\0') || id.len() > 256 {
         return Err(invalid("layer name/id"));
     }
-    if take(&mut a, "composite-op", "svg:src-over") != "svg:src-over"
-        || extension(&mut a, "type", "raster")? != "raster"
+    let blend = match take(&mut a, "composite-op", "svg:src-over").as_str() {
+        "svg:src-over" => LayerBlend::Normal,
+        "svg:multiply" => LayerBlend::Multiply,
+        "svg:screen" => LayerBlend::Screen,
+        "svg:overlay" => LayerBlend::Overlay,
+        _ => return Err(unsupported("layer blend mode")),
+    };
+    if extension(&mut a, "type", "raster")? != "raster"
         || boolean(&extension(&mut a, "is-background", "false")?)?
     {
         return Err(unsupported("layer blend/type/background"));
@@ -218,6 +227,7 @@ fn layer(e: &BytesStart<'_>) -> Result<Layer> {
         x,
         y,
         opacity,
+        blend,
         visible,
         locked,
     })
@@ -431,6 +441,7 @@ pub fn read_native_raster_ora(bytes: &[u8], rgba_budget: usize) -> Result<Native
         out.push(NativeOraLayer {
             name: l.name,
             opacity: l.opacity,
+            blend: l.blend,
             visible: l.visible,
             locked: l.locked,
             rgba8,
@@ -556,7 +567,7 @@ mod tests {
         let files = [("data/a.png", png(2, 2, [1, 2, 3, 255]))];
         for xml in [
             r#"<image w="4" h="4"><stack><stack><layer src="data/a.png"/></stack></stack></image>"#,
-            r#"<image w="4" h="4"><stack><layer src="data/a.png" composite-op="svg:multiply"/></stack></image>"#,
+            r#"<image w="4" h="4"><stack><layer src="data/a.png" composite-op="svg:soft-light"/></stack></image>"#,
             r#"<image w="4" h="4"><stack><layer src="data/a.png" sutu:is-background="true"/></stack></image>"#,
             r#"<image w="4" h="4"><stack><layer src="data/a.png" opacity="0.5"/></stack></image>"#,
             r#"<image w="4" h="4"><stack><layer src="data/a.png" x="3"/></stack></image>"#,

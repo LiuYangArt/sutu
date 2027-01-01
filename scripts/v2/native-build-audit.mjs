@@ -14,7 +14,7 @@ if (relative(meta.target_directory) !== 'target') {
 }
 
 const names = new Set(meta.packages.map((p) => p.name));
-const required = ['sutu-input', 'sutu-core-formats', 'sutu-native-engine', 'sutu-native-storage', 'sutu-native-host', 'sutu-native-protocol', 'sutu-native-gpu'];
+const required = ['sutu-input', 'sutu-core-formats', 'sutu-core-color', 'sutu-native-engine', 'sutu-native-storage', 'sutu-native-host', 'sutu-native-protocol', 'sutu-native-gpu'];
 for (const name of required) {
   if (!names.has(name)) throw new Error('Missing native workspace member: ' + name);
 }
@@ -170,7 +170,7 @@ const sourceExceptions = new Map([
   ['crates/sutu-input/src/wintab_backend.rs', 854],
 ]);
 const longFiles = [];
-for (const pkg of meta.packages.filter((p) => p.name === 'sutu-input' || p.name.startsWith('sutu-native-'))) {
+for (const pkg of meta.packages.filter((p) => p.name === 'sutu-input' || p.name === 'sutu-core-color' || p.name.startsWith('sutu-native-'))) {
   walk(path.join(path.dirname(pkg.manifest_path), 'src'), (p) => {
     if (!p.endsWith('.rs')) return;
     const lines = readFileSync(p, 'utf8').replace(/\r?\n$/, '').split(/\r?\n/).length;

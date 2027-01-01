@@ -31,7 +31,7 @@ pub fn run_gpu_layer_blend_probe() -> Result<()> {
     let mut exact = 0usize;
     let extent = [249, 251];
     let scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
-    for line in include_str!("../../sutu-native-engine/tests/fixtures/layer-blend-v1.tsv")
+    for line in include_str!("../../sutu-core-color/tests/fixtures/layer-blend-v1.tsv")
         .lines()
         .filter(|l| !l.starts_with('#'))
     {

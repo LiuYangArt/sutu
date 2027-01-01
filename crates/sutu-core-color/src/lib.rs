@@ -90,6 +90,37 @@ pub fn composite_layer_reference(
     [rgb[0], rgb[1], rgb[2], alpha]
 }
 
+/// SDR interchange straight RGBA8, shared by native CPU oracle and strict
+/// PSD/ORA codecs. Keep the historical integer normal path byte-exact.
+pub fn composite_layer_rgba8(mode: LayerBlend, dst: [u8; 4], src: [u8; 4], opacity: u8) -> [u8; 4] {
+    let sa = (u32::from(src[3]) * u32::from(opacity) + 127) / 255;
+    if sa == 0 {
+        return dst;
+    }
+    if mode == LayerBlend::Normal {
+        let da = u32::from(dst[3]);
+        let n = sa * 255 + da * (255 - sa);
+        let rgb: [u8; 3] = std::array::from_fn(|k| {
+            ((u32::from(src[k]) * sa * 255 + u32::from(dst[k]) * da * (255 - sa) + n / 2) / n) as u8
+        });
+        return [rgb[0], rgb[1], rgb[2], ((n + 127) / 255) as u8];
+    }
+    let premul = |p: [u8; 4]| {
+        let a = f64::from(p[3]) / 255.;
+        [
+            f64::from(p[0]) / 255. * a,
+            f64::from(p[1]) / 255. * a,
+            f64::from(p[2]) / 255. * a,
+            a,
+        ]
+    };
+    let p = composite_layer_reference(mode, premul(dst), premul(src), f64::from(opacity) / 255.);
+    let a = p[3];
+    let value = |n: f64| (n * 255.).round().clamp(0., 255.) as u8;
+    let rgb = |i: usize| if a > 0. { value(p[i] / a) } else { 0 };
+    [rgb(0), rgb(1), rgb(2), value(a)]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

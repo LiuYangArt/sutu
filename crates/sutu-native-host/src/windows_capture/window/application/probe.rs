@@ -122,6 +122,7 @@ impl HiddenProbe {
                 open_fixture_layers()
             } else {
                 vec![sutu_native_storage::NativeRasterLayer {
+                    blend: sutu_native_engine::LayerBlend::Normal,
                     name: "Brush 画稿".into(),
                     opacity: 255,
                     visible: true,

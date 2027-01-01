@@ -147,6 +147,7 @@ pub(super) fn readback_layers(
     root.layer_info()
         .map(|v| {
             Ok(sutu_native_storage::NativeRasterLayer {
+                blend: v.blend,
                 name: v.name.clone(),
                 opacity: v.opacity,
                 visible: v.visible,

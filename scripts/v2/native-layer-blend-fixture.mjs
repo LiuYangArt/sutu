@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 
 const sourceUrl = new URL('../../src/utils/layerBlendMath.ts', import.meta.url);
-const resultUrl = new URL('../../crates/sutu-native-engine/tests/fixtures/layer-blend-v1.tsv', import.meta.url);
+const resultUrl = new URL('../../crates/sutu-core-color/tests/fixtures/layer-blend-v1.tsv', import.meta.url);
 const source = readFileSync(sourceUrl, 'utf8').replace(/\r\n/g, '\n');
 const { outputText } = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },

@@ -14,18 +14,21 @@ pub(super) fn open_fixture_layers() -> Vec<sutu_native_storage::NativeRasterLaye
     hidden[4 * (450 * 1024 + 500)..4 * (450 * 1024 + 500) + 4].copy_from_slice(&[55, 34, 209, 111]);
     vec![
         NativeRasterLayer {
+            blend: sutu_native_engine::LayerBlend::Normal,
             name: "Lower 画稿".into(),
             opacity: 255,
             visible: true,
             rgba8: open_fixture_pixels(),
         },
         NativeRasterLayer {
+            blend: sutu_native_engine::LayerBlend::Screen,
             name: "Upper".into(),
             opacity: 128,
             visible: true,
             rgba8: upper,
         },
         NativeRasterLayer {
+            blend: sutu_native_engine::LayerBlend::Overlay,
             name: "Hidden".into(),
             opacity: 77,
             visible: false,

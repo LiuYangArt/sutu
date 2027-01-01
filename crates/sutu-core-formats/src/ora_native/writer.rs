@@ -1,7 +1,7 @@
 //! Bounded strict ORA 8-bit interchange writer, independent of legacy writer.
 //! Store already compressed PNG entries; preserve ordered raster-layer state.
 use super::{budget, invalid, read_native_raster_ora, rgba_len, NativeRasterOra, Result};
-use crate::{raster_payload::composite_normal_rgba8, CoreError};
+use crate::{raster_payload::composite_raster_rgba8, CoreError};
 use image::{codecs::png::PngEncoder, ExtendedColorType, ImageEncoder};
 use quick_xml::{
     events::{BytesDecl, BytesEnd, BytesStart, Event},
@@ -79,7 +79,15 @@ fn stack_xml(ora: &NativeRasterOra) -> Result<Vec<u8>> {
         layer.push_attribute(("y", "0"));
         layer.push_attribute(("opacity", opacity.as_str()));
         layer.push_attribute(("visibility", if l.visible { "visible" } else { "hidden" }));
-        layer.push_attribute(("composite-op", "svg:src-over"));
+        layer.push_attribute((
+            "composite-op",
+            match l.blend {
+                sutu_core_color::LayerBlend::Normal => "svg:src-over",
+                sutu_core_color::LayerBlend::Multiply => "svg:multiply",
+                sutu_core_color::LayerBlend::Screen => "svg:screen",
+                sutu_core_color::LayerBlend::Overlay => "svg:overlay",
+            },
+        ));
         layer.push_attribute(("sutu:id", id.as_str()));
         layer.push_attribute(("sutu:type", "raster"));
         layer.push_attribute(("sutu:locked", if l.locked { "true" } else { "false" }));
@@ -124,11 +132,11 @@ pub fn write_native_raster_ora(
     {
         return Err(budget());
     }
-    let composite = composite_normal_rgba8(
+    let composite = composite_raster_rgba8(
         len,
         ora.layers
             .iter()
-            .map(|l| (l.rgba8.as_slice(), l.visible, l.opacity)),
+            .map(|l| (l.rgba8.as_slice(), l.visible, l.opacity, l.blend)),
         rgba_budget,
     )?;
     let mut zip = ZipWriter::new(BoundedCursor {
@@ -175,6 +183,7 @@ mod tests {
             dpi: 180,
             layers: vec![
                 NativeOraLayer {
+                    blend: sutu_core_color::LayerBlend::Normal,
                     name: "Base & 墨".into(),
                     opacity: 255,
                     visible: true,
@@ -182,6 +191,7 @@ mod tests {
                     rgba8: vec![255, 0, 0, 255, 0, 0, 0, 0],
                 },
                 NativeOraLayer {
+                    blend: sutu_core_color::LayerBlend::Normal,
                     name: "Blue".into(),
                     opacity: 128,
                     visible: true,
@@ -189,6 +199,7 @@ mod tests {
                     rgba8: vec![0, 0, 255, 255, 0, 20, 30, 127],
                 },
                 NativeOraLayer {
+                    blend: sutu_core_color::LayerBlend::Normal,
                     name: "Hidden".into(),
                     opacity: 255,
                     visible: false,
@@ -209,6 +220,28 @@ mod tests {
             .unwrap()
             .into_rgba8();
         assert_eq!(&merged.as_raw()[..4], &[127, 0, 128, 255]);
+        for (mode, expected) in [
+            (sutu_core_color::LayerBlend::Multiply, [127, 0, 0, 255]),
+            (sutu_core_color::LayerBlend::Screen, [255, 0, 128, 255]),
+            (sutu_core_color::LayerBlend::Overlay, [255, 0, 0, 255]),
+        ] {
+            let mut mixed = ora.clone();
+            mixed.layers[1].blend = mode;
+            let bytes = write_native_raster_ora(&mixed, 1 << 20, 1 << 20).unwrap();
+            assert_eq!(read_native_raster_ora(&bytes, 1 << 20).unwrap(), mixed);
+            let mut archive = zip::ZipArchive::new(Cursor::new(&bytes)).unwrap();
+            let mut preview = Vec::new();
+            archive
+                .by_name("mergedimage.png")
+                .unwrap()
+                .read_to_end(&mut preview)
+                .unwrap();
+            let pixels = image::load_from_memory_with_format(&preview, image::ImageFormat::Png)
+                .unwrap()
+                .into_rgba8();
+            assert_eq!(&pixels.as_raw()[..4], &expected);
+            assert_eq!(&pixels.as_raw()[4..8], &[0, 20, 30, 64]);
+        }
         assert!(write_native_raster_ora(&ora, 16, 1 << 20).is_err());
         assert!(write_native_raster_ora(&ora, 1 << 20, 16).is_err());
     }

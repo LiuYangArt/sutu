@@ -10,6 +10,7 @@ fn layer(
     name: &str,
     visible: bool,
     opacity: u8,
+    blend: sutu_native_engine::LayerBlend,
     raster: Vec<u8>,
 ) -> LayerDataCore {
     LayerDataCore {
@@ -19,7 +20,7 @@ fn layer(
         visible,
         locked: false,
         opacity: f32::from(opacity) / 255.0,
-        blend_mode: "normal".into(),
+        blend_mode: blend.as_str().into(),
         is_background: Some(false),
         offset_x: 0,
         offset_y: 0,
@@ -92,6 +93,7 @@ pub(crate) fn one_layer_named(
             layer_name,
             true,
             255,
+            sutu_native_engine::LayerBlend::Normal,
             raster.clone(),
         )],
         raster,
@@ -132,6 +134,7 @@ pub(crate) fn ordered_psd8(
                 &v.name,
                 v.visible,
                 v.opacity,
+                v.blend,
                 lz4_flex::compress_prepend_size(&v.rgba8),
             )
         })

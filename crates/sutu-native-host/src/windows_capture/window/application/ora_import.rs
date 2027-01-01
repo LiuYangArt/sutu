@@ -113,6 +113,7 @@ pub(super) fn capture_export_reference(
                 }
             }
             Ok(sutu_native_storage::NativeOraLayer {
+                blend: info.blend,
                 name: info.name.clone(),
                 opacity: info.opacity,
                 visible: info.visible,

@@ -109,6 +109,7 @@ impl LivePsdCopy {
                                     declared_psd8_layers_rgba8(&image, budget, byte_budget)?
                                         .into_iter()
                                         .map(|(info, rgba8)| NativeRasterLayer {
+                                            blend: info.blend,
                                             name: info.name,
                                             opacity: info.opacity,
                                             visible: info.visible,
@@ -139,6 +140,7 @@ impl LivePsdCopy {
                                         )?
                                         .into_iter()
                                         .map(|(info, rgba8)| sutu_native_storage::NativeOraLayer {
+                                            blend: info.blend,
                                             name: info.name,
                                             opacity: info.opacity,
                                             visible: info.visible,

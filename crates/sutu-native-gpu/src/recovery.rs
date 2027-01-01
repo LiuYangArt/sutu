@@ -117,10 +117,13 @@ pub fn declared_psd8_layers_rgba8(
         );
     }
     image.validate(budget)?;
-    if image.manifest.layers.iter().any(|v| {
-        v.locked || v.name.len() > 255 || v.blend != sutu_native_engine::LayerBlend::Normal
-    }) {
-        return Err("declared PSD writer cannot preserve a layer lock, name or blend mode; exact native recovery remains available".into());
+    if image
+        .manifest
+        .layers
+        .iter()
+        .any(|v| v.locked || v.name.len() > 255)
+    {
+        return Err("declared PSD writer cannot preserve a layer lock or name; exact native recovery remains available".into());
     }
     let size = image.head.size;
     let len = (size.width() as usize)
@@ -153,14 +156,7 @@ pub fn compatibility_layers_rgba8(
         return Err("layered compatibility conversion requires captured F16".into());
     }
     image.validate(budget)?;
-    if image
-        .manifest
-        .layers
-        .iter()
-        .any(|l| l.blend != sutu_native_engine::LayerBlend::Normal)
-    {
-        return Err("interchange copy cannot preserve non-normal blend mode; exact native recovery remains available".into());
-    }
+
     let size = image.head.size;
     let len = (size.width() as usize)
         .checked_mul(size.height() as usize)

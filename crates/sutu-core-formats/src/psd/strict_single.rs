@@ -4,6 +4,7 @@
 use super::{compression::packbits_decode, disk::simple_layout, resolution_dpi};
 use crate::CoreError;
 use std::io::Cursor;
+use sutu_core_color::LayerBlend;
 
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct NativeSingleLayerPsd {
@@ -20,6 +21,7 @@ pub struct NativeSingleLayerPsd {
 pub struct NativeRasterLayer {
     pub name: String,
     pub opacity: u8,
+    pub blend: LayerBlend,
     pub visible: bool,
     pub rgba8: Vec<u8>,
 }
@@ -131,11 +133,11 @@ pub fn native_raster_composite(
     rgba_budget: usize,
 ) -> Result<Vec<u8>> {
     let len = rgba_len(width, height)?;
-    crate::raster_payload::composite_normal_rgba8(
+    crate::raster_payload::composite_raster_rgba8(
         len,
         layers
             .iter()
-            .map(|l| (l.rgba8.as_slice(), l.visible, l.opacity)),
+            .map(|l| (l.rgba8.as_slice(), l.visible, l.opacity, l.blend)),
         rgba_budget,
     )
     .map_err(|_| invalid("aggregate raster/composite budget"))
@@ -149,6 +151,7 @@ struct Record {
     lengths: [usize; 4],
     name: String,
     opacity: u8,
+    blend: LayerBlend,
     visible: bool,
 }
 fn read_record(bytes: &[u8], p: &mut usize, width: u32, height: u32) -> Result<Record> {
@@ -177,8 +180,15 @@ fn read_record(bytes: &[u8], p: &mut usize, width: u32, height: u32) -> Result<R
     let blend = take(bytes, p, 12)?;
     // No lock flag, masks, clipping or unknown protection tags. The old writer
     // does not preserve full layer locks; reject rather than silently unlock.
-    if &blend[..8] != b"8BIMnorm" || blend[9] != 0 || blend[10] & !0x0a != 0 || blend[11] != 0 {
-        return Err(unsupported("non-normal, protected or unsupported layer"));
+    let mode = match &blend[..8] {
+        b"8BIMnorm" => LayerBlend::Normal,
+        b"8BIMmul " => LayerBlend::Multiply,
+        b"8BIMscrn" => LayerBlend::Screen,
+        b"8BIMover" => LayerBlend::Overlay,
+        _ => return Err(unsupported("unsupported layer blend mode")),
+    };
+    if blend[9] != 0 || blend[10] & !0x0a != 0 || blend[11] != 0 {
+        return Err(unsupported("protected or unsupported layer"));
     }
     let extra_len = u32be(bytes, p)? as usize;
     let extra = take(bytes, p, extra_len)?;
@@ -206,6 +216,7 @@ fn read_record(bytes: &[u8], p: &mut usize, width: u32, height: u32) -> Result<R
         lengths,
         name,
         opacity: blend[8],
+        blend: mode,
         visible: blend[10] & 2 == 0,
     })
 }
@@ -285,6 +296,7 @@ fn read_raster_impl(
         layers.push(NativeRasterLayer {
             name: record.name,
             opacity: record.opacity,
+            blend: record.blend,
             visible: record.visible,
             rgba8,
         });
@@ -340,7 +352,7 @@ pub fn read_native_single_layer_psd(
         .layers
         .try_into()
         .map_err(|_| unsupported("exactly one editable raster layer required"))?;
-    if !layer.visible || layer.opacity != 255 {
+    if !layer.visible || layer.opacity != 255 || layer.blend != LayerBlend::Normal {
         return Err(unsupported("hidden or translucent single-layer document"));
     }
     Ok(NativeSingleLayerPsd {
