@@ -205,3 +205,9 @@ GitHub [run 53120074425](https://github.com/LiuYangArt/sutu/actions/runs/5312007
 - 原生原型入口 `--native-paint <new-recovery> --open-psd <absolute-source.psd> --save-as <absolute-new.psd>`，F9 仅是验证命令，不是正式快捷键。实际 hidden HWND 两轮成功：首帧 rev0/saved0，另存 rev1 精确 3,145,728 RGBA8 bytes，下一笔 rev2 可以继续，saved1/committed2/recoverable2、undo2；新目标重新打开 DPI180、原层名保留，源 PSD 完整字节不变。collision fixture 的已有目标与源文件均不变，目标及 saved0 保留，committed2/recoverable2。关闭期间等待已接纳的文件回执，实际应用 close/cancel/resize、恢复数据库重开及原有 PSD open、copy、Slint peer 回归均通过。
 - Windows 本机 88 default workspace tests、9 PSD+recovery / 1 ORA、strict Clippy（default/GPU/recovery/gpu-psd-copy、PSD-only）、build audit、双 Save As、collision、open-only、copy-only、live panel probes、diff check 通过。证据 `artifacts/v2/native-slint/psd-save-as-proof-20270101-181734`；从睡眠恢复后 sccache socket 失效，重跑时仅当前进程清除 RUSTC_WRAPPER，未修改全局配置。此前 c4405397 的 GitHub Native Sutu verification / Native Slint panel verification 均通过。锁文件 177/524 不增长，累计 target 6083.5 MiB，为 debug 多组合缓存非发布包，不清理用户缓存；无 Tauri/Electron。
 - 同路径普通 Save 尚未启用。其安全门禁包含生成 A/B PSD 的确定性竞争：分别测试外部原地修改及另一进程在最终身份/内容验证后、发布前替换路径，不能仅依据 SHA 检查后的独立 rename 或 ReplaceFileW 即宣布条件替换；不能覆盖未验证外部更新，更不能盲目恢复 backup 覆盖第三方新版。若不能证明保留外部变更和未保存状态，保持 no-clobber Save As。分层/16-bit PSD、旧 .sutu、完整 UI 和真实笔/可见 Present 仍未验收。未触及用户作品。
+
+## 第二十五轮 · PSD 跨进程外部编辑竞争门禁
+
+- 在独立临时目录生成三个合法的同尺寸、同层语义的 PSD A（打开原件）、B（外部版本，与 A 字节长度相同）、C（待保存）。固定同步点：最后一次 source fingerprint 验证通过，真实第二进程先完成原地修改或整体 rename 替换为 B，再让发布逻辑继续。两种情形均证明旧 A 的 SHA 验证无法使随后独立 `fs::rename` 具备目标身份条件：在专门的生成夹具中 B 会被 C 替换（这是故意证明不安全的反例，不是启用原地 Save）。改写实际作品的旧/新生产路径均未被测试触动。
+- 同样的跨进程竞争对正在使用的 no-clobber 保存路径验证：尝试以同路径写入被拒绝，B 的完整字节保持；另存新目标 C 的指纹和完整字节通过，B 仍不变。原生同路径 Save 继续保持未启用；Windows 带备份的 ReplaceFileW 也需要平台层身份条件的独立证明，不以有备份即授权覆盖外部版本。产品应明确提示另存/冲突；未匹配保存回执不得标记 saved。
+- Windows 本机 PSD-only 5 tests、组合 recovery/PSD 12 tests + ORA 1（包含真实子进程夹具）、组合 strict Clippy、diff check 全过，证据 `artifacts/v2/native-slint/psd-save-race-proof-20270101-181942`。无新依赖、生产代码不变；继续新建显式位深/保存和分层文档引擎，不等待此门禁阻塞其他开发。

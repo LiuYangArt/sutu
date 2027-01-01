@@ -241,3 +241,6 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), mismatch);
     }
 }
+
+#[cfg(test)]
+mod save_race_tests;
