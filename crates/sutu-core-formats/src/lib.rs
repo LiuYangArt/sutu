@@ -19,6 +19,8 @@ pub use contracts::{
     LayerDataCore, LayerRasterPayloadCore, ProjectDataCore, ProjectFlattenedRasterPayloadCore,
 };
 pub use error::CoreError;
+#[cfg(not(target_arch = "wasm32"))]
+pub use psd::{read_native_single_layer_psd, NativeSingleLayerPsd};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

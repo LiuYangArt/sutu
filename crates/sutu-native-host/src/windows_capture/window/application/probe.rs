@@ -36,11 +36,15 @@ fn admit_fixture(
 }
 pub(super) struct HiddenProbe {
     phase: Probe,
+    #[cfg(feature = "gpu-psd-copy")]
+    open_verified: bool,
 }
 impl Default for HiddenProbe {
     fn default() -> Self {
         Self {
             phase: Probe::Start,
+            #[cfg(feature = "gpu-psd-copy")]
+            open_verified: false,
         }
     }
 }
@@ -54,6 +58,34 @@ impl HiddenProbe {
         has_panel: bool,
         has_export: bool,
     ) -> Result<()> {
+        #[cfg(feature = "gpu-psd-copy")]
+        if self.phase == Probe::Start && owner.opened.is_some() && !self.open_verified {
+            if !owner.started
+                || owner.recovery.is_pending()
+                || !owner.live.display_idle()
+                || gpu.capture_pending()
+            {
+                return Ok(());
+            }
+            let frame = owner
+                .live
+                .submitted()
+                .ok_or("imported root not submitted")?;
+            if frame.revision != 0
+                || frame.preview.is_some()
+                || frame.draws == 0
+                || owner.live.durability().saved != Some(0)
+                || owner.live.state().undo != 0
+            {
+                return Err("imported root did not reach clean editable initial frame".into());
+            }
+            let actual = gpu.readback_for_validation(owner.live.snapshot())?;
+            if actual != open_fixture_pixels() {
+                return Err("opened source GPU pixels differ".into());
+            }
+            self.open_verified = true;
+            println!("PASS native PSD open: first committed root rev0; saved=Some(0); exact RGBA8 bytes={}; no history",actual.len());
+        }
         match (self.phase, owner.close.state()) {
             (Probe::Start, CloseState::Open)
                 if owner.started && (!has_panel || owner.live.state().brush_size == 100) =>
@@ -110,9 +142,20 @@ impl HiddenProbe {
         has_panel: bool,
         has_export: bool,
     ) -> Result<()> {
+        #[cfg(feature = "gpu-psd-copy")]
+        let expected_saved = if owner.opened.is_some() {
+            if !self.open_verified {
+                return Err("missing initial imported frame certificate".into());
+            }
+            Some(0)
+        } else {
+            None
+        };
+        #[cfg(not(feature = "gpu-psd-copy"))]
+        let expected_saved = None;
         if self.phase != Probe::Finished
             || owner.live.durability().recoverable != Some(2)
-            || owner.live.durability().saved.is_some()
+            || owner.live.durability().saved != expected_saved
             || owner.live.state().undo != 2
             || owner.live.geometry().revision() <= 1
             || (has_panel && owner.live.state().brush_size != 100)
@@ -136,14 +179,32 @@ impl HiddenProbe {
             }
             println!("PASS application copy command: copied_rev=1 final_rev=2 saved=None output_bytes={}",receipt.result.as_ref().unwrap().bytes);
         }
-        println!("PASS native application HWND: two close intents deduplicated; Cancel resumed input; resize fence=true; exact recovery rev2; saved=None; undo=2; hidden=true");
+        println!("PASS native application HWND: two close intents deduplicated; Cancel resumed input; resize fence=true; exact recovery rev2; saved={expected_saved:?}; undo=2; hidden=true");
 
         #[cfg(not(feature = "gpu-psd-copy"))]
         let _ = has_export;
         Ok(())
     }
 }
+#[cfg(feature = "gpu-psd-copy")]
+fn open_fixture_pixels() -> Vec<u8> {
+    let mut rgba = vec![0; 1024 * 768 * 4];
+    rgba[4 * (10 * 1024 + 10)..4 * (10 * 1024 + 10) + 4].copy_from_slice(&[23, 71, 211, 83]);
+    rgba[4 * (767 * 1024 + 1023)..].copy_from_slice(&[130, 51, 9, 255]);
+    rgba
+}
+#[cfg(feature = "gpu-psd-copy")]
+pub(super) fn run_hidden_open() -> Result<()> {
+    run_hidden_inner(None, false, true)
+}
 pub(super) fn run_hidden(launch: Option<PanelLaunch>, copy_enabled: bool) -> Result<()> {
+    run_hidden_inner(launch, copy_enabled, false)
+}
+fn run_hidden_inner(
+    launch: Option<PanelLaunch>,
+    copy_enabled: bool,
+    open_enabled: bool,
+) -> Result<()> {
     use std::time::{SystemTime, UNIX_EPOCH};
     let n = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
     let dir = std::env::temp_dir().join(format!(
@@ -153,7 +214,39 @@ pub(super) fn run_hidden(launch: Option<PanelLaunch>, copy_enabled: bool) -> Res
     std::fs::create_dir(&dir)?;
     let path = dir.join("canvas.sqlite");
     let export = copy_enabled.then(|| dir.join("copy.psd"));
-    let result = run(path.clone(), true, launch, export).and_then(|()| {
+    #[cfg(feature = "gpu-psd-copy")]
+    let source = if open_enabled {
+        let source = dir.join("source.psd");
+        sutu_native_storage::write_new_psd_rgba8_copy(
+            &source,
+            sutu_native_engine::CanvasSize::new(1024, 768)?,
+            &open_fixture_pixels(),
+            16 * 1024 * 1024,
+        )?;
+        Some((source.clone(), std::fs::read(source)?))
+    } else {
+        None
+    };
+    #[cfg(not(feature = "gpu-psd-copy"))]
+    let source: Option<(std::path::PathBuf, Vec<u8>)> = None;
+    #[cfg(not(feature = "gpu-psd-copy"))]
+    let _ = open_enabled;
+    let result = run(
+        path.clone(),
+        true,
+        launch,
+        export,
+        source.as_ref().map(|pair| pair.0.clone()),
+    )
+    .and_then(|()| {
+        if let Some((source, original)) = source {
+            if std::fs::read(source)? != original {
+                return Err("opened PSD source was modified".into());
+            }
+            println!(
+                "PASS opened PSD source unchanged after editing and close; original file protected"
+            );
+        }
         let image = sutu_native_storage::recovery::read_recovery(&path, RecoveryBudget::default())?
             .ok_or("no recovery")?;
         if image.head.document != 7 || image.head.revision != 2 || image.tiles.is_empty() {
@@ -172,6 +265,7 @@ pub(super) fn run_hidden(launch: Option<PanelLaunch>, copy_enabled: bool) -> Res
         "canvas.sqlite-shm",
         "canvas.sqlite-journal",
         "copy.psd",
+        "source.psd",
     ] {
         let _ = std::fs::remove_file(dir.join(name));
     }

@@ -125,6 +125,84 @@ pub fn compatibility_rgba8(
     Ok(output)
 }
 
+/// An explicitly 8-bit source can be imported into the native F16 working
+/// representation only if every original RGBA8 pixel roundtrips. Hidden RGB
+/// with zero alpha, or precision that cannot be represented, is not discarded.
+pub fn import_rgba8_image(
+    source_document: u64,
+    size: sutu_native_engine::CanvasSize,
+    rgba: &[u8],
+    budget: RecoveryBudget,
+    byte_budget: usize,
+) -> Result<RecoveryImage> {
+    use sutu_native_engine::TileCoord;
+    let expected = (size.width() as usize)
+        .checked_mul(size.height() as usize)
+        .and_then(|n| n.checked_mul(4))
+        .filter(|&n| n <= byte_budget && n == rgba.len())
+        .ok_or("invalid native import pixel budget")?;
+    let head = RecoveryHead {
+        document: source_document,
+        revision: 0,
+        size,
+        encoding: TileEncoding::GpuRgba16fPremultiplied,
+    };
+    let mut tiles = BTreeMap::new();
+    for ty in 0..size.height().div_ceil(EDGE) {
+        for tx in 0..size.width().div_ceil(EDGE) {
+            let rows = (size.height() - ty * EDGE).min(EDGE);
+            let cols = (size.width() - tx * EDGE).min(EDGE);
+            let mut tile = None::<Vec<u8>>;
+            for y in 0..rows {
+                for x in 0..cols {
+                    let at = ((ty as usize * EDGE as usize + y as usize) * size.width() as usize
+                        + tx as usize * EDGE as usize
+                        + x as usize)
+                        * 4;
+                    let p = &rgba[at..at + 4];
+                    if p[3] == 0 {
+                        if p[..3] != [0; 3] {
+                            return Err(
+                                "hidden RGB cannot roundtrip through premultiplied GPU root".into(),
+                            );
+                        }
+                        continue;
+                    }
+                    if tile.is_none() {
+                        budget.check(head, tiles.len() + 1)?;
+                        let mut data = Vec::new();
+                        data.try_reserve_exact(head.encoding.tile_bytes())?;
+                        data.resize(head.encoding.tile_bytes(), 0);
+                        tile = Some(data);
+                    }
+                    let alpha = f32::from(p[3]) / 255.;
+                    let px = [
+                        f32::from(p[0]) / 255. * alpha,
+                        f32::from(p[1]) / 255. * alpha,
+                        f32::from(p[2]) / 255. * alpha,
+                        alpha,
+                    ];
+                    let out = ((y * EDGE + x) * 8) as usize;
+                    let data = tile.as_mut().ok_or("missing allocated tile")?;
+                    for (i, value) in px.into_iter().enumerate() {
+                        data[out + 2 * i..out + 2 * i + 2]
+                            .copy_from_slice(&half::f16::from_f32(value).to_bits().to_le_bytes());
+                    }
+                }
+            }
+            if let Some(data) = tile {
+                tiles.insert(TileCoord(tx, ty), data);
+            }
+        }
+    }
+    let image = RecoveryImage { head, tiles };
+    image.validate(budget)?;
+    if compatibility_rgba8(&image, budget, expected)? != rgba {
+        return Err("8-bit source cannot roundtrip through F16".into());
+    }
+    Ok(image)
+}
+
 #[cfg(test)]
 mod compat_tests {
     use super::*;
@@ -145,6 +223,28 @@ mod compat_tests {
             head,
             tiles: BTreeMap::from([(TileCoord(0, 0), bytes)]),
         }
+    }
+    #[test]
+    fn import_preserves_all_8bit_channel_values_and_alpha_or_rejects_hidden_rgb() {
+        let size = sutu_native_engine::CanvasSize::new(256, 256).unwrap();
+        let mut rgba = Vec::with_capacity(256 * 256 * 4);
+        for alpha in 0u8..=255 {
+            for channel in 0u8..=255 {
+                if alpha == 0 {
+                    rgba.extend_from_slice(&[0; 4]);
+                } else {
+                    rgba.extend_from_slice(&[channel, 255 - channel, channel / 2, alpha]);
+                }
+            }
+        }
+        let budget = RecoveryBudget::default();
+        let image = import_rgba8_image(0, size, &rgba, budget, rgba.len()).unwrap();
+        assert_eq!(
+            compatibility_rgba8(&image, budget, rgba.len()).unwrap(),
+            rgba
+        );
+        rgba[0] = 1;
+        assert!(import_rgba8_image(0, size, &rgba, budget, rgba.len()).is_err());
     }
     #[test]
     fn sdr_compatibility_preserves_alpha_and_refuses_hdr_invalid_or_budget() {

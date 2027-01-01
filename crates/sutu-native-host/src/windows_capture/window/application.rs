@@ -12,7 +12,11 @@ use windows::Win32::{
     Foundation::{HWND, LPARAM, WPARAM},
     UI::WindowsAndMessaging::*,
 };
+#[cfg(feature = "gpu-psd-copy")]
+mod import;
 mod lifetime;
+#[cfg(feature = "gpu-psd-copy")]
+use import::OpenedMeta;
 mod panel_bridge;
 mod probe;
 use lifetime::{placement, run, title, Context, Event, PANEL_WAKE, WAKE};
@@ -37,6 +41,8 @@ struct Application {
     copy_target: Option<PathBuf>,
     #[cfg(feature = "gpu-psd-copy")]
     copy_status: Option<String>,
+    #[cfg(feature = "gpu-psd-copy")]
+    opened: Option<OpenedMeta>,
 }
 impl Application {
     fn create(
@@ -45,16 +51,34 @@ impl Application {
         path: PathBuf,
         launch: Option<PanelLaunch>,
         export: Option<PathBuf>,
+        root: Option<sutu_native_engine::Snapshot<GpuTile>>,
+        #[cfg(feature = "gpu-psd-copy")] opened: Option<OpenedMeta>,
     ) -> Result<Self> {
         let geom = CanvasGeometry::new(1, placement(hwnd)?).map_err(|e| format!("{e:?}"))?;
-        let live = LiveCanvas::new(
+        #[cfg(feature = "gpu-psd-copy")]
+        let has_source = opened.is_some();
+        #[cfg(not(feature = "gpu-psd-copy"))]
+        let has_source = false;
+        if has_source != root.is_some() {
+            return Err("expected imported GPU startup root missing or unexpected".into());
+        }
+        let engine = if let Some(root) = root {
+            if root.document() != 7 || root.revision() != 0 {
+                return Err("invalid imported document root".into());
+            }
+            Engine::from_recovered_root(root, Limits::default())?
+        } else {
             Engine::<GpuTile>::new_with_tiles(
                 7,
                 CanvasSize::new(SIZE[0], SIZE[1])?,
                 Limits::default(),
-            ),
-            geom,
-        );
+            )
+        };
+        let live = if has_source {
+            LiveCanvas::from_opened(engine, geom)
+        } else {
+            LiveCanvas::new(engine, geom)
+        };
         let hwnd_value = hwnd.0;
         let recovery = LiveRecovery::create(path, RecoveryBudget::default(), move || {
             unsafe { PostMessageW(HWND(hwnd_value), WAKE, WPARAM(0), LPARAM(0)) }.is_ok()
@@ -75,6 +99,8 @@ impl Application {
             copy_target: export.clone(),
             #[cfg(feature = "gpu-psd-copy")]
             copy_status: None,
+            #[cfg(feature = "gpu-psd-copy")]
+            opened,
         };
         #[cfg(feature = "gpu-psd-copy")]
         if export.is_some() {
@@ -146,6 +172,21 @@ impl Application {
         let next = format!("Sutu Native Canvas prototype | {status} {warning}");
         #[cfg(feature = "gpu-psd-copy")]
         let mut next = next;
+        #[cfg(feature = "gpu-psd-copy")]
+        if let Some(source) = &self.opened {
+            next.push_str(&format!(
+                " | PSD 8-bit source protected: {} · {}dpi · {}",
+                source
+                    .source
+                    .path()
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy(),
+                source.dpi,
+                source.layer_name
+            ));
+        }
+
         #[cfg(feature = "gpu-psd-copy")]
         if let Some(copy) = &self.copy {
             let detail = if copy.is_pending() {
@@ -338,6 +379,8 @@ struct RunOptions {
     hidden: bool,
     launch: Option<PanelLaunch>,
     export: Option<PathBuf>,
+    #[cfg(feature = "gpu-psd-copy")]
+    opened: Option<OpenedMeta>,
 }
 fn run_loop(
     hwnd: HWND,
@@ -352,6 +395,8 @@ fn run_loop(
         hidden,
         launch,
         export,
+        #[cfg(feature = "gpu-psd-copy")]
+        opened,
     } = options;
     let mut probe = HiddenProbe::default();
     let mut msg = MSG::default();
@@ -408,12 +453,16 @@ fn run_loop(
                 match event {
                     Event::Wake => {
                         if gpu.poll_ready()?.is_some() {
+                            let root = gpu.take_startup_root();
                             let mut owner = Application::create(
                                 hwnd,
                                 gpu,
                                 path.clone(),
                                 launch.clone(),
                                 export.clone(),
+                                root,
+                                #[cfg(feature = "gpu-psd-copy")]
+                                opened.clone(),
                             )?;
                             owner.live.fence(gpu, ctx.epoch.get())?;
                             ctx.placement.set(Some(owner.live.geometry().placement()));
@@ -434,7 +483,7 @@ fn run_loop(
     }
 }
 pub fn run_native_paint(path: PathBuf) -> Result<()> {
-    run(path, false, None, None)
+    run(path, false, None, None, None)
 }
 pub fn run_native_paint_with_panel(path: PathBuf, panel: PathBuf, dev_mode: bool) -> Result<()> {
     run(
@@ -445,6 +494,7 @@ pub fn run_native_paint_with_panel(path: PathBuf, panel: PathBuf, dev_mode: bool
             dev_mode,
             probe: false,
         }),
+        None,
         None,
     )
 }
@@ -472,7 +522,44 @@ pub fn run_native_paint_with_export(
             probe: false,
         }),
         Some(target),
+        None,
     )
+}
+#[cfg(feature = "gpu-psd-copy")]
+pub fn run_native_paint_open_psd(
+    path: PathBuf,
+    panel: Option<PathBuf>,
+    dev_mode: bool,
+    export: Option<PathBuf>,
+    source: PathBuf,
+) -> Result<()> {
+    if !source.is_absolute() {
+        return Err("explicit absolute PSD source expected".into());
+    }
+    if export.as_ref().is_some_and(|p| {
+        !p.is_absolute()
+            || !p
+                .extension()
+                .and_then(|v| v.to_str())
+                .is_some_and(|v| v.eq_ignore_ascii_case("psd"))
+    }) {
+        return Err("explicit absolute PSD compatibility target expected".into());
+    }
+    run(
+        path,
+        false,
+        panel.map(|path| PanelLaunch {
+            path,
+            dev_mode,
+            probe: false,
+        }),
+        export,
+        Some(source),
+    )
+}
+#[cfg(feature = "gpu-psd-copy")]
+pub fn run_hidden_native_open_psd_probe() -> Result<()> {
+    probe::run_hidden_open()
 }
 #[cfg(feature = "gpu-psd-copy")]
 pub fn run_hidden_native_psd_window_probe() -> Result<()> {

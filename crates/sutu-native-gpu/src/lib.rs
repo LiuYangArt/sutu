@@ -47,7 +47,7 @@ pub use worker_frame::{FrameContent, FrameRequest, GpuFrameCompletion};
 #[cfg(all(windows, feature = "recovery-runtime"))]
 mod recovery;
 #[cfg(all(windows, feature = "recovery-runtime"))]
-pub use recovery::compatibility_rgba8;
+pub use recovery::{compatibility_rgba8, import_rgba8_image};
 #[cfg(all(windows, feature = "recovery-runtime"))]
 mod recovery_proof;
 #[cfg(all(windows, feature = "recovery-runtime"))]

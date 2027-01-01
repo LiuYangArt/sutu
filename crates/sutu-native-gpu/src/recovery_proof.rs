@@ -179,6 +179,18 @@ pub fn run_gpu_recovery_probe() -> Result<()> {
     if a.tiles != b.tiles || recovered.history_depth() != (1, 0) {
         return Err("continued GPU painting after recovery differs".into());
     }
+    let mut imported = vec![0; 520 * 260 * 4];
+    let at = ((258 * 520 + 515) * 4) as usize;
+    imported[at..at + 4].copy_from_slice(&[17, 233, 79, 37]);
+    let original = crate::recovery::import_rgba8_image(0, size, &imported, budget, imported.len())?;
+    let opened = restore(&fresh, &original, 9, budget)?;
+    if opened.document() != 9
+        || opened.revision() != 0
+        || crate::document::cold_rgba8(&fresh, &opened)? != imported
+    {
+        return Err("8-bit source GPU import differs".into());
+    }
+    println!("PASS exact 8-bit source GPU import: fresh document=9 revision=0 sparse tiles={} RGBA8 exact_bytes={}",opened.tile_count(),imported.len());
     let bytes = second.tiles.values().map(Vec::len).sum::<usize>();
     println!("PASS GPU F16 SQLite recovery adapter={:?} restored_adapter={:?} durable_rev=2 exact_raw_bytes={bytes} tiles={} changed_tiles={} fresh_document=8 old_identity_rejected=true foreign_device_rejected=true continued_rev=3 exact=true async_staging_exact=true capture_ms={capture_ms:.3} checkpoint_ms={checkpoint_ms:.3} delta_ms={delta_ms:.3} read_ms={read_ms:.3} restore_ms={restore_ms:.3} cold_diagnostic_only=true physical_pen=false visible_present=false",gpu.info.name,fresh.info.name,second.tiles.len(),delta.changes.len());
     Ok(())

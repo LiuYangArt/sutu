@@ -23,6 +23,16 @@ use sutu_native_engine::{Candidate, EngineError, Job, PreviewKey, PreviewWork, S
 const TIMEOUT: Duration = Duration::from_secs(30);
 type Result<T> = std::result::Result<T, EngineError>;
 
+enum StartupContent {
+    Blank,
+    #[cfg(feature = "recovery-runtime")]
+    Restore {
+        image: sutu_native_storage::recovery::RecoveryImage,
+        new_document: u64,
+        budget: sutu_native_storage::recovery::RecoveryBudget,
+    },
+}
+type StartupResult = std::result::Result<Option<Snapshot<GpuTile>>, String>;
 enum Command {
     Render(Job<GpuTile>),
     Preview(PreviewWork<GpuTile>),
@@ -59,7 +69,8 @@ pub struct GpuWorker {
     capture_pending: Cell<bool>,
     #[cfg(feature = "recovery-runtime")]
     last_capture_id: Cell<u64>,
-    ready: Option<Receiver<std::result::Result<(), String>>>,
+    ready: Option<Receiver<StartupResult>>,
+    startup_root: Option<Snapshot<GpuTile>>,
     frame_epoch: Arc<AtomicU64>,
     frame_pending: Cell<bool>,
     last_frame_epoch: Cell<u64>,
@@ -75,8 +86,8 @@ impl GpuWorker {
     pub fn start_with_wakeup(
         wakeup: impl Fn() -> bool + Send + 'static,
     ) -> std::result::Result<Self, Box<dyn std::error::Error>> {
-        let mut worker = Self::spawn(None, wakeup)?;
-        worker
+        let mut worker = Self::spawn(None, StartupContent::Blank, wakeup)?;
+        worker.startup_root = worker
             .ready
             .take()
             .ok_or("missing worker init")?
@@ -94,11 +105,35 @@ impl GpuWorker {
         extent: [u32; 2],
         wakeup: impl Fn() -> bool + Send + 'static,
     ) -> std::result::Result<Self, Box<dyn std::error::Error>> {
-        Self::spawn(Some((hwnd, extent)), wakeup)
+        Self::spawn(Some((hwnd, extent)), StartupContent::Blank, wakeup)
     }
 
+    /// Start with an already validated exact CPU image; all GPU tile upload
+    /// runs on the same new surface device, before any editable ready state.
+    /// # Safety
+    /// HWND lifetime and pumping contract is identical to start_surface_async.
+    #[cfg(feature = "recovery-runtime")]
+    pub unsafe fn start_surface_restore_async(
+        hwnd: NonZeroIsize,
+        extent: [u32; 2],
+        image: sutu_native_storage::recovery::RecoveryImage,
+        new_document: u64,
+        budget: sutu_native_storage::recovery::RecoveryBudget,
+        wakeup: impl Fn() -> bool + Send + 'static,
+    ) -> std::result::Result<Self, Box<dyn std::error::Error>> {
+        Self::spawn(
+            Some((hwnd, extent)),
+            StartupContent::Restore {
+                image,
+                new_document,
+                budget,
+            },
+            wakeup,
+        )
+    }
     fn spawn(
         surface_window: Option<(NonZeroIsize, [u32; 2])>,
+        startup: StartupContent,
         wakeup: impl Fn() -> bool + Send + 'static,
     ) -> std::result::Result<Self, Box<dyn std::error::Error>> {
         // Reserve one queued edit, preview and display; none may consume another slot.
@@ -127,12 +162,7 @@ impl GpuWorker {
                     Executor::new().map(|gpu| (gpu, None))
                 };
                 let (gpu, mut surface) = match connected {
-                    Ok(pair) => {
-                        if init.send(Ok::<_, String>(())).is_err() || (asynchronous && !wakeup()) {
-                            return;
-                        }
-                        pair
-                    }
+                    Ok(pair) => pair,
                     Err(error) => {
                         let _ = init.send(Err(error.to_string()));
                         if asynchronous {
@@ -141,6 +171,21 @@ impl GpuWorker {
                         return;
                     }
                 };
+                let startup_result: StartupResult = match startup {
+                    StartupContent::Blank => Ok(None),
+                    #[cfg(feature = "recovery-runtime")]
+                    StartupContent::Restore {
+                        image,
+                        new_document,
+                        budget,
+                    } => crate::recovery::restore(&gpu, &image, new_document, budget)
+                        .map(Some)
+                        .map_err(|e| e.to_string()),
+                };
+                let ready_ok = startup_result.is_ok();
+                if init.send(startup_result).is_err() || (asynchronous && !wakeup()) || !ready_ok {
+                    return;
+                }
                 #[cfg(feature = "recovery-runtime")]
                 let mut capture: Option<CaptureTask> = None;
                 loop {
@@ -256,6 +301,7 @@ impl GpuWorker {
             #[cfg(feature = "recovery-runtime")]
             last_capture_id: Cell::new(0),
             ready: Some(ready),
+            startup_root: None,
             frame_epoch,
             frame_pending: Cell::new(false),
             last_frame_epoch: Cell::new(0),
@@ -272,11 +318,17 @@ impl GpuWorker {
         match ready.try_recv() {
             Ok(result) => {
                 self.ready.take();
-                result.map(Some)
+                self.startup_root = result?;
+                Ok(Some(()))
             }
             Err(TryRecvError::Empty) => Ok(None),
             Err(TryRecvError::Disconnected) => Err("GPU startup disconnected".into()),
         }
+    }
+    /// Transfer the freshly uploaded immutable root to the document owner.
+    /// Blank startup returns None; an expected import must not fall back.
+    pub fn take_startup_root(&mut self) -> Option<Snapshot<GpuTile>> {
+        self.startup_root.take()
     }
     /// Owner invalidates queued (not already submitted) earlier frames before
     /// replacing the display request, independent of the worker queue.

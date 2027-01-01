@@ -16,6 +16,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut args = std::env::args_os().skip(3);
         let mut panel = None;
         let mut export = None;
+        let mut source = None;
         let mut dev = false;
         while let Some(flag) = args.next() {
             match flag.to_str() {
@@ -25,8 +26,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 Some("--export-copy") if export.is_none() => {
                     export = Some(args.next().ok_or("expected new PSD compatibility target")?)
                 }
+                Some("--open-psd") if source.is_none() => {
+                    source = Some(args.next().ok_or("expected PSD source")?)
+                }
                 Some("--dev-mode") => dev = true,
                 _ => return Err("unknown or duplicate native-paint option".into()),
+            }
+        }
+        if let Some(source) = source {
+            #[cfg(feature = "gpu-psd-copy")]
+            return sutu_native_host::windows_capture::run_native_paint_open_psd(
+                path.into(),
+                panel.map(Into::into),
+                dev,
+                export.map(Into::into),
+                source.into(),
+            );
+            #[cfg(not(feature = "gpu-psd-copy"))]
+            {
+                let _ = source;
+                return Err("PSD input requires gpu-psd-copy feature".into());
             }
         }
         if let Some(target) = export {
@@ -51,6 +70,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             );
         }
         return sutu_native_host::windows_capture::run_native_paint(path.into());
+    }
+    #[cfg(all(windows, feature = "gpu-psd-copy"))]
+    if std::env::args().nth(1).as_deref() == Some("--hidden-native-open-psd-probe") {
+        return sutu_native_host::windows_capture::run_hidden_native_open_psd_probe();
     }
     #[cfg(all(windows, feature = "gpu-psd-copy"))]
     if std::env::args().nth(1).as_deref() == Some("--hidden-native-psd-window-probe") {

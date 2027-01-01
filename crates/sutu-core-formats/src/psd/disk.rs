@@ -27,7 +27,7 @@ fn stamp(path: &Path) -> Result<Option<(u64, SystemTime)>, CoreError> {
 // Accept the raster-only layout produced by this writer. Unknown metadata,
 // masks, additional channels, layer tags and global blocks require Save As.
 // Walk declared lengths without reading or allocating channel payloads.
-fn simple_layout<R: Read + Seek>(r: &mut R, len: u64) -> io::Result<bool> {
+pub(super) fn simple_layout<R: Read + Seek>(r: &mut R, len: u64) -> io::Result<bool> {
     let mut header = [0; 26];
     r.read_exact(&mut header)?;
     if &header[..6] != b"8BPS\0\x01"

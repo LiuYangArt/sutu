@@ -281,7 +281,12 @@ pub(super) fn run(
     hidden: bool,
     launch: Option<PanelLaunch>,
     export: Option<PathBuf>,
+    source: Option<PathBuf>,
 ) -> Result<()> {
+    #[cfg(not(feature = "gpu-psd-copy"))]
+    if source.is_some() {
+        return Err("PSD input requires gpu-psd-copy feature".into());
+    }
     if path.exists() {
         return Err("recovery path must be a new file, not an existing document".into());
     }
@@ -333,6 +338,31 @@ pub(super) fn run(
                 return Err("hidden watchdog failed".into());
             }
             let hwnd_value = hwnd.0;
+            #[cfg(feature = "gpu-psd-copy")]
+            let (mut gpu, opened) = if let Some(source) = source {
+                // Read/validate and convert off the window owner. Until the
+                // verified root is uploaded there is no editable document.
+                let loaded = super::import::prepare(source, &ctx, &rx)?;
+                let gpu = GpuWorker::start_surface_restore_async(
+                    raw,
+                    placement(hwnd)?.physical_extent,
+                    loaded.image,
+                    7,
+                    sutu_native_storage::recovery::RecoveryBudget::default(),
+                    move || PostMessageW(HWND(hwnd_value), WAKE, WPARAM(0), LPARAM(0)).is_ok(),
+                )?;
+                (gpu, Some(loaded.meta))
+            } else {
+                (
+                    GpuWorker::start_surface_async(
+                        raw,
+                        placement(hwnd)?.physical_extent,
+                        move || PostMessageW(HWND(hwnd_value), WAKE, WPARAM(0), LPARAM(0)).is_ok(),
+                    )?,
+                    None,
+                )
+            };
+            #[cfg(not(feature = "gpu-psd-copy"))]
             let mut gpu =
                 GpuWorker::start_surface_async(raw, placement(hwnd)?.physical_extent, move || {
                     PostMessageW(HWND(hwnd_value), WAKE, WPARAM(0), LPARAM(0)).is_ok()
@@ -349,6 +379,8 @@ pub(super) fn run(
                     hidden,
                     launch: launch.clone(),
                     export,
+                    #[cfg(feature = "gpu-psd-copy")]
+                    opened,
                 },
             );
             pump_shutdown(&ctx, &mut gpu, app.as_mut());

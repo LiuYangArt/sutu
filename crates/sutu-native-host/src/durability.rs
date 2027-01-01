@@ -69,6 +69,13 @@ impl Durability {
             pending_save: None,
         }
     }
+    /// A validated opened file represents the initial committed revision.
+    /// This is a clean source baseline, not an asynchronous save receipt.
+    pub fn opened(document: u64, revision: u64) -> Self {
+        let mut state = Self::new(document, revision);
+        state.saved = Some(revision);
+        state
+    }
     pub fn status(&self) -> DurabilityStatus {
         DurabilityStatus {
             document: self.document,

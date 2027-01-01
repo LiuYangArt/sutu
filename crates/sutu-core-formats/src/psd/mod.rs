@@ -2,7 +2,11 @@ mod compression;
 #[cfg(not(target_arch = "wasm32"))]
 mod disk;
 #[cfg(not(target_arch = "wasm32"))]
+mod strict_single;
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use disk::save_path;
+#[cfg(not(target_arch = "wasm32"))]
+pub use strict_single::{read_native_single_layer_psd, NativeSingleLayerPsd};
 mod types;
 mod writer;
 

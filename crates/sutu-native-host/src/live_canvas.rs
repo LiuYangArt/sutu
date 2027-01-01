@@ -20,6 +20,12 @@ pub struct LiveCanvas {
 }
 impl LiveCanvas {
     pub fn new(engine: Engine<GpuTile>, geometry: CanvasGeometry) -> Self {
+        Self::with_source(engine, geometry, false)
+    }
+    pub fn from_opened(engine: Engine<GpuTile>, geometry: CanvasGeometry) -> Self {
+        Self::with_source(engine, geometry, true)
+    }
+    fn with_source(engine: Engine<GpuTile>, geometry: CanvasGeometry, opened: bool) -> Self {
         let root = engine.snapshot();
         let session = HostSession::new(engine, InputSourceV3::PointerEvent);
         Self {
@@ -27,7 +33,11 @@ impl LiveCanvas {
             session,
             geometry,
             display: LiveDisplay::default(),
-            durability: Durability::new(root.document(), root.revision()),
+            durability: if opened {
+                Durability::opened(root.document(), root.revision())
+            } else {
+                Durability::new(root.document(), root.revision())
+            },
             edit_failure: None,
         }
     }

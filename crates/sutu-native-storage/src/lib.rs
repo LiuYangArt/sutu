@@ -5,6 +5,10 @@ mod flat_project;
 mod psd;
 #[cfg(feature = "psd")]
 pub use psd::*;
+#[cfg(feature = "psd")]
+mod psd_source;
+#[cfg(feature = "psd")]
+pub use psd_source::*;
 #[cfg(feature = "ora")]
 mod ora;
 #[cfg(feature = "ora")]
