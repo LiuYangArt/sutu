@@ -5,7 +5,7 @@ use crate::{
     executor::{Executor, EDGE},
 };
 use std::collections::BTreeMap;
-use sutu_native_engine::Snapshot;
+use sutu_native_engine::{LayerManifest, LayerTileKey, Snapshot};
 use sutu_native_storage::recovery::{RecoveryBudget, RecoveryHead, RecoveryImage, TileEncoding};
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -17,19 +17,16 @@ pub(crate) fn capture(
     if gpu.is_lost() {
         return Err("lost GPU recovery source".into());
     }
-    if !root.is_plain_single_layer() {
-        return Err("legacy recovery cannot preserve layered document or metadata".into());
-    }
     let head = RecoveryHead {
         document: root.document(),
         revision: root.revision(),
         size: root.size(),
         encoding: TileEncoding::GpuRgba16fPremultiplied,
     };
-    budget.check(head, root.tile_count())?;
+    budget.check(head, root.total_tile_count())?;
     let mut tiles = BTreeMap::new();
-    for (coord, tile) in root.tiles() {
-        if !coord.valid(root.size()) {
+    for (coord, tile) in root.document_tiles() {
+        if !coord.coord.valid(root.size()) {
             return Err("invalid recovery tile coordinate".into());
         }
         let bits = gpu.readback_tile_bits_cold(tile.tile())?;
@@ -39,7 +36,11 @@ pub(crate) fn capture(
     if gpu.is_lost() {
         return Err("lost GPU during cold recovery capture".into());
     }
-    let image = RecoveryImage { head, tiles };
+    let image = RecoveryImage {
+        head,
+        manifest: root.manifest(),
+        tiles,
+    };
     image.validate(budget)?;
     Ok(image)
 }
@@ -61,14 +62,15 @@ pub(crate) fn restore(
     }
     let mut tiles = BTreeMap::new();
     for (&coord, bytes) in &image.tiles {
-        let origin = [coord.0 * EDGE, coord.1 * EDGE];
+        let origin = [coord.coord.0 * EDGE, coord.coord.1 * EDGE];
         let tile = gpu.restore_tile(origin, bytes)?;
         tiles.insert(coord, GpuTile::from_restored_tile(tile));
     }
-    Ok(Snapshot::from_recovered_tiles(
+    Ok(Snapshot::from_recovered_layer_tiles(
         new_document,
         image.head.revision,
         image.head.size,
+        image.manifest.clone(),
         tiles,
         budget.max_tiles,
     )?)
@@ -86,6 +88,12 @@ pub fn compatibility_rgba8(
         return Err("compatibility conversion requires a captured F16 image".into());
     }
     image.validate(budget)?;
+    if !image.manifest.is_plain_single_layer() {
+        return Err(
+            "single-layer PSD compatibility conversion cannot preserve layered data or metadata"
+                .into(),
+        );
+    }
     let size = image.head.size;
     let len = (size.width() as usize)
         .checked_mul(size.height() as usize)
@@ -95,7 +103,8 @@ pub fn compatibility_rgba8(
     let mut output = Vec::new();
     output.try_reserve_exact(len)?;
     output.resize(len, 0);
-    for (&coord, raw) in &image.tiles {
+    for (&key, raw) in &image.tiles {
+        let coord = key.coord;
         let cols = (size.width() - coord.0 * EDGE).min(EDGE);
         let rows = (size.height() - coord.1 * EDGE).min(EDGE);
         for y in 0..rows {
@@ -194,11 +203,15 @@ pub fn import_rgba8_image(
                 }
             }
             if let Some(data) = tile {
-                tiles.insert(TileCoord(tx, ty), data);
+                tiles.insert(LayerTileKey::base(TileCoord(tx, ty)), data);
             }
         }
     }
-    let image = RecoveryImage { head, tiles };
+    let image = RecoveryImage {
+        head,
+        manifest: LayerManifest::plain(),
+        tiles,
+    };
     image.validate(budget)?;
     if compatibility_rgba8(&image, budget, expected)? != rgba {
         return Err("8-bit source cannot roundtrip through F16".into());
@@ -224,7 +237,8 @@ mod compat_tests {
         }
         RecoveryImage {
             head,
-            tiles: BTreeMap::from([(TileCoord(0, 0), bytes)]),
+            manifest: LayerManifest::plain(),
+            tiles: BTreeMap::from([(LayerTileKey::base(TileCoord(0, 0)), bytes)]),
         }
     }
     #[test]

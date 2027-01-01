@@ -1,5 +1,5 @@
 use crate::layer::{LayerRoot, RasterLayer};
-use crate::{CanvasSize, EngineError, LayerId, LayerInfo};
+use crate::{CanvasSize, EngineError, LayerId, LayerInfo, LayerManifest, LayerTileKey};
 use std::{collections::BTreeMap, sync::Arc};
 
 pub const TILE_EDGE: u32 = 256;
@@ -55,6 +55,7 @@ pub struct Snapshot<T: TileData = CpuTile> {
     pub(crate) size: CanvasSize,
     pub(crate) layers: LayerRoot<T>,
     pub(crate) layer: LayerId,
+    pub(crate) next_layer: u64,
 }
 
 impl<T: TileData> Snapshot<T> {
@@ -65,6 +66,7 @@ impl<T: TileData> Snapshot<T> {
             size,
             layers: Arc::new(vec![RasterLayer::empty(LayerId::BASE, "Layer 1".into())]),
             layer: LayerId::BASE,
+            next_layer: 2,
         }
     }
 
@@ -117,6 +119,33 @@ impl<T: TileData> Snapshot<T> {
         Ok(Self {
             layer,
             ..self.clone()
+        })
+    }
+    pub fn manifest(&self) -> LayerManifest {
+        LayerManifest {
+            layers: self.layer_info().cloned().collect(),
+            active: self.layer,
+            next_layer: self.next_layer,
+        }
+    }
+    pub fn layer_tile(&self, key: LayerTileKey) -> Option<&T> {
+        self.layers
+            .iter()
+            .find(|layer| layer.info.id == key.layer)?
+            .tiles
+            .get(&key.coord)
+    }
+    pub fn document_tiles(&self) -> impl Iterator<Item = (LayerTileKey, &T)> {
+        self.layers.iter().flat_map(|layer| {
+            layer.tiles.iter().map(move |(&coord, tile)| {
+                (
+                    LayerTileKey {
+                        layer: layer.info.id,
+                        coord,
+                    },
+                    tile,
+                )
+            })
         })
     }
     pub(crate) fn all_tiles(&self) -> impl Iterator<Item = (TileCoord, &T)> {
@@ -250,6 +279,7 @@ impl Snapshot<CpuTile> {
                 tiles: Arc::new(tiles),
             }]),
             layer: LayerId::BASE,
+            next_layer: 2,
         })
     }
 
@@ -373,6 +403,60 @@ impl<T: TileData> Snapshot<T> {
         root.layers = root.apply(tiles, max_tiles)?;
         root.revision = revision;
         Ok(root)
+    }
+    /// Construct a whole root from independently validated durable layer payloads.
+    pub fn from_recovered_layer_tiles(
+        document: u64,
+        revision: u64,
+        size: CanvasSize,
+        manifest: LayerManifest,
+        tiles: BTreeMap<LayerTileKey, T>,
+        max_tiles: usize,
+    ) -> Result<Self, EngineError> {
+        manifest.validate()?;
+        if tiles.len() > max_tiles {
+            return Err(EngineError::BudgetExceeded);
+        }
+        let mut by_layer: BTreeMap<LayerId, TileMap<T>> = manifest
+            .layers
+            .iter()
+            .map(|v| (v.id, BTreeMap::new()))
+            .collect();
+        let mut first = None::<T>;
+        for (key, tile) in tiles {
+            if !key.coord.valid(size)
+                || !tile.valid_for(key.coord)
+                || first.as_ref().is_some_and(|v| !v.compatible_with(&tile))
+            {
+                return Err(EngineError::InvalidCandidate);
+            }
+            if first.is_none() {
+                first = Some(tile.clone());
+            }
+            by_layer
+                .get_mut(&key.layer)
+                .ok_or(EngineError::InvalidLayer)?
+                .insert(key.coord, tile);
+        }
+        let layers = manifest
+            .layers
+            .into_iter()
+            .map(|info| {
+                let tiles = by_layer.remove(&info.id).expect("validated unique layer");
+                RasterLayer {
+                    info,
+                    tiles: Arc::new(tiles),
+                }
+            })
+            .collect();
+        Ok(Self {
+            document,
+            revision,
+            size,
+            layers: Arc::new(layers),
+            layer: manifest.active,
+            next_layer: manifest.next_layer,
+        })
     }
     pub(crate) fn apply(
         &self,

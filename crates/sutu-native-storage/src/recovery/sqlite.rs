@@ -7,22 +7,31 @@ use super::{
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, fs::OpenOptions, path::Path, time::Duration};
-use sutu_native_engine::{CanvasSize, TileCoord};
+use sutu_native_engine::{CanvasSize, LayerId, LayerInfo, LayerManifest, LayerTileKey, TileCoord};
 
 const APP_ID: i64 = 0x53555452; // SUTR, distinct from legacy .sutu
-const VERSION: i64 = 1;
+const VERSION: i64 = 2;
 const SCHEMA: &str = r#"
 PRAGMA application_id=1398101074;
-PRAGMA user_version=1;
+PRAGMA user_version=2;
 CREATE TABLE recovery_head(
  singleton INTEGER PRIMARY KEY CHECK(singleton=1),
  document INTEGER NOT NULL, revision INTEGER NOT NULL,
  width INTEGER NOT NULL, height INTEGER NOT NULL, encoding INTEGER NOT NULL
 ) STRICT;
+CREATE TABLE recovery_manifest(
+ singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+ active INTEGER NOT NULL, next_layer INTEGER NOT NULL,
+ digest BLOB NOT NULL CHECK(length(digest)=32)
+) STRICT;
+CREATE TABLE recovery_layer(
+ layer INTEGER PRIMARY KEY, position INTEGER NOT NULL UNIQUE,
+ name TEXT NOT NULL, opacity INTEGER NOT NULL, visible INTEGER NOT NULL, locked INTEGER NOT NULL
+) STRICT;
 CREATE TABLE recovery_tile(
- x INTEGER NOT NULL, y INTEGER NOT NULL,
+ layer INTEGER NOT NULL, x INTEGER NOT NULL, y INTEGER NOT NULL,
  payload BLOB NOT NULL, digest BLOB NOT NULL CHECK(length(digest)=32),
- PRIMARY KEY(x,y)
+ PRIMARY KEY(layer,x,y)
 ) STRICT, WITHOUT ROWID;
 "#;
 
@@ -89,11 +98,128 @@ fn save_head(conn: &Connection, head: RecoveryHead) -> RecoveryResult<()> {
         params![head.document as i64,head.revision as i64,head.size.width(),head.size.height(),head.encoding as i64])?;
     Ok(())
 }
-fn save_tile(conn: &Connection, coord: TileCoord, raw: &[u8]) -> RecoveryResult<()> {
+fn tile_digest(key: LayerTileKey, raw: &[u8]) -> [u8; 32] {
+    let mut h = Sha256::new();
+    h.update(key.layer.get().to_le_bytes());
+    h.update(key.coord.0.to_le_bytes());
+    h.update(key.coord.1.to_le_bytes());
+    h.update(raw);
+    h.finalize().into()
+}
+fn manifest_digest(manifest: &LayerManifest) -> [u8; 32] {
+    let mut h = Sha256::new();
+    h.update(manifest.active.get().to_le_bytes());
+    h.update(manifest.next_layer.to_le_bytes());
+    h.update((manifest.layers.len() as u64).to_le_bytes());
+    for layer in &manifest.layers {
+        h.update(layer.id.get().to_le_bytes());
+        h.update((layer.name.len() as u64).to_le_bytes());
+        h.update(layer.name.as_bytes());
+        h.update([
+            layer.opacity,
+            u8::from(layer.visible),
+            u8::from(layer.locked),
+        ]);
+    }
+    h.finalize().into()
+}
+fn layer_id(value: i64) -> RecoveryResult<LayerId> {
+    LayerId::from_raw(u64::try_from(value).map_err(|_| RecoveryError::Corrupt)?)
+        .map_err(|_| RecoveryError::Corrupt)
+}
+fn read_manifest(conn: &Connection) -> RecoveryResult<Option<LayerManifest>> {
+    let row = conn
+        .query_row(
+            "SELECT active,next_layer,digest FROM recovery_manifest WHERE singleton=1",
+            [],
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, [u8; 32]>(2)?,
+                ))
+            },
+        )
+        .optional()?;
+    let Some((active, next_layer, digest)) = row else {
+        let n: i64 = conn.query_row("SELECT count(*) FROM recovery_layer", [], |r| r.get(0))?;
+        if n != 0 {
+            return Err(RecoveryError::Corrupt);
+        }
+        return Ok(None);
+    };
+    let mut stmt = conn.prepare(
+        "SELECT layer,position,name,opacity,visible,locked FROM recovery_layer ORDER BY position",
+    )?;
+    let mut rows = stmt.query([])?;
+    let mut layers = Vec::new();
+    while let Some(row) = rows.next()? {
+        if layers.len() >= 256 || row.get::<_, usize>(1)? != layers.len() {
+            return Err(RecoveryError::Corrupt);
+        }
+        let name = row
+            .get_ref(2)?
+            .as_str()
+            .map_err(|_| RecoveryError::Corrupt)?;
+        if name.is_empty() || name.len() > 256 {
+            return Err(RecoveryError::Corrupt);
+        }
+        let visible = row.get::<_, u8>(4)?;
+        let locked = row.get::<_, u8>(5)?;
+        if visible > 1 || locked > 1 {
+            return Err(RecoveryError::Corrupt);
+        }
+        layers.push(LayerInfo {
+            id: layer_id(row.get(0)?)?,
+            name: name.to_owned(),
+            opacity: row.get(3)?,
+            visible: visible != 0,
+            locked: locked != 0,
+        });
+    }
+    let manifest = LayerManifest {
+        layers,
+        active: layer_id(active)?,
+        next_layer: u64::try_from(next_layer).map_err(|_| RecoveryError::Corrupt)?,
+    };
+    manifest.validate().map_err(|_| RecoveryError::Corrupt)?;
+    if digest != manifest_digest(&manifest) {
+        return Err(RecoveryError::Corrupt);
+    }
+    Ok(Some(manifest))
+}
+fn save_manifest(conn: &Connection, manifest: &LayerManifest) -> RecoveryResult<()> {
+    manifest.validate().map_err(|_| RecoveryError::Invalid)?;
+    conn.execute("DELETE FROM recovery_layer", [])?;
+    for (i, layer) in manifest.layers.iter().enumerate() {
+        conn.execute(
+            "INSERT INTO recovery_layer VALUES(?1,?2,?3,?4,?5,?6)",
+            params![
+                layer.id.get() as i64,
+                i as i64,
+                layer.name,
+                layer.opacity,
+                u8::from(layer.visible),
+                u8::from(layer.locked)
+            ],
+        )?;
+    }
+    let digest = manifest_digest(manifest);
+    conn.execute("INSERT INTO recovery_manifest VALUES(1,?1,?2,?3) ON CONFLICT(singleton) DO UPDATE SET active=excluded.active,next_layer=excluded.next_layer,digest=excluded.digest",params![manifest.active.get() as i64,manifest.next_layer as i64,digest.as_slice()])?;
+    Ok(())
+}
+fn verify_tile_layers(conn: &Connection) -> RecoveryResult<()> {
+    let orphan:i64=conn.query_row("SELECT count(*) FROM recovery_tile t LEFT JOIN recovery_layer l ON t.layer=l.layer WHERE l.layer IS NULL",[],|r|r.get(0))?;
+    if orphan != 0 {
+        return Err(RecoveryError::Invalid);
+    }
+    Ok(())
+}
+fn save_tile(conn: &Connection, key: LayerTileKey, raw: &[u8]) -> RecoveryResult<()> {
     let payload = lz4_flex::compress_prepend_size(raw);
-    let digest: [u8; 32] = Sha256::digest(raw).into();
-    conn.execute("INSERT INTO recovery_tile VALUES(?1,?2,?3,?4) ON CONFLICT(x,y) DO UPDATE SET payload=excluded.payload,digest=excluded.digest",
-        params![coord.0,coord.1,payload,digest.as_slice()])?;
+    let digest = tile_digest(key, raw);
+    conn.execute("INSERT INTO recovery_tile VALUES(?1,?2,?3,?4,?5) ON CONFLICT(layer,x,y) DO UPDATE SET payload=excluded.payload,digest=excluded.digest",
+        params![key.layer.get() as i64,key.coord.0,key.coord.1,payload,digest.as_slice()])?;
     Ok(())
 }
 fn count(conn: &Connection) -> RecoveryResult<usize> {
@@ -102,24 +228,32 @@ fn count(conn: &Connection) -> RecoveryResult<usize> {
 }
 fn load(conn: &Connection, budget: RecoveryBudget) -> RecoveryResult<Option<RecoveryImage>> {
     let Some(head) = read_head(conn)? else {
-        if count(conn)? != 0 {
+        if count(conn)? != 0 || read_manifest(conn)?.is_some() {
             return Err(RecoveryError::Corrupt);
         }
         return Ok(None);
     };
     budget.check(head, count(conn)?)?;
-    let mut stmt = conn.prepare("SELECT x,y,payload,digest FROM recovery_tile ORDER BY x,y")?;
+    let manifest = read_manifest(conn)?.ok_or(RecoveryError::Corrupt)?;
+    let mut stmt =
+        conn.prepare("SELECT layer,x,y,payload,digest FROM recovery_tile ORDER BY layer,x,y")?;
     let mut rows = stmt.query([])?;
     let mut tiles = BTreeMap::new();
     let expected = head.encoding.tile_bytes();
     while let Some(row) = rows.next()? {
-        let coord = TileCoord(row.get(0)?, row.get(1)?);
+        let key = LayerTileKey {
+            layer: layer_id(row.get(0)?)?,
+            coord: TileCoord(row.get(1)?, row.get(2)?),
+        };
+        if !manifest.contains(key.layer) {
+            return Err(RecoveryError::Corrupt);
+        }
         let payload = row
-            .get_ref(2)?
+            .get_ref(3)?
             .as_blob()
             .map_err(|_| RecoveryError::Corrupt)?;
         let digest = row
-            .get_ref(3)?
+            .get_ref(4)?
             .as_blob()
             .map_err(|_| RecoveryError::Corrupt)?;
         if payload.len() > lz4_flex::block::get_maximum_output_size(expected) + 4
@@ -133,15 +267,20 @@ fn load(conn: &Connection, budget: RecoveryBudget) -> RecoveryResult<Option<Reco
         }
         let raw =
             lz4_flex::decompress_size_prepended(payload).map_err(|_| RecoveryError::Corrupt)?;
-        let actual: [u8; 32] = Sha256::digest(&raw).into();
-        if digest != actual || raw.len() != expected || head.validate_tile(coord, &raw).is_err() {
+        let actual = tile_digest(key, &raw);
+        if digest != actual || raw.len() != expected || head.validate_tile(key.coord, &raw).is_err()
+        {
             return Err(RecoveryError::Corrupt);
         }
-        if tiles.insert(coord, raw).is_some() {
+        if tiles.insert(key, raw).is_some() {
             return Err(RecoveryError::Corrupt);
         }
     }
-    let image = RecoveryImage { head, tiles };
+    let image = RecoveryImage {
+        head,
+        manifest,
+        tiles,
+    };
     image.validate(budget)?;
     Ok(Some(image))
 }
@@ -190,10 +329,14 @@ impl RecoveryWriter {
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let old = read_head(&tx)?;
-        if old.is_none() && count(&tx)? != 0 {
+        let prior_manifest = read_manifest(&tx)?;
+        if old.is_some() != prior_manifest.is_some() || (old.is_none() && count(&tx)? != 0) {
             return Err(RecoveryError::Corrupt);
         }
-        if old.map(|h| h.revision) != expected
+        if prior_manifest
+            .as_ref()
+            .is_some_and(|m| m.next_layer > image.manifest.next_layer)
+            || old.map(|h| h.revision) != expected
             || old
                 .is_some_and(|h| !h.same_document(image.head) || h.revision >= image.head.revision)
         {
@@ -203,6 +346,8 @@ impl RecoveryWriter {
         for (&coord, raw) in &image.tiles {
             save_tile(&tx, coord, raw)?;
         }
+        save_manifest(&tx, &image.manifest)?;
+        verify_tile_layers(&tx)?;
         save_head(&tx, image.head)?;
         tx.commit()?;
         Ok(image.head)
@@ -217,6 +362,10 @@ impl RecoveryWriter {
         after_tiles: impl FnOnce() -> RecoveryResult<()>,
     ) -> RecoveryResult<RecoveryHead> {
         delta.head.validate()?;
+        delta
+            .manifest
+            .validate()
+            .map_err(|_| RecoveryError::Invalid)?;
         if delta.changes.len() > self.budget.max_tiles.saturating_mul(2) {
             return Err(RecoveryError::Budget);
         }
@@ -228,18 +377,25 @@ impl RecoveryWriter {
             delta.changes.values().filter(|v| v.is_some()).count(),
         )?;
         for (&coord, raw) in &delta.changes {
-            if !coord.valid(delta.head.size) {
+            if !coord.coord.valid(delta.head.size) {
                 return Err(RecoveryError::Invalid);
             }
             if let Some(raw) = raw {
-                delta.head.validate_tile(coord, raw)?;
+                if !delta.manifest.contains(coord.layer) {
+                    return Err(RecoveryError::Invalid);
+                }
+                delta.head.validate_tile(coord.coord, raw)?;
             }
         }
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let old = read_head(&tx)?.ok_or(RecoveryError::Conflict)?;
-        if !old.same_document(delta.head) || old.revision != delta.base_revision {
+        let old_manifest = read_manifest(&tx)?.ok_or(RecoveryError::Corrupt)?;
+        if old_manifest.next_layer > delta.manifest.next_layer
+            || !old.same_document(delta.head)
+            || old.revision != delta.base_revision
+        {
             return Err(RecoveryError::Conflict);
         }
         for (&coord, raw) in &delta.changes {
@@ -247,12 +403,16 @@ impl RecoveryWriter {
                 save_tile(&tx, coord, raw)?;
             } else {
                 tx.execute(
-                    "DELETE FROM recovery_tile WHERE x=?1 AND y=?2",
-                    params![coord.0, coord.1],
+                    "DELETE FROM recovery_tile WHERE layer=?1 AND x=?2 AND y=?3",
+                    params![coord.layer.get() as i64, coord.coord.0, coord.coord.1],
                 )?;
             }
         }
         self.budget.check(delta.head, count(&tx)?)?;
+        if old_manifest != delta.manifest {
+            save_manifest(&tx, &delta.manifest)?;
+        }
+        verify_tile_layers(&tx)?;
         after_tiles()?;
         save_head(&tx, delta.head)?;
         tx.commit()?;

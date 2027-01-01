@@ -191,7 +191,139 @@ pub fn run_gpu_recovery_probe() -> Result<()> {
         return Err("8-bit source GPU import differs".into());
     }
     println!("PASS exact 8-bit source GPU import: fresh document=9 revision=0 sparse tiles={} RGBA8 exact_bytes={}",opened.tile_count(),imported.len());
+    verify_layered_recovery(&gpu, &fresh, budget)?;
     let bytes = second.tiles.values().map(Vec::len).sum::<usize>();
     println!("PASS GPU F16 SQLite recovery adapter={:?} restored_adapter={:?} durable_rev=2 exact_raw_bytes={bytes} tiles={} changed_tiles={} fresh_document=8 old_identity_rejected=true foreign_device_rejected=true continued_rev=3 exact=true async_staging_exact=true capture_ms={capture_ms:.3} checkpoint_ms={checkpoint_ms:.3} delta_ms={delta_ms:.3} read_ms={read_ms:.3} restore_ms={restore_ms:.3} cold_diagnostic_only=true physical_pen=false visible_present=false",gpu.info.name,fresh.info.name,second.tiles.len(),delta.changes.len());
+    Ok(())
+}
+
+fn verify_layered_recovery(gpu: &Executor, fresh: &Executor, budget: RecoveryBudget) -> Result<()> {
+    use sutu_native_engine::{LayerEdit, LayerId, LayerTileKey, TileCoord};
+    let scratch = Scratch::new()?;
+    let path = scratch.file();
+    let mut e =
+        Engine::<GpuTile>::new_with_tiles(77, CanvasSize::new(520, 260)?, Limits::default());
+    edit(
+        &mut e,
+        gpu,
+        1,
+        stroke([205, 50, 40, 128], &[[248, 250], [258, 251]]),
+    )?;
+    let top = e.add_raster_layer("Upper 画稿".into())?;
+    edit(
+        &mut e,
+        gpu,
+        2,
+        stroke([25, 100, 210, 95], &[[248, 250], [258, 251]]),
+    )?;
+    e.edit_layer(3, top, LayerEdit::Opacity(73))?;
+    e.edit_layer(4, top, LayerEdit::Locked(true))?;
+    e.edit_layer(5, top, LayerEdit::Visible(false))?;
+    e.edit_layer(6, top, LayerEdit::MoveTo(0))?;
+    e.select_layer(LayerId::BASE)?;
+    let retired = e.add_raster_layer("Temporary".into())?;
+    e.undo()?;
+    let root = e.snapshot();
+    let first = capture(gpu, &root, budget)?;
+    let coord = TileCoord(0, 0);
+    let base_key = LayerTileKey::base(coord);
+    let top_key = LayerTileKey { layer: top, coord };
+    if !first.tiles.contains_key(&base_key)
+        || !first.tiles.contains_key(&top_key)
+        || first.tiles[&base_key] == first.tiles[&top_key]
+        || first.manifest.next_layer <= retired.get()
+    {
+        return Err(
+            "layered F16 fixture did not preserve distinct same-coordinate tiles/identity".into(),
+        );
+    }
+    let tiny = RecoveryBudget {
+        max_tiles: 1,
+        max_raw_bytes: budget.max_raw_bytes,
+    };
+    if capture(gpu, &root, tiny).is_ok() {
+        return Err("layer budget was not global".into());
+    }
+    let mut task = crate::recovery_capture::CaptureTask::new(
+        gpu,
+        crate::recovery_capture::RecoveryCaptureRequest {
+            id: 2,
+            root: root.clone(),
+            budget,
+        },
+    )?;
+    let deadline = Instant::now() + std::time::Duration::from_secs(30);
+    let staged = loop {
+        if let Some(image) = task.step(gpu)? {
+            break image;
+        }
+        if Instant::now() > deadline {
+            return Err("layered staging deadline".into());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    };
+    if staged != first {
+        return Err("layered asynchronous capture differed from exact reference".into());
+    }
+    let mut writer = RecoveryWriter::create(&path, budget)?;
+    writer.checkpoint(None, &first)?;
+    edit(
+        &mut e,
+        gpu,
+        3,
+        stroke([77, 180, 90, 123], &[[250, 250], [264, 256]]),
+    )?;
+    let second = capture(gpu, &e.snapshot(), budget)?;
+    let delta = RecoveryDelta::between(&first, &second, budget)?;
+    if delta.changes.is_empty() || delta.changes.keys().any(|v| v.layer != LayerId::BASE) {
+        return Err("layered delta touched unrelated target".into());
+    }
+    writer.append(&delta)?;
+    e.edit_layer(
+        second.head.revision,
+        top,
+        LayerEdit::Rename("Renamed 上层".into()),
+    )?;
+    let third = capture(gpu, &e.snapshot(), budget)?;
+    let meta_delta = RecoveryDelta::between(&second, &third, budget)?;
+    if !meta_delta.changes.is_empty() {
+        return Err("layer metadata touched pixel payload".into());
+    }
+    writer.append(&meta_delta)?;
+    drop(writer);
+    let saved = read_recovery(&path, budget)?.ok_or("missing layered durable root")?;
+    if saved != third
+        || crate::recovery::compatibility_rgba8(&saved, budget, 16 * 1024 * 1024).is_ok()
+    {
+        return Err(
+            "layered file data lost or legacy single-layer compatibility falsely accepted".into(),
+        );
+    }
+    let restored = restore(fresh, &saved, 78, budget)?;
+    let actual = capture(fresh, &restored, budget)?;
+    if actual.manifest != third.manifest
+        || actual.tiles != third.tiles
+        || actual.head.document != 78
+        || actual.head.revision != third.head.revision
+    {
+        return Err("new GPU device layered root bits/metadata differ".into());
+    }
+    let mut recovered = Engine::from_recovered_root(restored, Limits::default())?;
+    if recovered.history_depth() != (0, 0) {
+        return Err("invented recovery history".into());
+    }
+    let continuation = stroke([30, 220, 65, 91], &[[255, 251], [267, 255]]);
+    edit(&mut e, gpu, 4, continuation.clone())?;
+    edit(&mut recovered, fresh, 4, continuation)?;
+    let a = capture(gpu, &e.snapshot(), budget)?;
+    let b = capture(fresh, &recovered.snapshot(), budget)?;
+    if a.tiles != b.tiles || a.manifest != b.manifest {
+        return Err("continued layered painting differs across recovered device".into());
+    }
+    let new = recovered.add_raster_layer("After restore".into())?;
+    if new.get() != saved.manifest.next_layer || new.get() <= retired.get() {
+        return Err("retired layer identity reused".into());
+    }
+    println!("PASS actual layered F16 SQLite v2 recovery: exact {} tiles {} bytes, same-coordinate layer keys distinct, async tile staging exact, metadata-only delta, new GPU device and continuation exact, retired identity protected",saved.tiles.len(),saved.tiles.values().map(Vec::len).sum::<usize>());
     Ok(())
 }

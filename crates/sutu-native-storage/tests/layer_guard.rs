@@ -32,13 +32,13 @@ fn single_layer_codecs_refuse_layered_root() {
         assert!(!path.exists());
     }
     #[cfg(feature = "recovery")]
-    assert!(matches!(
-        sutu_native_storage::recovery::RecoveryImage::from_cpu(
-            &root,
-            sutu_native_storage::recovery::RecoveryBudget::default()
-        ),
-        Err(sutu_native_storage::recovery::RecoveryError::Unsupported)
-    ));
+    {
+        let budget = sutu_native_storage::recovery::RecoveryBudget::default();
+        let image = sutu_native_storage::recovery::RecoveryImage::from_cpu(&root, budget).unwrap();
+        assert_eq!(image.manifest, root.manifest());
+        let restored = image.restore_cpu(92, budget).unwrap();
+        assert_eq!(restored.manifest(), root.manifest());
+    }
 }
 
 #[test]
@@ -61,13 +61,13 @@ fn one_layer_with_nondefault_metadata_is_not_plain() {
         ))
     ));
     #[cfg(feature = "recovery")]
-    assert!(matches!(
-        sutu_native_storage::recovery::RecoveryImage::from_cpu(
-            &root,
-            sutu_native_storage::recovery::RecoveryBudget::default()
-        ),
-        Err(sutu_native_storage::recovery::RecoveryError::Unsupported)
-    ));
+    {
+        let budget = sutu_native_storage::recovery::RecoveryBudget::default();
+        let image = sutu_native_storage::recovery::RecoveryImage::from_cpu(&root, budget).unwrap();
+        assert_eq!(image.manifest, root.manifest());
+        let restored = image.restore_cpu(92, budget).unwrap();
+        assert_eq!(restored.manifest(), root.manifest());
+    }
     assert_eq!(
         root.rgba8(65536),
         Err(sutu_native_engine::EngineError::UnsupportedLayeredDocument)

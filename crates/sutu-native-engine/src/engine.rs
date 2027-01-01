@@ -103,7 +103,6 @@ pub struct Engine<T: TileData = CpuTile> {
     saves: BTreeMap<RequestId, SaveResult<T>>,
     undo: VecDeque<LayerRoot<T>>,
     redo: Vec<LayerRoot<T>>,
-    next_layer: u64,
 }
 
 impl Engine<CpuTile> {
@@ -124,8 +123,10 @@ impl<T: TileData> Engine<T> {
         if self.current.layer_count() >= MAX_LAYERS {
             return Err(EngineError::BudgetExceeded);
         }
-        let id = LayerId(self.next_layer);
+        let id = LayerId::from_raw(self.current.next_layer)
+            .map_err(|_| EngineError::IdentityExhausted)?;
         let next = self
+            .current
             .next_layer
             .checked_add(1)
             .ok_or(EngineError::IdentityExhausted)?;
@@ -133,7 +134,7 @@ impl<T: TileData> Engine<T> {
         layers.push(RasterLayer::empty(id, name));
         self.publish_layer_root(Arc::new(layers))?;
         self.current.layer = id;
-        self.next_layer = next;
+        self.current.next_layer = next;
         Ok(id)
     }
     /// Topology/metadata transaction. Reject a stale revision or
@@ -237,16 +238,12 @@ impl<T: TileData> Engine<T> {
             saves: BTreeMap::new(),
             undo: VecDeque::new(),
             redo: Vec::new(),
-            next_layer: 2,
         }
     }
 
     /// Restore into a new owner session, not a replacement of a live document.
     /// History and pending tickets are not made up from recovered pixels.
     pub fn from_recovered_root(root: Snapshot<T>, limits: Limits) -> Result<Self, EngineError> {
-        if T::DEVICE_OWNED && !root.is_plain_single_layer() {
-            return Err(EngineError::UnsupportedLayeredDocument);
-        }
         if root.total_tile_count() > limits.max_tiles {
             return Err(EngineError::BudgetExceeded);
         }
@@ -257,13 +254,7 @@ impl<T: TileData> Engine<T> {
             return Err(EngineError::InvalidCandidate);
         }
         let mut engine = Self::new_with_tiles(root.document(), root.size(), limits);
-        engine.next_layer = root
-            .layer_info()
-            .map(|v| v.id.get())
-            .max()
-            .ok_or(EngineError::InvalidLayer)?
-            .checked_add(1)
-            .ok_or(EngineError::IdentityExhausted)?;
+        root.manifest().validate()?;
         engine.current = root;
         Ok(engine)
     }

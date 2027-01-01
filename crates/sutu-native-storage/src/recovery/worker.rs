@@ -11,7 +11,7 @@ use std::{
     sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError},
     thread::{self, JoinHandle},
 };
-use sutu_native_engine::TileCoord;
+use sutu_native_engine::LayerTileKey;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DispatchError {
     Busy,
@@ -185,7 +185,7 @@ impl Drop for RecoveryStoreWorker {
 /// select changed tiles; move incoming bytes into the delta without cloning them.
 struct DurableIndex {
     head: RecoveryHead,
-    digests: BTreeMap<TileCoord, [u8; 32]>,
+    digests: BTreeMap<LayerTileKey, [u8; 32]>,
 }
 impl DurableIndex {
     fn new(image: &RecoveryImage) -> Self {
@@ -225,6 +225,7 @@ fn store(
             writer.append(&RecoveryDelta {
                 base_revision: previous.head.revision,
                 head: next_index.head,
+                manifest: next.manifest,
                 changes,
             })?;
             return Ok(next_index);
@@ -244,7 +245,7 @@ mod tests {
         sync::mpsc,
         time::{Duration, SystemTime, UNIX_EPOCH},
     };
-    use sutu_native_engine::{CanvasSize, TileCoord};
+    use sutu_native_engine::{CanvasSize, LayerManifest, TileCoord};
     fn image(revision: u64, byte: u8) -> RecoveryImage {
         let head = RecoveryHead {
             document: 9,
@@ -256,7 +257,8 @@ mod tests {
         tile[..8].fill(byte);
         RecoveryImage {
             head,
-            tiles: BTreeMap::from([(TileCoord(0, 0), tile)]),
+            manifest: LayerManifest::plain(),
+            tiles: BTreeMap::from([(LayerTileKey::base(TileCoord(0, 0)), tile)]),
         }
     }
     #[test]
@@ -313,11 +315,46 @@ mod tests {
             panic!("missing checkpoint receipt")
         };
         assert_eq!(r.result.unwrap(), latest.head);
+        // The digest-index path must keep independent same-coordinate tiles
+        // and also publish a metadata-only revision without rewriting pixels.
+        let mut layered = latest.clone();
+        layered.head.revision = 7;
+        let top = sutu_native_engine::LayerId::from_raw(2).unwrap();
+        layered.manifest.next_layer = 3;
+        layered.manifest.layers.push(sutu_native_engine::LayerInfo {
+            id: top,
+            name: "Top".into(),
+            opacity: 90,
+            visible: true,
+            locked: false,
+        });
+        layered.manifest.active = top;
+        layered.tiles.insert(
+            LayerTileKey {
+                layer: top,
+                coord: TileCoord(0, 0),
+            },
+            vec![42; layered.head.encoding.tile_bytes()],
+        );
+        worker.dispatch(4, layered.clone()).unwrap();
+        wake.recv_timeout(Duration::from_secs(5)).unwrap();
+        let Some(RecoveryStoreEvent::Receipt(r)) = worker.poll().unwrap() else {
+            panic!("missing layered receipt")
+        };
+        assert_eq!(r.result.unwrap(), layered.head);
+        layered.head.revision = 8;
+        layered.manifest.layers[1].visible = false;
+        worker.dispatch(5, layered.clone()).unwrap();
+        wake.recv_timeout(Duration::from_secs(5)).unwrap();
+        let Some(RecoveryStoreEvent::Receipt(r)) = worker.poll().unwrap() else {
+            panic!("missing metadata receipt")
+        };
+        assert_eq!(r.result.unwrap(), layered.head);
         worker.begin_shutdown();
         drop(worker);
         assert_eq!(
             crate::recovery::read_recovery(&path, RecoveryBudget::default()).unwrap(),
-            Some(latest)
+            Some(layered)
         );
         for name in [
             "recover.sqlite",

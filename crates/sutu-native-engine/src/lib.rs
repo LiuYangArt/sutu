@@ -3,7 +3,7 @@
 
 mod engine;
 mod layer;
-pub use layer::{LayerEdit, LayerId, LayerInfo};
+pub use layer::{LayerEdit, LayerId, LayerInfo, LayerManifest, LayerTileKey};
 mod paint;
 mod preview;
 pub use preview::{PendingPreviewKey, PreviewKey, PreviewWork};

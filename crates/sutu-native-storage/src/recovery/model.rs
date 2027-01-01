@@ -1,7 +1,7 @@
 //! Exact sparse recovery image contract. Never identifies an old .sutu as this
 //! native recovery database. GPU payloads must remain premultiplied RGBA16F.
 use std::{collections::BTreeMap, error::Error, fmt};
-use sutu_native_engine::{CanvasSize, Snapshot, TileCoord, TILE_EDGE};
+use sutu_native_engine::{CanvasSize, LayerManifest, LayerTileKey, Snapshot, TileCoord, TILE_EDGE};
 
 #[derive(Debug)]
 pub enum RecoveryError {
@@ -123,24 +123,23 @@ impl RecoveryBudget {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RecoveryImage {
     pub head: RecoveryHead,
-    pub tiles: BTreeMap<TileCoord, Vec<u8>>,
+    pub manifest: LayerManifest,
+    pub tiles: BTreeMap<LayerTileKey, Vec<u8>>,
 }
 impl RecoveryImage {
     pub fn from_cpu(snapshot: &Snapshot, budget: RecoveryBudget) -> RecoveryResult<Self> {
-        if !snapshot.is_plain_single_layer() {
-            return Err(RecoveryError::Unsupported);
-        }
         let head = RecoveryHead {
             document: snapshot.document(),
             revision: snapshot.revision(),
             size: snapshot.size(),
             encoding: TileEncoding::ReferenceRgba8,
         };
-        budget.check(head, snapshot.tile_count())?;
+        budget.check(head, snapshot.total_tile_count())?;
         let image = Self {
             head,
+            manifest: snapshot.manifest(),
             tiles: snapshot
-                .tiles()
+                .document_tiles()
                 .map(|(coord, tile)| (coord, tile.as_ref().to_vec()))
                 .collect(),
         };
@@ -164,10 +163,11 @@ impl RecoveryImage {
             .iter()
             .map(|(&coord, bytes)| (coord, std::sync::Arc::from(bytes.as_slice())))
             .collect();
-        Snapshot::from_recovered_cpu_tiles(
+        Snapshot::from_recovered_layer_tiles(
             new_document,
             self.head.revision,
             self.head.size,
+            self.manifest.clone(),
             tiles,
             budget.max_tiles,
         )
@@ -175,9 +175,15 @@ impl RecoveryImage {
     }
     pub fn validate(&self, budget: RecoveryBudget) -> RecoveryResult<()> {
         self.head.validate()?;
+        self.manifest
+            .validate()
+            .map_err(|_| RecoveryError::Invalid)?;
         budget.check(self.head, self.tiles.len())?;
-        for (&coord, raw) in &self.tiles {
-            self.head.validate_tile(coord, raw)?;
+        for (&key, raw) in &self.tiles {
+            if !self.manifest.contains(key.layer) {
+                return Err(RecoveryError::Invalid);
+            }
+            self.head.validate_tile(key.coord, raw)?;
         }
         Ok(())
     }
@@ -186,7 +192,8 @@ impl RecoveryImage {
 pub struct RecoveryDelta {
     pub base_revision: u64,
     pub head: RecoveryHead,
-    pub changes: BTreeMap<TileCoord, Option<Vec<u8>>>,
+    pub manifest: LayerManifest,
+    pub changes: BTreeMap<LayerTileKey, Option<Vec<u8>>>,
 }
 impl RecoveryDelta {
     pub fn between(
@@ -198,6 +205,7 @@ impl RecoveryDelta {
         next.validate(budget)?;
         if !base.head.same_document(next.head)
             || base.head.revision.checked_add(1) != Some(next.head.revision)
+            || next.manifest.next_layer < base.manifest.next_layer
         {
             return Err(RecoveryError::Conflict);
         }
@@ -215,6 +223,7 @@ impl RecoveryDelta {
         Ok(Self {
             base_revision: base.head.revision,
             head: next.head,
+            manifest: next.manifest.clone(),
             changes,
         })
     }

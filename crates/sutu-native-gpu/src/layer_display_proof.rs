@@ -111,18 +111,14 @@ pub(crate) fn verify(gpu: &Executor) -> Result<()> {
     #[cfg(feature = "recovery-runtime")]
     {
         let budget = sutu_native_storage::recovery::RecoveryBudget::default();
-        if crate::recovery::capture(gpu, &root, budget).is_ok()
-            || crate::recovery_capture::CaptureTask::new(
-                gpu,
-                crate::recovery_capture::RecoveryCaptureRequest {
-                    id: 1,
-                    root: root.clone(),
-                    budget,
-                },
-            )
-            .is_ok()
+        let image = crate::recovery::capture(gpu, &root, budget)?;
+        if image.manifest != root.manifest()
+            || image.tiles.len() != root.total_tile_count()
+            || crate::recovery::compatibility_rgba8(&image, budget, 16 * 1024 * 1024).is_ok()
         {
-            return Err("legacy GPU recovery admitted layered root".into());
+            return Err(
+                "layered capture lost data or silently enabled a single-layer file save".into(),
+            );
         }
     }
     g.select_layer(LayerId::BASE)?;

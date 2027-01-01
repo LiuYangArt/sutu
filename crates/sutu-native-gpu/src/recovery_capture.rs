@@ -8,7 +8,7 @@ use std::{
     collections::{BTreeMap, VecDeque},
     time::{Duration, Instant},
 };
-use sutu_native_engine::{Snapshot, TileCoord};
+use sutu_native_engine::{LayerTileKey, Snapshot};
 use sutu_native_storage::recovery::{RecoveryBudget, RecoveryHead, RecoveryImage, TileEncoding};
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -41,9 +41,9 @@ pub(crate) struct CaptureTask {
     root: Snapshot<GpuTile>,
     budget: RecoveryBudget,
     head: RecoveryHead,
-    remaining: VecDeque<TileCoord>,
-    pending: Option<(TileCoord, PendingReadback, Instant)>,
-    tiles: BTreeMap<TileCoord, Vec<u8>>,
+    remaining: VecDeque<LayerTileKey>,
+    pending: Option<(LayerTileKey, PendingReadback, Instant)>,
+    tiles: BTreeMap<LayerTileKey, Vec<u8>>,
 }
 impl CaptureTask {
     pub(crate) fn new(gpu: &Executor, request: RecoveryCaptureRequest) -> Result<Self> {
@@ -52,18 +52,15 @@ impl CaptureTask {
         }
         let key = request.key();
         let root = request.root;
-        if !root.is_plain_single_layer() {
-            return Err("legacy recovery capture cannot preserve layers or metadata".into());
-        }
         let head = RecoveryHead {
             document: root.document(),
             revision: root.revision(),
             size: root.size(),
             encoding: TileEncoding::GpuRgba16fPremultiplied,
         };
-        request.budget.check(head, root.tile_count())?;
+        request.budget.check(head, root.total_tile_count())?;
         let mut remaining = VecDeque::new();
-        for (coord, tile) in root.tiles() {
+        for (coord, tile) in root.document_tiles() {
             gpu.owns(tile.tile())?;
             remaining.push_back(coord)
         }
@@ -85,7 +82,7 @@ impl CaptureTask {
             return Err("GPU lost during capture".into());
         }
         // Do not prolong old root lifetimes if the resident budget is under pressure.
-        if self.root.tile_count() > 0 && gpu.available_tiles() < 2 {
+        if self.root.total_tile_count() > 0 && gpu.available_tiles() < 2 {
             return Err("recovery capture deferred: resident GPU budget low".into());
         }
         if let Some((coord, pending, started)) = &self.pending {
@@ -93,7 +90,7 @@ impl CaptureTask {
             if let Some(bytes) = pending.try_bytes()? {
                 gpu.owns(
                     self.root
-                        .tile(*coord)
+                        .layer_tile(*coord)
                         .ok_or("recovery tile disappeared")?
                         .tile(),
                 )?;
@@ -106,7 +103,10 @@ impl CaptureTask {
             return Ok(None);
         }
         if let Some(coord) = self.remaining.pop_front() {
-            let tile = self.root.tile(coord).ok_or("recovery tile disappeared")?;
+            let tile = self
+                .root
+                .layer_tile(coord)
+                .ok_or("recovery tile disappeared")?;
             self.pending = Some((
                 coord,
                 gpu.begin_tile_readback_cold(tile.tile())?,
@@ -116,6 +116,7 @@ impl CaptureTask {
         }
         let image = RecoveryImage {
             head: self.head,
+            manifest: self.root.manifest(),
             tiles: std::mem::take(&mut self.tiles),
         };
         image.validate(self.budget)?;
