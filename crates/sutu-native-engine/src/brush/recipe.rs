@@ -77,10 +77,21 @@ impl Default for RoundBrushSettings {
     }
 }
 
+/// The legacy renderer has a recovery lane above the direct sampler. Keep
+/// that choice in the frozen recipe rather than guessing from pressure.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DabRecoveryMode {
+    DirectReference,
+    Standard,
+    NativeFallback,
+    Guarantee,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct BrushRecipe {
     settings: RoundBrushSettings,
     pressure: PressureLut,
+    dab_recovery: DabRecoveryMode,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -113,7 +124,21 @@ impl BrushRecipe {
         {
             return Err(EngineError::InvalidStroke);
         }
-        Ok(Self { settings, pressure })
+        Ok(Self {
+            settings,
+            pressure,
+            dab_recovery: DabRecoveryMode::DirectReference,
+        })
+    }
+    pub fn with_dab_recovery(mut self, mode: DabRecoveryMode) -> Self {
+        self.dab_recovery = mode;
+        self
+    }
+    pub fn dab_recovery(&self) -> DabRecoveryMode {
+        self.dab_recovery
+    }
+    pub fn reconfigure(&self, settings: RoundBrushSettings) -> Result<Self, EngineError> {
+        Ok(Self::round_v1(settings, self.pressure.clone())?.with_dab_recovery(self.dab_recovery))
     }
     pub fn version(&self) -> u16 {
         1

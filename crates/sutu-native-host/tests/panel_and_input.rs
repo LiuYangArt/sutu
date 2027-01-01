@@ -1181,10 +1181,14 @@ fn round_recipe_and_subpixel_samples_are_frozen_until_next_contact() {
 
 #[test]
 fn round_panel_edits_are_versioned_and_preserve_frozen_recipe_and_lut() {
-    use sutu_native_engine::brush::{BrushRecipe, PressureLut, RoundBrushSettings};
+    use sutu_native_engine::brush::{
+        BrushRecipe, DabRecoveryMode, PressureLut, RoundBrushSettings,
+    };
     use sutu_native_protocol::{RoundBrushEdit as Edit, RoundBrushState};
     let lut = PressureLut::from_samples(vec![0., 0.15, 0.8, 1.]).unwrap();
-    let original = BrushRecipe::round_v1(RoundBrushSettings::default(), lut.clone()).unwrap();
+    let original = BrushRecipe::round_v1(RoundBrushSettings::default(), lut.clone())
+        .unwrap()
+        .with_dab_recovery(DabRecoveryMode::NativeFallback);
     let mut h = HostSession::new_round(
         Engine::new(7, CanvasSize::new(520, 260).unwrap(), Limits::default()),
         Backend::WinTab,
@@ -1312,6 +1316,7 @@ fn round_panel_edits_are_versioned_and_preserve_frozen_recipe_and_lut() {
     let work = h.preview_work().unwrap().unwrap();
     let recipe = work.stroke().round().unwrap().recipe();
     assert_eq!(recipe.pressure_lut().samples(), lut.samples());
+    assert_eq!(recipe.dab_recovery(), DabRecoveryMode::NativeFallback);
     assert_eq!(
         recipe.settings(),
         RoundBrushSettings {

@@ -1,7 +1,8 @@
 //! Round-tip, no-smoothing pressure pipeline. The ordering, short tap recovery
 //! and terminal rules follow KritaPressurePipeline.processDirectSample.
-//! Higher-level starter/fallback, smoothing and dynamics are separate gates.
-use super::{BrushRecipe, DabAttributes, SegmentRequest, SegmentSampler};
+//! Optional legacy renderer recovery is applied after the unchanged sampler.
+//! Smoothing and additional dynamics remain separate gates.
+use super::{BrushRecipe, DabAttributes, DabRecoveryMode, SegmentRequest, SegmentSampler};
 use crate::EngineError;
 
 const EPSILON: f64 = 1e-6;
@@ -91,6 +92,8 @@ pub struct RoundStrokePlanner {
     previous: Option<PaintInfo>,
     ended: bool,
     emitted: usize,
+    // The old pressure pipeline and actual brush renderer count separately.
+    pipeline_emitted: usize,
     budget: usize,
 }
 
@@ -105,6 +108,7 @@ impl RoundStrokePlanner {
             previous: None,
             ended: false,
             emitted: 0,
+            pipeline_emitted: 0,
             budget,
         })
     }
@@ -144,7 +148,7 @@ impl RoundStrokePlanner {
             })?;
             infos.extend(ts.into_iter().map(|t| from.mix(next, t)));
             if sample.phase == BrushPhase::Up {
-                if self.emitted == 0
+                if self.pipeline_emitted == 0
                     && from.pressure > EPSILON
                     && !infos.iter().any(|p| p.pressure > EPSILON)
                 {
@@ -157,6 +161,26 @@ impl RoundStrokePlanner {
         } else if next.pressure > EPSILON && next.pressure <= LOW_PRESSURE_INITIAL_DAB_MAX {
             infos.push(next);
         }
+        let next_pipeline_count = self
+            .pipeline_emitted
+            .checked_add(infos.len())
+            .ok_or(EngineError::BudgetExceeded)?;
+        // Exactly the legacy processPoint recovery lane: only when the
+        // sampler yielded no dabs, on real Down/Move and positive raw pressure.
+        // In native V3 every accepted sample has a unique sequence; no
+        // duplicate pointIndex needs a second guard in the brush.
+        let mode = self.recipe.dab_recovery();
+        let inject = infos.is_empty()
+            && sample.phase != BrushPhase::Up
+            && match mode {
+                DabRecoveryMode::DirectReference => false,
+                DabRecoveryMode::Standard => sample.pressure > 0. && sample.pressure <= 0.08,
+                DabRecoveryMode::NativeFallback => sample.pressure > 0. && sample.pressure <= 0.2,
+                DabRecoveryMode::Guarantee => sample.pressure > 0.,
+            };
+        if inject {
+            infos.push(next);
+        }
         let count = self
             .emitted
             .checked_add(infos.len())
@@ -164,18 +188,35 @@ impl RoundStrokePlanner {
         if count > self.budget {
             return Err(EngineError::BudgetExceeded);
         }
+        let floor_enabled = matches!(
+            mode,
+            DabRecoveryMode::Standard | DabRecoveryMode::NativeFallback
+        );
         let result = infos
             .into_iter()
-            .map(|p| RoundDab {
-                position: p.position,
-                pressure: p.pressure,
-                time_us: p.time_us,
-                attributes: self.recipe.dab_at(p.pressure),
+            .enumerate()
+            .map(|(i, p)| {
+                let mut attributes = self.recipe.dab_at(p.pressure);
+                // Legacy visibility floor follows subpixel coverage and transfer;
+                // it does not alter per-dab flow or the final whole-stroke opacity.
+                if floor_enabled
+                    && (inject
+                        || (self.emitted == 0 && i == 0 && p.pressure > 0. && p.pressure <= 0.08))
+                {
+                    attributes.ceiling = attributes.ceiling.max(0.03);
+                }
+                RoundDab {
+                    position: p.position,
+                    pressure: p.pressure,
+                    time_us: p.time_us,
+                    attributes,
+                }
             })
             .collect();
         self.sampler = sampler;
         self.previous = Some(next);
         self.emitted = count;
+        self.pipeline_emitted = next_pipeline_count;
         self.ended = sample.phase == BrushPhase::Up;
         Ok(result)
     }

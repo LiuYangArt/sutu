@@ -25,6 +25,7 @@ mod recovery_open_probe;
 mod startup;
 use startup::RecoveryOrigin;
 mod probe;
+mod probe_input;
 #[cfg(feature = "gpu-psd-copy")]
 mod save_as;
 mod wintab;

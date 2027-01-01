@@ -36,10 +36,20 @@ impl LiveCanvas {
         let session = match mode.brush {
             NativeBrushMode::Reference => HostSession::new(engine, mode.input.source()),
             NativeBrushMode::Round => {
-                use sutu_native_engine::brush::{BrushRecipe, PressureLut, RoundBrushSettings};
+                use sutu_native_engine::brush::{
+                    BrushRecipe, DabRecoveryMode, PressureLut, RoundBrushSettings,
+                };
                 let recipe =
                     BrushRecipe::round_v1(RoundBrushSettings::default(), PressureLut::linear())
-                        .expect("valid default round brush");
+                        .expect("valid default round brush")
+                        .with_dab_recovery(match mode.input {
+                            crate::windows_capture::NativeInputBackend::Pointer => {
+                                DabRecoveryMode::Standard
+                            }
+                            crate::windows_capture::NativeInputBackend::WinTab => {
+                                DabRecoveryMode::NativeFallback
+                            }
+                        });
                 HostSession::new_round(engine, mode.input.source(), recipe)
             }
         };

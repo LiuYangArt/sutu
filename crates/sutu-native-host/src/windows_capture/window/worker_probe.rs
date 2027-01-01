@@ -70,6 +70,22 @@ pub(super) fn fixture() -> Vec<(u32, Vec<RawPen>)> {
         (WM_POINTERUP, vec![g, h]),
     ]
 }
+#[cfg(feature = "gpu-recovery")]
+pub(super) fn application_fixture(round_wintab: bool) -> Vec<(u32, Vec<RawPen>)> {
+    let mut points = fixture();
+    if round_wintab {
+        for (_, history) in &mut points {
+            for p in history {
+                p.pressure = match p.frame {
+                    1 => Some(154), // Native fallback band, >0.08 and <=0.2.
+                    2 => Some(41),  // Low pressure continuation.
+                    _ => p.pressure,
+                };
+            }
+        }
+    }
+    points
+}
 pub(super) fn batch(message: u32, points: Vec<RawPen>) -> PointerBatch {
     PointerBatch {
         message,

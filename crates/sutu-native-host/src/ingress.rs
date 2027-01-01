@@ -51,7 +51,7 @@ impl Brush {
             RoundBrushEdit::PressureOpacity { enabled } => settings.pressure_opacity = enabled,
             RoundBrushEdit::Buildup { enabled } => settings.buildup = enabled,
         }
-        let next = BrushRecipe::round_v1(settings, recipe.pressure_lut().clone())?;
+        let next = recipe.reconfigure(settings)?;
         if *recipe == next {
             return Ok(false);
         }
@@ -65,7 +65,7 @@ impl Brush {
             Self::Round(recipe) => {
                 let mut settings = recipe.settings();
                 settings.size_px = f64::from(diameter);
-                *recipe = BrushRecipe::round_v1(settings, recipe.pressure_lut().clone())?;
+                *recipe = recipe.reconfigure(settings)?;
             }
         }
         Ok(())
