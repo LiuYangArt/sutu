@@ -44,9 +44,9 @@ jobs:
         run: pnpm v2:abr
       - if: matrix.task == 'regression'
         id: fixture
-        run: pnpm v2:patch:build
+        run: node scripts/v2/build-patch.mjs --restart
       - if: matrix.task == 'regression'
-        run: node scripts/v2/reopen-pixels.mjs
+        run: node scripts/v2/restart-host.mjs
       - if: ${{ !cancelled() && matrix.task == 'regression' && steps.fixture.outcome != 'skipped' }}
         run: pnpm verify:strict
       - if: matrix.task == 'portable'

@@ -11,7 +11,8 @@ import { exerciseUi } from './patch-ui.mjs';
 import { getCanvasLayerPng } from '/src/stores/fileCanvasExport.ts';
 import { waitForDesktopPersistIdle } from '/src/stores/desktopPersistenceQueue.ts';
 // Entry point injected only into the bundled phase0-probe fixture.
-import { invoke } from '/src/platform/adapter/index.ts';
+import { invoke, BaseDirectory, writeFile } from '/src/platform/adapter/index.ts';
+import { canParkCanvas } from '/src/stores/fileCanvasExport.ts';
 import { useDocumentStore as doc } from '/src/stores/document.ts';
 import { useHistoryStore as history } from '/src/stores/history.ts';
 import { useSelectionStore as selection } from '/src/stores/selection.ts';
@@ -34,7 +35,23 @@ function encode(bytes) {
     raw += String.fromCharCode(...bytes.subarray(i, i + 8192));
   return btoa(raw);
 }
+const standalone = import.meta.env.SUTU_RESTART_ONLY;
+const report = (stage, data = {}) =>
+  writeFile(
+    'sutu-restart-' + stage + '.json',
+    new TextEncoder().encode(JSON.stringify({ stage, ...data })),
+    { baseDir: BaseDirectory.Temp }
+  );
 async function setup() {
+  if (standalone) {
+    await report('loaded');
+    await invoke('v2_monotonic_us');
+    await report('native');
+    for (let i = 0; i < 300 && (!canParkCanvas() || useFileStore.getState().isLoading); i++)
+      await wait(100);
+    if (!canParkCanvas() || useFileStore.getState().isLoading) throw Error('CANVAS_TIMEOUT');
+    await report('canvas');
+  }
   const start = Date.now();
   for (
     let i = 0;
@@ -99,7 +116,9 @@ async function setup() {
 }
 async function start() {
   const { id, restored } = await setup();
-  const { write, selfTest, savePath } = await exchange({ ready: true, docId: id, restored });
+  const { write, selfTest, savePath } = standalone
+    ? { write: true, selfTest: true }
+    : await exchange({ ready: true, docId: id, restored });
   const principal = {
     pluginId: 'builtin.fixture',
     trusted: true,
@@ -469,6 +488,22 @@ async function start() {
     }
     throw Error('UNSUPPORTED');
   }
+  if (standalone) {
+    await report(restored ? 'restoring' : 'painting');
+    if (!restored) {
+      const base = await run({ name: 'verify', args: { full: true } });
+      const checkpoints = await run({ name: 'overflow', args: {} });
+      if (
+        checkpoints.length !== 9 ||
+        checkpoints.slice(0, 8).some((id) => id !== base.checkpoint) ||
+        checkpoints[8] === base.checkpoint
+      )
+        throw Error('BUDGET_MISMATCH');
+    }
+    const result = await run({ name: 'verify', args: { overflow: true } });
+    await report(restored ? 'reopened' : 'saved', result);
+    return;
+  }
   let reply = { ok: true };
   for (;;) {
     const req = await exchange(reply);
@@ -479,4 +514,8 @@ async function start() {
     }
   }
 }
-start().catch((error) => exchange({ fatal: String(error) }));
+start().catch((error) =>
+  standalone
+    ? report('failed', { fatal: String(error).slice(0, 180) })
+    : exchange({ fatal: String(error) })
+);

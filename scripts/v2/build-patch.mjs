@@ -3,10 +3,13 @@ import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { copyFileSync, readFileSync, renameSync } from 'node:fs';
+const restart = process.argv.includes('--restart');
 const root = path.resolve('artifacts/v2/tauri');
+const output = restart ? 'restart-host' : 'patch-host';
 const outDir = path.join(root, 'patch-dist');
 await build({
   logLevel: 'error',
+  define: { 'import.meta.env.SUTU_RESTART_ONLY': JSON.stringify(restart) },
   build: { outDir, emptyOutDir: true },
   plugins: [
     {
@@ -56,4 +59,4 @@ const ext = process.platform === 'win32' ? '.exe' : '';
 // Replace the executable inode atomically to avoid stale macOS code-signature caches.
 const temporary = root + '/patch-' + randomUUID() + ext;
 copyFileSync(root + '/target/debug/sutu' + ext, temporary);
-renameSync(temporary, root + '/patch-host' + ext);
+renameSync(temporary, path.join(root, output + ext));
