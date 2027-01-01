@@ -108,6 +108,19 @@ impl Ingress {
         self.active.is_some()
     }
 
+    pub(crate) fn prefix_identity(&self) -> Option<(u64, u64, u64)> {
+        let active = self.active.as_ref()?;
+        Some((self.generation, active.stroke, active.events.last()?.seq))
+    }
+    pub(crate) fn prefix(&self) -> Option<Stroke> {
+        let active = self.active.as_ref()?;
+        Some(Stroke {
+            points: active.points.clone(),
+            diameter: active.brush.diameter,
+            color: active.brush.color,
+        })
+    }
+
     /// Explicitly retire the old stream on focus, capture, DPI or queue fault.
     pub fn fence(&mut self) -> Result<u64, IngressError> {
         self.active = None;

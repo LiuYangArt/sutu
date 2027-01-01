@@ -239,3 +239,78 @@ fn asynchronous_owner_keeps_admitting_input_and_rejects_duplicate_completions() 
     assert!(!h.state().drawing);
     assert_eq!(h.state().undo, 2);
 }
+
+#[test]
+fn drawing_prefix_is_read_only_frozen_and_retired_on_fence() {
+    let mut h = host();
+    let panel = h.attach_panel().unwrap();
+    h.admit_input(0, event(1, Phase::Down, 250., 125.), viewport())
+        .unwrap();
+    let prefix = h.preview_work().unwrap().unwrap();
+    assert_eq!(prefix.stroke().points.len(), 1);
+    assert_eq!(prefix.stroke().diameter, 16);
+    assert!(h.admits_preview(prefix.key()));
+    assert_eq!(h.state().doc_revision, 0);
+    assert_eq!(h.state().undo, 0);
+    h.panel(req(
+        panel.panel_lease,
+        1,
+        PanelAction::SetBrushSize {
+            expected_config_revision: 0,
+            diameter: 64,
+        },
+    ));
+    h.admit_input(0, event(2, Phase::Move, 260., 125.), viewport())
+        .unwrap();
+    let next = h.preview_work().unwrap().unwrap();
+    assert_eq!(next.stroke().diameter, 16);
+    assert_eq!(next.stroke().points.len(), 2);
+    assert!(!h.admits_preview(prefix.key()));
+    assert!(h.admits_preview(next.key()));
+    assert_eq!(h.state().undo, 0);
+    h.fence().unwrap();
+    assert!(!h.admits_preview(next.key()));
+    assert!(h.preview_work().unwrap().is_none());
+    assert_eq!(h.state().doc_revision, 0);
+    h.admit_input(1, event(1, Phase::Down, 250., 125.), viewport())
+        .unwrap();
+    let fresh = h.preview_work().unwrap().unwrap();
+    assert_ne!(fresh.key(), prefix.key());
+    assert_eq!(fresh.stroke().diameter, 64);
+    h.admit_input(1, event(2, Phase::Up, 250., 125.), viewport())
+        .unwrap();
+    assert!(!h.admits_preview(fresh.key()));
+    assert!(h.preview_work().unwrap().is_none());
+    assert_eq!(h.state().undo, 0);
+    let job = h.dispatch_next().unwrap().unwrap();
+    assert_eq!(
+        h.complete_job(job.ticket(), rasterize_cpu(&job)).unwrap(),
+        Complete::Published(1)
+    );
+    assert_eq!(h.state().undo, 1);
+}
+
+#[test]
+fn prefix_based_on_older_published_root_is_retired() {
+    let mut h = host();
+    h.admit_input(0, event(1, Phase::Down, 250., 125.), viewport())
+        .unwrap();
+    h.admit_input(0, event(2, Phase::Up, 250., 125.), viewport())
+        .unwrap();
+    let job = h.dispatch_next().unwrap().unwrap();
+    let mut down = event(3, Phase::Down, 250., 125.);
+    down.stroke_id = 2;
+    h.admit_input(0, down, viewport()).unwrap();
+    let prefix = h.preview_work().unwrap().unwrap();
+    assert_eq!(prefix.key().revision, 0);
+    assert_eq!(
+        h.complete_job(job.ticket(), rasterize_cpu(&job)).unwrap(),
+        Complete::Published(1)
+    );
+    assert!(!h.admits_preview(prefix.key()));
+    let rebased = h.preview_work().unwrap().unwrap();
+    assert_eq!(rebased.key().revision, 1);
+    assert_eq!(prefix.stroke(), rebased.stroke());
+    assert!(h.admits_preview(rebased.key()));
+    assert_eq!(h.state().undo, 1);
+}

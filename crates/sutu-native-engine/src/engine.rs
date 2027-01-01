@@ -118,6 +118,26 @@ impl<T: TileData> Engine<T> {
         self.current.clone()
     }
 
+    /// Build a bounded prefix from the current committed root without submitting
+    /// a document request, creating history or advancing the revision.
+    pub fn preview(
+        &self,
+        key: crate::PreviewKey,
+        stroke: Stroke,
+    ) -> Result<crate::PreviewWork<T>, EngineError> {
+        self.ensure_live()?;
+        if key.document != self.current.document() || key.revision != self.current.revision() {
+            return Err(EngineError::RevisionConflict);
+        }
+        stroke.validate(self.current.size(), self.limits)?;
+        Ok(crate::PreviewWork {
+            key,
+            snapshot: self.snapshot(),
+            stroke,
+            limits: self.limits,
+        })
+    }
+
     pub fn requires_recovery(&self) -> bool {
         self.requires_recovery
     }

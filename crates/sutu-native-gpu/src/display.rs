@@ -1,12 +1,13 @@
 //! One-layer display from immutable GPU document roots, independent of panel UI.
 //! The reference slice uses nearest sampling and premultiplied RGBA; no ICC,
 //! final product sampling, or physical display timing is claimed.
+use crate::preview::PreviewFrame;
 use crate::{
     document::GpuTile,
     executor::{Executor, EDGE},
 };
 use std::time::Duration;
-use sutu_native_engine::Snapshot;
+use sutu_native_engine::{PreviewKey, Snapshot, TileCoord};
 use wgpu::util::DeviceExt;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -138,18 +139,44 @@ impl DisplayRenderer {
         target: &wgpu::TextureView,
         clear: wgpu::Color,
     ) -> Result<(wgpu::CommandBuffer, usize)> {
+        if !self.admits(snapshot) {
+            return Err("stale display root".into());
+        }
+        self.encode_tiles(gpu, snapshot.tiles(), view, target, clear)
+    }
+
+    pub(crate) fn encode_preview(
+        &self,
+        gpu: &Executor,
+        preview: &PreviewFrame,
+        expected: PreviewKey,
+        view: RenderView,
+        target: &wgpu::TextureView,
+        clear: wgpu::Color,
+    ) -> Result<(wgpu::CommandBuffer, usize)> {
+        if !self.admits(preview.base()) || preview.key() != expected {
+            return Err("stale display preview".into());
+        }
+        self.encode_tiles(gpu, preview.tiles(), view, target, clear)
+    }
+
+    fn encode_tiles<'a>(
+        &self,
+        gpu: &Executor,
+        tiles: impl Iterator<Item = (TileCoord, &'a GpuTile)>,
+        view: RenderView,
+        target: &wgpu::TextureView,
+        clear: wgpu::Color,
+    ) -> Result<(wgpu::CommandBuffer, usize)> {
         if gpu.is_lost() {
             return Err("GPU device lost".into());
         }
-        if !self.gate.admits(FrameIdentity::new(snapshot)) {
-            return Err("stale display root".into());
-        }
         view.validate(gpu)?;
-        if snapshot.tile_count() > 4096 {
-            return Err("display tile budget exceeded".into());
-        }
         let mut groups = Vec::new();
-        for (coord, tile) in snapshot.tiles() {
+        for (i, (coord, tile)) in tiles.enumerate() {
+            if i >= 4096 {
+                return Err("display tile budget exceeded".into());
+            }
             let origin = [coord.0 * EDGE, coord.1 * EDGE];
             gpu.owns(tile.tile())?;
             if !view.intersects(origin) {
@@ -224,6 +251,28 @@ impl DisplayRenderer {
         view: RenderView,
         clear: wgpu::Color,
     ) -> Result<(Vec<u8>, usize)> {
+        self.capture(gpu, snapshot, None, view, clear)
+    }
+
+    pub(crate) fn capture_preview_for_validation(
+        &self,
+        gpu: &Executor,
+        preview: &PreviewFrame,
+        expected: PreviewKey,
+        view: RenderView,
+        clear: wgpu::Color,
+    ) -> Result<(Vec<u8>, usize)> {
+        self.capture(gpu, preview.base(), Some((preview, expected)), view, clear)
+    }
+
+    fn capture(
+        &self,
+        gpu: &Executor,
+        snapshot: &Snapshot<GpuTile>,
+        preview: Option<(&PreviewFrame, PreviewKey)>,
+        view: RenderView,
+        clear: wgpu::Color,
+    ) -> Result<(Vec<u8>, usize)> {
         if self.format != wgpu::TextureFormat::Rgba8Unorm {
             return Err("unexpected validation format".into());
         }
@@ -254,13 +303,12 @@ impl DisplayRenderer {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
-        let (render, draws) = self.encode(
-            gpu,
-            snapshot,
-            view,
-            &target.create_view(&Default::default()),
-            clear,
-        )?;
+        let target_view = target.create_view(&Default::default());
+        let (render, draws) = if let Some((frame, key)) = preview {
+            self.encode_preview(gpu, frame, key, view, &target_view, clear)?
+        } else {
+            self.encode(gpu, snapshot, view, &target_view, clear)?
+        };
         let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("cold display staging"),
             size: bytes,

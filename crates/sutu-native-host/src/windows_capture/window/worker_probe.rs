@@ -120,6 +120,8 @@ fn events(hwnd: HWND, ctx: &Context, rx: Receiver<Event>) -> Result<()> {
     };
     let mut admitted = 0usize;
     let mut wakeups = 0;
+    let mut previews = 0;
+    let mut next_batch = 0;
     unsafe {
         PostMessageW(hwnd, PROBE_MESSAGE, WPARAM(0), LPARAM(0))?;
     }
@@ -143,7 +145,8 @@ fn events(hwnd: HWND, ctx: &Context, rx: Receiver<Event>) -> Result<()> {
             match event {
                 Event::Probe => {
                     let epoch = ctx.epoch.get();
-                    for (message, points) in fixture() {
+                    for (i, (message, points)) in fixture().into_iter().enumerate().skip(next_batch)
+                    {
                         let a = owner
                             .accept(&mut gpu, epoch, batch(message, points.clone()), viewport)
                             .map_err(|e| format!("{e:?}"))?;
@@ -164,24 +167,63 @@ fn events(hwnd: HWND, ctx: &Context, rx: Receiver<Event>) -> Result<()> {
                             }
                         }
                         dispatch(&mut gpu, &worker)?;
+                        next_batch = i + 1;
+                        if i == 1 || i == 3 {
+                            let work = gpu
+                                .preview_work()
+                                .map_err(|e| format!("{e:?}"))?
+                                .ok_or("missing live raw prefix")?;
+                            worker.dispatch_preview(work.clone())?;
+                            if worker.dispatch_preview(work)
+                                != Err(sutu_native_engine::EngineError::Busy)
+                            {
+                                return Err("preview slot not bounded".into());
+                            }
+                            // First preview is observed before Up. The next prefix is
+                            // deliberately allowed to complete after Up and must be discarded.
+                            if i == 1 {
+                                break;
+                            }
+                        }
                     }
-                    if gpu.snapshot().revision() != 0 || admitted != 8 {
+                    if gpu.snapshot().revision() != 0 || (next_batch == 6 && admitted != 8) {
                         return Err("GPU owner published early or lost raw samples".into());
                     }
                 }
                 Event::GpuWake => {
                     wakeups += 1;
-                    let completion = worker.poll()?.ok_or("GPU wake without completion")?;
-                    if !matches!(
-                        gpu.complete_job(completion.ticket, completion.result)
-                            .map_err(|e| format!("{e:?}"))?,
-                        Complete::Published(_)
-                    ) {
-                        return Err("GPU completion not published".into());
+                    if let Some(preview) = worker.poll_preview()? {
+                        let frame = preview.result?;
+                        if frame.key() != preview.key {
+                            return Err("preview identity mismatch".into());
+                        }
+                        if previews == 0 {
+                            if !gpu.admits_preview(preview.key)
+                                || gpu.snapshot().revision() != 0
+                                || gpu.state().undo != 0
+                            {
+                                return Err("held preview missed or mutated committed root".into());
+                            }
+                            unsafe {
+                                PostMessageW(hwnd, PROBE_MESSAGE, WPARAM(0), LPARAM(0))?;
+                            }
+                        } else if gpu.admits_preview(preview.key) {
+                            return Err("late preview after Up was accepted".into());
+                        }
+                        previews += 1;
+                    } else {
+                        let completion = worker.poll()?.ok_or("GPU wake without completion")?;
+                        if !matches!(
+                            gpu.complete_job(completion.ticket, completion.result)
+                                .map_err(|e| format!("{e:?}"))?,
+                            Complete::Published(_)
+                        ) {
+                            return Err("GPU completion not published".into());
+                        }
+                        dispatch(&mut gpu, &worker)?;
                     }
-                    dispatch(&mut gpu, &worker)?;
-                    if gpu.snapshot().revision() == 2 {
-                        if wakeups != 2 {
+                    if gpu.snapshot().revision() == 2 && previews == 2 {
+                        if wakeups != 4 {
                             return Err("wrong GPU wake count".into());
                         }
                         let actual = worker.readback_for_validation(gpu.snapshot())?;
@@ -189,7 +231,7 @@ fn events(hwnd: HWND, ctx: &Context, rx: Receiver<Event>) -> Result<()> {
                         if actual != expected {
                             return Err("raw pointer GPU/CPU pixels differ".into());
                         }
-                        println!("PASS hidden Win32 event-driven GPU wake: copied-history fixture admitted={admitted} wakeups={wakeups} exact_bytes={} synthetic_input=true physical_pen=false present=false",actual.len());
+                        println!("PASS hidden Win32 event-driven GPU wake: copied-history fixture admitted={admitted} wakeups={wakeups} previews={previews} held_preview_accepted=true late_preview_rejected=true exact_bytes={} synthetic_input=true physical_pen=false present=false",actual.len());
                         return Ok(());
                     }
                 }

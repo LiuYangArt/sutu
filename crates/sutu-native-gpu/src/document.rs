@@ -2,8 +2,8 @@ use crate::executor::{Executor, Stamp, Tile, EDGE, MAX_STAMPS_PER_TILE, TILE_BYT
 use half::f16;
 use std::{collections::BTreeMap, fmt, sync::Arc};
 use sutu_native_engine::{
-    for_each_stamp, rasterize_cpu, Candidate, CanvasSize, Complete, Engine, EngineError, Job,
-    Limits, Point, SaveResult, Snapshot, Source, Stroke, TileCoord, TileData,
+    for_each_stroke_stamp, rasterize_cpu, Candidate, CanvasSize, Complete, Engine, EngineError,
+    Job, Limits, Point, SaveResult, Snapshot, Source, Stroke, TileCoord, TileData,
 };
 
 /// Immutable GPU tile reference. Equality is handle identity, not a pixel readback.
@@ -41,14 +41,11 @@ impl TileData for GpuTile {
 }
 
 type Plan = BTreeMap<TileCoord, Vec<Stamp>>;
-fn plan(job: &Job<GpuTile>) -> Result<Plan, EngineError> {
-    let stroke = job.stroke();
-    let size = job.snapshot().size();
-    let limits = job.limits();
+fn plan(stroke: &Stroke, size: CanvasSize, limits: Limits) -> Result<Plan, EngineError> {
     let color = stroke.color.map(|v| f32::from(v) / 255.0);
     let mut result = Plan::new();
     let mut work = 0u64;
-    for_each_stamp(job, |x, y, pressure| {
+    for_each_stroke_stamp(stroke, |x, y, pressure| {
         work = work.checked_add(1).ok_or(EngineError::BudgetExceeded)?;
         if work > limits.max_raster_work {
             return Err(EngineError::BudgetExceeded);
@@ -111,23 +108,30 @@ pub(crate) fn execute(
     gpu: &Executor,
     job: &Job<GpuTile>,
 ) -> Result<Candidate<GpuTile>, EngineError> {
+    let changed = paint_tiles(gpu, job.snapshot(), job.stroke(), job.limits())?;
+    Ok(job.candidate(changed))
+}
+
+pub(crate) fn paint_tiles(
+    gpu: &Executor,
+    snapshot: &Snapshot<GpuTile>,
+    stroke: &Stroke,
+    limits: Limits,
+) -> Result<BTreeMap<TileCoord, GpuTile>, EngineError> {
     if gpu.is_lost() {
         return Err(EngineError::DeviceLost);
     }
-    let plan = plan(job)?;
+    let plan = plan(stroke, snapshot.size(), limits)?;
     let missing = plan
         .keys()
-        .filter(|&coord| job.snapshot().tile(*coord).is_none())
+        .filter(|&coord| snapshot.tile(*coord).is_none())
         .count();
-    if job.snapshot().tile_count().saturating_add(missing) > job.limits().max_tiles
+    if snapshot.tile_count().saturating_add(missing) > limits.max_tiles
         || plan.len().saturating_add(usize::from(missing != 0)) > gpu.available_tiles()
     {
         return Err(EngineError::BudgetExceeded);
     }
-    let size = [
-        job.snapshot().size().width(),
-        job.snapshot().size().height(),
-    ];
+    let size = [snapshot.size().width(), snapshot.size().height()];
     let fail = |_| {
         if gpu.is_lost() {
             EngineError::DeviceLost
@@ -138,7 +142,7 @@ pub(crate) fn execute(
     let mut changed = BTreeMap::new();
     for (coord, stamps) in plan {
         let blank;
-        let base = match job.snapshot().tile(coord) {
+        let base = match snapshot.tile(coord) {
             Some(tile) => tile.0.as_ref(),
             None => {
                 blank = gpu.blank([coord.0 * EDGE, coord.1 * EDGE]).map_err(fail)?;
@@ -149,7 +153,7 @@ pub(crate) fn execute(
         let tile = gpu.finish(pending).map_err(fail)?;
         changed.insert(coord, GpuTile(Arc::new(tile)));
     }
-    Ok(job.candidate(changed))
+    Ok(changed)
 }
 
 pub(crate) fn cold_rgba8(
@@ -258,6 +262,7 @@ pub fn run_gpu_document_probe() -> Result<(), Box<dyn std::error::Error>> {
     )?;
     let final_bytes = cold_rgba8(&gpu, &e.snapshot())?;
     crate::display_proof::verify(&gpu, &empty, &e.snapshot())?;
+    crate::preview_proof::verify(&gpu)?;
     for (i, value) in [a, b].into_iter().enumerate() {
         cpu.submit((i + 1) as u64, i as u64, Source::Human, value)?;
         let job = cpu.job((i + 1) as u64)?;

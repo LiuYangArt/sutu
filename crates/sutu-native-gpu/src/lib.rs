@@ -13,7 +13,7 @@ pub use document::{run_gpu_document_probe, GpuTile};
 #[cfg(all(windows, feature = "runtime"))]
 mod worker;
 #[cfg(all(windows, feature = "runtime"))]
-pub use worker::{GpuCompletion, GpuWorker};
+pub use worker::{GpuCompletion, GpuPreviewCompletion, GpuWorker};
 
 #[cfg(all(windows, feature = "runtime"))]
 mod display;
@@ -26,3 +26,11 @@ mod surface;
 mod surface_proof;
 #[cfg(all(windows, feature = "runtime"))]
 pub use surface_proof::run_hidden_surface_probe;
+
+#[cfg(all(windows, feature = "runtime"))]
+mod preview;
+#[cfg(all(windows, feature = "runtime"))]
+pub use preview::PreviewFrame;
+
+#[cfg(all(windows, feature = "runtime"))]
+mod preview_proof;

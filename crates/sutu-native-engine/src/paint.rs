@@ -100,9 +100,14 @@ pub fn rasterize_cpu(job: &Job) -> Result<Candidate, EngineError> {
 /// Traverse the same ordered, uncoalesced integer trajectory for CPU and GPU.
 pub fn for_each_stamp<T: TileData>(
     job: &Job<T>,
+    stamp: impl FnMut(u32, u32, u16) -> Result<(), EngineError>,
+) -> Result<(), EngineError> {
+    for_each_stroke_stamp(job.stroke(), stamp)
+}
+pub fn for_each_stroke_stamp(
+    stroke: &crate::Stroke,
     mut stamp: impl FnMut(u32, u32, u16) -> Result<(), EngineError>,
 ) -> Result<(), EngineError> {
-    let stroke = job.stroke();
     let first = *stroke.points.first().ok_or(EngineError::InvalidStroke)?;
     stamp(first.x, first.y, first.pressure)?;
     for pair in stroke.points.windows(2) {
