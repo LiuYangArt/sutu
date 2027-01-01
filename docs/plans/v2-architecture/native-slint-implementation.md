@@ -55,3 +55,11 @@
 ## UI 元素库（设计已确定，实施待 UI 阶段）
 
 复用现版 UI 归类后先建统一 Slint 元素库，实现正式面板与 Dev Mode 菜单中的 UI Element Library 展厅共同引用同一元素、主题及交互。具体分类、隔离、验收见 [原生 UI 元素库](native-ui-element-library.md)。不改变当前 GPU / 事务阶段的顺序。
+
+## 第五轮 · 硬件 GPU tile 执行器（Windows 本机）
+
+- `sutu-native-gpu` 默认无 GPU 实现，host 显式 `--features gpu-runtime` 才链接固定 wgpu 30.0.2；Windows 本阶段只启用 dx12/std/wgsl，不启 GLES/Vulkan/WebGPU/Metal。Mac GPU 未接，默认核心跨端不受 GPU 后端限制。真实 GPU 启动拒绝 CPU 软件 adapter。编译发现 gpu-allocator 0.28.0 的宽版本区间选了 WinTab 的 Windows 0.56 导致 D3D12 类型不兼容；精确锁定 allocator→Windows 0.62.2 与 wgpu-hal 同版本，现有 input/WinTab/host 0.56 不变，锁与 feature audit 验证。
+- 私有 GPU RGBA16F tile 256×256（524288 字节）与每设备身份绑定；单 tile 每次新候选，不覆盖旧纹理，上限 2048 stamp，f32 寄存器按输入顺序 accumulate，到笔画末尾仅一次 quantize 写新 texture。finish 等指定 GPU submission fence，paint/finish 不做像素 map；独立验证路径显式 readback。此轮尚未接文档 sequencer、实际 GPU residency/预算、长笔画分桶/多批合并或 Win32 surface；不能把离屏结果冒充生产性能。
+- 真实 RTX 5090 / DX12：跨 2×2 tile 的 24 个固定 stamp 与第二笔对照，RGBA16F 对独立 CPU premultiplied 参考共比对 2,097,152 个通道值，覆盖 6,827 像素，最大绝对误差 0.00065917（预设阈值 0.001），旧 base 不变、两笔一致，超 2048/空列表拒绝。本测试不是实体数位板或真实 Present，也未测高负载 P95/P99。证据 `artifacts/v2/native-slint/gpu-tile-proof-20270101-055408/{hardware.txt,build-audit.json,gpu-features.txt}`。复验 `cargo run --offline --locked -p sutu-native-host --features gpu-runtime -- --gpu-tile-probe`。
+- 默认 workspace 58 项通过，GPU crate 和 host 各严格 Clippy 通过；`native-build-audit.mjs --gpu --panel` 通过依赖边界，但共享 target 累计 3238.9 MiB > 2048 MiB 软阈值；含调试/Clippy/Slint/笔刷/首次 GPU 失败与重编缓存，锁 165 包并非实际默认编译量，无 release 数据。新 GitHub-hosted Windows cost workflow 用独立临时 target（不在用户电脑产生第二套 target）测同 profile 的 core/GPU host release 字节、冷/热 build、Cargo timings、feature graph、cache 大小，以及独立 Slint panel 原型 release；不是最终安装包。此项 CI 结果待确认，不抬高预算或清已有缓存。此前 panel CI 仅 audit 因缺 autocfg 冷缓存失败，f9bc2a9e 修复按锁预热完整默认树，Windows panel 53096283472 已通过。
+- 下一步：复用 CPU 引擎的 ticket、device generation 与版本校验，使 GPU tile handle 成为 GPU 文档根的权威引用（保留 CPU 测试/降级参考），接入 stamp planner 和有界工作队列，确保全笔发布不发生部分可见、失败候选不污染历史；随后验证撤销/重做与实际显示，不在 UI 线程 wait/readback。

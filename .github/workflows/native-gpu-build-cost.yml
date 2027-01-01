@@ -1,0 +1,43 @@
+name: Native GPU build cost
+
+on:
+  push:
+    branches: ["v2/native-slint"]
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "crates/sutu-native-gpu/**"
+      - "crates/sutu-native-host/**"
+      - "scripts/v2/native-gpu-build-cost.ps1"
+      - ".github/workflows/native-gpu-build-cost.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-gpu-build-cost-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cost:
+    if: github.ref == 'refs/heads/v2/native-slint'
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - shell: pwsh
+        run: cargo clippy --locked -p sutu-native-host --features gpu-runtime --all-targets -- -D warnings
+      - shell: pwsh
+        run: cargo clippy --locked -p sutu-native-gpu --features runtime --all-targets -- -D warnings
+      - shell: pwsh
+        run: ./scripts/v2/native-gpu-build-cost.ps1
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: native-build-cost
+          path: artifacts/v2/native-build-cost
+          retention-days: 14

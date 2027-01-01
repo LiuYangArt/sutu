@@ -1,0 +1,14 @@
+[package]
+name = "sutu-native-gpu"
+version = "0.1.0"
+edition = "2021"
+rust-version.workspace = true
+publish = false
+
+[features]
+default = []
+runtime = ["dep:wgpu", "dep:half"]
+
+[target.'cfg(windows)'.dependencies]
+wgpu = { version = "=30.0.2", default-features = false, features = ["std", "dx12", "wgsl"], optional = true }
+half = { version = "2.7", default-features = false, optional = true }

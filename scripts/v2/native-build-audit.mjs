@@ -14,7 +14,7 @@ if (relative(meta.target_directory) !== 'target') {
 }
 
 const names = new Set(meta.packages.map((p) => p.name));
-const required = ['sutu-input', 'sutu-core-formats', 'sutu-native-engine', 'sutu-native-storage', 'sutu-native-host', 'sutu-native-protocol'];
+const required = ['sutu-input', 'sutu-core-formats', 'sutu-native-engine', 'sutu-native-storage', 'sutu-native-host', 'sutu-native-protocol', 'sutu-native-gpu'];
 for (const name of required) {
   if (!names.has(name)) throw new Error('Missing native workspace member: ' + name);
 }
@@ -31,6 +31,20 @@ if (/^\s*(tauri(?:-[\w-]+)?|webview2(?:-[\w-]+)?|wry|sutu-abr-wasm|sutu-formats-
   throw new Error('Native dependency graph contains the legacy host or WASM runtime.');
 }
 
+if (/^\s*wgpu(?:-[\w-]+)? v/m.test(depTree)) {
+  throw new Error('Default native workspace unexpectedly compiles the GPU runtime.');
+}
+const gpuInfo = {};
+if (process.argv.includes('--gpu')) {
+  if (process.platform !== 'win32') throw new Error('Native GPU runtime is currently Windows only.');
+  const graph = run('cargo', ['tree', '--offline', '--locked', '-p', 'sutu-native-host', '--features','gpu-runtime','-e','features']);
+  const features = [...new Set([...graph.matchAll(/\bwgpu feature "([^"]+)"/g)].map(m => m[1]))].sort();
+  if (features.join(',') !== 'dx12,std,wgsl') throw new Error('Unreviewed wgpu features: ' + features.join(','));
+  const oldWindows = run('cargo', ['tree', '--offline','--locked','-p','sutu-native-host','--features','gpu-runtime','-i','windows@0.56.0']);
+  if (oldWindows.includes('gpu-allocator')) throw new Error('GPU allocator must use the same Windows crate as wgpu-hal.');
+  gpuInfo.gpuFeatures = features;
+  gpuInfo.defaultGpuRuntime = false;
+}
 const tracked = run('git', ['ls-files', '-z']).split('\0');
 if (tracked.some((p) => /^(target\/|crates\/sutu-(?:input|native-[^/]+)\/target\/)/.test(p))) {
   throw new Error('Native build output is tracked by Git.');
@@ -91,6 +105,7 @@ if (targetBytes > budget) console.warn('Native target exceeds the current review
 const lock = readFileSync(path.join(root, 'Cargo.lock'), 'utf8');
 console.log(JSON.stringify({
   ...panelInfo,
+  ...gpuInfo,
   workspace: required,
   lockPackageCount: (lock.match(/^\[\[package\]\]/gm) ?? []).length,
   targetMiB: Math.round(targetBytes / 1024 / 1024 * 10) / 10,

@@ -1,0 +1,292 @@
+use std::{
+    future::Future,
+    sync::Arc,
+    task::{Context, Poll, Wake, Waker},
+    thread,
+    time::Duration,
+};
+use wgpu::util::DeviceExt;
+
+pub(crate) const EDGE: u32 = 256;
+pub(crate) const TILE_BYTES: u64 = EDGE as u64 * EDGE as u64 * 8;
+const MAX_STAMPS_PER_TILE: usize = 2048;
+const TIMEOUT: Duration = Duration::from_secs(30);
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+struct ThreadWake(thread::Thread);
+impl Wake for ThreadWake {
+    fn wake(self: Arc<Self>) {
+        self.0.unpark();
+    }
+}
+fn await_native<F: Future>(f: F) -> F::Output {
+    let waker = Waker::from(Arc::new(ThreadWake(thread::current())));
+    let mut context = Context::from_waker(&waker);
+    let mut future = std::pin::pin!(f);
+    loop {
+        match future.as_mut().poll(&mut context) {
+            Poll::Ready(value) => return value,
+            Poll::Pending => thread::park(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Stamp {
+    pub center: [f32; 2],
+    pub radius: f32,
+    pub opacity: f32,
+    pub color: [f32; 4],
+}
+impl Stamp {
+    fn valid(self) -> bool {
+        self.center
+            .into_iter()
+            .all(|v| v.is_finite() && (0.0..15000.0).contains(&v))
+            && self.radius.is_finite()
+            && (0.0..=2500.0).contains(&self.radius)
+            && (0.0..=1.0).contains(&self.opacity)
+            && self.color.into_iter().all(|v| (0.0..=1.0).contains(&v))
+    }
+    fn append_bytes(self, bytes: &mut Vec<u8>) {
+        for value in self
+            .center
+            .into_iter()
+            .chain([self.radius, self.opacity])
+            .chain(self.color)
+        {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+    }
+}
+
+// Private texture handles prevent upstream callers from overwriting a snapshot's tile.
+pub(crate) struct Tile {
+    texture: wgpu::Texture,
+    origin: [u32; 2],
+    device: Arc<()>,
+}
+pub(crate) struct PendingTile {
+    tile: Tile,
+    submission: wgpu::SubmissionIndex,
+}
+pub(crate) struct Executor {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    pipeline: wgpu::ComputePipeline,
+    identity: Arc<()>,
+    pub info: wgpu::AdapterInfo,
+}
+
+impl Executor {
+    pub fn new() -> Result<Self> {
+        let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
+        desc.backends = wgpu::Backends::DX12;
+        let instance = wgpu::Instance::new(desc);
+        let adapter = await_native(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            force_fallback_adapter: false,
+            compatible_surface: None,
+            ..Default::default()
+        }))?;
+        let info = adapter.get_info();
+        if info.device_type == wgpu::DeviceType::Cpu || info.backend != wgpu::Backend::Dx12 {
+            return Err("physical DX12 adapter required for hardware evidence".into());
+        }
+        let (device, queue) = await_native(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("Sutu native GPU"),
+            ..Default::default()
+        }))?;
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("ordered tile stamp"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("stamp.wgsl").into()),
+        });
+        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("RGBA16F tile"),
+            layout: None,
+            module: &shader,
+            entry_point: Some("paint"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        if let Some(error) = await_native(scope.pop()) {
+            return Err(error.into());
+        }
+        Ok(Self {
+            device,
+            queue,
+            pipeline,
+            identity: Arc::new(()),
+            info,
+        })
+    }
+
+    pub fn blank(&self, origin: [u32; 2]) -> Result<Tile> {
+        if origin.into_iter().any(|v| v % EDGE != 0 || v >= 15000) {
+            return Err("invalid tile origin".into());
+        }
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Sutu immutable tile"),
+            size: extent(),
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::STORAGE_BINDING
+                | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        Ok(Tile {
+            texture,
+            origin,
+            device: self.identity.clone(),
+        })
+    }
+
+    fn owns(&self, tile: &Tile) -> Result<()> {
+        if !Arc::ptr_eq(&tile.device, &self.identity) {
+            return Err("stale or foreign GPU device".into());
+        }
+        Ok(())
+    }
+
+    // On an executor worker, not the UI/input thread. No pixel mapping on this path.
+    pub fn paint(&self, base: &Tile, stamps: &[Stamp]) -> Result<PendingTile> {
+        self.owns(base)?;
+        if stamps.is_empty()
+            || stamps.len() > MAX_STAMPS_PER_TILE
+            || stamps.iter().any(|s| !s.valid())
+        {
+            return Err("invalid or over-budget stamp list".into());
+        }
+        let candidate = self.blank(base.origin)?;
+        let mut stamp_bytes = Vec::with_capacity(stamps.len() * 32);
+        for stamp in stamps {
+            stamp.append_bytes(&mut stamp_bytes);
+        }
+        let params: Vec<u8> = [base.origin[0], base.origin[1], stamps.len() as u32, 0]
+            .into_iter()
+            .flat_map(u32::to_le_bytes)
+            .collect();
+        let input = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("ordered stamps"),
+                contents: &stamp_bytes,
+                usage: wgpu::BufferUsages::STORAGE,
+            });
+        let uniform = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("tile parameters"),
+                contents: &params,
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+        let base_view = base.texture.create_view(&Default::default());
+        let output_view = candidate.texture.create_view(&Default::default());
+        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("tile candidate inputs"),
+            layout: &self.pipeline.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&base_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&output_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: input.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: uniform.as_entire_binding(),
+                },
+            ],
+        });
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        {
+            let mut pass = encoder.begin_compute_pass(&Default::default());
+            pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(0, &group, &[]);
+            pass.dispatch_workgroups(EDGE / 8, EDGE / 8, 1);
+        }
+        let submission = self.queue.submit([encoder.finish()]);
+        Ok(PendingTile {
+            tile: candidate,
+            submission,
+        })
+    }
+
+    // A result can only cross the document publication boundary after a GPU fence.
+    pub fn finish(&self, pending: PendingTile) -> Result<Tile> {
+        self.owns(&pending.tile)?;
+        self.wait(pending.submission)?;
+        Ok(pending.tile)
+    }
+
+    fn wait(&self, submission: wgpu::SubmissionIndex) -> Result<()> {
+        self.device.poll(wgpu::PollType::Wait {
+            submission_index: Some(submission),
+            timeout: Some(TIMEOUT),
+        })?;
+        Ok(())
+    }
+
+    /// Explicit validation-only readback, never used by paint or finish.
+    pub fn readback_for_validation(&self, tile: &Tile) -> Result<Vec<u16>> {
+        self.owns(tile)?;
+        let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("validation staging"),
+            size: TILE_BYTES,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: &tile.texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(EDGE * 8),
+                    rows_per_image: Some(EDGE),
+                },
+            },
+            extent(),
+        );
+        let submission = self.queue.submit([encoder.finish()]);
+        let slice = buffer.slice(..);
+        let (send, receive) = std::sync::mpsc::sync_channel(1);
+        slice.map_async(wgpu::MapMode::Read, move |result| {
+            let _ = send.send(result);
+        });
+        self.wait(submission)?;
+        receive.recv_timeout(TIMEOUT)??;
+        let bytes = slice.get_mapped_range()?;
+        let (pairs, remainder) = bytes.as_chunks::<2>();
+        if !remainder.is_empty() {
+            return Err("unaligned GPU staging data".into());
+        }
+        let result = pairs.iter().copied().map(u16::from_le_bytes).collect();
+        drop(bytes);
+        buffer.unmap();
+        Ok(result)
+    }
+}
+fn extent() -> wgpu::Extent3d {
+    wgpu::Extent3d {
+        width: EDGE,
+        height: EDGE,
+        depth_or_array_layers: 1,
+    }
+}
