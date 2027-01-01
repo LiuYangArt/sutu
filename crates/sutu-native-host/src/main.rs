@@ -4,16 +4,46 @@ mod gpu_host_probe;
 mod gpu_recovery_worker_probe;
 mod panel_probe;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(all(windows, feature = "gpu-psd-copy"))]
+    if std::env::args().nth(1).as_deref() == Some("--hidden-live-psd-copy-probe") {
+        return sutu_native_host::windows_capture::run_hidden_live_psd_copy_probe();
+    }
     #[cfg(all(windows, feature = "gpu-recovery"))]
     if std::env::args().nth(1).as_deref() == Some("--native-paint") {
         let path = std::env::args_os()
             .nth(2)
             .ok_or("expected new internal recovery file path")?;
-        if std::env::args().nth(3).as_deref() == Some("--panel") {
-            let panel = std::env::args_os()
-                .nth(4)
-                .ok_or("expected native panel executable")?;
-            let dev = std::env::args().any(|arg| arg == "--dev-mode");
+        let mut args = std::env::args_os().skip(3);
+        let mut panel = None;
+        let mut export = None;
+        let mut dev = false;
+        while let Some(flag) = args.next() {
+            match flag.to_str() {
+                Some("--panel") if panel.is_none() => {
+                    panel = Some(args.next().ok_or("expected panel executable")?)
+                }
+                Some("--export-copy") if export.is_none() => {
+                    export = Some(args.next().ok_or("expected new PSD compatibility target")?)
+                }
+                Some("--dev-mode") => dev = true,
+                _ => return Err("unknown or duplicate native-paint option".into()),
+            }
+        }
+        if let Some(target) = export {
+            #[cfg(feature = "gpu-psd-copy")]
+            return sutu_native_host::windows_capture::run_native_paint_with_export(
+                path.into(),
+                panel.map(Into::into),
+                dev,
+                target.into(),
+            );
+            #[cfg(not(feature = "gpu-psd-copy"))]
+            {
+                let _ = target;
+                return Err("PSD copy requires gpu-psd-copy feature".into());
+            }
+        }
+        if let Some(panel) = panel {
             return sutu_native_host::windows_capture::run_native_paint_with_panel(
                 path.into(),
                 panel.into(),
@@ -21,6 +51,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             );
         }
         return sutu_native_host::windows_capture::run_native_paint(path.into());
+    }
+    #[cfg(all(windows, feature = "gpu-psd-copy"))]
+    if std::env::args().nth(1).as_deref() == Some("--hidden-native-psd-window-probe") {
+        return sutu_native_host::windows_capture::run_hidden_native_psd_window_probe();
     }
     #[cfg(all(windows, feature = "gpu-recovery"))]
     if std::env::args().nth(1).as_deref() == Some("--hidden-native-panel-window-probe") {

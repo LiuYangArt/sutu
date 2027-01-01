@@ -33,3 +33,8 @@ pub use live_display::SubmittedFrame;
 mod live_recovery;
 #[cfg(all(windows, feature = "gpu-recovery"))]
 pub use live_recovery::LiveRecovery;
+
+#[cfg(all(windows, feature = "gpu-psd-copy"))]
+mod live_psd_copy;
+#[cfg(all(windows, feature = "gpu-psd-copy"))]
+pub use live_psd_copy::{CopyReceipt, CopyToken, LivePsdCopy};

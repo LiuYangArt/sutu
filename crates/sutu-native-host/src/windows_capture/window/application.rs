@@ -1,6 +1,5 @@
 //! First native canvas application entry. The HWND owns only capture and
 //! message dispatch; LiveCanvas owns document, GPU and recovery receipts.
-use super::worker_probe::{batch, fixture};
 use crate::{CanvasGeometry, CloseGuard, CloseState, LiveCanvas, LiveRecovery};
 use std::{
     path::PathBuf,
@@ -15,38 +14,13 @@ use windows::Win32::{
 };
 mod lifetime;
 mod panel_bridge;
-use lifetime::{placement, post, run, title, Context, Event, CANCEL, CONFIRM, PANEL_WAKE, WAKE};
+mod probe;
+use lifetime::{placement, run, title, Context, Event, PANEL_WAKE, WAKE};
 use panel_bridge::{PanelBridge, PanelLaunch};
+use probe::{run_hidden, HiddenProbe};
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const SIZE: [u32; 2] = [1024, 768];
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Probe {
-    Start,
-    First,
-    Cancelled,
-    Resizing,
-    Second,
-    Finished,
-}
-fn admit_fixture(
-    live: &mut LiveCanvas,
-    gpu: &GpuWorker,
-    ctx: &Context,
-    range: std::ops::Range<usize>,
-) -> Result<()> {
-    let origin = live.geometry().placement().screen_origin;
-    for (message, mut points) in fixture().into_iter().skip(range.start).take(range.len()) {
-        for p in &mut points {
-            p.screen_x += origin[0] as i32;
-            p.screen_y += origin[1] as i32;
-            p.raw_screen_x += origin[0] as i32;
-            p.raw_screen_y += origin[1] as i32;
-        }
-        live.accept(gpu, ctx.epoch.get(), batch(message, points))?;
-    }
-    Ok(())
-}
 struct Application {
     live: LiveCanvas,
     recovery: LiveRecovery,
@@ -57,6 +31,12 @@ struct Application {
     frozen: Option<String>,
     frozen_close: bool,
     panel: Option<PanelBridge>,
+    #[cfg(feature = "gpu-psd-copy")]
+    copy: Option<crate::LivePsdCopy>,
+    #[cfg(feature = "gpu-psd-copy")]
+    copy_target: Option<PathBuf>,
+    #[cfg(feature = "gpu-psd-copy")]
+    copy_status: Option<String>,
 }
 impl Application {
     fn create(
@@ -64,6 +44,7 @@ impl Application {
         gpu: &GpuWorker,
         path: PathBuf,
         launch: Option<PanelLaunch>,
+        export: Option<PathBuf>,
     ) -> Result<Self> {
         let geom = CanvasGeometry::new(1, placement(hwnd)?).map_err(|e| format!("{e:?}"))?;
         let live = LiveCanvas::new(
@@ -88,7 +69,26 @@ impl Application {
             frozen: None,
             frozen_close: false,
             panel: None,
+            #[cfg(feature = "gpu-psd-copy")]
+            copy: None,
+            #[cfg(feature = "gpu-psd-copy")]
+            copy_target: export.clone(),
+            #[cfg(feature = "gpu-psd-copy")]
+            copy_status: None,
         };
+        #[cfg(feature = "gpu-psd-copy")]
+        if export.is_some() {
+            let hwnd_value = hwnd.0;
+            app.copy = Some(crate::LivePsdCopy::start(
+                RecoveryBudget::default(),
+                128 * 1024 * 1024,
+                move || {
+                    unsafe { PostMessageW(HWND(hwnd_value), WAKE, WPARAM(0), LPARAM(0)) }.is_ok()
+                },
+            )?);
+        }
+        #[cfg(not(feature = "gpu-psd-copy"))]
+        let _ = export;
         if let Some(launch) = launch {
             let hwnd_value = hwnd.0;
             let mut bridge = PanelBridge::start(launch, move || {
@@ -104,7 +104,7 @@ impl Application {
         let d = self.live.durability();
         if let Some(error) = &self.frozen {
             let action = if self.frozen_close {
-                "Enter: close without further recovery; existing checkpoint retained | Esc: cancel"
+                "Enter: close without further recovery; a pending copy may fail; existing checkpoint retained | Esc: cancel"
             } else {
                 "Input frozen; close to review exit"
             };
@@ -144,6 +144,28 @@ impl Application {
             .or(self.capture_warning.as_deref())
             .unwrap_or("");
         let next = format!("Sutu Native Canvas prototype | {status} {warning}");
+        #[cfg(feature = "gpu-psd-copy")]
+        let mut next = next;
+        #[cfg(feature = "gpu-psd-copy")]
+        if let Some(copy) = &self.copy {
+            let detail = if copy.is_pending() {
+                "PSD compatibility copy pending".into()
+            } else if let Some(receipt) = copy.last_receipt() {
+                match &receipt.result {
+                    Ok(_) => format!("PSD copy rev{} written (not Save)", receipt.token.revision),
+                    Err(error) => format!("PSD copy failed: {error}"),
+                }
+            } else {
+                "F8: export new PSD compatibility copy (not Save)".into()
+            };
+            next.push_str(" | ");
+            next.push_str(&detail);
+            if let Some(warning) = &self.copy_status {
+                next.push_str(" | ");
+                next.push_str(warning);
+            }
+        }
+
         if self.last_title != next {
             title(hwnd, &next)?;
             self.last_title = next;
@@ -180,7 +202,38 @@ impl Application {
         }
         Ok(())
     }
+    #[cfg(feature = "gpu-psd-copy")]
+    fn request_copy(&mut self, gpu: &GpuWorker) -> Result<()> {
+        if !self.started || !self.close.admits_input() || self.live.state().drawing {
+            self.copy_status = Some("Finish the current stroke before exporting".into());
+            return Ok(());
+        }
+        if let (Some(copy), Some(target)) = (&mut self.copy, &self.copy_target) {
+            match copy.request(self.live.snapshot(), target.clone()) {
+                Ok(_) => {
+                    self.copy_status = None;
+                    copy.refresh(gpu)?;
+                }
+                Err(error) => self.copy_status = Some(error.to_string()),
+            }
+        }
+        Ok(())
+    }
+    fn copy_pending(&self) -> bool {
+        #[cfg(feature = "gpu-psd-copy")]
+        {
+            self.copy.as_ref().is_some_and(|c| c.is_pending())
+        }
+        #[cfg(not(feature = "gpu-psd-copy"))]
+        {
+            false
+        }
+    }
     fn advance(&mut self, hwnd: HWND, gpu: &GpuWorker) -> Result<bool> {
+        #[cfg(feature = "gpu-psd-copy")]
+        if let Some(copy) = self.copy.as_mut() {
+            copy.refresh(gpu)?;
+        }
         self.recovery.refresh(&mut self.live, gpu)?;
         if self.live.edit_failure().is_some() {
             self.close
@@ -193,7 +246,7 @@ impl Application {
         )?;
         self.update_title(hwnd)?;
         self.publish_panel();
-        Ok(matches!(self.close.state(), CloseState::Ready { .. }))
+        Ok(matches!(self.close.state(), CloseState::Ready { .. }) && !self.copy_pending())
     }
     fn event(&mut self, event: Event, hwnd: HWND, ctx: &Context, gpu: &GpuWorker) -> Result<bool> {
         if self.frozen.is_some() {
@@ -210,9 +263,15 @@ impl Application {
         }
         match event {
             Event::PanelWake => self.panel_wake(gpu)?,
+            #[cfg(feature = "gpu-psd-copy")]
+            Event::ExportCopy => self.request_copy(gpu)?,
             Event::Wake => {
                 self.live.gpu_wake(gpu)?;
-                self.recovery.wake(&mut self.live, gpu)?;
+                #[cfg(feature = "gpu-psd-copy")]
+                if let Some(copy) = self.copy.as_mut() {
+                    copy.poll(gpu)?;
+                }
+                self.recovery.poll(&mut self.live, gpu)?;
                 if !self.started && self.recovery.is_ready() {
                     self.started = true;
                     ctx.input.set(self.close.admits_input());
@@ -278,6 +337,7 @@ struct RunOptions {
     path: PathBuf,
     hidden: bool,
     launch: Option<PanelLaunch>,
+    export: Option<PathBuf>,
 }
 fn run_loop(
     hwnd: HWND,
@@ -291,8 +351,9 @@ fn run_loop(
         path,
         hidden,
         launch,
+        export,
     } = options;
-    let mut probe = Probe::Start;
+    let mut probe = HiddenProbe::default();
     let mut msg = MSG::default();
     loop {
         let status = unsafe { GetMessageW(&mut msg, None, 0, 0) }.0;
@@ -336,70 +397,24 @@ fn run_loop(
                 };
                 if close {
                     if hidden {
-                        if probe != Probe::Finished
-                            || owner.live.durability().recoverable != Some(2)
-                            || owner.live.durability().saved.is_some()
-                            || owner.live.state().undo != 2
-                            || owner.live.geometry().revision() <= 1
-                            || (launch.is_some() && owner.live.state().brush_size != 100)
-                            || unsafe { IsWindowVisible(hwnd).as_bool() }
-                        {
-                            return Err("hidden native application close state mismatch".into());
-                        }
-                        println!("PASS native application HWND: two close intents deduplicated; Cancel resumed input; resize fence=true; exact recovery rev2; saved=None; undo=2; hidden=true");
+                        probe.verify(owner, hwnd, launch.is_some(), export.is_some())?;
                     }
                     return Ok(());
                 }
                 if hidden {
-                    match (probe, owner.close.state()) {
-                        (Probe::Start, CloseState::Open)
-                            if owner.started
-                                && (launch.is_none() || owner.live.state().brush_size == 100) =>
-                        {
-                            admit_fixture(&mut owner.live, gpu, ctx, 0..3)?;
-                            post(hwnd, WM_CLOSE, 0)?;
-                            post(hwnd, WM_CLOSE, 0)?;
-                            probe = Probe::First;
-                        }
-                        (Probe::First, CloseState::Choose { revision: 1 }) => {
-                            post(hwnd, WM_KEYDOWN, CANCEL)?;
-                            probe = Probe::Cancelled;
-                        }
-                        (Probe::Cancelled, CloseState::Open) => {
-                            unsafe {
-                                SetWindowPos(
-                                    hwnd,
-                                    HWND(0),
-                                    0,
-                                    0,
-                                    700,
-                                    500,
-                                    SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
-                                )?;
-                            }
-                            probe = Probe::Resizing;
-                        }
-                        (Probe::Resizing, CloseState::Open)
-                            if owner.live.geometry().revision() > 1 =>
-                        {
-                            admit_fixture(&mut owner.live, gpu, ctx, 3..6)?;
-                            post(hwnd, WM_CLOSE, 0)?;
-                            post(hwnd, WM_CLOSE, 0)?;
-                            probe = Probe::Second;
-                        }
-                        (Probe::Second, CloseState::Choose { revision: 2 }) => {
-                            post(hwnd, WM_KEYDOWN, CONFIRM)?;
-                            probe = Probe::Finished;
-                        }
-                        _ => {}
-                    }
+                    probe.advance(owner, hwnd, ctx, gpu, launch.is_some(), export.is_some())?;
                 }
             } else {
                 match event {
                     Event::Wake => {
                         if gpu.poll_ready()?.is_some() {
-                            let mut owner =
-                                Application::create(hwnd, gpu, path.clone(), launch.clone())?;
+                            let mut owner = Application::create(
+                                hwnd,
+                                gpu,
+                                path.clone(),
+                                launch.clone(),
+                                export.clone(),
+                            )?;
                             owner.live.fence(gpu, ctx.epoch.get())?;
                             ctx.placement.set(Some(owner.live.geometry().placement()));
                             if !hidden {
@@ -419,7 +434,7 @@ fn run_loop(
     }
 }
 pub fn run_native_paint(path: PathBuf) -> Result<()> {
-    run(path, false, None)
+    run(path, false, None, None)
 }
 pub fn run_native_paint_with_panel(path: PathBuf, panel: PathBuf, dev_mode: bool) -> Result<()> {
     run(
@@ -430,48 +445,49 @@ pub fn run_native_paint_with_panel(path: PathBuf, panel: PathBuf, dev_mode: bool
             dev_mode,
             probe: false,
         }),
+        None,
     )
 }
+#[cfg(feature = "gpu-psd-copy")]
+pub fn run_native_paint_with_export(
+    path: PathBuf,
+    panel: Option<PathBuf>,
+    dev_mode: bool,
+    target: PathBuf,
+) -> Result<()> {
+    if !target.is_absolute()
+        || !target
+            .extension()
+            .and_then(|v| v.to_str())
+            .is_some_and(|s| s.eq_ignore_ascii_case("psd"))
+    {
+        return Err("explicit absolute .psd compatibility copy target required".into());
+    }
+    run(
+        path,
+        false,
+        panel.map(|path| PanelLaunch {
+            path,
+            dev_mode,
+            probe: false,
+        }),
+        Some(target),
+    )
+}
+#[cfg(feature = "gpu-psd-copy")]
+pub fn run_hidden_native_psd_window_probe() -> Result<()> {
+    run_hidden(None, true)
+}
 pub fn run_hidden_native_window_probe() -> Result<()> {
-    run_hidden(None)
+    run_hidden(None, false)
 }
 pub fn run_hidden_native_panel_window_probe(panel: PathBuf) -> Result<()> {
-    run_hidden(Some(PanelLaunch {
-        path: panel,
-        dev_mode: false,
-        probe: true,
-    }))
-}
-fn run_hidden(launch: Option<PanelLaunch>) -> Result<()> {
-    use std::time::{SystemTime, UNIX_EPOCH};
-    let n = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
-    let dir = std::env::temp_dir().join(format!(
-        "sutu-native-window-proof-{}-{n}",
-        std::process::id()
-    ));
-    std::fs::create_dir(&dir)?;
-    let path = dir.join("canvas.sqlite");
-    let result = run(path.clone(), true, launch).and_then(|()| {
-        let image = sutu_native_storage::recovery::read_recovery(&path, RecoveryBudget::default())?
-            .ok_or("no recovery")?;
-        if image.head.document != 7 || image.head.revision != 2 || image.tiles.is_empty() {
-            return Err("wrong final recovery".into());
-        }
-        println!(
-            "PASS reopened recovery after GPU/SQLite worker shutdown: rev2, tiles={}, raw_bytes={}",
-            image.tiles.len(),
-            image.tiles.values().map(Vec::len).sum::<usize>()
-        );
-        Ok(())
-    });
-    for name in [
-        "canvas.sqlite",
-        "canvas.sqlite-wal",
-        "canvas.sqlite-shm",
-        "canvas.sqlite-journal",
-    ] {
-        let _ = std::fs::remove_file(dir.join(name));
-    }
-    let _ = std::fs::remove_dir(&dir);
-    result
+    run_hidden(
+        Some(PanelLaunch {
+            path: panel,
+            dev_mode: false,
+            probe: true,
+        }),
+        false,
+    )
 }

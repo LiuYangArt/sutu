@@ -284,6 +284,12 @@ impl HistoryDedup {
     }
 }
 
+#[cfg(feature = "gpu-psd-copy")]
+pub use window::run_hidden_live_psd_copy_probe;
+
+#[cfg(feature = "gpu-psd-copy")]
+pub use window::{run_hidden_native_psd_window_probe, run_native_paint_with_export};
+
 #[cfg(test)]
 mod tests {
     use super::*;

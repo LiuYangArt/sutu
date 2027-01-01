@@ -7,7 +7,10 @@ use sutu_native_storage::recovery::{RecoveryBudget, RecoveryStoreEvent, Recovery
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Pending {
-    Capture(RecoveryToken),
+    Capture {
+        token: RecoveryToken,
+        capture_id: u64,
+    },
     Store(RecoveryToken),
 }
 pub struct LiveRecovery {
@@ -62,12 +65,14 @@ impl LiveRecovery {
         // proceed during the independently scheduled capture or store.
         if !self.ready
             || self.pending.is_some()
+            || worker.capture_pending()
             || live.state().drawing
             || !status.has_unrecoverable_changes()
             || self.failed_revision == Some(status.committed)
         {
             return Ok(());
         }
+        let capture_id = worker.next_capture_id()?;
         let id = self.next_id;
         self.next_id = id.checked_add(1).ok_or("recovery request exhausted")?;
         let token = live.begin_recovery(id, status.committed)?;
@@ -77,16 +82,18 @@ impl LiveRecovery {
             return Err("recovery root changed on owner".into());
         }
         if let Err(error) = worker.dispatch_capture(RecoveryCaptureRequest {
-            id,
+            id: capture_id,
             root,
             budget: self.budget,
         }) {
             live.recovery_done(token, None)?;
-            self.failed_revision = Some(token.revision);
-            self.warning = Some(format!("Recovery capture dispatch: {error:?}"));
+            if error != sutu_native_engine::EngineError::Busy {
+                self.failed_revision = Some(token.revision);
+                self.warning = Some(format!("Recovery capture dispatch: {error:?}"));
+            }
             return Ok(());
         }
-        self.pending = Some(Pending::Capture(token));
+        self.pending = Some(Pending::Capture { token, capture_id });
         Ok(())
     }
     fn fail(&mut self, live: &mut LiveCanvas, token: RecoveryToken, error: String) -> Result<()> {
@@ -98,32 +105,39 @@ impl LiveRecovery {
     }
     /// May be called for coalesced wakeups from either worker.
     pub fn wake(&mut self, live: &mut LiveCanvas, worker: &GpuWorker) -> Result<()> {
-        if let Some(completion) = worker.poll_capture()? {
-            let Some(Pending::Capture(token)) = self.pending else {
-                return Err("unexpected capture receipt".into());
-            };
-            if completion.key.id != token.request
-                || completion.key.document != token.document
-                || completion.key.revision != token.revision
-            {
-                return self.fail(live, token, "capture identity mismatch".into());
-            }
-            match completion.result {
-                Ok(image)
-                    if image.head.document == token.document
-                        && image.head.revision == token.revision =>
+        self.poll(live, worker)?;
+        self.refresh(live, worker)
+    }
+    /// Consume only this owner's own capture. An explicit copy coordinator may
+    /// hold the shared GPU capture slot; neither consumer steals its receipt.
+    pub fn poll(&mut self, live: &mut LiveCanvas, worker: &GpuWorker) -> Result<()> {
+        if let Some(Pending::Capture { token, capture_id }) = self.pending {
+            if let Some(completion) = worker.poll_capture()? {
+                if completion.key.id != capture_id
+                    || completion.key.document != token.document
+                    || completion.key.revision != token.revision
                 {
-                    if let Err(error) = self.store.dispatch(token.request, image) {
-                        return self.fail(
-                            live,
-                            token,
-                            format!("Recovery store dispatch: {error:?}"),
-                        );
-                    }
-                    self.pending = Some(Pending::Store(token));
+                    return self.fail(live, token, "capture identity mismatch".into());
                 }
-                Ok(_) => return self.fail(live, token, "capture image identity mismatch".into()),
-                Err(error) => return self.fail(live, token, error),
+                match completion.result {
+                    Ok(image)
+                        if image.head.document == token.document
+                            && image.head.revision == token.revision =>
+                    {
+                        if let Err(error) = self.store.dispatch(token.request, image) {
+                            return self.fail(
+                                live,
+                                token,
+                                format!("Recovery store dispatch: {error:?}"),
+                            );
+                        }
+                        self.pending = Some(Pending::Store(token));
+                    }
+                    Ok(_) => {
+                        return self.fail(live, token, "capture image identity mismatch".into())
+                    }
+                    Err(error) => return self.fail(live, token, error),
+                }
             }
         }
         let event = if self.store_dead {
@@ -184,7 +198,7 @@ impl LiveRecovery {
                 }
             }
         }
-        self.refresh(live, worker)
+        Ok(())
     }
     pub fn is_pending(&self) -> bool {
         self.pending.is_some()

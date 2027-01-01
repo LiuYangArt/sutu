@@ -215,6 +215,12 @@ pub fn run_hidden_message_probe() -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(feature = "gpu-psd-copy")]
+pub use drawable_probe::run_hidden_live_psd_copy_probe;
+
+#[cfg(feature = "gpu-psd-copy")]
+pub use application::{run_hidden_native_psd_window_probe, run_native_paint_with_export};
+
 #[cfg(test)]
 mod tests {
     use super::*;

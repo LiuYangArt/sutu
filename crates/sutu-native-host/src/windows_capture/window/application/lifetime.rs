@@ -1,8 +1,8 @@
 //! Win32 window and worker lifetime, with no drawing in WndProc.
-use super::{run_loop, PanelBridge, PanelLaunch, Result, RunOptions};
+use super::{run_loop, Application, PanelLaunch, Result, RunOptions};
 use crate::{
     windows_capture::{PointerBatch, PointerHistory},
-    CanvasPlacement, LiveRecovery,
+    CanvasPlacement,
 };
 use std::{
     cell::Cell,
@@ -35,6 +35,8 @@ pub(super) const WAKE: u32 = WM_APP + 20;
 pub(super) const PANEL_WAKE: u32 = WM_APP + 21;
 pub(super) const CONFIRM: usize = 13;
 pub(super) const CANCEL: usize = 27;
+#[cfg(feature = "gpu-psd-copy")]
+pub(super) const EXPORT_COPY: usize = 0x77; // prototype F8; not a production shortcut registration
 
 pub(super) enum Event {
     Wake,
@@ -46,6 +48,8 @@ pub(super) enum Event {
     Close,
     Confirm,
     Cancel,
+    #[cfg(feature = "gpu-psd-copy")]
+    ExportCopy,
     Fault(String),
     Timeout,
 }
@@ -186,6 +190,11 @@ unsafe extern "system" fn procedure(
                 ctx.deliver(Event::Confirm);
                 return LRESULT(0);
             }
+            #[cfg(feature = "gpu-psd-copy")]
+            WM_KEYDOWN if wparam.0 == EXPORT_COPY => {
+                ctx.deliver(Event::ExportCopy);
+                return LRESULT(0);
+            }
             WM_KEYDOWN if wparam.0 == CANCEL => {
                 ctx.deliver(Event::Cancel);
                 return LRESULT(0);
@@ -221,27 +230,34 @@ pub(super) fn title(hwnd: HWND, text: &str) -> Result<()> {
     }
     Ok(())
 }
-fn pump_shutdown(
-    ctx: &Context,
-    gpu: &mut GpuWorker,
-    recovery: Option<&mut LiveRecovery>,
-    panel: Option<&mut PanelBridge>,
-) {
+fn pump_shutdown(ctx: &Context, gpu: &mut GpuWorker, app: Option<&mut Application>) {
     ctx.stopping.set(true);
     ctx.input.set(false);
-    let mut recovery = recovery;
-    let mut panel = panel;
-    if let Some(p) = panel.as_mut() {
-        p.begin_shutdown();
-    }
-    if let Some(r) = recovery.as_mut() {
-        r.begin_shutdown();
+    let mut app = app;
+    if let Some(a) = app.as_mut() {
+        a.recovery.begin_shutdown();
+        if let Some(p) = a.panel.as_mut() {
+            p.begin_shutdown();
+        }
+        #[cfg(feature = "gpu-psd-copy")]
+        if let Some(copy) = a.copy.as_mut() {
+            copy.begin_shutdown();
+        }
     }
     gpu.begin_shutdown();
-    // Never destroy HWND while DXGI may make a synchronous window call.
     while !gpu.is_finished()
-        || recovery.as_ref().is_some_and(|r| !r.is_finished())
-        || panel.as_ref().is_some_and(|p| !p.is_finished())
+        || app.as_ref().is_some_and(|a| {
+            let other =
+                !a.recovery.is_finished() || a.panel.as_ref().is_some_and(|p| !p.is_finished());
+            #[cfg(feature = "gpu-psd-copy")]
+            {
+                other || a.copy.as_ref().is_some_and(|c| !c.is_finished())
+            }
+            #[cfg(not(feature = "gpu-psd-copy"))]
+            {
+                other
+            }
+        })
     {
         let mut msg = MSG::default();
         while unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE) }.as_bool() {
@@ -253,7 +269,6 @@ fn pump_shutdown(
         std::thread::sleep(Duration::from_millis(1));
     }
 }
-
 pub(super) fn post(hwnd: HWND, message: u32, key: usize) -> Result<()> {
     unsafe {
         PostMessageW(hwnd, message, WPARAM(key), LPARAM(0))?;
@@ -261,7 +276,12 @@ pub(super) fn post(hwnd: HWND, message: u32, key: usize) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn run(path: PathBuf, hidden: bool, launch: Option<PanelLaunch>) -> Result<()> {
+pub(super) fn run(
+    path: PathBuf,
+    hidden: bool,
+    launch: Option<PanelLaunch>,
+    export: Option<PathBuf>,
+) -> Result<()> {
     if path.exists() {
         return Err("recovery path must be a new file, not an existing document".into());
     }
@@ -328,14 +348,10 @@ pub(super) fn run(path: PathBuf, hidden: bool, launch: Option<PanelLaunch>) -> R
                     path,
                     hidden,
                     launch: launch.clone(),
+                    export,
                 },
             );
-            let (recovery, panel) = if let Some(a) = app.as_mut() {
-                (Some(&mut a.recovery), a.panel.as_mut())
-            } else {
-                (None, None)
-            };
-            pump_shutdown(&ctx, &mut gpu, recovery, panel);
+            pump_shutdown(&ctx, &mut gpu, app.as_mut());
             if result.is_ok()
                 && hidden
                 && launch.is_some()

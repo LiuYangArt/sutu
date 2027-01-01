@@ -373,3 +373,6 @@ mod live_owner_probe;
 pub use live_owner_probe::run_hidden_live_owner_probe;
 #[cfg(all(windows, feature = "gpu-recovery"))]
 pub use live_owner_probe::run_hidden_live_recovery_probe;
+
+#[cfg(feature = "gpu-psd-copy")]
+pub use live_owner_probe::run_hidden_live_psd_copy_probe;

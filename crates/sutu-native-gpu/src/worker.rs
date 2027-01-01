@@ -314,6 +314,19 @@ impl GpuWorker {
             Err(TryRecvError::Disconnected) => Err(EngineError::DeviceLost),
         }
     }
+    /// The document owner arbitrates the one cold capture slot. IDs are
+    /// globally monotonic across recovery and explicit compatibility exports.
+    #[cfg(feature = "recovery-runtime")]
+    pub fn capture_pending(&self) -> bool {
+        self.capture_pending.get()
+    }
+    #[cfg(feature = "recovery-runtime")]
+    pub fn next_capture_id(&self) -> Result<u64> {
+        self.last_capture_id
+            .get()
+            .checked_add(1)
+            .ok_or(EngineError::IdentityExhausted)
+    }
     /// Request a snapshot only. Copies/maps advance on worker idle ticks, never
     /// wait on the window owner or consume an interactive job slot.
     #[cfg(feature = "recovery-runtime")]

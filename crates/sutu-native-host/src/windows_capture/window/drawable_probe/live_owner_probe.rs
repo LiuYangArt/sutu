@@ -138,6 +138,7 @@ impl Drop for RecoveryScratch {
             "live.sqlite-wal",
             "live.sqlite-shm",
             "live.sqlite-journal",
+            "copy.psd",
         ] {
             let _ = std::fs::remove_file(self.0.join(name));
         }
@@ -145,14 +146,20 @@ impl Drop for RecoveryScratch {
     }
 }
 
+#[cfg(feature = "gpu-psd-copy")]
+mod psd;
+#[cfg(feature = "gpu-psd-copy")]
+use psd::PsdHarness;
 #[cfg(feature = "gpu-recovery")]
 struct RecoveryHarness {
     recovery: crate::LiveRecovery,
+    #[cfg(feature = "gpu-psd-copy")]
+    psd: Option<PsdHarness>,
     scratch: RecoveryScratch,
 }
 #[cfg(feature = "gpu-recovery")]
 impl RecoveryHarness {
-    fn create(hwnd: HWND) -> Result<Self> {
+    fn create(hwnd: HWND, copy_enabled: bool) -> Result<Self> {
         use std::time::{SystemTime, UNIX_EPOCH};
         use windows::Win32::Foundation::{LPARAM, WPARAM};
         let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
@@ -178,7 +185,20 @@ impl RecoveryHarness {
                 .is_ok()
             },
         )?;
-        Ok(Self { recovery, scratch })
+        #[cfg(feature = "gpu-psd-copy")]
+        let psd = if copy_enabled {
+            Some(PsdHarness::create(hwnd, scratch.0.join("copy.psd"))?)
+        } else {
+            None
+        };
+        #[cfg(not(feature = "gpu-psd-copy"))]
+        let _ = copy_enabled;
+        Ok(Self {
+            recovery,
+            #[cfg(feature = "gpu-psd-copy")]
+            psd,
+            scratch,
+        })
     }
     fn verify(mut self, live: &LiveCanvas) -> Result<()> {
         use std::time::{Duration, Instant};
@@ -186,6 +206,10 @@ impl RecoveryHarness {
         let state = live.durability();
         if state.committed != 4 || state.recoverable != Some(4) || state.saved.is_some() {
             return Err("incorrect live owner recovery indicators".into());
+        }
+        #[cfg(feature = "gpu-psd-copy")]
+        if let Some(psd) = self.psd.take() {
+            psd.verify(live)?;
         }
         self.recovery.begin_shutdown();
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -219,11 +243,12 @@ fn pump(
     rx: &Receiver<Event>,
     worker: &mut GpuWorker,
     recovery_enabled: bool,
+    copy_enabled: bool,
 ) -> Result<()> {
     #[cfg(feature = "gpu-recovery")]
     let mut recovery = None::<RecoveryHarness>;
     #[cfg(not(feature = "gpu-recovery"))]
-    let _ = recovery_enabled;
+    let _ = (recovery_enabled, copy_enabled);
     let mut live = None::<LiveCanvas>;
     let mut reference = Reference::new();
     let mut phase = Phase::FirstHeld;
@@ -266,13 +291,22 @@ fn pump(
                         live = Some(owner);
                         #[cfg(feature = "gpu-recovery")]
                         if recovery_enabled {
-                            recovery = Some(RecoveryHarness::create(hwnd)?);
+                            recovery = Some(RecoveryHarness::create(hwnd, copy_enabled)?);
                         }
                     } else if let Some(owner) = live.as_mut() {
                         owner.gpu_wake(worker)?;
                         #[cfg(feature = "gpu-recovery")]
                         if let Some(harness) = recovery.as_mut() {
-                            harness.recovery.wake(owner, worker)?;
+                            #[cfg(feature = "gpu-psd-copy")]
+                            if let Some(psd) = harness.psd.as_mut() {
+                                psd.poll(owner, worker)?;
+                            }
+                            harness.recovery.poll(owner, worker)?;
+                            #[cfg(feature = "gpu-psd-copy")]
+                            if let Some(psd) = harness.psd.as_mut() {
+                                psd.refresh(owner, worker)?;
+                            }
+                            harness.recovery.refresh(owner, worker)?;
                             if let Some(warning) = harness.recovery.warning() {
                                 return Err(format!("live recovery: {warning}").into());
                             }
@@ -298,6 +332,12 @@ fn pump(
                                         && state.undo == 1 =>
                                 {
                                     held_b = true;
+                                    #[cfg(feature = "gpu-psd-copy")]
+                                    if let Some(psd) =
+                                        recovery.as_mut().and_then(|h| h.psd.as_mut())
+                                    {
+                                        psd.start_first(owner, &reference, worker)?;
+                                    }
                                     reference.admit(owner, worker, ctx.epoch.get(), 5..6)?;
                                     phase = Phase::Commit;
                                 }
@@ -309,6 +349,14 @@ fn pump(
                                     // The explicit diagnostic readback is intentionally exclusive.
                                     #[cfg(feature = "gpu-recovery")]
                                     if recovery.as_ref().is_some_and(|h| h.recovery.is_pending()) {
+                                        continue;
+                                    }
+                                    #[cfg(feature = "gpu-psd-copy")]
+                                    if recovery
+                                        .as_ref()
+                                        .and_then(|h| h.psd.as_ref())
+                                        .is_some_and(|p| !p.finished())
+                                    {
                                         continue;
                                     }
                                     reference.compare(owner, worker)?;
@@ -431,9 +479,14 @@ fn pump(
     }
 }
 pub fn run_hidden_live_owner_probe() -> Result<()> {
-    run_hidden_with_pump(|hwnd, ctx, rx, worker| pump(hwnd, ctx, rx, worker, false))
+    run_hidden_with_pump(|hwnd, ctx, rx, worker| pump(hwnd, ctx, rx, worker, false, false))
 }
 #[cfg(feature = "gpu-recovery")]
 pub fn run_hidden_live_recovery_probe() -> Result<()> {
-    run_hidden_with_pump(|hwnd, ctx, rx, worker| pump(hwnd, ctx, rx, worker, true))
+    run_hidden_with_pump(|hwnd, ctx, rx, worker| pump(hwnd, ctx, rx, worker, true, false))
+}
+
+#[cfg(feature = "gpu-psd-copy")]
+pub fn run_hidden_live_psd_copy_probe() -> Result<()> {
+    run_hidden_with_pump(|hwnd, ctx, rx, worker| pump(hwnd, ctx, rx, worker, true, true))
 }

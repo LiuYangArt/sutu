@@ -18,6 +18,7 @@ windows = { version = "0.56", features = ["Win32_Foundation", "Win32_UI_Input_Po
 default = []
 gpu-runtime = ["dep:sutu-native-gpu", "sutu-native-gpu/runtime"]
 gpu-recovery = ["gpu-runtime", "sutu-native-gpu/recovery-runtime", "dep:sutu-native-storage", "sutu-native-storage/recovery"]
+gpu-psd-copy = ["gpu-recovery", "sutu-native-storage/psd"]
 
 [target.'cfg(windows)'.dependencies.sutu-native-gpu]
 path = "../sutu-native-gpu"

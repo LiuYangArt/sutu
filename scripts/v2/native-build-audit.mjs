@@ -71,6 +71,18 @@ if (process.argv.includes('--gpu-recovery')) {
   gpuInfo.defaultGpuRecovery = false;
 }
 
+if (process.argv.includes('--gpu-psd-copy')) {
+  if (process.platform !== 'win32') throw new Error('GPU PSD copy is currently Windows only.');
+  const graph = run('cargo', ['tree','--offline','--locked','-p','sutu-native-host','--features','gpu-psd-copy','-e','features']);
+  const gpu = [...new Set([...graph.matchAll(/\bwgpu feature "([^"]+)"/g)].map(m => m[1]))].sort();
+  const db = [...new Set([...graph.matchAll(/\brusqlite feature "([^"]+)"/g)].map(m => m[1]))].sort();
+  if (gpu.join(',') !== 'dx12,std,wgsl' || db.join(',') !== 'bundled,modern_sqlite' || !graph.includes('sutu-core-formats v')) {
+    throw new Error('Unreviewed GPU PSD copy feature graph.');
+  }
+  if (/\b(tauri(?:-[\w-]+)?|webview2(?:-[\w-]+)?|wry) v/m.test(graph)) throw new Error('GPU PSD copy acquired legacy host.');
+  gpuInfo.gpuPsdCopyFeatures = {gpu, db, sharedFormats: true};
+}
+
 const tracked = run('git', ['ls-files', '-z']).split('\0');
 if (tracked.some((p) => /^(target\/|crates\/sutu-(?:input|native-[^/]+)\/target\/)/.test(p))) {
   throw new Error('Native build output is tracked by Git.');
