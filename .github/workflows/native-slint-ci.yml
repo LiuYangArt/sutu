@@ -32,12 +32,16 @@ jobs:
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked -p sutu-native-storage --features recovery
       - run: cargo clippy --locked -p sutu-native-storage --features recovery --all-targets -- -D warnings
+      - run: cargo test --locked -p sutu-native-storage --no-default-features --features psd
+      - run: cargo clippy --locked -p sutu-native-storage --no-default-features --features psd --all-targets -- -D warnings
       - run: cargo test --locked -p sutu-core-formats --features brush-assets
       - run: cargo clippy --locked -p sutu-core-formats --features brush-assets,parallel-import --all-targets -- -D warnings
       - if: runner.os == 'Windows'
         run: cargo clippy --locked -p sutu-native-gpu --features runtime --all-targets -- -D warnings
       - if: runner.os == 'Windows'
         run: cargo clippy --locked -p sutu-native-host --features gpu-runtime --all-targets -- -D warnings
+      - if: runner.os == 'Windows'
+        run: cargo test --locked -p sutu-native-gpu --features recovery-runtime compat_tests
       - if: runner.os == 'Windows'
         run: cargo clippy --locked -p sutu-native-host --features gpu-recovery --all-targets -- -D warnings
       - run: node scripts/v2/native-build-audit.mjs --recovery

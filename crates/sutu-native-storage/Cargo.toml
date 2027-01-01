@@ -8,6 +8,7 @@ publish = false
 [features]
 default = ["ora"]
 ora = ["dep:sutu-core-formats"]
+psd = ["dep:sutu-core-formats"]
 recovery = ["dep:rusqlite", "dep:sha2"]
 
 [dependencies]

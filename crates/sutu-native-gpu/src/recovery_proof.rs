@@ -116,6 +116,14 @@ pub fn run_gpu_recovery_probe() -> Result<()> {
     )?;
     let old_root = e.snapshot();
     let second = capture(&gpu, &old_root, budget)?;
+    let compat = crate::recovery::compatibility_rgba8(&second, budget, 520 * 260 * 4)?;
+    if compat != crate::document::cold_rgba8(&gpu, &old_root)? {
+        return Err("compatibility RGBA8 differs from independent GPU readback".into());
+    }
+    println!(
+        "PASS explicit SDR compatibility conversion: {} bytes (not full precision save)",
+        compat.len()
+    );
     if second.tiles == first.tiles {
         return Err("delta fixture no change".into());
     }

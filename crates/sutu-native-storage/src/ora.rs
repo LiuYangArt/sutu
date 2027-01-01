@@ -2,10 +2,7 @@
 //! RGBA8 ORA documents only; it does not implement .sutu recovery or overwrite.
 
 use std::{error::Error, fmt, fs, io::Write, path::Path};
-use sutu_core_formats::{
-    load_project_core_from_bytes, save_project_core_to_bytes, FileFormat, LayerDataCore,
-    LayerRasterPayloadCore, ProjectDataCore, ProjectFlattenedRasterPayloadCore,
-};
+use sutu_core_formats::{load_project_core_from_bytes, save_project_core_to_bytes, FileFormat};
 use sutu_native_engine::{CanvasSize, Snapshot};
 
 #[derive(Debug)]
@@ -43,45 +40,8 @@ impl From<std::io::Error> for StorageError {
 pub fn encode_ora(snapshot: &Snapshot, byte_budget: usize) -> Result<Vec<u8>, StorageError> {
     let size = snapshot.size();
     let pixels = snapshot.rgba8(byte_budget)?;
-    let raster = lz4_flex::compress_prepend_size(&pixels);
-    let project = ProjectDataCore {
-        width: size.width(),
-        height: size.height(),
-        dpi: 72,
-        layers: vec![LayerDataCore {
-            id: "raster-1".into(),
-            name: "Layer 1".into(),
-            layer_type: "raster".into(),
-            visible: true,
-            locked: false,
-            opacity: 1.0,
-            blend_mode: "normal".into(),
-            is_background: Some(false),
-            offset_x: 0,
-            offset_y: 0,
-            raster_payload: Some(LayerRasterPayloadCore {
-                rgba_bytes: raster.clone(),
-                rgba_width: size.width(),
-                rgba_height: size.height(),
-                rgba_codec: "raw_rgba_lz4".into(),
-                offset_x: 0,
-                offset_y: 0,
-            }),
-            layer_png_bytes: None,
-            legacy_image_data_base64: None,
-        }],
-        flattened_raster_payload: Some(ProjectFlattenedRasterPayloadCore {
-            rgba_bytes: raster,
-            rgba_width: size.width(),
-            rgba_height: size.height(),
-            rgba_codec: "raw_rgba_lz4".into(),
-        }),
-        flattened_png_bytes: None,
-        thumbnail_png_bytes: None,
-        legacy_flattened_image_base64: None,
-        legacy_thumbnail_base64: None,
-        benchmark: None,
-    };
+    let project =
+        crate::flat_project::one_layer(size, &pixels, byte_budget).ok_or(StorageError::Budget)?;
     Ok(save_project_core_to_bytes(FileFormat::Ora, &project)?)
 }
 
