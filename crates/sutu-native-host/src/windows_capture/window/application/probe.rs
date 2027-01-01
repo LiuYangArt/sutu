@@ -103,6 +103,23 @@ impl HiddenProbe {
         has_panel: bool,
         has_export: bool,
     ) -> Result<()> {
+        let baseline = owner
+            .restored
+            .as_ref()
+            .map_or(0, |origin| origin.head.revision);
+        if self.phase == Probe::Start && owner.started {
+            if let Some(origin) = &owner.restored {
+                origin.validate_root(&owner.live.snapshot())?;
+                if owner.live.state().undo != 0
+                    || owner.live.state().redo != 0
+                    || owner.live.durability().saved.is_some()
+                    || owner.live.durability().recoverable != Some(baseline)
+                {
+                    return Err("Restored startup created history, a saved receipt, or enabled input before baseline recovery".into());
+                }
+                println!("PASS restored SUTR baseline: fresh document, source rev{baseline}, profile/layers/watermark preserved, zero history, saved=None, new exact recovery baseline before input");
+            }
+        }
         #[cfg(feature = "gpu-psd-copy")]
         if self.phase == Probe::Start && owner.opened.is_some() && !self.open_verified {
             if !owner.started
@@ -246,7 +263,7 @@ impl HiddenProbe {
                 self.phase = Probe::First;
             }
             (Probe::First, CloseState::Choose { revision })
-                if revision == if self.layer_probe { 3 } else { 1 } =>
+                if revision == baseline + if self.layer_probe { 3 } else { 1 } =>
             {
                 post(hwnd, WM_KEYDOWN, CANCEL)?;
                 self.phase = Probe::Cancelled;
@@ -293,7 +310,7 @@ impl HiddenProbe {
                 self.phase = Probe::Second;
             }
             (Probe::Second, CloseState::Choose { revision })
-                if revision == if self.layer_probe { 4 } else { 2 } =>
+                if revision == baseline + if self.layer_probe { 4 } else { 2 } =>
             {
                 post(hwnd, WM_KEYDOWN, CONFIRM)?;
                 self.phase = Probe::Finished;
@@ -331,11 +348,16 @@ impl HiddenProbe {
         };
         #[cfg(not(feature = "gpu-psd-copy"))]
         let expected_saved = None;
-        let final_revision = if self.layer_probe { 4 } else { 2 };
+        let baseline = owner
+            .restored
+            .as_ref()
+            .map_or(0, |origin| origin.head.revision);
+        let edit_count = if self.layer_probe { 4 } else { 2 };
+        let final_revision = baseline + edit_count;
         if self.phase != Probe::Finished
             || owner.live.durability().recoverable != Some(final_revision)
             || owner.live.durability().saved != expected_saved
-            || owner.live.state().undo != final_revision as usize
+            || owner.live.state().undo != edit_count as usize
             || owner.live.geometry().revision() <= 1
             || (has_panel && !panel_brush_ready(&owner.live.state()))
             || unsafe { IsWindowVisible(hwnd).as_bool() }
@@ -458,7 +480,7 @@ impl HiddenProbe {
         if self.retired_wintab.is_some() {
             println!("PASS WinTab-mode HWND: V3 stream wake, held prefix canceled, stale tail/outside contact ignored, two fresh GPU strokes; no actual tablet context");
         }
-        println!("PASS native application HWND: two close intents deduplicated; Cancel resumed input; resize fence=true; exact recovery rev{final_revision}; saved={expected_saved:?}; undo={final_revision}; hidden=true");
+        println!("PASS native application HWND: two close intents deduplicated; Cancel resumed input; resize fence=true; exact recovery rev{final_revision}; saved={expected_saved:?}; undo={edit_count}; hidden=true");
 
         #[cfg(not(feature = "gpu-psd-copy"))]
         let _ = has_export;
@@ -680,7 +702,10 @@ fn run_hidden_with_mode(
         true,
         launch,
         export,
-        source.as_ref().map(|pair| pair.0.clone()),
+        #[cfg(feature = "gpu-psd-copy")]
+        source.as_ref().map(|pair| super::startup::StartupSource::Psd(pair.0.clone())),
+        #[cfg(not(feature = "gpu-psd-copy"))]
+        None,
         save_target,
         mode,
     )

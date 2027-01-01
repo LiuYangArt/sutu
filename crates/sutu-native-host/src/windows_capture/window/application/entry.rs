@@ -1,0 +1,269 @@
+//! Explicit native application launch paths and hidden diagnostic entrypoints.
+use super::{
+    lifetime::run,
+    probe::{self, run_hidden},
+    startup::StartupSource,
+    NativeInputBackend, NativePaintMode, PanelLaunch, PathBuf, Result,
+};
+pub fn run_native_paint(path: PathBuf, mode: NativePaintMode) -> Result<()> {
+    run(path, false, None, None, None, None, mode)
+}
+pub fn run_native_paint_with_panel(
+    path: PathBuf,
+    panel: PathBuf,
+    dev_mode: bool,
+    mode: NativePaintMode,
+) -> Result<()> {
+    run(
+        path,
+        false,
+        Some(PanelLaunch {
+            path: panel,
+            dev_mode,
+            probe: false,
+            layer_probe: false,
+        }),
+        None,
+        None,
+        None,
+        mode,
+    )
+}
+#[cfg(feature = "gpu-psd-copy")]
+pub fn run_native_paint_with_export(
+    path: PathBuf,
+    panel: Option<PathBuf>,
+    dev_mode: bool,
+    target: PathBuf,
+    mode: NativePaintMode,
+) -> Result<()> {
+    if !target.is_absolute()
+        || !target
+            .extension()
+            .and_then(|v| v.to_str())
+            .is_some_and(|s| s.eq_ignore_ascii_case("psd"))
+    {
+        return Err("explicit absolute .psd compatibility copy target required".into());
+    }
+    run(
+        path,
+        false,
+        panel.map(|path| PanelLaunch {
+            path,
+            dev_mode,
+            probe: false,
+            layer_probe: false,
+        }),
+        Some(target),
+        None,
+        None,
+        mode,
+    )
+}
+#[cfg(feature = "gpu-psd-copy")]
+pub fn run_native_paint_open_psd(
+    path: PathBuf,
+    panel: Option<PathBuf>,
+    dev_mode: bool,
+    export: Option<PathBuf>,
+    source: PathBuf,
+    save_as_target: Option<PathBuf>,
+    mode: NativePaintMode,
+) -> Result<()> {
+    if !source.is_absolute() {
+        return Err("explicit absolute PSD source expected".into());
+    }
+    if export.as_ref().is_some_and(|p| {
+        !p.is_absolute()
+            || !p
+                .extension()
+                .and_then(|v| v.to_str())
+                .is_some_and(|v| v.eq_ignore_ascii_case("psd"))
+    }) {
+        return Err("explicit absolute PSD compatibility target expected".into());
+    }
+    if save_as_target.as_ref().is_some_and(|p| {
+        !p.is_absolute()
+            || p == &source
+            || !p
+                .extension()
+                .and_then(|v| v.to_str())
+                .is_some_and(|v| v.eq_ignore_ascii_case("psd"))
+    }) {
+        return Err("Save As requires explicit different absolute PSD target".into());
+    }
+    run(
+        path,
+        false,
+        panel.map(|path| PanelLaunch {
+            path,
+            dev_mode,
+            probe: false,
+            layer_probe: false,
+        }),
+        export,
+        Some(StartupSource::Psd(source)),
+        save_as_target,
+        mode,
+    )
+}
+#[cfg(feature = "gpu-psd-copy")]
+pub fn run_native_paint_new_psd8(
+    path: PathBuf,
+    panel: Option<PathBuf>,
+    dev_mode: bool,
+    export: Option<PathBuf>,
+    target: PathBuf,
+    mode: NativePaintMode,
+) -> Result<()> {
+    if !target.is_absolute()
+        || !target
+            .extension()
+            .and_then(|v| v.to_str())
+            .is_some_and(|v| v.eq_ignore_ascii_case("psd"))
+    {
+        return Err("explicit absolute .psd new document target required".into());
+    }
+    if export.as_ref().is_some_and(|p| {
+        !p.is_absolute()
+            || p == &target
+            || !p
+                .extension()
+                .and_then(|v| v.to_str())
+                .is_some_and(|v| v.eq_ignore_ascii_case("psd"))
+    }) {
+        return Err("explicit different absolute .psd compatibility target required".into());
+    }
+    run(
+        path,
+        false,
+        panel.map(|path| PanelLaunch {
+            path,
+            dev_mode,
+            probe: false,
+            layer_probe: false,
+        }),
+        export,
+        None,
+        Some(target),
+        mode,
+    )
+}
+#[cfg(feature = "gpu-psd-copy")]
+pub fn run_hidden_native_new_psd8_collision_probe() -> Result<()> {
+    probe::run_hidden_new_psd8_collision()
+}
+#[cfg(feature = "gpu-psd-copy")]
+pub fn run_hidden_native_layered_psd8_collision_probe() -> Result<()> {
+    probe::run_hidden_layered_save_collision()
+}
+#[cfg(feature = "gpu-psd-copy")]
+pub fn run_hidden_native_layered_psd8_probe() -> Result<()> {
+    probe::run_hidden_layered_save_as()
+}
+#[cfg(feature = "gpu-psd-copy")]
+pub fn run_hidden_native_new_psd8_probe() -> Result<()> {
+    probe::run_hidden_new_psd8()
+}
+#[cfg(feature = "gpu-psd-copy")]
+pub fn run_hidden_native_save_collision_probe() -> Result<()> {
+    probe::run_hidden_save_collision()
+}
+#[cfg(feature = "gpu-psd-copy")]
+pub fn run_hidden_native_save_as_probe() -> Result<()> {
+    probe::run_hidden_save_as()
+}
+#[cfg(feature = "gpu-psd-copy")]
+pub fn run_hidden_native_open_psd_probe() -> Result<()> {
+    probe::run_hidden_open()
+}
+#[cfg(feature = "gpu-psd-copy")]
+pub fn run_hidden_native_psd_window_probe() -> Result<()> {
+    run_hidden(None, true)
+}
+pub fn run_hidden_native_window_probe() -> Result<()> {
+    run_hidden(None, false)
+}
+pub fn run_hidden_native_wintab_window_probe() -> Result<()> {
+    probe::run_hidden_wintab()
+}
+#[cfg(feature = "gpu-psd-copy")]
+pub fn run_hidden_native_round_psd8_probe() -> Result<()> {
+    probe::run_hidden_round_psd8(false)
+}
+#[cfg(feature = "gpu-psd-copy")]
+pub fn run_hidden_native_round_layered_psd8_probe() -> Result<()> {
+    probe::run_hidden_round_psd8(true)
+}
+pub fn run_hidden_native_round_window_probe() -> Result<()> {
+    probe::run_hidden_round(NativeInputBackend::Pointer, None)
+}
+pub fn run_hidden_native_round_wintab_window_probe() -> Result<()> {
+    probe::run_hidden_round(NativeInputBackend::WinTab, None)
+}
+pub fn run_hidden_native_round_layer_panel_window_probe(panel: PathBuf) -> Result<()> {
+    probe::run_hidden_round(
+        NativeInputBackend::Pointer,
+        Some(PanelLaunch {
+            path: panel,
+            dev_mode: false,
+            probe: true,
+            layer_probe: true,
+        }),
+    )
+}
+pub fn run_hidden_native_layer_panel_window_probe(panel: PathBuf) -> Result<()> {
+    run_hidden(
+        Some(PanelLaunch {
+            path: panel,
+            dev_mode: false,
+            probe: true,
+            layer_probe: true,
+        }),
+        false,
+    )
+}
+pub fn run_hidden_native_panel_window_probe(panel: PathBuf) -> Result<()> {
+    run_hidden(
+        Some(PanelLaunch {
+            path: panel,
+            dev_mode: false,
+            probe: true,
+            layer_probe: false,
+        }),
+        false,
+    )
+}
+
+/// A validated internal recovery is an unsaved fresh editing session with an
+/// independent new recovery destination, not a user-visible file Save.
+pub fn run_native_paint_recover(
+    target: PathBuf,
+    panel: Option<PathBuf>,
+    dev_mode: bool,
+    source: PathBuf,
+    mode: NativePaintMode,
+) -> Result<()> {
+    if !target.is_absolute() || !source.is_absolute() || target == source {
+        return Err(
+            "Explicit separate absolute recovery source and new destination required".into(),
+        );
+    }
+    run(
+        target,
+        false,
+        panel.map(|path| PanelLaunch {
+            path,
+            dev_mode,
+            probe: false,
+            layer_probe: false,
+        }),
+        None,
+        Some(StartupSource::Recovery(source)),
+        None,
+        mode,
+    )
+}
+pub fn run_hidden_native_recovery_open_probe() -> Result<()> {
+    super::recovery_open_probe::run()
+}

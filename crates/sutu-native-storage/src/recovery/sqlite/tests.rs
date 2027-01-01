@@ -525,3 +525,25 @@ fn v2_sutr_original_is_not_rewritten() {
     ));
     assert_eq!(fs::read(&path).unwrap(), bytes);
 }
+
+#[test]
+fn new_recovery_rejects_occupied_database_and_sidecar_paths() {
+    for suffix in ["", "-wal", "-shm", "-journal"] {
+        let scratch = Scratch::new();
+        let target = scratch.db();
+        let occupied = scratch.0.join(format!("recovery.sqlite{suffix}"));
+        fs::write(&occupied, b"unrelated data").unwrap();
+        assert!(matches!(
+            RecoveryWriter::validate_new_path(&target),
+            Err(RecoveryError::Conflict)
+        ));
+        assert!(matches!(
+            RecoveryWriter::create(&target, RecoveryBudget::default()),
+            Err(RecoveryError::Conflict)
+        ));
+        assert_eq!(fs::read(&occupied).unwrap(), b"unrelated data");
+        if !suffix.is_empty() {
+            assert!(!target.exists());
+        }
+    }
+}

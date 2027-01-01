@@ -321,8 +321,24 @@ pub struct RecoveryWriter {
     budget: RecoveryBudget,
 }
 impl RecoveryWriter {
+    /// Preflight an independent recovery destination without modifying it.
+    /// Reserved SQLite sidecar names also count as occupied. The actual file
+    /// is still acquired with create_new in create, never by this check alone.
+    pub fn validate_new_path(path: &Path) -> RecoveryResult<()> {
+        for suffix in ["", "-wal", "-shm", "-journal"] {
+            let mut candidate = path.as_os_str().to_os_string();
+            candidate.push(suffix);
+            match std::fs::symlink_metadata(candidate) {
+                Ok(_) => return Err(RecoveryError::Conflict),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+        Ok(())
+    }
     /// Always creates a new file; never overwrites an existing path.
     pub fn create(path: &Path, budget: RecoveryBudget) -> RecoveryResult<Self> {
+        Self::validate_new_path(path)?;
         drop(OpenOptions::new().create_new(true).write(true).open(path)?);
         let conn = connection(path, false)?;
         exclusive(&conn)?;

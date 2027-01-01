@@ -39,6 +39,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut panel = None;
         let mut export = None;
         let mut source = None;
+        let mut recovery_source = None;
         let mut save_as_target = None;
         let mut new_psd8 = false;
         let mut dev = false;
@@ -60,6 +61,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 Some("--save-as") if save_as_target.is_none() => {
                     save_as_target = Some(args.next().ok_or("expected new Save As PSD target")?)
+                }
+                Some("--recover") if recovery_source.is_none() => {
+                    recovery_source = Some(args.next().ok_or("expected exact SUTR source")?)
                 }
                 Some("--new-psd8") if !new_psd8 => new_psd8 = true,
                 Some("--dev-mode") => dev = true,
@@ -84,6 +88,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             input: backend.unwrap_or_default(),
             brush: brush.unwrap_or_default(),
         };
+        if let Some(recovery_source) = recovery_source {
+            if source.is_some() || new_psd8 || save_as_target.is_some() || export.is_some() {
+                return Err("--recover is a distinct unsaved recovery session; cannot combine with other source, export or Save As declarations".into());
+            }
+            return sutu_native_host::windows_capture::run_native_paint_recover(
+                path.into(),
+                panel.map(Into::into),
+                dev,
+                recovery_source.into(),
+                mode,
+            );
+        }
         if new_psd8 {
             if source.is_some() || save_as_target.is_none() {
                 return Err("--new-psd8 requires --save-as and no --open-psd".into());
@@ -202,6 +218,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return sutu_native_host::windows_capture::run_hidden_native_panel_window_probe(
             panel.into(),
         );
+    }
+    #[cfg(all(windows, feature = "gpu-recovery"))]
+    if std::env::args().nth(1).as_deref() == Some("--hidden-native-recovery-open-probe") {
+        return sutu_native_host::windows_capture::run_hidden_native_recovery_open_probe();
     }
     #[cfg(all(windows, feature = "gpu-recovery"))]
     if std::env::args().nth(1).as_deref() == Some("--hidden-native-window-probe") {

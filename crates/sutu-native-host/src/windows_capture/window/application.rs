@@ -21,13 +21,16 @@ mod lifetime;
 #[cfg(feature = "gpu-psd-copy")]
 use import::OpenedMeta;
 mod panel_bridge;
+mod recovery_open_probe;
+mod startup;
+use startup::RecoveryOrigin;
 mod probe;
 #[cfg(feature = "gpu-psd-copy")]
 mod save_as;
 mod wintab;
-use lifetime::{placement, run, title, Context, Event, PANEL_WAKE, WAKE};
+use lifetime::{placement, title, Context, Event, PANEL_WAKE, WAKE};
 use panel_bridge::{PanelBridge, PanelLaunch};
-use probe::{run_hidden, HiddenProbe};
+use probe::HiddenProbe;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const SIZE: [u32; 2] = [1024, 768];
 
@@ -39,6 +42,7 @@ struct Application {
     mode: NativePaintMode,
     capture_warning: Option<String>,
     started: bool,
+    restored: Option<RecoveryOrigin>,
     frozen: Option<String>,
     frozen_close: bool,
     panel: Option<PanelBridge>,
@@ -63,21 +67,26 @@ impl Application {
         startup: (
             Option<sutu_native_engine::Snapshot<GpuTile>>,
             NativePaintMode,
+            Option<RecoveryOrigin>,
         ),
         #[cfg(feature = "gpu-psd-copy")] opened: Option<OpenedMeta>,
     ) -> Result<Self> {
         let (export, save_target) = targets;
-        let (root, mode) = startup;
+        let (root, mode, restored) = startup;
         let geom = CanvasGeometry::new(1, placement(hwnd)?).map_err(|e| format!("{e:?}"))?;
         #[cfg(feature = "gpu-psd-copy")]
         let has_source = opened.is_some();
         #[cfg(not(feature = "gpu-psd-copy"))]
         let has_source = false;
-        if has_source != root.is_some() {
+        if (has_source || restored.is_some()) != root.is_some()
+            || (has_source && restored.is_some())
+        {
             return Err("expected imported GPU startup root missing or unexpected".into());
         }
         let engine = if let Some(root) = root {
-            if root.document() != 7 || root.revision() != 0 {
+            if let Some(origin) = &restored {
+                origin.validate_root(&root)?;
+            } else if root.document() != 7 || root.revision() != 0 {
                 return Err("invalid imported document root".into());
             }
             Engine::from_recovered_root(root, Limits::default())?
@@ -94,6 +103,7 @@ impl Application {
                 profile,
             )
         };
+        let initial = engine.snapshot();
         let live = LiveCanvas::with_mode(engine, geom, has_source, mode);
         let hwnd_value = hwnd.0;
         let recovery = LiveRecovery::create(path, RecoveryBudget::default(), move || {
@@ -104,11 +114,12 @@ impl Application {
         let mut app = Self {
             live,
             recovery,
-            close: CloseGuard::new(7, 0),
+            close: CloseGuard::new(initial.document(), initial.revision()),
             last_title: String::new(),
             mode,
             capture_warning: None,
             started: false,
+            restored,
             frozen: None,
             frozen_close: false,
             panel: None,
@@ -201,9 +212,19 @@ impl Application {
             NativeBrushMode::Reference => "Reference",
             NativeBrushMode::Round => "Round V1",
         };
-        let next = format!("Sutu Native Canvas prototype | {input} | {brush} | {status} {warning}");
-        #[cfg(feature = "gpu-psd-copy")]
-        let mut next = next;
+        let mut next =
+            format!("Sutu Native Canvas prototype | {input} | {brush} | {status} {warning}");
+        if let Some(origin) = &self.restored {
+            next.push_str(&format!(
+                " | Recovered SUTR rev{} · source retained: {}",
+                origin.head.revision,
+                origin
+                    .path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+            ));
+        }
         #[cfg(feature = "gpu-psd-copy")]
         if let Some(source) = &self.opened {
             let root = self.live.snapshot();
@@ -372,13 +393,24 @@ impl Application {
                 #[cfg(feature = "gpu-psd-copy")]
                 self.finish_save_as()?;
                 self.recovery.poll(&mut self.live, gpu)?;
-                if !self.started && self.recovery.is_ready() {
+                if !self.started && self.restored.is_some() && self.recovery.warning().is_some() {
+                    return Err(format!(
+                        "Could not establish restored recovery baseline: {}",
+                        self.recovery.warning().unwrap_or_default()
+                    )
+                    .into());
+                }
+                if !self.started
+                    && self.recovery.is_ready()
+                    && (self.restored.is_none()
+                        || !self.live.durability().has_unrecoverable_changes())
+                {
                     self.ensure_wintab_available(ctx, gpu)?;
                     self.started = true;
                     ctx.set_input(self.close.admits_input());
                 }
             }
-            Event::Pen(epoch, batch) if self.close.admits_input() => {
+            Event::Pen(epoch, batch) if self.started && self.close.admits_input() => {
                 if let Err(error) = self.live.accept(gpu, epoch, batch) {
                     use crate::{windows_capture::PointerOwnerError, HostError};
                     match error.downcast_ref::<PointerOwnerError>() {
@@ -441,6 +473,7 @@ struct RunOptions {
     launch: Option<PanelLaunch>,
     export: Option<PathBuf>,
     save_as_target: Option<PathBuf>,
+    restored: Option<RecoveryOrigin>,
     #[cfg(feature = "gpu-psd-copy")]
     opened: Option<OpenedMeta>,
 }
@@ -458,6 +491,7 @@ fn run_loop(
         launch,
         export,
         save_as_target,
+        restored,
         #[cfg(feature = "gpu-psd-copy")]
         opened,
     } = options;
@@ -531,6 +565,7 @@ fn run_loop(
                                         input: ctx.backend,
                                         brush: ctx.brush,
                                     },
+                                    restored.clone(),
                                 ),
                                 #[cfg(feature = "gpu-psd-copy")]
                                 opened.clone(),
@@ -553,232 +588,5 @@ fn run_loop(
         }
     }
 }
-pub fn run_native_paint(path: PathBuf, mode: NativePaintMode) -> Result<()> {
-    run(path, false, None, None, None, None, mode)
-}
-pub fn run_native_paint_with_panel(
-    path: PathBuf,
-    panel: PathBuf,
-    dev_mode: bool,
-    mode: NativePaintMode,
-) -> Result<()> {
-    run(
-        path,
-        false,
-        Some(PanelLaunch {
-            path: panel,
-            dev_mode,
-            probe: false,
-            layer_probe: false,
-        }),
-        None,
-        None,
-        None,
-        mode,
-    )
-}
-#[cfg(feature = "gpu-psd-copy")]
-pub fn run_native_paint_with_export(
-    path: PathBuf,
-    panel: Option<PathBuf>,
-    dev_mode: bool,
-    target: PathBuf,
-    mode: NativePaintMode,
-) -> Result<()> {
-    if !target.is_absolute()
-        || !target
-            .extension()
-            .and_then(|v| v.to_str())
-            .is_some_and(|s| s.eq_ignore_ascii_case("psd"))
-    {
-        return Err("explicit absolute .psd compatibility copy target required".into());
-    }
-    run(
-        path,
-        false,
-        panel.map(|path| PanelLaunch {
-            path,
-            dev_mode,
-            probe: false,
-            layer_probe: false,
-        }),
-        Some(target),
-        None,
-        None,
-        mode,
-    )
-}
-#[cfg(feature = "gpu-psd-copy")]
-pub fn run_native_paint_open_psd(
-    path: PathBuf,
-    panel: Option<PathBuf>,
-    dev_mode: bool,
-    export: Option<PathBuf>,
-    source: PathBuf,
-    save_as_target: Option<PathBuf>,
-    mode: NativePaintMode,
-) -> Result<()> {
-    if !source.is_absolute() {
-        return Err("explicit absolute PSD source expected".into());
-    }
-    if export.as_ref().is_some_and(|p| {
-        !p.is_absolute()
-            || !p
-                .extension()
-                .and_then(|v| v.to_str())
-                .is_some_and(|v| v.eq_ignore_ascii_case("psd"))
-    }) {
-        return Err("explicit absolute PSD compatibility target expected".into());
-    }
-    if save_as_target.as_ref().is_some_and(|p| {
-        !p.is_absolute()
-            || p == &source
-            || !p
-                .extension()
-                .and_then(|v| v.to_str())
-                .is_some_and(|v| v.eq_ignore_ascii_case("psd"))
-    }) {
-        return Err("Save As requires explicit different absolute PSD target".into());
-    }
-    run(
-        path,
-        false,
-        panel.map(|path| PanelLaunch {
-            path,
-            dev_mode,
-            probe: false,
-            layer_probe: false,
-        }),
-        export,
-        Some(source),
-        save_as_target,
-        mode,
-    )
-}
-#[cfg(feature = "gpu-psd-copy")]
-pub fn run_native_paint_new_psd8(
-    path: PathBuf,
-    panel: Option<PathBuf>,
-    dev_mode: bool,
-    export: Option<PathBuf>,
-    target: PathBuf,
-    mode: NativePaintMode,
-) -> Result<()> {
-    if !target.is_absolute()
-        || !target
-            .extension()
-            .and_then(|v| v.to_str())
-            .is_some_and(|v| v.eq_ignore_ascii_case("psd"))
-    {
-        return Err("explicit absolute .psd new document target required".into());
-    }
-    if export.as_ref().is_some_and(|p| {
-        !p.is_absolute()
-            || p == &target
-            || !p
-                .extension()
-                .and_then(|v| v.to_str())
-                .is_some_and(|v| v.eq_ignore_ascii_case("psd"))
-    }) {
-        return Err("explicit different absolute .psd compatibility target required".into());
-    }
-    run(
-        path,
-        false,
-        panel.map(|path| PanelLaunch {
-            path,
-            dev_mode,
-            probe: false,
-            layer_probe: false,
-        }),
-        export,
-        None,
-        Some(target),
-        mode,
-    )
-}
-#[cfg(feature = "gpu-psd-copy")]
-pub fn run_hidden_native_new_psd8_collision_probe() -> Result<()> {
-    probe::run_hidden_new_psd8_collision()
-}
-#[cfg(feature = "gpu-psd-copy")]
-pub fn run_hidden_native_layered_psd8_collision_probe() -> Result<()> {
-    probe::run_hidden_layered_save_collision()
-}
-#[cfg(feature = "gpu-psd-copy")]
-pub fn run_hidden_native_layered_psd8_probe() -> Result<()> {
-    probe::run_hidden_layered_save_as()
-}
-#[cfg(feature = "gpu-psd-copy")]
-pub fn run_hidden_native_new_psd8_probe() -> Result<()> {
-    probe::run_hidden_new_psd8()
-}
-#[cfg(feature = "gpu-psd-copy")]
-pub fn run_hidden_native_save_collision_probe() -> Result<()> {
-    probe::run_hidden_save_collision()
-}
-#[cfg(feature = "gpu-psd-copy")]
-pub fn run_hidden_native_save_as_probe() -> Result<()> {
-    probe::run_hidden_save_as()
-}
-#[cfg(feature = "gpu-psd-copy")]
-pub fn run_hidden_native_open_psd_probe() -> Result<()> {
-    probe::run_hidden_open()
-}
-#[cfg(feature = "gpu-psd-copy")]
-pub fn run_hidden_native_psd_window_probe() -> Result<()> {
-    run_hidden(None, true)
-}
-pub fn run_hidden_native_window_probe() -> Result<()> {
-    run_hidden(None, false)
-}
-pub fn run_hidden_native_wintab_window_probe() -> Result<()> {
-    probe::run_hidden_wintab()
-}
-#[cfg(feature = "gpu-psd-copy")]
-pub fn run_hidden_native_round_psd8_probe() -> Result<()> {
-    probe::run_hidden_round_psd8(false)
-}
-#[cfg(feature = "gpu-psd-copy")]
-pub fn run_hidden_native_round_layered_psd8_probe() -> Result<()> {
-    probe::run_hidden_round_psd8(true)
-}
-pub fn run_hidden_native_round_window_probe() -> Result<()> {
-    probe::run_hidden_round(NativeInputBackend::Pointer, None)
-}
-pub fn run_hidden_native_round_wintab_window_probe() -> Result<()> {
-    probe::run_hidden_round(NativeInputBackend::WinTab, None)
-}
-pub fn run_hidden_native_round_layer_panel_window_probe(panel: PathBuf) -> Result<()> {
-    probe::run_hidden_round(
-        NativeInputBackend::Pointer,
-        Some(PanelLaunch {
-            path: panel,
-            dev_mode: false,
-            probe: true,
-            layer_probe: true,
-        }),
-    )
-}
-pub fn run_hidden_native_layer_panel_window_probe(panel: PathBuf) -> Result<()> {
-    run_hidden(
-        Some(PanelLaunch {
-            path: panel,
-            dev_mode: false,
-            probe: true,
-            layer_probe: true,
-        }),
-        false,
-    )
-}
-pub fn run_hidden_native_panel_window_probe(panel: PathBuf) -> Result<()> {
-    run_hidden(
-        Some(PanelLaunch {
-            path: panel,
-            dev_mode: false,
-            probe: true,
-            layer_probe: false,
-        }),
-        false,
-    )
-}
+mod entry;
+pub use entry::*;

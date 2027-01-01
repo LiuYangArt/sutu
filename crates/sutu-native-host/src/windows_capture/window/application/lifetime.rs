@@ -1,5 +1,9 @@
 //! Win32 window and worker lifetime, with no drawing in WndProc.
-use super::{run_loop, Application, PanelLaunch, Result, RunOptions};
+use super::{
+    run_loop,
+    startup::{self, StartupSource},
+    Application, PanelLaunch, Result, RunOptions,
+};
 use crate::{
     windows_capture::{
         NativeBrushMode, NativeInputBackend, NativePaintMode, PointerBatch, PointerHistory,
@@ -323,18 +327,14 @@ pub(super) fn run(
     hidden: bool,
     launch: Option<PanelLaunch>,
     export: Option<PathBuf>,
-    source: Option<PathBuf>,
+    source: Option<StartupSource>,
     save_as_target: Option<PathBuf>,
     mode: NativePaintMode,
 ) -> Result<()> {
     let backend = mode.input;
-    #[cfg(not(feature = "gpu-psd-copy"))]
-    if source.is_some() {
-        return Err("PSD input requires gpu-psd-copy feature".into());
-    }
-    if path.exists() {
-        return Err("recovery path must be a new file, not an existing document".into());
-    }
+    sutu_native_storage::recovery::RecoveryWriter::validate_new_path(&path).map_err(|e| {
+        format!("Recovery destination or its SQLite sidecar is not a new path: {e}")
+    })?;
     let (tx, rx) = mpsc::sync_channel(256);
     let mut ctx = Context {
         capture: PointerHistory::on_window_thread(),
@@ -411,34 +411,41 @@ pub(super) fn run(
                 }
             }
             #[cfg(feature = "gpu-psd-copy")]
-            let (mut gpu, opened) = if let Some(source) = source {
-                // Read/validate and convert off the window owner. Until the
-                // verified root is uploaded there is no editable document.
-                let loaded = super::import::prepare(source, &ctx, &rx)?;
-                let gpu = GpuWorker::start_surface_restore_async(
-                    raw,
-                    placement(hwnd)?.physical_extent,
-                    loaded.image,
-                    7,
-                    sutu_native_storage::recovery::RecoveryBudget::default(),
-                    move || PostMessageW(HWND(hwnd_value), WAKE, WPARAM(0), LPARAM(0)).is_ok(),
-                )?;
-                (gpu, Some(loaded.meta))
-            } else {
-                (
-                    GpuWorker::start_surface_async(
+            let mut opened = None;
+            let mut restored = None;
+            let mut gpu = match source {
+                #[cfg(feature = "gpu-psd-copy")]
+                Some(StartupSource::Psd(source)) => {
+                    let loaded = super::import::prepare(source, &ctx, &rx)?;
+                    opened = Some(loaded.meta);
+                    GpuWorker::start_surface_restore_async(
                         raw,
                         placement(hwnd)?.physical_extent,
+                        loaded.image,
+                        7,
+                        sutu_native_storage::recovery::RecoveryBudget::default(),
                         move || PostMessageW(HWND(hwnd_value), WAKE, WPARAM(0), LPARAM(0)).is_ok(),
-                    )?,
-                    None,
-                )
+                    )?
+                }
+                Some(StartupSource::Recovery(source)) => {
+                    let loaded = startup::prepare(source, &ctx, &rx)?;
+                    let doc = loaded.origin.document;
+                    restored = Some(loaded.origin);
+                    GpuWorker::start_surface_restore_async(
+                        raw,
+                        placement(hwnd)?.physical_extent,
+                        loaded.image,
+                        doc,
+                        sutu_native_storage::recovery::RecoveryBudget::default(),
+                        move || PostMessageW(HWND(hwnd_value), WAKE, WPARAM(0), LPARAM(0)).is_ok(),
+                    )?
+                }
+                None => GpuWorker::start_surface_async(
+                    raw,
+                    placement(hwnd)?.physical_extent,
+                    move || PostMessageW(HWND(hwnd_value), WAKE, WPARAM(0), LPARAM(0)).is_ok(),
+                )?,
             };
-            #[cfg(not(feature = "gpu-psd-copy"))]
-            let mut gpu =
-                GpuWorker::start_surface_async(raw, placement(hwnd)?.physical_extent, move || {
-                    PostMessageW(HWND(hwnd_value), WAKE, WPARAM(0), LPARAM(0)).is_ok()
-                })?;
             let mut app = None;
             let result = run_loop(
                 hwnd,
@@ -452,6 +459,7 @@ pub(super) fn run(
                     launch: launch.clone(),
                     export,
                     save_as_target,
+                    restored,
                     #[cfg(feature = "gpu-psd-copy")]
                     opened,
                 },
