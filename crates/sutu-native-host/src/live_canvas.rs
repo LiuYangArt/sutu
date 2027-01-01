@@ -138,6 +138,39 @@ impl LiveCanvas {
         self.refresh(worker)?;
         Ok(reply)
     }
+    pub fn set_pixel_selection(
+        &mut self,
+        worker: &GpuWorker,
+        expected_revision: u64,
+        shape: sutu_native_engine::PixelSelection,
+    ) -> Result<bool> {
+        let changed = self
+            .session
+            .set_pixel_selection(expected_revision, shape)
+            .map_err(|e| format!("{e:?}"))?;
+        if changed {
+            self.durability
+                .committed(self.session.snapshot().revision())?;
+            self.refresh(worker)?;
+        }
+        Ok(changed)
+    }
+    pub fn delete_selection(
+        &mut self,
+        worker: &GpuWorker,
+        expected_revision: u64,
+        layer: sutu_native_engine::LayerId,
+        selection_revision: u64,
+    ) -> Result<Option<u64>> {
+        let id = self
+            .session
+            .admit_delete_selection(expected_revision, layer, selection_revision)
+            .map_err(|e| format!("{e:?}"))?;
+        if id.is_some() {
+            self.refresh(worker)?;
+        }
+        Ok(id)
+    }
     /// Submit a frozen document-space hard clear through the existing owner.
     /// The future selection UI must supply its validated rect, layer and root.
     pub fn clear_rect(

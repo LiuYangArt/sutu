@@ -91,6 +91,7 @@ impl ImportedRasterOra {
             .ok_or(StorageError::Unsupported)?
             .id;
         let manifest = LayerManifest {
+            pixel_selection: Default::default(),
             next_layer: layers.len() as u64 + 1,
             active,
             layers,

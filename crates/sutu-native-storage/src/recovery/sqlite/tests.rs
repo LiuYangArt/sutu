@@ -547,3 +547,80 @@ fn new_recovery_rejects_occupied_database_and_sidecar_paths() {
         }
     }
 }
+
+#[test]
+fn v4_selection_only_delta_is_durable_and_digest_protected() {
+    let scratch = Scratch::new();
+    let path = scratch.db();
+    let budget = RecoveryBudget::default();
+    let first = image(7, 0x38, TileEncoding::GpuRgba16fPremultiplied);
+    let mut writer = RecoveryWriter::create(&path, budget).unwrap();
+    writer.checkpoint(None, &first).unwrap();
+    let mut after = first.clone();
+    after.head.revision = 8;
+    after.manifest.pixel_selection = PixelSelectionState {
+        shape: PixelSelection::Rect(PixelRect::new([250, 120], [262, 130]).unwrap()),
+        revision: 8,
+    };
+    let delta = RecoveryDelta::between(&first, &after, budget).unwrap();
+    assert!(delta.changes.is_empty());
+    writer.append(&delta).unwrap();
+    assert_eq!(writer.load().unwrap(), Some(after.clone()));
+    let mut stale = after.clone();
+    stale.head.revision = 9;
+    stale.manifest.pixel_selection.shape = PixelSelection::Empty;
+    let bad = RecoveryDelta::between(&after, &stale, budget).unwrap();
+    assert!(matches!(writer.append(&bad), Err(RecoveryError::Conflict)));
+    assert_eq!(writer.load().unwrap(), Some(after.clone()));
+    drop(writer);
+    assert_eq!(read_recovery(&path, budget).unwrap(), Some(after));
+    let c = Connection::open(&path).unwrap();
+    c.execute("UPDATE recovery_manifest SET x0=x0+1", [])
+        .unwrap();
+    drop(c);
+    assert!(matches!(
+        read_recovery(&path, budget),
+        Err(RecoveryError::Corrupt)
+    ));
+}
+#[test]
+fn v3_manifest_without_pixel_selection_is_read_only_compatible() {
+    let scratch = Scratch::new();
+    let path = scratch.db();
+    let budget = RecoveryBudget::default();
+    let original = image(7, 0x38, TileEncoding::GpuRgba16fPremultiplied);
+    // Reproduce the previous exact v3 schema and digest independently of the
+    // v4 writer. The source is opened read-only, not migrated in place.
+    let old_schema=SCHEMA.replace("PRAGMA user_version=4;","PRAGMA user_version=3;").replace(" selection_kind INTEGER NOT NULL, selection_revision INTEGER NOT NULL,\n x0 INTEGER NOT NULL, y0 INTEGER NOT NULL, x1 INTEGER NOT NULL, y1 INTEGER NOT NULL,\n","");
+    let c = Connection::open(&path).unwrap();
+    c.execute_batch(&old_schema).unwrap();
+    c.execute(
+        "INSERT INTO recovery_layer VALUES(1,0,'Layer 1',255,1,0)",
+        [],
+    )
+    .unwrap();
+    c.execute(
+        "INSERT INTO recovery_manifest VALUES(1,1,2,?1)",
+        params![manifest_digest(&original.manifest, READ_ONLY_VERSION).as_slice()],
+    )
+    .unwrap();
+    for (&key, raw) in &original.tiles {
+        save_tile(&c, key, raw).unwrap();
+    }
+    save_head(&c, original.head).unwrap();
+    drop(c);
+    let bytes = fs::read(&path).unwrap();
+    assert_eq!(
+        read_recovery(&path, budget).unwrap(),
+        Some(original.clone())
+    );
+    assert!(matches!(
+        RecoveryWriter::open(&path, budget),
+        Err(RecoveryError::Unsupported)
+    ));
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+    let fresh = Scratch::new();
+    let mut writer = RecoveryWriter::create(&fresh.db(), budget).unwrap();
+    writer.checkpoint(None, &original).unwrap();
+    assert_eq!(writer.load().unwrap(), Some(original));
+}

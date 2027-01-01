@@ -340,6 +340,7 @@ fn verify_layered_psd8_conversion(gpu: &Executor, budget: RecoveryBudget) -> Res
     b[i..i + 4].copy_from_slice(&[22, 147, 233, 179]);
     let top = LayerId::from_raw(2)?;
     let manifest = LayerManifest {
+        pixel_selection: Default::default(),
         layers: vec![
             LayerInfo {
                 id: LayerId::BASE,

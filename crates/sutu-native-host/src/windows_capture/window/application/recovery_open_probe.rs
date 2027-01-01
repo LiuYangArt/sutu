@@ -1,4 +1,4 @@
-//! Native hidden recovery-open acceptance. The source is a real SUTR v3
+//! Native hidden recovery-open acceptance. The source is a real SUTR v4
 //! fixture; prove the new application uses its complete root and writes only
 //! to a new independent recovery store.
 use super::{
@@ -35,6 +35,7 @@ pub(super) fn run() -> Result<()> {
             LayerId::from_raw(5)?,
         ];
         let manifest = LayerManifest {
+            pixel_selection: Default::default(),
             layers: vec![
                 LayerInfo {
                     id: ids[0],
@@ -84,6 +85,11 @@ pub(super) fn run() -> Result<()> {
             32 * 1024 * 1024,
         )?;
         image.head.revision = 11;
+        let rect = sutu_native_engine::PixelRect::new([0, 0], [400, 400])?;
+        image.manifest.pixel_selection = sutu_native_engine::PixelSelectionState {
+            shape: sutu_native_engine::PixelSelection::Rect(rect),
+            revision: 10,
+        };
         // Inject a valid arbitrary F16 pattern, not one representable by an
         // 8-bit round trip, into the untouched active layer.
         let key = sutu_native_engine::LayerTileKey {
@@ -152,6 +158,30 @@ pub(super) fn run() -> Result<()> {
         {
             return Err("Recovery editing retargeted a locked or hidden layer".into());
         }
+        let edge = sutu_native_engine::TILE_EDGE;
+        let mut affected = 0;
+        for (key, bytes) in next
+            .tiles
+            .iter()
+            .filter(|(key, _)| !image.tiles.contains_key(key))
+        {
+            for (i, px) in bytes.as_chunks::<8>().0.iter().enumerate() {
+                let p = [
+                    key.coord.0 * edge + i as u32 % edge,
+                    key.coord.1 * edge + i as u32 / edge,
+                ];
+                if px.iter().any(|&b| b != 0) {
+                    if !rect.contains(p) {
+                        return Err("restored selection allowed new pixel outside mask".into());
+                    }
+                    affected += 1;
+                }
+            }
+        }
+        if affected == 0 {
+            return Err("recovered selection produced no pixels".into());
+        }
+        println!("PASS actual SUTR v4 restored selection rev10: {affected} new pixels constrained to hard rectangle, original source untouched");
         if std::fs::read(&source)? != source_bytes
             || read_recovery(&source, budget)?.as_ref() != Some(&image)
         {

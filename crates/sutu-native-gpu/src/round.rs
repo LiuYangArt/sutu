@@ -159,6 +159,25 @@ impl RoundPipeline {
         bins: &RoundTileBins,
         size: [u32; 2],
     ) -> Result<Tile> {
+        self.paint_tile_clipped(
+            gpu,
+            base,
+            batch,
+            bins,
+            size,
+            sutu_native_engine::PixelRect::new([0, 0], size)?,
+        )
+    }
+    pub(crate) fn paint_tile_clipped(
+        &self,
+        gpu: &Executor,
+        base: &Tile,
+        batch: &RoundBatch,
+        bins: &RoundTileBins,
+        size: [u32; 2],
+        clip: sutu_native_engine::PixelRect,
+    ) -> Result<Tile> {
+        clip.validate(sutu_native_engine::CanvasSize::new(size[0], size[1])?)?;
         gpu.owns(base)?;
         if size.into_iter().any(|v| v == 0 || v > 15000)
             || base.origin().into_iter().zip(size).any(|(o, n)| o >= n)
@@ -206,6 +225,9 @@ impl RoundPipeline {
             params.extend_from_slice(&c.to_le_bytes());
         }
         for value in [u32::from(batch.erase), 0, 0, 0] {
+            params.extend_from_slice(&value.to_le_bytes());
+        }
+        for value in clip.min().into_iter().chain(clip.max()) {
             params.extend_from_slice(&value.to_le_bytes());
         }
         let candidate = gpu.blank(origin)?;

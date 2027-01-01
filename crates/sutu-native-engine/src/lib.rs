@@ -4,7 +4,9 @@
 pub mod brush;
 mod engine;
 mod raster_edit;
+mod selection;
 pub use raster_edit::{plan_clear_rect, ClearTile, PixelRect, RasterEdit};
+pub use selection::{PixelSelection, PixelSelectionState};
 mod layer;
 pub use layer::{LayerEdit, LayerId, LayerInfo, LayerManifest, LayerTileKey};
 mod paint;

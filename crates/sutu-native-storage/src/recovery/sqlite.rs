@@ -9,14 +9,15 @@ use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, fs::OpenOptions, path::Path, time::Duration};
 use sutu_native_engine::{
     CanvasSize, DocumentFormat, DocumentProfile, LayerId, LayerInfo, LayerManifest, LayerTileKey,
-    TileCoord,
+    PixelRect, PixelSelection, PixelSelectionState, TileCoord,
 };
 
 const APP_ID: i64 = 0x53555452; // SUTR, distinct from legacy .sutu
-const VERSION: i64 = 3;
+const VERSION: i64 = 4;
+const READ_ONLY_VERSION: i64 = 3;
 const SCHEMA: &str = r#"
 PRAGMA application_id=1398101074;
-PRAGMA user_version=3;
+PRAGMA user_version=4;
 CREATE TABLE recovery_head(
  singleton INTEGER PRIMARY KEY CHECK(singleton=1),
  document INTEGER NOT NULL, revision INTEGER NOT NULL,
@@ -26,6 +27,8 @@ CREATE TABLE recovery_head(
 CREATE TABLE recovery_manifest(
  singleton INTEGER PRIMARY KEY CHECK(singleton=1),
  active INTEGER NOT NULL, next_layer INTEGER NOT NULL,
+ selection_kind INTEGER NOT NULL, selection_revision INTEGER NOT NULL,
+ x0 INTEGER NOT NULL, y0 INTEGER NOT NULL, x1 INTEGER NOT NULL, y1 INTEGER NOT NULL,
  digest BLOB NOT NULL CHECK(length(digest)=32)
 ) STRICT;
 CREATE TABLE recovery_layer(
@@ -39,13 +42,13 @@ CREATE TABLE recovery_tile(
 ) STRICT, WITHOUT ROWID;
 "#;
 
-fn inspect(conn: &Connection) -> RecoveryResult<()> {
+fn inspect(conn: &Connection) -> RecoveryResult<i64> {
     let app: i64 = conn.query_row("PRAGMA application_id", [], |r| r.get(0))?;
     let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    if app != APP_ID || version != VERSION {
+    if app != APP_ID || !matches!(version, VERSION | READ_ONLY_VERSION) {
         return Err(RecoveryError::Unsupported);
     }
-    Ok(())
+    Ok(version)
 }
 fn connection(path: &Path, read_only: bool) -> RecoveryResult<Connection> {
     let flags = if read_only {
@@ -137,7 +140,18 @@ fn tile_digest(key: LayerTileKey, raw: &[u8]) -> [u8; 32] {
     h.update(raw);
     h.finalize().into()
 }
-fn manifest_digest(manifest: &LayerManifest) -> [u8; 32] {
+fn selection_fields(selection: PixelSelectionState) -> (u8, u64, [u32; 4]) {
+    let (kind, coords) = match selection.shape {
+        PixelSelection::Unrestricted => (0, [0; 4]),
+        PixelSelection::Empty => (1, [0; 4]),
+        PixelSelection::Rect(rect) => (
+            2,
+            [rect.min()[0], rect.min()[1], rect.max()[0], rect.max()[1]],
+        ),
+    };
+    (kind, selection.revision, coords)
+}
+fn manifest_digest(manifest: &LayerManifest, version: i64) -> [u8; 32] {
     let mut h = Sha256::new();
     h.update(manifest.active.get().to_le_bytes());
     h.update(manifest.next_layer.to_le_bytes());
@@ -152,6 +166,14 @@ fn manifest_digest(manifest: &LayerManifest) -> [u8; 32] {
             u8::from(layer.locked),
         ]);
     }
+    if version == VERSION {
+        let (kind, revision, coords) = selection_fields(manifest.pixel_selection);
+        h.update([kind]);
+        h.update(revision.to_le_bytes());
+        for value in coords {
+            h.update(value.to_le_bytes());
+        }
+    }
     h.finalize().into()
 }
 fn layer_id(value: i64) -> RecoveryResult<LayerId> {
@@ -159,6 +181,7 @@ fn layer_id(value: i64) -> RecoveryResult<LayerId> {
         .map_err(|_| RecoveryError::Corrupt)
 }
 fn read_manifest(conn: &Connection) -> RecoveryResult<Option<LayerManifest>> {
+    let version = inspect(conn)?;
     let row = conn
         .query_row(
             "SELECT active,next_layer,digest FROM recovery_manifest WHERE singleton=1",
@@ -208,13 +231,31 @@ fn read_manifest(conn: &Connection) -> RecoveryResult<Option<LayerManifest>> {
             locked: locked != 0,
         });
     }
+    let pixel_selection = if version == VERSION {
+        let (kind,revision,x0,y0,x1,y1)=conn.query_row("SELECT selection_kind,selection_revision,x0,y0,x1,y1 FROM recovery_manifest WHERE singleton=1",[],|r|Ok((r.get::<_,u8>(0)?,r.get::<_,i64>(1)?,r.get::<_,u32>(2)?,r.get::<_,u32>(3)?,r.get::<_,u32>(4)?,r.get::<_,u32>(5)?)))?;
+        let shape = match kind {
+            0 if [x0, y0, x1, y1] == [0; 4] => PixelSelection::Unrestricted,
+            1 if [x0, y0, x1, y1] == [0; 4] => PixelSelection::Empty,
+            2 => PixelSelection::Rect(
+                PixelRect::new([x0, y0], [x1, y1]).map_err(|_| RecoveryError::Corrupt)?,
+            ),
+            _ => return Err(RecoveryError::Corrupt),
+        };
+        PixelSelectionState {
+            shape,
+            revision: u64::try_from(revision).map_err(|_| RecoveryError::Corrupt)?,
+        }
+    } else {
+        PixelSelectionState::default()
+    };
     let manifest = LayerManifest {
+        pixel_selection,
         layers,
         active: layer_id(active)?,
         next_layer: u64::try_from(next_layer).map_err(|_| RecoveryError::Corrupt)?,
     };
     manifest.validate().map_err(|_| RecoveryError::Corrupt)?;
-    if digest != manifest_digest(&manifest) {
+    if digest != manifest_digest(&manifest, version) {
         return Err(RecoveryError::Corrupt);
     }
     Ok(Some(manifest))
@@ -235,9 +276,33 @@ fn save_manifest(conn: &Connection, manifest: &LayerManifest) -> RecoveryResult<
             ],
         )?;
     }
-    let digest = manifest_digest(manifest);
-    conn.execute("INSERT INTO recovery_manifest VALUES(1,?1,?2,?3) ON CONFLICT(singleton) DO UPDATE SET active=excluded.active,next_layer=excluded.next_layer,digest=excluded.digest",params![manifest.active.get() as i64,manifest.next_layer as i64,digest.as_slice()])?;
+    let digest = manifest_digest(manifest, VERSION);
+    let (kind, revision, [x0, y0, x1, y1]) = selection_fields(manifest.pixel_selection);
+    let revision = i64::try_from(revision).map_err(|_| RecoveryError::Invalid)?;
+    conn.execute("INSERT INTO recovery_manifest VALUES(1,?1,?2,?3,?4,?5,?6,?7,?8,?9) ON CONFLICT(singleton) DO UPDATE SET active=excluded.active,next_layer=excluded.next_layer,selection_kind=excluded.selection_kind,selection_revision=excluded.selection_revision,x0=excluded.x0,y0=excluded.y0,x1=excluded.x1,y1=excluded.y1,digest=excluded.digest",params![manifest.active.get() as i64,manifest.next_layer as i64,kind,revision,x0,y0,x1,y1,digest.as_slice()])?;
     Ok(())
+}
+fn valid_selection_transition(
+    old: PixelSelectionState,
+    next: PixelSelectionState,
+    prior_revision: u64,
+    revision: u64,
+    continuous: bool,
+) -> bool {
+    if next.revision < old.revision {
+        return false;
+    }
+    if next == old {
+        return true;
+    }
+    if next.revision <= prior_revision {
+        return false;
+    }
+    if continuous {
+        next.shape != old.shape && next.revision == revision
+    } else {
+        true
+    }
 }
 fn verify_tile_layers(conn: &Connection) -> RecoveryResult<()> {
     let orphan:i64=conn.query_row("SELECT count(*) FROM recovery_tile t LEFT JOIN recovery_layer l ON t.layer=l.layer WHERE l.layer IS NULL",[],|r|r.get(0))?;
@@ -346,13 +411,18 @@ impl RecoveryWriter {
         inspect(&conn)?;
         Ok(Self { conn, budget })
     }
-    /// Rejects every other format before applying writer PRAGMAs.
+    /// Older native recovery is read-only input to a fresh v4 destination.
+    /// Never alter an older schema in place or apply writer PRAGMAs to it.
     pub fn open(path: &Path, budget: RecoveryBudget) -> RecoveryResult<Self> {
         let check = connection(path, true)?;
-        inspect(&check)?;
+        if inspect(&check)? != VERSION {
+            return Err(RecoveryError::Unsupported);
+        }
         drop(check);
         let conn = connection(path, false)?;
-        inspect(&conn)?;
+        if inspect(&conn)? != VERSION {
+            return Err(RecoveryError::Unsupported);
+        }
         exclusive(&conn)?;
         let mut writer = Self { conn, budget };
         writer.load()?;
@@ -380,10 +450,16 @@ impl RecoveryWriter {
         if old.is_some() != prior_manifest.is_some() || (old.is_none() && count(&tx)? != 0) {
             return Err(RecoveryError::Corrupt);
         }
-        if prior_manifest
-            .as_ref()
-            .is_some_and(|m| m.next_layer > image.manifest.next_layer)
-            || old.map(|h| h.revision) != expected
+        if prior_manifest.as_ref().is_some_and(|m| {
+            m.next_layer > image.manifest.next_layer
+                || !valid_selection_transition(
+                    m.pixel_selection,
+                    image.manifest.pixel_selection,
+                    old.map_or(0, |head| head.revision),
+                    image.head.revision,
+                    false,
+                )
+        }) || old.map(|h| h.revision) != expected
             || old
                 .is_some_and(|h| !h.same_document(image.head) || h.revision >= image.head.revision)
         {
@@ -413,6 +489,11 @@ impl RecoveryWriter {
             .manifest
             .validate()
             .map_err(|_| RecoveryError::Invalid)?;
+        delta
+            .manifest
+            .pixel_selection
+            .validate(delta.head.size, delta.head.revision)
+            .map_err(|_| RecoveryError::Invalid)?;
         if delta.changes.len() > self.budget.max_tiles.saturating_mul(2) {
             return Err(RecoveryError::Budget);
         }
@@ -440,6 +521,13 @@ impl RecoveryWriter {
         let old = read_head(&tx)?.ok_or(RecoveryError::Conflict)?;
         let old_manifest = read_manifest(&tx)?.ok_or(RecoveryError::Corrupt)?;
         if old_manifest.next_layer > delta.manifest.next_layer
+            || !valid_selection_transition(
+                old_manifest.pixel_selection,
+                delta.manifest.pixel_selection,
+                old.revision,
+                delta.head.revision,
+                true,
+            )
             || !old.same_document(delta.head)
             || old.revision != delta.base_revision
         {

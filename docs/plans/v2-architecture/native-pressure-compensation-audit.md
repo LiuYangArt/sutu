@@ -38,3 +38,5 @@
 - Windows Pointer 的 POINTER_PEN_INFO.pressure 是 0–1024 的整数，PEN_MASK_PRESSURE 是独立有效位。真实0、字段缺失、没有接触是三种不同事件。原生适配器已拒绝 active pen 无 pressure、保留真实0。依据 [Microsoft POINTER_PEN_INFO](https://learn.microsoft.com/en-us/windows/win32/api/winuser/ns-winuser-pointer_pen_info)、[PEN_MASK 常量](https://learn.microsoft.com/en-us/windows/win32/inputmsg/pen-mask-constants)。
 - WinTab 的 DVC_NPRESSURE 为设备实际报告的轴范围及分辨率，[Wacom WinTab reference](https://developer-docs.wacom.com/docs/icbt/windows/wintab/wintab-reference/)；历史 #213/#214 记录 PTH-660 与8192级，不等于当前连接设备/轴实测。不要让 Pointer 与 WinTab 对同一个假想原始量化级数负责。
 - 在既定轻触、轻压线、收笔与连续两笔验收内，只打开一个 Sutu，分别记录来源、设备型号/实际轴、raw pressure+有效位、contact/phase/seq、归一化值、LUT 后压力、规划 dab 与 alpha。合成序列覆盖0、首几个可区分的原始计数、缺字段、仍接触的正→0、Up 后新笔。原始层已经出现阶梯时不要靠画笔补点；只有接受完整 raw 后的非预期丢失才定位下游。正常 spacing/cutoff 与输入丢样分开计量。不要求额外真人测试，也不以合成数据声称真实 Wacom 通过。
+
+合成对照已验证：Pointer raw1/1024 在 NoCompensation + 真实 linear LUT 的 planner 保留，未产生额外 dab，之后被现有 0.001 raster ceiling/headroom 截断；raw2/1024 可写 alpha。WinTab 合成 8191 轴首3个计数/真实0/Up后新笔均准确；当前实体设备和轴仍未测。见原生 adapter 小型测试。

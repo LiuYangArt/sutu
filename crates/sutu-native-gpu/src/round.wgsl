@@ -6,6 +6,7 @@ struct Params {
     size: vec2<u32>,
     color_opacity: vec4<f32>,
     operation: vec4<u32>,
+    clip: vec4<u32>,
 }
 @group(0) @binding(0) var previous: texture_2d<f32>;
 @group(0) @binding(1) var result: texture_storage_2d<rgba16float, write>;
@@ -20,6 +21,10 @@ fn paint(@builtin(global_invocation_id) id:vec3<u32>,@builtin(workgroup_id) grou
     let pixel=id.xy+params.origin;
     if(any(pixel>=params.size)){
         textureStore(result,local,vec4<f32>(0.0));
+        return;
+    }
+    if(any(pixel<params.clip.xy)||any(pixel>=params.clip.zw)){
+        textureStore(result,local,textureLoad(previous,local,0));
         return;
     }
     let center=vec2<f32>(pixel)+vec2<f32>(0.5);

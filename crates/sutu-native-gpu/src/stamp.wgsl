@@ -12,6 +12,7 @@ struct Params {
     width: u32,
     height: u32,
     _pad2: vec2<u32>,
+    clip: vec4<u32>,
 }
 @group(0) @binding(0) var previous: texture_2d<f32>;
 @group(0) @binding(1) var result: texture_storage_2d<rgba16float, write>;
@@ -29,6 +30,11 @@ fn paint(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     var value = textureLoad(previous, local, 0);
+    let pixel = id.xy + vec2<u32>(params.origin_x,params.origin_y);
+    if(any(pixel<params.clip.xy)||any(pixel>=params.clip.zw)){
+        textureStore(result,local,value);
+        return;
+    }
     for (var i = 0u; i < params.count; i++) {
         let stamp = stamps[i];
         let d = global - stamp.center;

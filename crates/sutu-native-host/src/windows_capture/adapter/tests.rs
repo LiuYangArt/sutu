@@ -271,3 +271,93 @@ fn missing_native_edges_never_fabricate_contact_or_release() {
         AdapterError::MissingUp
     );
 }
+
+#[test]
+fn pointer_low_counts_survive_adapter_and_planner_without_injection() {
+    use sutu_native_engine::brush::{
+        plan_brush_tiles, round_pixel, BrushPhase, BrushRecipe, BrushSample, DabRecoveryMode,
+        PressureLut, RoundBrushSettings, RoundStrokePlanner,
+    };
+    let mut adapter = PointerAdapter::default();
+    let mut events = adapter
+        .accept(batch(WM_POINTERDOWN, vec![raw(1, D, 10, Some(0))]))
+        .unwrap();
+    events.extend(
+        adapter
+            .accept(batch(
+                WM_POINTERUPDATE,
+                vec![
+                    raw(2, M, 15, Some(1)),
+                    raw(3, M, 20, Some(2)),
+                    raw(4, M, 25, Some(3)),
+                    raw(5, M, 30, Some(0)),
+                ],
+            ))
+            .unwrap(),
+    );
+    events.extend(
+        adapter
+            .accept(batch(WM_POINTERUP, vec![raw(6, U, 30, Some(0))]))
+            .unwrap(),
+    );
+    let counts = [0, 1, 2, 3, 0, 0];
+    let recipe = BrushRecipe::round_v1(RoundBrushSettings::default(), PressureLut::linear())
+        .unwrap()
+        .with_dab_recovery(DabRecoveryMode::NoCompensation);
+    let mut planner = RoundStrokePlanner::new(recipe.clone(), 64).unwrap();
+    let mut sampled = Vec::new();
+    for (e, count) in events.iter().zip(counts) {
+        assert_eq!(e.raw_pressure, Some(count));
+        assert_eq!(e.raw_pressure_max, Some(1024));
+        assert_eq!(e.pressure_0_1, count as f32 / 1024.);
+        let phase = match e.phase {
+            Phase::Down => BrushPhase::Down,
+            Phase::Move => BrushPhase::Move,
+            Phase::Up => BrushPhase::Up,
+            _ => panic!("unexpected hover"),
+        };
+        let dabs = planner
+            .push(BrushSample {
+                position: [e.x_px as f64, e.y_px as f64],
+                pressure: e.pressure_0_1 as f64,
+                tilt_deg: [0.; 2],
+                rotation_deg: 0.,
+                time_us: e.host_time_us,
+                phase,
+            })
+            .unwrap();
+        if count > 0 {
+            assert_eq!(dabs.len(), 1);
+            assert_eq!(dabs[0].pressure, count as f64 / 1024.);
+            assert_eq!(dabs[0].attributes.ceiling, count as f64 / 1024.);
+            sampled.extend(dabs);
+        }
+    }
+    assert_eq!(sampled.len(), 3);
+    // The first count is retained by the planner; the inherited raster
+    // epsilon currently omits it. Diagnose the boundary, don't boost it.
+    assert!(plan_brush_tiles(
+        &sampled[..1],
+        CanvasSize::new(64, 64).unwrap(),
+        Limits::default(),
+        None
+    )
+    .unwrap()
+    .tiles
+    .is_empty());
+    assert_eq!(
+        round_pixel(&recipe, [sampled[0]], [15, 20], [0.; 4]),
+        [0.; 4]
+    );
+    assert!(round_pixel(&recipe, [sampled[1]], [20, 20], [0.; 4])[3] > 0.);
+    let next = adapter
+        .accept(batch(WM_POINTERDOWN, vec![raw(7, D, 35, Some(1))]))
+        .unwrap();
+    assert_ne!(next[0].stroke_id, events[0].stroke_id);
+    assert_eq!(
+        adapter
+            .accept(batch(WM_POINTERUPDATE, vec![raw(8, M, 36, None)]))
+            .unwrap_err(),
+        AdapterError::MissingPressure
+    );
+}

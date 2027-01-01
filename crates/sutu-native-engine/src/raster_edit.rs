@@ -25,6 +25,9 @@ impl PixelRect {
     pub fn max(self) -> [u32; 2] {
         self.max
     }
+    pub fn contains(self, p: [u32; 2]) -> bool {
+        (0..2).all(|i| p[i] >= self.min[i] && p[i] < self.max[i])
+    }
     pub fn validate(self, size: CanvasSize) -> Result<(), EngineError> {
         if self.max[0] > size.width() || self.max[1] > size.height() {
             return Err(EngineError::OutOfBounds);

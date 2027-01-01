@@ -1,6 +1,7 @@
 use crate::layer::{LayerRoot, RasterLayer};
 use crate::{
     CanvasSize, DocumentProfile, EngineError, LayerId, LayerInfo, LayerManifest, LayerTileKey,
+    PixelSelection, PixelSelectionState,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -48,6 +49,13 @@ impl TileData for CpuTile {
 pub(crate) type TileMap<T = CpuTile> = BTreeMap<TileCoord, T>;
 pub(crate) type ChangedTiles<T = CpuTile> = BTreeMap<TileCoord, T>;
 
+/// Historical content only: active layer and the monotonic selection identity
+/// must not be restored as old session/counter values.
+pub(crate) struct HistoryRoot<T: TileData> {
+    pub layers: LayerRoot<T>,
+    pub pixel_selection: PixelSelection,
+}
+
 pub(crate) fn offset(x: u32, y: u32) -> usize {
     ((y % TILE_EDGE) * TILE_EDGE + x % TILE_EDGE) as usize * 4
 }
@@ -62,6 +70,7 @@ pub struct Snapshot<T: TileData = CpuTile> {
     pub(crate) layers: LayerRoot<T>,
     pub(crate) layer: LayerId,
     pub(crate) next_layer: u64,
+    pub(crate) pixel_selection: PixelSelectionState,
 }
 
 impl<T: TileData> Snapshot<T> {
@@ -74,6 +83,7 @@ impl<T: TileData> Snapshot<T> {
             layers: Arc::new(vec![RasterLayer::empty(LayerId::BASE, "Layer 1".into())]),
             layer: LayerId::BASE,
             next_layer: 2,
+            pixel_selection: PixelSelectionState::default(),
         }
     }
 
@@ -133,6 +143,7 @@ impl<T: TileData> Snapshot<T> {
             layers: self.layer_info().cloned().collect(),
             active: self.layer,
             next_layer: self.next_layer,
+            pixel_selection: self.pixel_selection,
         }
     }
     pub fn layer_tile(&self, key: LayerTileKey) -> Option<&T> {
@@ -167,6 +178,24 @@ impl<T: TileData> Snapshot<T> {
         self.layers = root;
     }
 
+    pub fn pixel_selection(&self) -> PixelSelectionState {
+        self.pixel_selection
+    }
+    pub(crate) fn history_root(&self) -> HistoryRoot<T> {
+        HistoryRoot {
+            layers: self.layers.clone(),
+            pixel_selection: self.pixel_selection.shape,
+        }
+    }
+    pub(crate) fn install_history(&mut self, root: HistoryRoot<T>, revision: u64) {
+        self.install_root(root.layers);
+        if self.pixel_selection.shape != root.pixel_selection {
+            self.pixel_selection = PixelSelectionState {
+                shape: root.pixel_selection,
+                revision,
+            };
+        }
+    }
     pub fn document(&self) -> u64 {
         self.document
     }
@@ -291,6 +320,7 @@ impl Snapshot<CpuTile> {
             }]),
             layer: LayerId::BASE,
             next_layer: 2,
+            pixel_selection: PixelSelectionState::default(),
         })
     }
 
@@ -426,6 +456,7 @@ impl<T: TileData> Snapshot<T> {
         max_tiles: usize,
     ) -> Result<Self, EngineError> {
         manifest.validate()?;
+        manifest.pixel_selection.validate(size, revision)?;
         if tiles.len() > max_tiles {
             return Err(EngineError::BudgetExceeded);
         }
@@ -469,6 +500,7 @@ impl<T: TileData> Snapshot<T> {
             layers: Arc::new(layers),
             layer: manifest.active,
             next_layer: manifest.next_layer,
+            pixel_selection: manifest.pixel_selection,
         })
     }
     pub(crate) fn apply(

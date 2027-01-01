@@ -3,7 +3,7 @@
 //! round work is instead budgeted by intersected 8x8 groups. No GPU resources
 //! are allocated by this planner and no pixel readback is required.
 use super::{effective_radius, RoundDab};
-use crate::{CanvasSize, EngineError, Limits, TileCoord, TILE_EDGE};
+use crate::{CanvasSize, EngineError, Limits, PixelRect, TileCoord, TILE_EDGE};
 use std::collections::BTreeMap;
 
 pub const ROUND_BIN_EDGE: u32 = 8;
@@ -67,6 +67,23 @@ pub fn plan_brush_tiles(
     limits: Limits,
     tip: Option<&super::StaticTip>,
 ) -> Result<RoundTilePlan, EngineError> {
+    plan_brush_tiles_clipped(
+        dabs,
+        size,
+        limits,
+        tip,
+        PixelRect::new([0, 0], [size.width(), size.height()])?,
+    )
+}
+
+pub fn plan_brush_tiles_clipped(
+    dabs: &[RoundDab],
+    size: CanvasSize,
+    limits: Limits,
+    tip: Option<&super::StaticTip>,
+    clip: PixelRect,
+) -> Result<RoundTilePlan, EngineError> {
+    clip.validate(size)?;
     let mut work = 0u64;
     let mut tiles = BTreeMap::new();
     for (i, dab) in dabs.iter().enumerate() {
@@ -102,10 +119,10 @@ pub fn plan_brush_tiles(
             |tip| tip.extent(a.radius * 2.),
         );
         // One conservative pixel halo protects f32 rounding at bin boundaries.
-        let lo_x = (x - extent - 1.).floor().max(0.) as u32;
-        let hi_x = (x + extent + 1.).ceil().min(size.width() as f32 - 1.) as i64;
-        let lo_y = (y - extent - 1.).floor().max(0.) as u32;
-        let hi_y = (y + extent + 1.).ceil().min(size.height() as f32 - 1.) as i64;
+        let lo_x = (x - extent - 1.).floor().max(clip.min()[0] as f32) as u32;
+        let hi_x = (x + extent + 1.).ceil().min(clip.max()[0] as f32 - 1.) as i64;
+        let lo_y = (y - extent - 1.).floor().max(clip.min()[1] as f32) as u32;
+        let hi_y = (y + extent + 1.).ceil().min(clip.max()[1] as f32 - 1.) as i64;
         if hi_x < i64::from(lo_x) || hi_y < i64::from(lo_y) {
             continue;
         }

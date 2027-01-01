@@ -241,6 +241,39 @@ mod tests {
     }
 
     #[test]
+    fn synthetic_wintab_axis_first_counts_and_true_zero_are_distinct() {
+        // Fixture axis only; never assume the user's actual reported range.
+        let mut adapter = WinTabAdapter::new_native(
+            7,
+            "synthetic".into(),
+            8191.,
+            PacketPositionMapper::ScreenPixels,
+        );
+        let mut p = Packet::default();
+        p.pkButtons.0 = 1;
+        let down = adapter.convert_packet(&p, 100).unwrap();
+        assert_eq!(down.phase, InputPhaseV3::Down);
+        assert_eq!(down.pressure_0_1, 0.);
+        for (i, count) in [1, 2, 3, 0].into_iter().enumerate() {
+            p.pkNormalPressure = count;
+            let event = adapter.convert_packet(&p, 101 + i as u64).unwrap();
+            assert_eq!(event.phase, InputPhaseV3::Move);
+            assert_eq!(event.stroke_id, down.stroke_id);
+            assert_eq!(event.raw_pressure, Some(count));
+            assert_eq!(event.raw_pressure_max, Some(8191));
+            assert_eq!(event.pressure_0_1, count as f32 / 8191.);
+        }
+        p.pkButtons.0 = 0;
+        let up = adapter.convert_packet(&p, 110).unwrap();
+        assert_eq!(up.phase, InputPhaseV3::Up);
+        p.pkButtons.0 = 1;
+        p.pkNormalPressure = 1;
+        let next = adapter.convert_packet(&p, 111).unwrap();
+        assert_eq!(next.phase, InputPhaseV3::Down);
+        assert_ne!(next.stroke_id, down.stroke_id);
+    }
+
+    #[test]
     fn screen_pixels_mapper_preserves_virtual_screen_coordinates() {
         let mapper = PacketPositionMapper::ScreenPixels;
         assert_eq!(mapper.map_packet_xy(-320, 1080), (-320.0, 1080.0));

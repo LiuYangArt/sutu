@@ -48,6 +48,9 @@ pub fn rasterize_cpu(job: &Job) -> Result<Candidate, EngineError> {
         },
     };
     let size = job.snapshot().size();
+    let Some(clip) = job.snapshot().pixel_selection().shape.bounds(size) else {
+        return Ok(job.candidate(BTreeMap::new()));
+    };
     let limits = job.limits();
     let stamp = |x: u32, y: u32, pressure: u16| -> Result<(), EngineError> {
         work = work.checked_add(1).ok_or(EngineError::BudgetExceeded)?;
@@ -58,10 +61,13 @@ pub fn rasterize_cpu(job: &Job) -> Result<Candidate, EngineError> {
             return Ok(());
         }
         let radius = (u32::from(stroke.diameter) * u32::from(pressure) / 65535 / 2) as i64;
-        let lo_x = (i64::from(x) - radius).max(0);
-        let hi_x = (i64::from(x) + radius).min(i64::from(size.width()) - 1);
-        let lo_y = (i64::from(y) - radius).max(0);
-        let hi_y = (i64::from(y) + radius).min(i64::from(size.height()) - 1);
+        let lo_x = (i64::from(x) - radius).max(i64::from(clip.min()[0]));
+        let hi_x = (i64::from(x) + radius).min(i64::from(clip.max()[0]) - 1);
+        let lo_y = (i64::from(y) - radius).max(i64::from(clip.min()[1]));
+        let hi_y = (i64::from(y) + radius).min(i64::from(clip.max()[1]) - 1);
+        if lo_x > hi_x || lo_y > hi_y {
+            return Ok(());
+        }
         let area = ((hi_x - lo_x + 1) * (hi_y - lo_y + 1)) as u64;
         work = work.checked_add(area).ok_or(EngineError::BudgetExceeded)?;
         if work > limits.max_raster_work {

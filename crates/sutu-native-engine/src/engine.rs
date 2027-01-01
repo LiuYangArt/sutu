@@ -1,9 +1,9 @@
 use crate::brush::PaintStroke;
 use crate::layer::{LayerRoot, RasterLayer, MAX_LAYERS, MAX_LAYER_NAME_BYTES};
-use crate::tile::{CpuTile, TileCoord, TileData};
+use crate::tile::{CpuTile, HistoryRoot, TileCoord, TileData};
 use crate::{
-    Candidate, CanvasSize, DocumentProfile, EngineError, LayerEdit, LayerId, Limits, RasterEdit,
-    RequestId, Snapshot, Source, Stroke,
+    Candidate, CanvasSize, DocumentProfile, EngineError, LayerEdit, LayerId, Limits,
+    PixelSelection, PixelSelectionState, RasterEdit, RequestId, Snapshot, Source, Stroke,
 };
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -113,8 +113,8 @@ pub struct Engine<T: TileData = CpuTile> {
     queue: VecDeque<Entry>,
     requests: BTreeMap<RequestId, Request>,
     saves: BTreeMap<RequestId, SaveResult<T>>,
-    undo: VecDeque<LayerRoot<T>>,
-    redo: Vec<LayerRoot<T>>,
+    undo: VecDeque<HistoryRoot<T>>,
+    redo: Vec<HistoryRoot<T>>,
 }
 
 impl Engine<CpuTile> {
@@ -224,13 +224,42 @@ impl<T: TileData> Engine<T> {
             .revision
             .checked_add(1)
             .ok_or(EngineError::IdentityExhausted)?;
-        self.push_undo(self.current.layers.clone());
+        self.push_undo(self.current.history_root());
         self.redo.clear();
         self.current.install_root(root);
         self.current.revision = revision;
         Ok(())
     }
-    /// Selection is session state, not a document history entry. Do not redirect a pending stroke.
+    /// Replace the pixel selection as a content history entry. No raster tile
+    /// allocation or mutable external selection state is involved.
+    pub fn set_pixel_selection(
+        &mut self,
+        expected_revision: u64,
+        shape: PixelSelection,
+    ) -> Result<bool, EngineError> {
+        self.ensure_live()?;
+        if expected_revision != self.current.revision {
+            return Err(EngineError::RevisionConflict);
+        }
+        if !self.queue.is_empty() {
+            return Err(EngineError::Busy);
+        }
+        shape.validate(self.current.size())?;
+        if self.current.pixel_selection.shape == shape {
+            return Ok(false);
+        }
+        let revision = self
+            .current
+            .revision
+            .checked_add(1)
+            .ok_or(EngineError::IdentityExhausted)?;
+        self.push_undo(self.current.history_root());
+        self.redo.clear();
+        self.current.pixel_selection = PixelSelectionState { shape, revision };
+        self.current.revision = revision;
+        Ok(true)
+    }
+    /// Active layer selection is session state, not a document history entry. Do not redirect a pending stroke.
     pub fn select_layer(&mut self, layer: LayerId) -> Result<(), EngineError> {
         self.ensure_live()?;
         if !self.queue.is_empty() {
@@ -278,6 +307,8 @@ impl<T: TileData> Engine<T> {
         let mut engine =
             Self::new_with_profile(root.document(), root.size(), limits, root.profile());
         root.manifest().validate()?;
+        root.pixel_selection()
+            .validate(root.size(), root.revision())?;
         engine.current = root;
         Ok(engine)
     }
@@ -522,7 +553,7 @@ impl<T: TileData> Engine<T> {
                 (RequestState::NoChange(rev), Complete::NoChange(rev))
             }
             Ok((tiles, rev)) => {
-                self.push_undo(self.current.layers.clone());
+                self.push_undo(self.current.history_root());
                 self.redo.clear();
                 self.current.install_root(tiles);
                 self.current.revision = rev;
@@ -540,7 +571,7 @@ impl<T: TileData> Engine<T> {
         outcome
     }
 
-    fn push_undo(&mut self, tiles: LayerRoot<T>) {
+    fn push_undo(&mut self, tiles: HistoryRoot<T>) {
         if self.limits.max_history == 0 {
             return;
         }
@@ -622,8 +653,8 @@ impl<T: TileData> Engine<T> {
             .checked_add(1)
             .ok_or(EngineError::IdentityExhausted)?;
         let tiles = self.undo.pop_back().ok_or(EngineError::NoHistory)?;
-        self.redo.push(self.current.layers.clone());
-        self.current.install_root(tiles);
+        self.redo.push(self.current.history_root());
+        self.current.install_history(tiles, rev);
         self.current.revision = rev;
         Ok(())
     }
@@ -639,8 +670,8 @@ impl<T: TileData> Engine<T> {
             .checked_add(1)
             .ok_or(EngineError::IdentityExhausted)?;
         let tiles = self.redo.pop().ok_or(EngineError::NoHistory)?;
-        self.push_undo(self.current.layers.clone());
-        self.current.install_root(tiles);
+        self.push_undo(self.current.history_root());
+        self.current.install_history(tiles, rev);
         self.current.revision = rev;
         Ok(())
     }

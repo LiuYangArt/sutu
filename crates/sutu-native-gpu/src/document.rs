@@ -6,7 +6,7 @@ use std::{
     sync::Arc,
 };
 use sutu_native_engine::{
-    brush::{plan_brush_tiles, PaintStroke},
+    brush::{plan_brush_tiles_clipped, PaintStroke},
     for_each_stroke_stamp, plan_clear_rect, rasterize_cpu, Candidate, CanvasSize, Complete, Engine,
     EngineError, Job, Limits, PixelRect, Point, RasterEdit, SaveResult, Snapshot, Source, Stroke,
     TileCoord, TileData,
@@ -51,7 +51,7 @@ impl TileData for GpuTile {
 }
 
 type Plan = BTreeMap<TileCoord, Vec<Stamp>>;
-fn plan(stroke: &Stroke, size: CanvasSize, limits: Limits) -> Result<Plan, EngineError> {
+fn plan(stroke: &Stroke, clip: PixelRect, limits: Limits) -> Result<Plan, EngineError> {
     let color = stroke.color.map(|v| f32::from(v) / 255.0);
     let mut result = Plan::new();
     let mut work = 0u64;
@@ -66,10 +66,13 @@ fn plan(stroke: &Stroke, size: CanvasSize, limits: Limits) -> Result<Plan, Engin
         let r = i64::from(u32::from(stroke.diameter) * u32::from(pressure) / 65535 / 2);
         let (x, y) = (i64::from(x), i64::from(y));
         let tile_edge = i64::from(EDGE);
-        let lo_x = (x - r).max(0);
-        let hi_x = (x + r).min(i64::from(size.width()) - 1);
-        let lo_y = (y - r).max(0);
-        let hi_y = (y + r).min(i64::from(size.height()) - 1);
+        let lo_x = (x - r).max(i64::from(clip.min()[0]));
+        let hi_x = (x + r).min(i64::from(clip.max()[0]) - 1);
+        let lo_y = (y - r).max(i64::from(clip.min()[1]));
+        let hi_y = (y + r).min(i64::from(clip.max()[1]) - 1);
+        if lo_x > hi_x || lo_y > hi_y {
+            return Ok(());
+        }
         for ty in lo_y / tile_edge..=hi_y / tile_edge {
             for tx in lo_x / tile_edge..=hi_x / tile_edge {
                 let closest_x = x.clamp(
@@ -193,6 +196,9 @@ pub(crate) fn paint_tiles_over(
         return Err(EngineError::DeviceLost);
     }
     let size = [snapshot.size().width(), snapshot.size().height()];
+    let Some(clip) = snapshot.pixel_selection().shape.bounds(snapshot.size()) else {
+        return Ok(BTreeMap::new());
+    };
     let fail = |_: Box<dyn std::error::Error>| {
         if gpu.is_lost() {
             EngineError::DeviceLost
@@ -202,10 +208,10 @@ pub(crate) fn paint_tiles_over(
     };
     match stroke {
         PaintStroke::Reference(stroke) => {
-            let plan = plan(stroke, snapshot.size(), limits)?;
+            let plan = plan(stroke, clip, limits)?;
             check_tile_budget(gpu, snapshot, prior, &plan, limits)?;
             execute_tiles(gpu, snapshot, prior, plan, |base, stamps| {
-                let pending = gpu.paint(base, &stamps, size).map_err(fail)?;
+                let pending = gpu.paint_clipped(base, &stamps, size, clip).map_err(fail)?;
                 gpu.finish(pending).map_err(fail)
             })
         }
@@ -226,8 +232,13 @@ pub(crate) fn paint_tiles_over(
             {
                 return Ok(BTreeMap::new());
             }
-            let mut plan =
-                plan_brush_tiles(&dabs, snapshot.size(), limits, stroke.recipe().static_tip())?;
+            let mut plan = plan_brush_tiles_clipped(
+                &dabs,
+                snapshot.size(),
+                limits,
+                stroke.recipe().static_tip(),
+                clip,
+            )?;
             // Erasing a missing tile is provably inert without a GPU readback.
             // Include pending paint tiles for the ordered active preview.
             if erase {
@@ -245,7 +256,7 @@ pub(crate) fn paint_tiles_over(
                 .map_err(fail)?;
             execute_tiles(gpu, snapshot, prior, plan.tiles, |base, bins| {
                 pipeline
-                    .paint_tile(gpu, base, &batch, &bins, size)
+                    .paint_tile_clipped(gpu, base, &batch, &bins, size, clip)
                     .map_err(fail)
             })
         }

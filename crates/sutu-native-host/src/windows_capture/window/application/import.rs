@@ -40,6 +40,7 @@ pub(super) fn prepare(path: PathBuf, ctx: &Context, events: &Receiver<Event>) ->
             .ok_or("no editable raster layer")?
             .id;
         let manifest = LayerManifest {
+            pixel_selection: Default::default(),
             next_layer: infos.len() as u64 + 1,
             active,
             layers: infos,

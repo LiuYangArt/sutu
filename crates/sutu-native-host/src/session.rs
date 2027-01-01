@@ -6,7 +6,7 @@ use std::{collections::BTreeMap, sync::Arc};
 use sutu_input::types::{InputSourceV3, NativeTabletEventV3};
 use sutu_native_engine::{
     rasterize_cpu, Candidate, Complete, CpuTile, Engine, EngineError, Job, LayerEdit, LayerId,
-    PixelRect, RequestId, Snapshot, Source, Ticket, TileData,
+    PixelRect, PixelSelection, RequestId, Snapshot, Source, Ticket, TileData,
 };
 use sutu_native_protocol::{PanelLayer, PanelLayerEdit, LAYER_DISPLAY_NAME_BYTES, LAYER_PAGE_SIZE};
 
@@ -253,6 +253,44 @@ impl<T: TileData> HostSession<T> {
             .submit(id, snap.revision(), Source::Human, stroke.stroke)
             .map_err(HostError::Engine)?;
         Ok(Some(id))
+    }
+
+    /// Commit a pixel selection only while capture is idle; the document
+    /// owns selection history independently from the active layer.
+    pub fn set_pixel_selection(
+        &mut self,
+        expected_revision: u64,
+        shape: PixelSelection,
+    ) -> Result<bool, HostError> {
+        if self.ingress.held() || self.engine.queue_len() != 0 || self.in_flight.is_some() {
+            return Err(HostError::Engine(EngineError::Busy));
+        }
+        self.engine
+            .set_pixel_selection(expected_revision, shape)
+            .map_err(HostError::Engine)
+    }
+    /// Delete only an explicitly selected rectangle. Unrestricted and empty
+    /// are not permission to clear the whole layer: the separate legacy layer
+    /// deletion command is intentionally not part of this primitive.
+    pub fn admit_delete_selection(
+        &mut self,
+        expected_revision: u64,
+        expected_layer: LayerId,
+        expected_selection_revision: u64,
+    ) -> Result<Option<RequestId>, HostError> {
+        let root = self.engine.snapshot();
+        if root.revision() != expected_revision
+            || root.layer_id() != expected_layer
+            || root.pixel_selection().revision != expected_selection_revision
+        {
+            return Err(HostError::Engine(EngineError::RevisionConflict));
+        }
+        match root.pixel_selection().shape {
+            PixelSelection::Rect(rect) => self
+                .admit_clear_rect(expected_revision, expected_layer, rect)
+                .map(Some),
+            _ => Ok(None),
+        }
     }
 
     /// Complete-only rectangle deletion from the owner. A held stroke or

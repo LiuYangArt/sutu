@@ -80,3 +80,58 @@ fn discrete_clear_holds_new_contact_until_its_up_without_crossing_edit_boundary(
         Some(Complete::Published(3))
     );
 }
+
+#[test]
+fn delete_selection_uses_document_shape_and_rejects_stale_identity() {
+    use Phase::*;
+    let mut h = HostSession::new(
+        Engine::new(9, CanvasSize::new(520, 260).unwrap(), Limits::default()),
+        Backend::WinTab,
+    );
+    let v = Viewport {
+        revision: 1,
+        physical_origin_x: 0.,
+        physical_origin_y: 0.,
+        physical_per_document_pixel: 1.,
+    };
+    assert_eq!(h.admit_delete_selection(0, LayerId::BASE, 0).unwrap(), None);
+    let rect = PixelRect::new([111, 96], [119, 106]).unwrap();
+    h.input(0, pt(1, 1, Down, 100., 100.), v).unwrap();
+    assert_eq!(
+        h.set_pixel_selection(0, PixelSelection::Rect(rect)),
+        Err(HostError::Engine(EngineError::Busy))
+    );
+    h.input(0, pt(2, 1, Move, 130., 100.), v).unwrap();
+    h.input(0, pt(3, 1, Up, 130., 100.), v).unwrap();
+    assert!(h
+        .set_pixel_selection(1, PixelSelection::Rect(rect))
+        .unwrap());
+    let before = h.snapshot();
+    assert_eq!(
+        h.admit_delete_selection(2, LayerId::BASE, 0),
+        Err(HostError::Engine(EngineError::RevisionConflict))
+    );
+    assert!(h
+        .admit_delete_selection(2, LayerId::BASE, 2)
+        .unwrap()
+        .is_some());
+    let j = h.dispatch_next().unwrap().unwrap();
+    assert_eq!(
+        h.complete_job(j.ticket(), rasterize_cpu(&j)).unwrap(),
+        Complete::Published(3)
+    );
+    let after = h.snapshot();
+    assert_eq!(after.pixel_selection(), before.pixel_selection());
+    for y in 90..110 {
+        for x in 90..140 {
+            assert_eq!(
+                after.pixel(x, y).unwrap(),
+                if rect.contains([x, y]) {
+                    [0; 4]
+                } else {
+                    before.pixel(x, y).unwrap()
+                }
+            );
+        }
+    }
+}

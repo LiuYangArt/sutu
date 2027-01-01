@@ -184,6 +184,10 @@ impl RecoveryImage {
         self.manifest
             .validate()
             .map_err(|_| RecoveryError::Invalid)?;
+        self.manifest
+            .pixel_selection
+            .validate(self.head.size, self.head.revision)
+            .map_err(|_| RecoveryError::Invalid)?;
         budget.check(self.head, self.tiles.len())?;
         for (&key, raw) in &self.tiles {
             if !self.manifest.contains(key.layer) {

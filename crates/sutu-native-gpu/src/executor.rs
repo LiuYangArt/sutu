@@ -292,6 +292,21 @@ impl Executor {
 
     // On an executor worker, not the UI/input thread. No pixel mapping on this path.
     pub fn paint(&self, base: &Tile, stamps: &[Stamp], size: [u32; 2]) -> Result<PendingTile> {
+        self.paint_clipped(
+            base,
+            stamps,
+            size,
+            sutu_native_engine::PixelRect::new([0, 0], size)?,
+        )
+    }
+    pub(crate) fn paint_clipped(
+        &self,
+        base: &Tile,
+        stamps: &[Stamp],
+        size: [u32; 2],
+        clip: sutu_native_engine::PixelRect,
+    ) -> Result<PendingTile> {
+        clip.validate(sutu_native_engine::CanvasSize::new(size[0], size[1])?)?;
         self.owns(base)?;
         if size.into_iter().any(|v| v == 0 || v > 15000)
             || base.origin[0] >= size[0]
@@ -319,6 +334,10 @@ impl Executor {
             size[1],
             0,
             0,
+            clip.min()[0],
+            clip.min()[1],
+            clip.max()[0],
+            clip.max()[1],
         ]
         .into_iter()
         .flat_map(u32::to_le_bytes)

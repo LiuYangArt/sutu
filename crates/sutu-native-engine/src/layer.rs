@@ -1,7 +1,7 @@
 //! Bounded, immutable raster-layer topology shared by document history and jobs.
 //! No presentation or persistence policy lives here.
 use crate::tile::{TileCoord, TileData, TileMap};
-use crate::EngineError;
+use crate::{EngineError, PixelSelectionState};
 use std::{collections::BTreeMap, sync::Arc};
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -64,6 +64,8 @@ pub struct LayerManifest {
     pub layers: Vec<LayerInfo>,
     pub active: LayerId,
     pub next_layer: u64,
+    /// Document-owned pixel selection; active layer remains session state.
+    pub pixel_selection: PixelSelectionState,
 }
 impl LayerManifest {
     pub fn plain() -> Self {
@@ -71,6 +73,7 @@ impl LayerManifest {
             layers: vec![LayerInfo::plain(LayerId::BASE, "Layer 1".into())],
             active: LayerId::BASE,
             next_layer: 2,
+            pixel_selection: PixelSelectionState::default(),
         }
     }
     pub fn validate(&self) -> Result<(), EngineError> {

@@ -425,6 +425,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return gpu_host_probe::run();
     }
     #[cfg(all(windows, feature = "gpu-runtime"))]
+    if std::env::args().nth(1).as_deref() == Some("--gpu-selection-probe") {
+        return sutu_native_gpu::run_gpu_selection_probe();
+    }
+    #[cfg(all(windows, feature = "gpu-runtime"))]
     if std::env::args().nth(1).as_deref() == Some("--gpu-clear-rect-probe") {
         return sutu_native_gpu::run_gpu_clear_rect_probe();
     }
