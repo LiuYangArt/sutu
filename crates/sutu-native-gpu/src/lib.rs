@@ -19,3 +19,10 @@ pub use worker::{GpuCompletion, GpuWorker};
 mod display;
 #[cfg(all(windows, feature = "runtime"))]
 mod display_proof;
+
+#[cfg(all(windows, feature = "runtime"))]
+mod surface;
+#[cfg(all(windows, feature = "runtime"))]
+mod surface_proof;
+#[cfg(all(windows, feature = "runtime"))]
+pub use surface_proof::run_hidden_surface_probe;

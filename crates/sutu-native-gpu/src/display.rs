@@ -124,6 +124,10 @@ impl DisplayRenderer {
         self.gate.expect(identity);
     }
 
+    pub(crate) fn admits(&self, root: &Snapshot<GpuTile>) -> bool {
+        self.gate.admits(FrameIdentity::new(root))
+    }
+
     /// Encode only. The caller controls submission and any presentation fence.
     /// Never map pixels or draw an unpublished candidate from this path.
     pub fn encode(

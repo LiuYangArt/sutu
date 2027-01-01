@@ -110,18 +110,26 @@ impl Executor {
         Self::with_budget(128)
     }
     pub fn with_budget(max_resident_tiles: usize) -> Result<Self> {
-        if max_resident_tiles == 0 {
-            return Err("resident tile budget is zero".into());
-        }
-        let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
-        desc.backends = wgpu::Backends::DX12;
-        let instance = wgpu::Instance::new(desc);
+        let instance = Self::dx12_instance();
         let adapter = await_native(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
             force_fallback_adapter: false,
             compatible_surface: None,
             ..Default::default()
         }))?;
+        Self::for_adapter(&adapter, max_resident_tiles)
+    }
+
+    pub(crate) fn dx12_instance() -> wgpu::Instance {
+        let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
+        desc.backends = wgpu::Backends::DX12;
+        wgpu::Instance::new(desc)
+    }
+
+    pub(crate) fn for_adapter(adapter: &wgpu::Adapter, max_resident_tiles: usize) -> Result<Self> {
+        if max_resident_tiles == 0 {
+            return Err("resident tile budget is zero".into());
+        }
         let info = adapter.get_info();
         if info.device_type == wgpu::DeviceType::Cpu || info.backend != wgpu::Backend::Dx12 {
             return Err("physical DX12 adapter required for hardware evidence".into());

@@ -1,0 +1,167 @@
+//! Swap chain owned by the same GPU executor as the immutable document tiles.
+//! This bounded slice is SDR only; presentation requests are not display timing evidence.
+use crate::{
+    display::{DisplayRenderer, FrameIdentity, RenderView},
+    document::GpuTile,
+    executor::{await_native, Executor},
+};
+use std::num::NonZeroIsize;
+use sutu_native_engine::Snapshot;
+use wgpu::rwh::{RawDisplayHandle, RawWindowHandle, Win32WindowHandle, WindowsDisplayHandle};
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum FrameOutcome {
+    Submitted { draws: usize, suboptimal: bool },
+    Suspended,
+    Occluded,
+    Timeout,
+    Reconfigure,
+    SurfaceLost,
+}
+
+pub(crate) struct SurfaceOutput<'w> {
+    surface: wgpu::Surface<'w>,
+    config: wgpu::SurfaceConfiguration,
+    renderer: DisplayRenderer,
+    suspended: bool,
+    reconfigure: bool,
+}
+impl<'w> SurfaceOutput<'w> {
+    /// SAFETY: HWND must remain valid and not change owner until output is dropped.
+    pub(crate) unsafe fn connect(hwnd: NonZeroIsize, extent: [u32; 2]) -> Result<(Executor, Self)> {
+        if extent.contains(&0) {
+            return Err("initial surface extent is empty".into());
+        }
+        let instance = Executor::dx12_instance();
+        let handle = RawWindowHandle::Win32(Win32WindowHandle::new(hwnd));
+        // SAFETY: the caller keeps the owning window alive through output teardown.
+        let surface = unsafe {
+            instance.create_surface_unsafe(wgpu::SurfaceTargetUnsafe::RawHandle {
+                raw_display_handle: Some(RawDisplayHandle::Windows(WindowsDisplayHandle::new())),
+                raw_window_handle: handle,
+            })?
+        };
+        let adapter = await_native(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            force_fallback_adapter: false,
+            compatible_surface: Some(&surface),
+            ..Default::default()
+        }))?;
+        let gpu = Executor::for_adapter(&adapter, 128)?;
+        let caps = surface.get_capabilities(&adapter);
+        let mut config = surface
+            .get_default_config(&adapter, extent[0], extent[1])
+            .ok_or("DX12 surface unsupported")?;
+        config.format = [
+            wgpu::TextureFormat::Bgra8Unorm,
+            wgpu::TextureFormat::Rgba8Unorm,
+        ]
+        .into_iter()
+        .find(|f| caps.formats.contains(f))
+        .ok_or("reference SDR unorm surface unsupported")?;
+        if !caps.present_modes.contains(&wgpu::PresentMode::Fifo) {
+            return Err("FIFO surface unsupported".into());
+        }
+        if !caps.alpha_modes.contains(&wgpu::CompositeAlphaMode::Opaque) {
+            return Err("opaque surface unsupported".into());
+        }
+        config.present_mode = wgpu::PresentMode::Fifo;
+        config.alpha_mode = wgpu::CompositeAlphaMode::Opaque;
+        let renderer = DisplayRenderer::new(&gpu, config.format)?;
+        let mut output = Self {
+            surface,
+            config,
+            renderer,
+            suspended: false,
+            reconfigure: true,
+        };
+        output.resize(&gpu, extent)?;
+        Ok((gpu, output))
+    }
+
+    pub(crate) fn resize(&mut self, gpu: &Executor, extent: [u32; 2]) -> Result<()> {
+        if extent.contains(&0) {
+            self.suspended = true;
+            return Ok(());
+        }
+        if extent
+            .into_iter()
+            .any(|v| v > gpu.device.limits().max_texture_dimension_2d)
+        {
+            return Err("surface extent exceeds GPU capabilities".into());
+        }
+        if gpu.is_lost() {
+            return Err("GPU device lost".into());
+        }
+        if self.suspended || self.reconfigure || [self.config.width, self.config.height] != extent {
+            self.reconfigure = true;
+            self.config.width = extent[0];
+            self.config.height = extent[1];
+            let scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+            self.surface.configure(&gpu.device, &self.config);
+            if let Some(error) = await_native(scope.pop()) {
+                return Err(error.into());
+            }
+            self.reconfigure = false;
+            self.suspended = false;
+        }
+        Ok(())
+    }
+    pub(crate) fn expect(&mut self, root: &Snapshot<GpuTile>) {
+        self.renderer.expect(FrameIdentity::new(root));
+    }
+
+    /// Owner submission on the GPU thread. No staging map or synchronous GPU fence.
+    pub(crate) fn draw(
+        &mut self,
+        gpu: &Executor,
+        root: &Snapshot<GpuTile>,
+        origin: [f32; 2],
+        zoom: f32,
+    ) -> Result<FrameOutcome> {
+        if gpu.is_lost() {
+            return Err("GPU device lost".into());
+        }
+        if !self.renderer.admits(root) {
+            return Err("stale surface root".into());
+        }
+        if self.suspended {
+            return Ok(FrameOutcome::Suspended);
+        }
+        let extent = [self.config.width, self.config.height];
+        if self.reconfigure {
+            self.resize(gpu, extent)?;
+        }
+        use wgpu::CurrentSurfaceTexture as Acquire;
+        let (frame, suboptimal) = match self.surface.get_current_texture() {
+            Acquire::Success(f) => (f, false),
+            Acquire::Suboptimal(f) => (f, true),
+            Acquire::Occluded => return Ok(FrameOutcome::Occluded),
+            Acquire::Timeout => return Ok(FrameOutcome::Timeout),
+            Acquire::Outdated => {
+                self.reconfigure = true;
+                return Ok(FrameOutcome::Reconfigure);
+            }
+            Acquire::Lost => return Ok(FrameOutcome::SurfaceLost),
+            Acquire::Validation => return Err("surface acquire validation error".into()),
+        };
+        let target = frame.texture.create_view(&Default::default());
+        let view = RenderView {
+            extent,
+            document_origin: origin,
+            zoom,
+        };
+        let (commands, draws) =
+            self.renderer
+                .encode(gpu, root, view, &target, wgpu::Color::WHITE)?;
+        gpu.queue.submit([commands]);
+        gpu.queue.present(frame);
+        self.reconfigure = suboptimal;
+        Ok(FrameOutcome::Submitted { draws, suboptimal })
+    }
+
+    pub(crate) fn format(&self) -> wgpu::TextureFormat {
+        self.config.format
+    }
+}

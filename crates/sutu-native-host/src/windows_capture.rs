@@ -233,3 +233,8 @@ mod tests {
         assert_eq!(result, Err(CaptureError::WrongThread));
     }
 }
+
+#[cfg(feature = "gpu-runtime")]
+mod surface_probe;
+#[cfg(feature = "gpu-runtime")]
+pub use surface_probe::run_hidden_surface_probe;

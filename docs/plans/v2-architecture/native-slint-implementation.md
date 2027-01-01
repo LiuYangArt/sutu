@@ -99,3 +99,8 @@
 
 - 原生 GPU 的 `DisplayRenderer` 只编码已经发布的 `Snapshot<GpuTile>`，匹配 owner 设定的文档/版本门禁，拒绝旧文档与旧 revision、foreign device；根据 viewport/zoom 裁剪瓦片，直接从纹理采样、预乘 alpha 混合，显示编码无像素回读。单层最近点采样只是首个显示纵向，尚无窗口 surface、实时笔触预览、ICC 或最终采样策略；readback 仅用于明确的冷验证，16 MiB 上限。
 - RTX 5090 DX12 `--gpu-document-probe`：520×260 RGBA8 离屏绘制 540800 字节完全一致；2x zoom 裁剪 2048 字节完全一致，4 瓦片裁到 1；空文档、不同文档/过期 revision 拒绝通过；半透明笔刷在白底合成 113 个部分透明像素，最大量化通道误差 0（预设允许 2）。默认 workspace 71 项、严格 CPU/GPU Clippy（测试代码 lint 修正后）、依赖审计通过。证据 `artifacts/v2/native-slint/display-proof-20270101-143429`。锁文件不变 165，累计 target 3519.8 MiB。实体数位板与实际 Present 未测；接下来真实 drawable HWND 上的 swap chain 和异步实时预览。
+
+## 第十轮 · 隐藏 drawable HWND + DX12 swap chain（真实调用，非屏幕验收）
+
+- `SurfaceOutput` 在实际 HWND 上选择 compatible adapter，与绘画使用同一个 Executor/device/queue；只选择 DX12 + SDR unorm + FIFO + opaque surface，使用已发布根的显示编码直接采样 RGBA16F 瓦片，调用 `Queue::submit/present`，不把画布像素拷回 CPU。Resize 只重新配置 surface（不是文档/GPU 设备）；任一维为 0 暂停 acquire，超限拒绝，Outdated/Suboptimal 下次重配置，Occluded/Timeout 明确跳过，Lost 显式要求重建 surface/设备失效另走恢复。当前诊断在隐藏普通 WS_POPUP HWND 上不激活、不展示，不与用户工作焦点冲突。
+- `cargo run --offline --locked -p sutu-native-host --features gpu-runtime -- --hidden-surface-probe` 在 RTX 5090 创建 Bgra8Unorm swap chain，520×260 与实际 resize 320×200 均 acquire 成功、4 瓦片 draw + Queue::present 调用完成（非物理 Present 时间）。zero extent 暂停、超限拒绝、旧 root 拒绝，窗口保持不可见，前后已发布 RGBA8 540800 字节完全一致。GPU document 与隐藏 Win32 wake 原探针通过；默认 workspace 71 项、CPU/GPU strict Clippy、依赖审计通过。证据 `artifacts/v2/native-slint/surface-proof-20270101-144725`。root lock 165，无新增依赖；target 3493.9 MiB（累积缓存）。还未接入同一消息泵的 GPU worker，实时笔触预览也未接；真实笔/显示器 Present 仍未测。下一步异步预览独立根与输入 owner/worker/surface 连接，不在 UI owner 阻塞 swap chain。
