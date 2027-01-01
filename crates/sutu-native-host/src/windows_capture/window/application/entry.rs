@@ -285,3 +285,36 @@ pub fn run_hidden_native_static_tip_probe(
         input,
     )
 }
+
+#[cfg(feature = "gpu-legacy-sutu")]
+pub fn run_native_paint_legacy_sutu(
+    target: PathBuf,
+    panel: Option<PathBuf>,
+    dev_mode: bool,
+    source: PathBuf,
+    item: String,
+    mode: NativePaintMode,
+) -> Result<()> {
+    run(
+        target,
+        false,
+        panel.map(|path| PanelLaunch {
+            path,
+            dev_mode,
+            probe: false,
+            layer_probe: false,
+        }),
+        None,
+        Some(StartupSource::LegacySutu { path: source, item }),
+        None,
+        mode,
+    )
+}
+#[cfg(feature = "gpu-legacy-sutu")]
+pub fn run_hidden_native_legacy_sutu_probe(
+    source: PathBuf,
+    item: String,
+    target: PathBuf,
+) -> Result<()> {
+    super::legacy_import::probe(source, item, target)
+}

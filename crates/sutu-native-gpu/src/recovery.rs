@@ -129,7 +129,7 @@ pub fn declared_psd8_layers_rgba8(
     let len = (size.width() as usize)
         .checked_mul(size.height() as usize)
         .and_then(|v| v.checked_mul(4))
-        .ok_or("PSD layer extent overflow")?;
+        .ok_or("RGBA8 layer extent overflow")?;
     if len
         .checked_mul(image.manifest.layers.len() + 1)
         .is_none_or(|v| v > byte_budget)
@@ -287,22 +287,66 @@ pub fn import_rgba8_layered(
     budget: RecoveryBudget,
     byte_budget: usize,
 ) -> Result<RecoveryImage> {
-    manifest.validate()?;
     if profile.format() != DocumentFormat::Psd8 {
         return Err("layered RGBA8 PSD import requires declared PSD8 profile".into());
     }
+    import_rgba8_layered_exact(
+        source_document,
+        size,
+        profile,
+        manifest,
+        layers,
+        budget,
+        byte_budget,
+    )
+}
+
+/// Explicit raster canvas migration, not a PSD document or saved receipt.
+pub fn import_rgba8_layered_working(
+    source_document: u64,
+    size: sutu_native_engine::CanvasSize,
+    profile: DocumentProfile,
+    manifest: LayerManifest,
+    layers: &[&[u8]],
+    budget: RecoveryBudget,
+    byte_budget: usize,
+) -> Result<RecoveryImage> {
+    if profile.format() != DocumentFormat::NativeWorking {
+        return Err("working raster import requires native working profile".into());
+    }
+    import_rgba8_layered_exact(
+        source_document,
+        size,
+        profile,
+        manifest,
+        layers,
+        budget,
+        byte_budget,
+    )
+}
+
+fn import_rgba8_layered_exact(
+    source_document: u64,
+    size: sutu_native_engine::CanvasSize,
+    profile: DocumentProfile,
+    manifest: LayerManifest,
+    layers: &[&[u8]],
+    budget: RecoveryBudget,
+    byte_budget: usize,
+) -> Result<RecoveryImage> {
+    manifest.validate()?;
     if manifest.layers.len() != layers.len() {
         return Err("layer manifest and raster count differ".into());
     }
     let len = (size.width() as usize)
         .checked_mul(size.height() as usize)
         .and_then(|v| v.checked_mul(4))
-        .ok_or("PSD layer extent overflow")?;
+        .ok_or("RGBA8 layer extent overflow")?;
     if len
         .checked_mul(layers.len() + 1)
         .is_none_or(|v| v > byte_budget)
     {
-        return Err("aggregate PSD layer import budget exceeded".into());
+        return Err("aggregate RGBA8 layer import budget exceeded".into());
     }
     let head = RecoveryHead {
         document: source_document,

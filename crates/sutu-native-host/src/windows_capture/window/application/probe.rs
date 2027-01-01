@@ -72,7 +72,7 @@ impl HiddenProbe {
                 {
                     return Err("Restored startup created history, a saved receipt, or enabled input before baseline recovery".into());
                 }
-                println!("PASS restored SUTR baseline: fresh document, source rev{baseline}, profile/layers/watermark preserved, zero history, saved=None, new exact recovery baseline before input");
+                println!("PASS restored/imported baseline: fresh document, source rev{baseline}, profile/layers/watermark preserved, zero history, saved=None, new exact recovery baseline before input");
             }
         }
         #[cfg(feature = "gpu-psd-copy")]

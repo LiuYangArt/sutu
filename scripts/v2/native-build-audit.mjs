@@ -108,6 +108,19 @@ if (process.argv.includes('--legacy-sutu')) {
   gpuInfo.legacySutuFeatures = {zstd:'0.13.3',nativeCodec:'1.5.7',coldOnly:true};
 }
 
+if (process.argv.includes('--gpu-legacy-sutu')) {
+  if (process.platform !== 'win32') throw new Error('GPU legacy Sutu import currently Windows only.');
+  const graph = run('cargo', ['tree','--offline','--locked','-p','sutu-native-host','--features','gpu-legacy-sutu','-e','features']);
+  const gpu = [...new Set([...graph.matchAll(/\bwgpu feature "([^"]+)"/g)].map(m => m[1]))].sort();
+  const resolved = run('cargo', ['tree','--offline','--locked','-p','sutu-native-host','--features','gpu-legacy-sutu','-e','normal','--prefix','none','-f','{p} features={f}']);
+  const db = (resolved.split(/\r?\n/).find(line => line.startsWith('rusqlite v'))?.split(' features=')[1] ?? '').split(',').filter(Boolean).sort();
+  if (gpu.join(',') !== 'dx12,std,wgsl' || db.join(',') !== 'bundled,limits,modern_sqlite' || !graph.includes('zstd v0.13.3') || graph.includes('sutu-core-formats v')) {
+    throw new Error('Unreviewed GPU legacy import feature graph.');
+  }
+  if (/\b(tauri(?:-[\w-]+)?|webview2(?:-[\w-]+)?|wry) v/m.test(graph)) throw new Error('GPU legacy import acquired legacy host.');
+  gpuInfo.gpuLegacySutuFeatures = {gpu,db,coldOnly:true};
+}
+
 const tracked = run('git', ['ls-files', '-z']).split('\0');
 if (tracked.some((p) => /^(target\/|crates\/sutu-(?:input|native-[^/]+)\/target\/)/.test(p))) {
   throw new Error('Native build output is tracked by Git.');

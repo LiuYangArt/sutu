@@ -19,16 +19,40 @@ pub(super) enum StartupSource {
     #[cfg(feature = "gpu-psd-copy")]
     Psd(PathBuf),
     Recovery(PathBuf),
+    #[cfg(feature = "gpu-legacy-sutu")]
+    LegacySutu {
+        path: PathBuf,
+        item: String,
+    },
 }
 
 #[derive(Clone)]
 pub(super) struct RecoveryOrigin {
+    pub kind: OriginKind,
     pub path: PathBuf,
     pub head: RecoveryHead,
     pub manifest: LayerManifest,
     pub document: u64,
 }
+#[derive(Clone)]
+pub(super) enum OriginKind {
+    Recovery,
+    #[cfg(feature = "gpu-legacy-sutu")]
+    LegacySutu {
+        item: String,
+        commit: String,
+    },
+}
 impl RecoveryOrigin {
+    pub fn label(&self) -> String {
+        match &self.kind {
+            OriginKind::Recovery => format!("Recovered SUTR rev{}", self.head.revision),
+            #[cfg(feature = "gpu-legacy-sutu")]
+            OriginKind::LegacySutu { item, commit } => {
+                format!("Imported legacy .sutu canvas {item} · commit {commit}")
+            }
+        }
+    }
     pub fn validate_root(&self, root: &Snapshot<GpuTile>) -> Result<()> {
         if root.document() != self.document
             || root.revision() != self.head.revision
@@ -66,6 +90,7 @@ fn load(path: PathBuf) -> Result<LoadedRecovery> {
         doc = if image.head.document == 1 { 2 } else { 1 };
     }
     let origin = RecoveryOrigin {
+        kind: OriginKind::Recovery,
         path,
         head: image.head,
         manifest: image.manifest.clone(),

@@ -6,6 +6,47 @@ mod gpu_host_probe;
 mod gpu_recovery_worker_probe;
 mod panel_probe;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(all(windows, feature = "gpu-legacy-sutu"))]
+    if std::env::args().nth(1).as_deref() == Some("--list-legacy-sutu-canvases") {
+        let mut args = std::env::args_os().skip(2);
+        let source = std::path::PathBuf::from(args.next().ok_or("missing absolute .sutu source")?);
+        if args.next().is_some() {
+            return Err("unexpected legacy list argument".into());
+        }
+        for entry in sutu_native_storage::legacy_sutu::list_canvases(
+            &source,
+            sutu_native_storage::legacy_sutu::LegacyBudget::default(),
+        )? {
+            println!(
+                "item={:?} name={:?} size={}x{} dpi={} layers={}",
+                entry.item_id,
+                entry.name,
+                entry.size.width(),
+                entry.size.height(),
+                entry.dpi,
+                entry.layer_count
+            );
+        }
+        return Ok(());
+    }
+    #[cfg(all(windows, feature = "gpu-legacy-sutu"))]
+    if std::env::args().nth(1).as_deref() == Some("--hidden-native-legacy-sutu-probe") {
+        let mut args = std::env::args_os().skip(2);
+        let source = args.next().ok_or("missing absolute legacy .sutu source")?;
+        let item = args
+            .next()
+            .and_then(|v| v.into_string().ok())
+            .ok_or("missing managed canvas item ID")?;
+        let target = args.next().ok_or("missing new recovery target")?;
+        if args.next().is_some() {
+            return Err("unexpected legacy probe argument".into());
+        }
+        return sutu_native_host::windows_capture::run_hidden_native_legacy_sutu_probe(
+            source.into(),
+            item,
+            target.into(),
+        );
+    }
     #[cfg(all(windows, feature = "gpu-brush-assets"))]
     if matches!(
         std::env::args().nth(1).as_deref(),
@@ -82,6 +123,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut export = None;
         let mut source = None;
         let mut recovery_source = None;
+        #[cfg(feature = "gpu-legacy-sutu")]
+        let mut legacy_source = None;
         let mut save_as_target = None;
         let mut new_psd8 = false;
         let mut dev = false;
@@ -103,6 +146,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 Some("--save-as") if save_as_target.is_none() => {
                     save_as_target = Some(args.next().ok_or("expected new Save As PSD target")?)
+                }
+                #[cfg(feature = "gpu-legacy-sutu")]
+                Some("--open-legacy-sutu") if legacy_source.is_none() => {
+                    let source = args.next().ok_or("missing absolute legacy .sutu path")?;
+                    let item = args
+                        .next()
+                        .and_then(|v| v.into_string().ok())
+                        .ok_or("missing managed canvas item ID")?;
+                    legacy_source = Some((source, item));
                 }
                 Some("--recover") if recovery_source.is_none() => {
                     recovery_source = Some(args.next().ok_or("expected exact SUTR source")?)
@@ -140,6 +192,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             input: backend.unwrap_or_default(),
             brush: brush.unwrap_or_default(),
         };
+        #[cfg(feature = "gpu-legacy-sutu")]
+        if let Some((source_path, item)) = legacy_source {
+            if source.is_some()
+                || recovery_source.is_some()
+                || new_psd8
+                || save_as_target.is_some()
+                || export.is_some()
+            {
+                return Err("legacy Sutu import is a distinct unsaved canvas copy; cannot combine with other source or save declarations".into());
+            }
+            return sutu_native_host::windows_capture::run_native_paint_legacy_sutu(
+                path.into(),
+                panel.map(Into::into),
+                dev,
+                source_path.into(),
+                item,
+                mode,
+            );
+        }
         if let Some(recovery_source) = recovery_source {
             if source.is_some() || new_psd8 || save_as_target.is_some() || export.is_some() {
                 return Err("--recover is a distinct unsaved recovery session; cannot combine with other source, export or Save As declarations".into());

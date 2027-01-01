@@ -15,6 +15,7 @@ fn blit(
     w: u32,
     h: u32,
     offset: [i64; 2],
+    clip_legacy_padding: bool,
 ) -> LegacyResult<()> {
     if source.len() != w as usize * h as usize * 4 {
         return Err("legacy RGBA size mismatch".into());
@@ -30,8 +31,9 @@ fn blit(
                 || pos[1] >= i64::from(size.height())
             {
                 // Do not silently discard off-canvas content the new document
-                // cannot carry. Null/padded pixels remain safe to clip.
-                if pixel != [0, 0, 0, 0] {
+                // cannot carry unless the old tile-head reader itself
+                // explicitly clipped that padding to the canvas.
+                if !clip_legacy_padding && pixel != [0, 0, 0, 0] {
                     return Err(
                         "nonzero off-canvas legacy raster pixels are not representable".into(),
                     );
@@ -52,6 +54,7 @@ pub(super) fn base(
     size: CanvasSize,
     rgba: &mut [u8],
     budget: usize,
+    has_tile_heads: bool,
 ) -> LegacyResult<()> {
     let (hash, len, actual): (String, usize, usize) = c.query_row(
         "SELECT content_hash,byte_length,length(bytes) FROM binary_blobs WHERE blob_id=?1",
@@ -99,7 +102,15 @@ pub(super) fn base(
         return Err("legacy PNG decode exceeds aggregate budget".into());
     }
     let image = decoded.into_rgba8();
-    blit(size, rgba, image.as_raw(), w, h, offset.map(i64::from))
+    blit(
+        size,
+        rgba,
+        image.as_raw(),
+        w,
+        h,
+        offset.map(i64::from),
+        has_tile_heads,
+    )
 }
 
 fn decode_tile(c: &Connection, id: &str, budget: LegacyBudget) -> LegacyResult<Vec<u8>> {
@@ -184,6 +195,7 @@ pub(super) fn overlay(
                 i64::from(x) * i64::from(TILE_EDGE),
                 i64::from(y) * i64::from(TILE_EDGE),
             ],
+            true,
         )?;
     }
     Ok(())

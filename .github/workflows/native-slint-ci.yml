@@ -50,6 +50,8 @@ jobs:
         run: cargo clippy --locked -p sutu-native-host --features gpu-psd-copy --all-targets -- -D warnings
       - if: runner.os == 'Windows'
         run: cargo clippy --locked -p sutu-native-host --features gpu-brush-assets,gpu-psd-copy --all-targets -- -D warnings
+      - if: runner.os == 'Windows'
+        run: cargo clippy --locked -p sutu-native-host --features gpu-legacy-sutu,gpu-psd-copy,gpu-brush-assets --all-targets -- -D warnings
       - run: node scripts/v2/native-build-audit.mjs --recovery --legacy-sutu
       - if: runner.os == 'Windows'
-        run: node scripts/v2/native-build-audit.mjs --gpu --gpu-recovery --gpu-psd-copy --gpu-brush-assets
+        run: node scripts/v2/native-build-audit.mjs --gpu --gpu-recovery --gpu-psd-copy --gpu-brush-assets --gpu-legacy-sutu

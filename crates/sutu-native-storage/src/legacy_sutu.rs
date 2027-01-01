@@ -251,7 +251,7 @@ fn head(c: &Connection) -> LegacyResult<String> {
     Ok(active)
 }
 
-fn board_item(c: &Connection, item_id: &str) -> LegacyResult<(String, String, usize)> {
+fn board(c: &Connection) -> LegacyResult<Value> {
     let bytes: i64 = c.query_row(
         "SELECT length(CAST(board_json AS BLOB)) FROM artboard_document WHERE singleton=1",
         [],
@@ -269,6 +269,14 @@ fn board_item(c: &Connection, item_id: &str) -> LegacyResult<(String, String, us
     if board["version"].as_u64() != Some(1) {
         return Err("unsupported legacy board document version".into());
     }
+    if !board["items"].is_array() {
+        return Err("legacy board has no item list".into());
+    }
+    Ok(board)
+}
+
+fn board_item(c: &Connection, item_id: &str) -> LegacyResult<(String, String, usize)> {
+    let board = board(c)?;
     let items = board["items"]
         .as_array()
         .ok_or("legacy board has no item list")?;
@@ -303,20 +311,89 @@ fn flag(n: i64) -> LegacyResult<bool> {
     }
 }
 
-pub fn extract_canvas(
-    path: &Path,
-    item_id: &str,
-    budget: LegacyBudget,
-) -> LegacyResult<LegacyCanvas> {
+#[derive(Debug, PartialEq, Eq)]
+pub struct LegacyCanvasEntry {
+    pub item_id: String,
+    pub name: String,
+    pub size: CanvasSize,
+    pub dpi: u32,
+    pub layer_count: usize,
+}
+
+fn validate_path(path: &Path) -> LegacyResult<()> {
     if !path.is_absolute()
         || !path
             .extension()
             .and_then(|v| v.to_str())
             .is_some_and(|v| v.eq_ignore_ascii_case("sutu"))
-        || item_id.is_empty()
-        || item_id.len() > 256
     {
-        return Err("explicit absolute .sutu source and managed canvas item ID required".into());
+        return Err("explicit absolute .sutu source required".into());
+    }
+    Ok(())
+}
+
+/// List only embedded managed canvases from a stable closed source. This
+/// inspection does not decode pixels or read linked external file paths.
+pub fn list_canvases(path: &Path, budget: LegacyBudget) -> LegacyResult<Vec<LegacyCanvasEntry>> {
+    validate_path(path)?;
+    let before = fingerprint(path, budget)?;
+    let c = open_immutable(path, budget)?;
+    head(&c)?;
+    let board = board(&c)?;
+    let mut ids = HashSet::new();
+    let mut result = Vec::new();
+    for item in board["items"]
+        .as_array()
+        .ok_or("legacy board has no item list")?
+    {
+        let id = item["id"]
+            .as_str()
+            .filter(|v| !v.is_empty() && v.len() <= 256)
+            .ok_or("invalid legacy item id")?;
+        if !ids.insert(id) {
+            return Err("duplicate legacy item id".into());
+        }
+        if item["kind"].as_str() != Some("canvas")
+            || item["source"]["ownership"].as_str() != Some("managed")
+        {
+            continue;
+        }
+        let name = item["name"]
+            .as_str()
+            .filter(|v| !v.is_empty() && v.len() <= 1024)
+            .ok_or("invalid legacy item name")?;
+        let (w, h, dpi, layer_count): (u32, u32, u32, usize) = c.query_row(
+            "SELECT width,height,dpi,layer_count FROM canvas_snapshots WHERE item_id=?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )?;
+        let size = CanvasSize::new(w, h)?;
+        if dpi == 0 || dpi > 65535 || layer_count == 0 {
+            return Err("invalid legacy item dimensions".into());
+        }
+        result.push(LegacyCanvasEntry {
+            item_id: id.to_owned(),
+            name: name.to_owned(),
+            size,
+            dpi,
+            layer_count,
+        });
+    }
+    drop(c);
+    if fingerprint(path, budget)? != before {
+        return Err("legacy source changed during listing".into());
+    }
+    Ok(result)
+}
+
+pub fn extract_canvas(
+    path: &Path,
+    item_id: &str,
+    budget: LegacyBudget,
+) -> LegacyResult<LegacyCanvas> {
+    validate_path(path)?;
+    if item_id.is_empty() || item_id.len() > 256 {
+        return Err("explicit managed canvas item ID required".into());
     }
     let source_sha256 = fingerprint(path, budget)?;
     let c = open_immutable(path, budget)?;
@@ -396,6 +473,11 @@ pub fn extract_canvas(
         }
         let mut rgba8 = vec![0; layer_bytes];
         if let Some(blob) = blob {
+            let has_heads: bool = c.query_row(
+                "SELECT EXISTS(SELECT 1 FROM layer_tile_heads WHERE canvas_id=?1 AND layer_id=?2)",
+                params![item_id, &id],
+                |r| r.get(0),
+            )?;
             raster::base(
                 &c,
                 &blob,
@@ -403,6 +485,7 @@ pub fn extract_canvas(
                 size,
                 &mut rgba8,
                 budget.max_raster_bytes - layer_bytes * layer_count,
+                has_heads,
             )?;
         }
         raster::overlay(&c, item_id, &id, size, &mut rgba8, budget)?;

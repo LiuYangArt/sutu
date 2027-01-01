@@ -17,6 +17,8 @@ use windows::Win32::{
 };
 #[cfg(feature = "gpu-psd-copy")]
 mod import;
+#[cfg(feature = "gpu-legacy-sutu")]
+mod legacy_import;
 mod lifetime;
 #[cfg(feature = "gpu-psd-copy")]
 use import::OpenedMeta;
@@ -218,8 +220,8 @@ impl Application {
             format!("Sutu Native Canvas prototype | {input} | {brush} | {status} {warning}");
         if let Some(origin) = &self.restored {
             next.push_str(&format!(
-                " | Recovered SUTR rev{} · source retained: {}",
-                origin.head.revision,
+                " | {} · source retained: {}",
+                origin.label(),
                 origin
                     .path
                     .file_name()

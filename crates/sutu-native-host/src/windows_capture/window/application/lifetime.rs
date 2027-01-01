@@ -427,6 +427,20 @@ pub(super) fn run(
                         move || PostMessageW(HWND(hwnd_value), WAKE, WPARAM(0), LPARAM(0)).is_ok(),
                     )?
                 }
+                #[cfg(feature = "gpu-legacy-sutu")]
+                Some(StartupSource::LegacySutu { path: source, item }) => {
+                    let loaded = super::legacy_import::prepare(source, item, &ctx, &rx)?;
+                    let doc = loaded.origin.document;
+                    restored = Some(loaded.origin);
+                    GpuWorker::start_surface_restore_async(
+                        raw,
+                        placement(hwnd)?.physical_extent,
+                        loaded.image,
+                        doc,
+                        sutu_native_storage::recovery::RecoveryBudget::default(),
+                        move || PostMessageW(HWND(hwnd_value), WAKE, WPARAM(0), LPARAM(0)).is_ok(),
+                    )?
+                }
                 Some(StartupSource::Recovery(source)) => {
                     let loaded = startup::prepare(source, &ctx, &rx)?;
                     let doc = loaded.origin.document;

@@ -51,6 +51,7 @@ mod recovery;
 #[cfg(all(windows, feature = "recovery-runtime"))]
 pub use recovery::{
     compatibility_rgba8, declared_psd8_layers_rgba8, import_rgba8_image, import_rgba8_layered,
+    import_rgba8_layered_working,
 };
 #[cfg(all(windows, feature = "recovery-runtime"))]
 mod recovery_proof;

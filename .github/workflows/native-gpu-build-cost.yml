@@ -8,7 +8,7 @@ on:
         required: true
         type: choice
         default: standard
-        options: [standard, recovery, panel-native, brush-assets]
+        options: [standard, recovery, panel-native, brush-assets, legacy-sutu]
 
 permissions:
   contents: read
@@ -41,6 +41,8 @@ jobs:
             ./scripts/v2/native-gpu-build-cost.ps1 -PanelNativeCompare
           } elseif ($env:COST_COMPARISON -eq 'brush-assets') {
             ./scripts/v2/native-gpu-build-cost.ps1 -BrushAssetsCompare
+          } elseif ($env:COST_COMPARISON -eq 'legacy-sutu') {
+            ./scripts/v2/native-gpu-build-cost.ps1 -LegacySutuCompare
           } else {
             ./scripts/v2/native-gpu-build-cost.ps1
           }

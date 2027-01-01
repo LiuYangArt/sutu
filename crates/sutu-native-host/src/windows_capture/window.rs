@@ -234,6 +234,9 @@ pub use application::{
 #[cfg(feature = "gpu-brush-assets")]
 pub use application::run_hidden_native_static_tip_probe;
 
+#[cfg(feature = "gpu-legacy-sutu")]
+pub use application::{run_hidden_native_legacy_sutu_probe, run_native_paint_legacy_sutu};
+
 #[cfg(test)]
 mod tests {
     use super::*;

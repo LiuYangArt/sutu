@@ -8,7 +8,7 @@ use std::{
     path::PathBuf,
     time::{SystemTime, UNIX_EPOCH},
 };
-use sutu_native_storage::legacy_sutu::{extract_canvas, LegacyBudget};
+use sutu_native_storage::legacy_sutu::{extract_canvas, list_canvases, LegacyBudget};
 const TILE: usize = 256 * 256 * 4;
 
 struct Fixture {
@@ -130,6 +130,11 @@ impl Fixture {
 fn exact_legacy_png_zstd_solid_and_null_heads_keep_layer_metadata_and_source() {
     let f = Fixture::new();
     let before = std::fs::read(&f.file).unwrap();
+    let entries = list_canvases(&f.file, LegacyBudget::default()).unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].item_id, "embedded");
+    assert_eq!(entries[0].name, "画稿");
+    assert_eq!(entries[0].size.width(), 520);
     let canvas = extract_canvas(&f.file, "embedded", LegacyBudget::default()).unwrap();
     assert_eq!(
         (canvas.size.width(), canvas.size.height(), canvas.dpi),
@@ -230,9 +235,40 @@ fn native_copy_manifest_accepts_only_representable_source_semantics() {
     assert!(manifest.layers[0].locked);
     assert!(!manifest.layers[1].visible);
     assert_eq!(manifest.active, manifest.layers[1].id);
+    // Optional explicit hardware certificate input; tests never write a
+    // project fixture unless the caller names a new absolute output file.
+    if let Some(path) = std::env::var_os("SUTU_LEGACY_PROBE_FIXTURE") {
+        use std::io::Write;
+        let path = PathBuf::from(path);
+        assert!(path.is_absolute());
+        f.edit("UPDATE canvas_layers SET visible=1 WHERE layer_order=1");
+        let mut output = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+            .unwrap();
+        output.write_all(&std::fs::read(&f.file).unwrap()).unwrap();
+    }
     f.edit("UPDATE canvas_layers SET opacity=0.5 WHERE layer_order=1");
     assert!(extract_canvas(&f.file, "embedded", LegacyBudget::default())
         .unwrap()
         .native_manifest()
         .is_err());
+}
+
+#[test]
+fn old_partial_tile_padding_is_clipped_like_legacy_reader_not_a_lossy_flatten() {
+    let f = Fixture::new();
+    f.edit("UPDATE layer_tile_heads SET blob_id=(SELECT blob_id FROM tile_blobs WHERE codec='solid_rgba') WHERE tile_x=2");
+    let canvas = extract_canvas(&f.file, "embedded", LegacyBudget::default()).unwrap();
+    let layer = &canvas.layers[1].rgba8;
+    assert_eq!(
+        &layer[(256 * 520 + 512) * 4..(256 * 520 + 512) * 4 + 4],
+        &[10, 20, 30, 255]
+    );
+    assert_eq!(
+        &layer[(259 * 520 + 519) * 4..(259 * 520 + 519) * 4 + 4],
+        &[10, 20, 30, 255]
+    );
+    assert_eq!(layer.len(), 520 * 260 * 4);
 }
