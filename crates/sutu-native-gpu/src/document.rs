@@ -140,7 +140,7 @@ fn clear_rect(
     }
     let plan = plan_clear_rect(job.snapshot(), rect, job.limits())?;
     let partial = plan.iter().filter(|p| !p.fully_covered).count();
-    if partial > gpu.available_tiles() {
+    if !gpu.can_admit_work(partial) {
         return Err(EngineError::BudgetExceeded);
     }
     let fail = |_: Box<dyn std::error::Error>| {
@@ -283,7 +283,7 @@ fn check_tile_budget<P>(
         .saturating_add(extra)
         .saturating_add(missing)
         > limits.max_tiles
-        || plan.len().saturating_add(usize::from(missing != 0)) > gpu.available_tiles()
+        || !gpu.can_admit_work(plan.len())
     {
         return Err(EngineError::BudgetExceeded);
     }

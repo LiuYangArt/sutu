@@ -4,6 +4,7 @@ use crate::{
     document::{cold_layer_rgba8, cold_rgba8, execute, GpuTile},
     executor::Executor,
     preview::{execute_preview, PreviewFrame},
+    residency::{ResidencyStats, ResidentBudget, DEFAULT_RESIDENT_TILES},
     surface::SurfaceOutput,
     worker_frame::{FrameRequest, GpuFrameCompletion},
 };
@@ -61,6 +62,7 @@ pub struct GpuPreviewCompletion {
 /// only sends immutable jobs and consumes completed candidates.
 pub struct GpuWorker {
     tx: Option<SyncSender<Command>>,
+    residency: Arc<ResidentBudget>,
     rx: Receiver<GpuCompletion>,
     preview_rx: Receiver<GpuPreviewCompletion>,
     frame_rx: Receiver<GpuFrameCompletion>,
@@ -151,16 +153,19 @@ impl GpuWorker {
         let (preview_results, preview_rx) = mpsc::sync_channel(1);
         let (results, rx) = mpsc::sync_channel(1);
         let (init, ready) = mpsc::sync_channel(1);
+        let residency = ResidentBudget::new(DEFAULT_RESIDENT_TILES)
+            .ok_or("invalid default residency budget")?;
+        let worker_residency = residency.clone();
         let handle = thread::Builder::new()
             .name("sutu-gpu-worker".into())
             .spawn(move || {
                 let asynchronous = surface_window.is_some();
                 let connected = if let Some((hwnd, extent)) = surface_window {
                     // SAFETY: start_surface_async requires owner keep HWND alive.
-                    unsafe { SurfaceOutput::connect(hwnd, extent) }
+                    unsafe { SurfaceOutput::connect(hwnd, extent, worker_residency.clone()) }
                         .map(|(gpu, surface)| (gpu, Some(surface)))
                 } else {
-                    Executor::new().map(|gpu| (gpu, None))
+                    Executor::with_residency(worker_residency).map(|gpu| (gpu, None))
                 };
                 let (gpu, mut surface) = match connected {
                     Ok(pair) => pair,
@@ -296,6 +301,7 @@ impl GpuWorker {
 
         Ok(Self {
             tx: Some(tx),
+            residency,
             rx,
             preview_rx,
             frame_rx,
@@ -316,6 +322,10 @@ impl GpuWorker {
         })
     }
 
+    /// Logical unique texture count, not a driver-reported memory measurement.
+    pub fn residency_stats(&self) -> ResidencyStats {
+        self.residency.stats()
+    }
     pub fn poll_ready(&mut self) -> std::result::Result<Option<()>, String> {
         let Some(ready) = self.ready.as_ref() else {
             return Ok(None);

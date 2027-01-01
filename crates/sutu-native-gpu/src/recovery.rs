@@ -60,8 +60,10 @@ pub(crate) fn restore(
         return Err("GPU recovery requires exact F16 and a fresh document identity".into());
     }
     image.validate(budget)?;
-    if image.tiles.len() > gpu.available_tiles() {
-        return Err("GPU restore exceeds resident tile budget".into());
+    if !gpu.can_admit_work(image.tiles.len()) {
+        return Err(
+            "GPU restore exceeds resident tile budget with renderer/recovery headroom".into(),
+        );
     }
     let mut tiles = BTreeMap::new();
     for (&coord, bytes) in &image.tiles {

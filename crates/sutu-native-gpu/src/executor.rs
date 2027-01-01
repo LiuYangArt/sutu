@@ -1,8 +1,9 @@
+use crate::residency::{ResidentBudget, ResidentPermit, DEFAULT_RESIDENT_TILES};
 use std::{
     cell::OnceCell,
     future::Future,
     sync::{
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicBool, Ordering},
         Arc,
     },
     task::{Context, Poll, Wake, Waker},
@@ -70,12 +71,7 @@ pub(crate) struct Tile {
     origin: [u32; 2],
     device: Arc<()>,
     lost: Arc<AtomicBool>,
-    resident_tiles: Arc<AtomicUsize>,
-}
-impl Drop for Tile {
-    fn drop(&mut self) {
-        self.resident_tiles.fetch_sub(1, Ordering::AcqRel);
-    }
+    _resident: ResidentPermit,
 }
 impl Tile {
     pub(crate) fn view(&self) -> wgpu::TextureView {
@@ -135,16 +131,20 @@ pub(crate) struct Executor {
     clear_pipeline: OnceCell<crate::clear_rect::ClearPipeline>,
     identity: Arc<()>,
     lost: Arc<AtomicBool>,
-    resident_tiles: Arc<AtomicUsize>,
-    max_resident_tiles: usize,
+    residency: Arc<ResidentBudget>,
     pub info: wgpu::AdapterInfo,
 }
 
 impl Executor {
     pub fn new() -> Result<Self> {
-        Self::with_budget(128)
+        Self::with_budget(DEFAULT_RESIDENT_TILES)
     }
     pub fn with_budget(max_resident_tiles: usize) -> Result<Self> {
+        let residency =
+            ResidentBudget::new(max_resident_tiles).ok_or("resident tile budget is zero")?;
+        Self::with_residency(residency)
+    }
+    pub(crate) fn with_residency(residency: Arc<ResidentBudget>) -> Result<Self> {
         let instance = Self::dx12_instance();
         let adapter = await_native(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
@@ -152,7 +152,7 @@ impl Executor {
             compatible_surface: None,
             ..Default::default()
         }))?;
-        Self::for_adapter(&adapter, max_resident_tiles)
+        Self::for_adapter(&adapter, residency)
     }
 
     pub(crate) fn dx12_instance() -> wgpu::Instance {
@@ -161,10 +161,10 @@ impl Executor {
         wgpu::Instance::new(desc)
     }
 
-    pub(crate) fn for_adapter(adapter: &wgpu::Adapter, max_resident_tiles: usize) -> Result<Self> {
-        if max_resident_tiles == 0 {
-            return Err("resident tile budget is zero".into());
-        }
+    pub(crate) fn for_adapter(
+        adapter: &wgpu::Adapter,
+        residency: Arc<ResidentBudget>,
+    ) -> Result<Self> {
         let info = adapter.get_info();
         if info.device_type == wgpu::DeviceType::Cpu || info.backend != wgpu::Backend::Dx12 {
             return Err("physical DX12 adapter required for hardware evidence".into());
@@ -202,8 +202,7 @@ impl Executor {
             clear_pipeline: OnceCell::new(),
             identity: Arc::new(()),
             lost,
-            resident_tiles: Arc::new(AtomicUsize::new(0)),
-            max_resident_tiles,
+            residency,
             info,
         })
     }
@@ -232,8 +231,11 @@ impl Executor {
             .ok_or_else(|| "clear pipeline missing".into())
     }
     pub fn available_tiles(&self) -> usize {
-        self.max_resident_tiles
-            .saturating_sub(self.resident_tiles.load(Ordering::Acquire))
+        self.residency.available()
+    }
+    /// Protect renderer/recovery capacity before allocating any candidate.
+    pub(crate) fn can_admit_work(&self, outputs: usize) -> bool {
+        self.residency.can_admit_work(outputs)
     }
     pub fn blank(&self, origin: [u32; 2]) -> Result<Tile> {
         self.allocate_tile(origin, wgpu::TextureUsages::empty())
@@ -245,22 +247,10 @@ impl Executor {
         if origin.into_iter().any(|v| v % EDGE != 0 || v >= 15000) {
             return Err("invalid tile origin".into());
         }
-        // compare_exchange keeps the declared Rust minimum; try_update is newer.
-        let mut current = self.resident_tiles.load(Ordering::Acquire);
-        loop {
-            if current >= self.max_resident_tiles {
-                return Err("resident GPU tile budget exceeded".into());
-            }
-            match self.resident_tiles.compare_exchange_weak(
-                current,
-                current + 1,
-                Ordering::AcqRel,
-                Ordering::Acquire,
-            ) {
-                Ok(_) => break,
-                Err(next) => current = next,
-            }
-        }
+        let permit = self
+            .residency
+            .reserve()
+            .ok_or("resident GPU tile budget exceeded")?;
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Sutu immutable tile"),
             size: extent(),
@@ -279,7 +269,7 @@ impl Executor {
             origin,
             device: self.identity.clone(),
             lost: self.lost.clone(),
-            resident_tiles: self.resident_tiles.clone(),
+            _resident: permit,
         })
     }
 

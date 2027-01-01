@@ -16,7 +16,9 @@ pub unsafe fn run_hidden_surface_probe(
 ) -> Result<()> {
     let size = CanvasSize::new(520, 260)?;
     // SAFETY: checked by the caller; output drops before returning to the caller.
-    let (gpu, mut output) = unsafe { SurfaceOutput::connect(hwnd, [520, 260])? };
+    let budget = crate::residency::ResidentBudget::new(crate::residency::DEFAULT_RESIDENT_TILES)
+        .ok_or("invalid GPU budget")?;
+    let (gpu, mut output) = unsafe { SurfaceOutput::connect(hwnd, [520, 260], budget)? };
     let mut engine = Engine::<GpuTile>::new_with_tiles(1, size, Limits::default());
     let empty = engine.snapshot();
     engine.submit(

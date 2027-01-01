@@ -6,7 +6,7 @@ use crate::{
     executor::{await_native, Executor},
     preview::PreviewFrame,
 };
-use std::num::NonZeroIsize;
+use std::{num::NonZeroIsize, sync::Arc};
 use sutu_native_engine::{PixelRect, PreviewKey, Snapshot};
 use wgpu::rwh::{RawDisplayHandle, RawWindowHandle, Win32WindowHandle, WindowsDisplayHandle};
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -31,7 +31,11 @@ pub(crate) struct SurfaceOutput<'w> {
 }
 impl<'w> SurfaceOutput<'w> {
     /// SAFETY: HWND must remain valid and not change owner until output is dropped.
-    pub(crate) unsafe fn connect(hwnd: NonZeroIsize, extent: [u32; 2]) -> Result<(Executor, Self)> {
+    pub(crate) unsafe fn connect(
+        hwnd: NonZeroIsize,
+        extent: [u32; 2],
+        residency: Arc<crate::residency::ResidentBudget>,
+    ) -> Result<(Executor, Self)> {
         if extent.contains(&0) {
             return Err("initial surface extent is empty".into());
         }
@@ -50,7 +54,7 @@ impl<'w> SurfaceOutput<'w> {
             compatible_surface: Some(&surface),
             ..Default::default()
         }))?;
-        let gpu = Executor::for_adapter(&adapter, 128)?;
+        let gpu = Executor::for_adapter(&adapter, residency)?;
         let caps = surface.get_capabilities(&adapter);
         let mut config = surface
             .get_default_config(&adapter, extent[0], extent[1])

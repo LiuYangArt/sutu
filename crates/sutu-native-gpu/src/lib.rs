@@ -2,6 +2,14 @@
 //! A finished GPU tile is a candidate, not an authoritative document root.
 #[cfg(all(windows, feature = "runtime"))]
 mod executor;
+#[cfg(any(test, all(windows, feature = "runtime")))]
+mod residency;
+#[cfg(all(windows, feature = "runtime"))]
+pub use residency::ResidencyStats;
+#[cfg(all(windows, feature = "recovery-runtime"))]
+mod residency_proof;
+#[cfg(all(windows, feature = "recovery-runtime"))]
+pub use residency_proof::run_gpu_residency_probe;
 #[cfg(all(windows, feature = "runtime"))]
 mod proof;
 #[cfg(all(windows, feature = "runtime"))]
