@@ -841,7 +841,25 @@ fn layer_page_is_bounded_cached_and_stale_page_actions_do_not_execute() {
         e.add_raster_layer("\"".repeat(256)).unwrap();
     }
     let mut h = HostSession::new(e, Backend::WinTab);
-    let first = h.attach_panel().unwrap();
+    let initial = h.attach_panel().unwrap();
+    assert_eq!(initial.layer_page_start, 16);
+    assert!(initial
+        .layer_rows
+        .iter()
+        .any(|row| row.id == initial.active_layer));
+    assert!(matches!(
+        h.panel(req(
+            initial.panel_lease,
+            1,
+            PanelAction::LayerPage {
+                expected_doc_revision: 20,
+                expected_layer_view_revision: 0,
+                start: 0
+            }
+        )),
+        PanelReply::Accepted { .. }
+    ));
+    let first = h.state();
     assert_eq!(first.layer_count, 21);
     assert_eq!(first.layer_rows.len(), LAYER_PAGE_SIZE);
     assert!(first
@@ -868,10 +886,10 @@ fn layer_page_is_bounded_cached_and_stale_page_actions_do_not_execute() {
     assert!(matches!(
         h.panel(req(
             lease,
-            1,
+            2,
             PanelAction::LayerPage {
                 expected_doc_revision: 20,
-                expected_layer_view_revision: 0,
+                expected_layer_view_revision: 1,
                 start: 16
             }
         )),
@@ -885,12 +903,12 @@ fn layer_page_is_bounded_cached_and_stale_page_actions_do_not_execute() {
             page.doc_revision,
             page.layer_view_revision
         ),
-        (16, 5, 20, 1)
+        (16, 5, 20, 2)
     );
     assert!(matches!(
         h.panel(req(
             lease,
-            2,
+            3,
             PanelAction::LayerSelect {
                 expected_doc_revision: 20,
                 expected_layer_view_revision: 0,
@@ -908,7 +926,7 @@ fn layer_page_is_bounded_cached_and_stale_page_actions_do_not_execute() {
     assert!(matches!(
         h.panel(req(
             lease,
-            3,
+            4,
             PanelAction::LayerPage {
                 expected_doc_revision: 20,
                 expected_layer_view_revision: 1,
@@ -920,4 +938,79 @@ fn layer_page_is_bounded_cached_and_stale_page_actions_do_not_execute() {
             ..
         }
     ));
+}
+
+#[test]
+fn active_layer_page_follows_selection_and_history_but_not_manual_navigation() {
+    use sutu_native_protocol::PanelLayerEdit;
+    let mut e = Engine::new(7, CanvasSize::new(32, 32).unwrap(), Limits::default());
+    for _ in 0..8 {
+        e.add_raster_layer("Layer".into()).unwrap();
+    }
+    let mut h = HostSession::new(e, Backend::WinTab);
+    let lease = h.attach_panel().unwrap().panel_lease;
+    let active = h.state().active_layer;
+    assert_eq!(h.state().layer_page_start, 8);
+    let mut id = 0;
+    let mut send = |h: &mut HostSession, action| {
+        id += 1;
+        assert!(matches!(
+            h.panel(req(lease, id, action)),
+            PanelReply::Accepted { .. }
+        ));
+    };
+    send(
+        &mut h,
+        PanelAction::LayerPage {
+            expected_doc_revision: 8,
+            expected_layer_view_revision: 0,
+            start: 0,
+        },
+    );
+    assert_eq!(h.state().layer_page_start, 0);
+    send(
+        &mut h,
+        PanelAction::LayerSelect {
+            expected_doc_revision: 8,
+            expected_layer_view_revision: 1,
+            layer: active,
+        },
+    );
+    assert_eq!(h.state().layer_page_start, 8);
+    assert_eq!(h.state().undo, 8);
+    send(
+        &mut h,
+        PanelAction::LayerEdit {
+            expected_doc_revision: 8,
+            expected_layer_view_revision: 2,
+            layer: active,
+            edit: PanelLayerEdit::MoveTo { index: 7 },
+        },
+    );
+    assert_eq!(h.state().layer_page_start, 0);
+    assert_eq!(h.state().active_layer, active);
+    send(
+        &mut h,
+        PanelAction::Undo {
+            expected_doc_revision: 9,
+        },
+    );
+    assert_eq!(h.state().layer_page_start, 8);
+    send(
+        &mut h,
+        PanelAction::Redo {
+            expected_doc_revision: 10,
+        },
+    );
+    assert_eq!(h.state().layer_page_start, 0);
+    send(
+        &mut h,
+        PanelAction::LayerSelect {
+            expected_doc_revision: 11,
+            expected_layer_view_revision: 3,
+            layer: 1,
+        },
+    );
+    assert_eq!(h.state().active_layer, 1);
+    assert_eq!(h.state().layer_page_start, 0);
 }

@@ -78,6 +78,7 @@ impl<T: TileData> HostSession<T> {
             layer_rows: Arc::new(Vec::new()),
             layer_editable: true,
         };
+        session.layer_page_start = session.active_page();
         session.refresh_layer_page();
         session
     }
@@ -238,6 +239,15 @@ impl<T: TileData> HostSession<T> {
         }
     }
 
+    fn active_page(&self) -> usize {
+        let root = self.engine.snapshot();
+        let index = root
+            .layer_info()
+            .position(|layer| layer.id == root.layer_id())
+            .expect("active layer belongs to the document");
+        index / LAYER_PAGE_SIZE * LAYER_PAGE_SIZE
+    }
+
     fn refresh_layer_page(&mut self) {
         let root = self.engine.snapshot();
         self.layer_editable = root.target_editable();
@@ -308,12 +318,17 @@ impl<T: TileData> HostSession<T> {
                 if self.ingress.held() || self.engine.queue_len() != 0 {
                     return Err(PanelError::Busy);
                 }
+                let active_before = (self.engine.snapshot().layer_id(), self.active_page());
                 let result = if matches!(request.action, PanelAction::Undo { .. }) {
                     self.engine.undo()
                 } else {
                     self.engine.redo()
                 };
                 result.map_err(|_| PanelError::Rejected)?;
+                let page = self.active_page();
+                if active_before != (self.engine.snapshot().layer_id(), page) {
+                    self.layer_page_start = page;
+                }
                 self.refresh_layer_page();
                 Ok(())
             }
@@ -350,8 +365,7 @@ impl<T: TileData> HostSession<T> {
                 let next = self.bump_layer_view()?;
                 self.engine.add_raster_layer(name).map_err(layer_error)?;
                 self.layer_view_revision = next;
-                self.layer_page_start =
-                    (self.engine.snapshot().layer_count() - 1) / LAYER_PAGE_SIZE * LAYER_PAGE_SIZE;
+                self.layer_page_start = self.active_page();
                 self.refresh_layer_page();
                 Ok(())
             }
@@ -366,11 +380,19 @@ impl<T: TileData> HostSession<T> {
                     true,
                 )?;
                 let layer = LayerId::from_raw(layer).map_err(layer_error)?;
-                if self.engine.snapshot().layer_id() != layer {
+                if self.engine.snapshot().layer_id() != layer
+                    || self.layer_page_start != self.active_page()
+                {
                     let next = self.bump_layer_view()?;
                     self.engine.select_layer(layer).map_err(layer_error)?;
-                    self.layer_editable = self.engine.snapshot().target_editable();
                     self.layer_view_revision = next;
+                    let page = self.active_page();
+                    if page != self.layer_page_start {
+                        self.layer_page_start = page;
+                        self.refresh_layer_page();
+                    } else {
+                        self.layer_editable = self.engine.snapshot().target_editable();
+                    }
                 }
                 Ok(())
             }
@@ -387,6 +409,7 @@ impl<T: TileData> HostSession<T> {
                 )?;
                 let layer = LayerId::from_raw(layer).map_err(layer_error)?;
                 let next = self.bump_layer_view()?;
+                let active_before = (self.engine.snapshot().layer_id(), self.active_page());
                 let edit = match edit {
                     PanelLayerEdit::Rename { name } => LayerEdit::Rename(name),
                     PanelLayerEdit::Opacity { value } => LayerEdit::Opacity(value),
@@ -401,6 +424,10 @@ impl<T: TileData> HostSession<T> {
                     .map_err(layer_error)?
                 {
                     self.layer_view_revision = next;
+                    let page = self.active_page();
+                    if active_before != (self.engine.snapshot().layer_id(), page) {
+                        self.layer_page_start = page;
+                    }
                     self.refresh_layer_page();
                 }
                 Ok(())
