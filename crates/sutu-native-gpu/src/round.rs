@@ -1,0 +1,212 @@
+//! Lazily compiled Class A round brush, separate from the reference stamp
+//! pipeline but using the same allocator/device and immutable tile handles.
+use crate::executor::{await_native, Executor, Tile, EDGE};
+use sutu_native_engine::brush::{BrushRecipe, RoundDab, RoundTileBins, ROUND_BIN_COUNT};
+use wgpu::util::DeviceExt;
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+pub(crate) struct RoundPipeline(wgpu::ComputePipeline);
+pub(crate) struct RoundBatch {
+    dabs: wgpu::Buffer,
+    count: usize,
+    color_opacity: [f32; 4],
+}
+
+impl RoundPipeline {
+    pub(crate) fn new(gpu: &Executor) -> Result<Self> {
+        let scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let shader = gpu
+            .device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("Sutu ordered round bins"),
+                source: wgpu::ShaderSource::Wgsl(include_str!("round.wgsl").into()),
+            });
+        let pipeline = gpu
+            .device
+            .create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("Sutu round Class A"),
+                layout: None,
+                module: &shader,
+                entry_point: Some("paint"),
+                compilation_options: Default::default(),
+                cache: None,
+            });
+        if let Some(error) = await_native(scope.pop()) {
+            return Err(error.into());
+        }
+        Ok(Self(pipeline))
+    }
+    /// Upload the immutable ordered dab list once for all changed tiles.
+    pub(crate) fn prepare(
+        &self,
+        gpu: &Executor,
+        recipe: &BrushRecipe,
+        dabs: &[RoundDab],
+    ) -> Result<RoundBatch> {
+        if dabs.is_empty() || dabs.len() > 65536 || gpu.is_lost() {
+            return Err("invalid round dab batch".into());
+        }
+        let mut dab_bytes = Vec::with_capacity(dabs.len() * 32);
+        for dab in dabs {
+            let a = dab.attributes;
+            if !dab
+                .position
+                .into_iter()
+                .all(|v| v.is_finite() && (0. ..=15000.).contains(&v))
+                || !a.radius.is_finite()
+                || !(0.0..=256.).contains(&a.radius)
+                || a.radius == 0.
+                || [a.hardness, a.flow, a.ceiling]
+                    .into_iter()
+                    .any(|v| !v.is_finite() || !(0. ..=1.).contains(&v))
+            {
+                return Err("invalid round dab".into());
+            }
+            for v in [
+                dab.position[0] as f32,
+                dab.position[1] as f32,
+                a.radius as f32,
+                a.hardness as f32,
+                a.flow as f32,
+                a.ceiling as f32,
+                0.,
+                0.,
+            ] {
+                dab_bytes.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+        let buffer = gpu
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("round dabs shared"),
+                contents: &dab_bytes,
+                usage: wgpu::BufferUsages::STORAGE,
+            });
+        let [r, g, b] = recipe.settings().color.map(|v| f32::from(v) / 255.);
+        Ok(RoundBatch {
+            dabs: buffer,
+            count: dabs.len(),
+            color_opacity: [r, g, b, recipe.settings().opacity as f32],
+        })
+    }
+    /// Called only on GPU worker / independent proof. No mapping on this path.
+    pub(crate) fn paint_tile(
+        &self,
+        gpu: &Executor,
+        base: &Tile,
+        batch: &RoundBatch,
+        bins: &RoundTileBins,
+        size: [u32; 2],
+    ) -> Result<Tile> {
+        gpu.owns(base)?;
+        if size.into_iter().any(|v| v == 0 || v > 15000)
+            || base.origin().into_iter().zip(size).any(|(o, n)| o >= n)
+            || bins.ranges.len() != ROUND_BIN_COUNT
+            || bins.indices.is_empty()
+        {
+            return Err("invalid round brush tile request".into());
+        }
+        let mut offset = 0usize;
+        for [start, count] in &bins.ranges {
+            if *start as usize != offset || *count > 4096 {
+                return Err("invalid round bin span".into());
+            }
+            let next = offset
+                .checked_add(*count as usize)
+                .ok_or("round bin overflow")?;
+            let list = bins
+                .indices
+                .get(offset..next)
+                .ok_or("round bin exceeds packed indices")?;
+            if list.iter().any(|&i| i as usize >= batch.count)
+                || list.windows(2).any(|w| w[0] >= w[1])
+            {
+                return Err("invalid round bin order".into());
+            }
+            offset = next;
+        }
+        if offset != bins.indices.len() {
+            return Err("unused round bin indices".into());
+        }
+        let range_bytes: Vec<u8> = bins
+            .ranges
+            .iter()
+            .flatten()
+            .flat_map(|v| v.to_le_bytes())
+            .collect();
+        let index_bytes: Vec<u8> = bins.indices.iter().flat_map(|v| v.to_le_bytes()).collect();
+        let origin = base.origin();
+        let mut params: Vec<u8> = origin
+            .into_iter()
+            .chain(size)
+            .flat_map(u32::to_le_bytes)
+            .collect();
+        for c in batch.color_opacity {
+            params.extend_from_slice(&c.to_le_bytes());
+        }
+        let candidate = gpu.blank(origin)?;
+        let storage = |label, contents: &[u8]| {
+            gpu.device
+                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some(label),
+                    contents,
+                    usage: wgpu::BufferUsages::STORAGE,
+                })
+        };
+        let rb = storage("round ranges", &range_bytes);
+        let ib = storage("round indices", &index_bytes);
+        let uniform = gpu
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("round params"),
+                contents: &params,
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+        let src = base.view();
+        let dst = candidate.view();
+        let scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("round tile bind group"),
+            layout: &self.0.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&src),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&dst),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: batch.dabs.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: rb.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: ib.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: uniform.as_entire_binding(),
+                },
+            ],
+        });
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        {
+            let mut pass = encoder.begin_compute_pass(&Default::default());
+            pass.set_pipeline(&self.0);
+            pass.set_bind_group(0, &group, &[]);
+            pass.dispatch_workgroups(EDGE / 8, EDGE / 8, 1);
+        }
+        gpu.wait(gpu.queue.submit([encoder.finish()]))?;
+        if let Some(error) = await_native(scope.pop()) {
+            return Err(error.into());
+        }
+        gpu.owns(&candidate)?;
+        Ok(candidate)
+    }
+}

@@ -201,6 +201,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return gpu_host_probe::run();
     }
     #[cfg(all(windows, feature = "gpu-runtime"))]
+    if std::env::args().nth(1).as_deref() == Some("--gpu-round-probe") {
+        return sutu_native_gpu::run_gpu_round_probe();
+    }
+    #[cfg(all(windows, feature = "gpu-runtime"))]
     if std::env::args().nth(1).as_deref() == Some("--gpu-document-probe") {
         return sutu_native_gpu::run_gpu_document_probe();
     }
