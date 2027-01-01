@@ -1,7 +1,8 @@
 use crate::layer::{LayerRoot, RasterLayer, MAX_LAYERS, MAX_LAYER_NAME_BYTES};
 use crate::tile::{CpuTile, TileCoord, TileData};
 use crate::{
-    Candidate, CanvasSize, EngineError, LayerId, Limits, RequestId, Snapshot, Source, Stroke,
+    Candidate, CanvasSize, EngineError, LayerEdit, LayerId, Limits, RequestId, Snapshot, Source,
+    Stroke,
 };
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -126,20 +127,93 @@ impl Engine<CpuTile> {
             .next_layer
             .checked_add(1)
             .ok_or(EngineError::IdentityExhausted)?;
+        let mut layers = self.current.layers.as_ref().clone();
+        layers.push(RasterLayer::empty(id, name));
+        self.publish_layer_root(Arc::new(layers))?;
+        self.current.layer = id;
+        self.next_layer = next;
+        Ok(id)
+    }
+    /// CPU reference topology/metadata transaction. Reject a stale revision or
+    /// outstanding work rather than retargeting any admitted stroke.
+    pub fn edit_layer(
+        &mut self,
+        expected: u64,
+        layer: LayerId,
+        edit: LayerEdit,
+    ) -> Result<bool, EngineError> {
+        self.ensure_live()?;
+        if expected != self.current.revision {
+            return Err(EngineError::RevisionConflict);
+        }
+        if !self.queue.is_empty() {
+            return Err(EngineError::Busy);
+        }
+        let mut layers = self.current.layers.as_ref().clone();
+        let index = layers
+            .iter()
+            .position(|v| v.info.id == layer)
+            .ok_or(EngineError::InvalidLayer)?;
+        let info = &mut layers[index].info;
+        match edit {
+            LayerEdit::Rename(name) => {
+                if name.is_empty() || name.len() > MAX_LAYER_NAME_BYTES {
+                    return Err(EngineError::InvalidLayer);
+                }
+                if info.name == name {
+                    return Ok(false);
+                }
+                info.name = name;
+            }
+            LayerEdit::Opacity(value) => {
+                if info.opacity == value {
+                    return Ok(false);
+                }
+                info.opacity = value;
+            }
+            LayerEdit::Visible(value) => {
+                if info.visible == value {
+                    return Ok(false);
+                }
+                info.visible = value;
+            }
+            LayerEdit::Locked(value) => {
+                if info.locked == value {
+                    return Ok(false);
+                }
+                info.locked = value;
+            }
+            LayerEdit::MoveTo(target) => {
+                if target >= layers.len() {
+                    return Err(EngineError::InvalidLayer);
+                }
+                if target == index {
+                    return Ok(false);
+                }
+                let moved = layers.remove(index);
+                layers.insert(target, moved);
+            }
+            LayerEdit::Delete => {
+                if layers.len() <= 1 {
+                    return Err(EngineError::InvalidLayer);
+                }
+                layers.remove(index);
+            }
+        }
+        self.publish_layer_root(Arc::new(layers))?;
+        Ok(true)
+    }
+    fn publish_layer_root(&mut self, root: LayerRoot<CpuTile>) -> Result<(), EngineError> {
         let revision = self
             .current
             .revision
             .checked_add(1)
             .ok_or(EngineError::IdentityExhausted)?;
-        let mut layers = self.current.layers.as_ref().clone();
-        layers.push(RasterLayer::empty(id, name));
         self.push_undo(self.current.layers.clone());
         self.redo.clear();
-        self.current.layers = Arc::new(layers);
-        self.current.layer = id;
+        self.current.install_root(root);
         self.current.revision = revision;
-        self.next_layer = next;
-        Ok(id)
+        Ok(())
     }
     /// Selection is session state, not a document history entry. Do not redirect a pending stroke.
     pub fn select_layer(&mut self, layer: LayerId) -> Result<(), EngineError> {
@@ -244,6 +318,9 @@ impl<T: TileData> Engine<T> {
             }
         }
         if let Some(stroke) = active {
+            if !self.current.target_editable() {
+                return Err(EngineError::LayerNotEditable);
+            }
             stroke.validate(self.current.size(), self.limits)?;
             strokes.push(Arc::new(stroke));
         }
@@ -317,6 +394,9 @@ impl<T: TileData> Engine<T> {
             || self.requests.len() >= self.limits.max_requests
         {
             return Err(EngineError::BudgetExceeded);
+        }
+        if !self.current.target_editable() {
+            return Err(EngineError::LayerNotEditable);
         }
         stroke.validate(self.current.size, self.limits)?;
         self.requests.insert(

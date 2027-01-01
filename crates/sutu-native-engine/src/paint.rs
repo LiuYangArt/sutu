@@ -16,7 +16,7 @@ impl<T: TileData> Candidate<T> {
 
 /// Fixed integer source-over reference. The GPU brush will have its own executor,
 /// but must return a candidate to the same sequencer rather than write history.
-fn over(dst: [u8; 4], src: [u8; 4]) -> [u8; 4] {
+pub(crate) fn over(dst: [u8; 4], src: [u8; 4]) -> [u8; 4] {
     let sa = u32::from(src[3]);
     let da = u32::from(dst[3]);
     let n = sa * 255 + da * (255 - sa);

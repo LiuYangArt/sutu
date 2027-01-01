@@ -16,6 +16,34 @@ impl LayerId {
 pub struct LayerInfo {
     pub id: LayerId,
     pub name: String,
+    pub opacity: u8,
+    pub visible: bool,
+    pub locked: bool,
+}
+impl LayerInfo {
+    pub(crate) fn plain(id: LayerId, name: String) -> Self {
+        Self {
+            id,
+            name,
+            opacity: u8::MAX,
+            visible: true,
+            locked: false,
+        }
+    }
+    pub(crate) fn editable(&self) -> bool {
+        self.visible && !self.locked
+    }
+}
+
+/// A structural or metadata edit on one stable layer identity.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum LayerEdit {
+    Rename(String),
+    Opacity(u8),
+    Visible(bool),
+    Locked(bool),
+    MoveTo(usize),
+    Delete,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -26,7 +54,7 @@ pub(crate) struct RasterLayer<T: TileData> {
 impl<T: TileData> RasterLayer<T> {
     pub(crate) fn empty(id: LayerId, name: String) -> Self {
         Self {
-            info: LayerInfo { id, name },
+            info: LayerInfo::plain(id, name),
             tiles: Arc::new(BTreeMap::new()),
         }
     }

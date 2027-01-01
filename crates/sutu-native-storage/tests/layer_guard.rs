@@ -40,3 +40,36 @@ fn single_layer_codecs_refuse_layered_root() {
         Err(sutu_native_storage::recovery::RecoveryError::Unsupported)
     ));
 }
+
+#[test]
+fn one_layer_with_nondefault_metadata_is_not_plain() {
+    let mut e = Engine::new(2, CanvasSize::new(32, 32).unwrap(), Limits::default());
+    e.edit_layer(
+        0,
+        sutu_native_engine::LayerId::BASE,
+        sutu_native_engine::LayerEdit::Rename("Retain name".into()),
+    )
+    .unwrap();
+    let root = e.snapshot();
+    assert_eq!(root.layer_count(), 1);
+    assert!(!root.is_plain_single_layer());
+    #[cfg(feature = "ora")]
+    assert!(matches!(
+        sutu_native_storage::encode_ora(&root, 65536),
+        Err(sutu_native_storage::StorageError::Engine(
+            sutu_native_engine::EngineError::UnsupportedLayeredDocument
+        ))
+    ));
+    #[cfg(feature = "recovery")]
+    assert!(matches!(
+        sutu_native_storage::recovery::RecoveryImage::from_cpu(
+            &root,
+            sutu_native_storage::recovery::RecoveryBudget::default()
+        ),
+        Err(sutu_native_storage::recovery::RecoveryError::Unsupported)
+    ));
+    assert_eq!(
+        root.rgba8(65536),
+        Err(sutu_native_engine::EngineError::UnsupportedLayeredDocument)
+    );
+}

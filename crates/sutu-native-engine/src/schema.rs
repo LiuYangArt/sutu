@@ -108,6 +108,7 @@ pub enum EngineError {
     UnknownRequest,
     InvalidCandidate,
     InvalidLayer,
+    LayerNotEditable,
     UnsupportedLayeredDocument,
     NoHistory,
     PriorEditFailed,

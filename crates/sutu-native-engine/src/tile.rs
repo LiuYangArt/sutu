@@ -91,6 +91,22 @@ impl<T: TileData> Snapshot<T> {
     pub fn layer_count(&self) -> usize {
         self.layers.len()
     }
+    /// The legacy single-layer codecs cannot preserve even one renamed,
+    /// hidden, translucent, locked, or non-base layer.
+    pub fn is_plain_single_layer(&self) -> bool {
+        self.layers.len() == 1
+            && self.layers[0].info.id == LayerId::BASE
+            && self.layers[0].info.name == "Layer 1"
+            && self.layers[0].info.opacity == u8::MAX
+            && self.layers[0].info.visible
+            && !self.layers[0].info.locked
+    }
+    pub(crate) fn target_editable(&self) -> bool {
+        self.layers
+            .iter()
+            .find(|v| v.info.id == self.layer)
+            .is_some_and(|v| v.info.editable())
+    }
     pub fn total_tile_count(&self) -> usize {
         self.layers.iter().map(|layer| layer.tiles.len()).sum()
     }
@@ -208,10 +224,7 @@ impl Snapshot<CpuTile> {
             revision: 0,
             size,
             layers: Arc::new(vec![RasterLayer {
-                info: LayerInfo {
-                    id: LayerId::BASE,
-                    name: "Layer 1".into(),
-                },
+                info: LayerInfo::plain(LayerId::BASE, "Layer 1".into()),
                 tiles: Arc::new(tiles),
             }]),
             layer: LayerId::BASE,
@@ -231,11 +244,71 @@ impl Snapshot<CpuTile> {
 
     /// Explicit cold-path materialization, bounded before allocation.
     pub fn rgba8(&self, byte_budget: usize) -> Result<Vec<u8>, EngineError> {
-        if self.layer_count() != 1 {
+        if !self.is_plain_single_layer() {
             return Err(EngineError::UnsupportedLayeredDocument);
         }
         self.layer_rgba8(byte_budget)
     }
+    /// Explicit normal source-over reference, independent of the selected layer.
+    /// Bound output bytes and visited texels before doing any work.
+    pub fn composite_rgba8(
+        &self,
+        byte_budget: usize,
+        max_work: u64,
+    ) -> Result<Vec<u8>, EngineError> {
+        let width = self.size.width() as usize;
+        let height = self.size.height() as usize;
+        let bytes = width
+            .checked_mul(height)
+            .and_then(|v| v.checked_mul(4))
+            .filter(|&v| v <= byte_budget)
+            .ok_or(EngineError::BudgetExceeded)?;
+        let edge = TILE_EDGE as usize;
+        let mut work = 0u64;
+        for layer in self
+            .layers
+            .iter()
+            .filter(|l| l.info.visible && l.info.opacity != 0)
+        {
+            for &TileCoord(tx, ty) in layer.tiles.keys() {
+                let cols = (width - tx as usize * edge).min(edge);
+                let rows = (height - ty as usize * edge).min(edge);
+                work = work
+                    .checked_add((cols * rows) as u64)
+                    .filter(|&v| v <= max_work)
+                    .ok_or(EngineError::BudgetExceeded)?;
+            }
+        }
+        let mut out = vec![0u8; bytes];
+        for layer in self
+            .layers
+            .iter()
+            .filter(|l| l.info.visible && l.info.opacity != 0)
+        {
+            for (&TileCoord(tx, ty), tile) in layer.tiles.iter() {
+                let x = tx as usize * edge;
+                let y = ty as usize * edge;
+                let cols = (width - x).min(edge);
+                let rows = (height - y).min(edge);
+                for row in 0..rows {
+                    for col in 0..cols {
+                        let i = (row * edge + col) * 4;
+                        let j = ((y + row) * width + x + col) * 4;
+                        let alpha =
+                            (u32::from(tile[i + 3]) * u32::from(layer.info.opacity) + 127) / 255;
+                        if alpha == 0 {
+                            continue;
+                        }
+                        let src = [tile[i], tile[i + 1], tile[i + 2], alpha as u8];
+                        let dst = [out[j], out[j + 1], out[j + 2], out[j + 3]];
+                        out[j..j + 4].copy_from_slice(&crate::paint::over(dst, src));
+                    }
+                }
+            }
+        }
+        Ok(out)
+    }
+
     /// Explicit layer materialization, never claims a composite or document save.
     pub fn layer_rgba8(&self, byte_budget: usize) -> Result<Vec<u8>, EngineError> {
         let len = (self.size.width() as usize)

@@ -123,3 +123,88 @@ fn total_tile_budget_and_stale_preview_are_document_scoped() {
     assert_eq!(pixel(&e.snapshot(), LayerId::BASE), RED);
     assert_eq!(pixel(&e.snapshot(), top), [0; 4]);
 }
+
+#[test]
+fn ordered_layer_metadata_composite_and_history() {
+    let mut e = Engine::new(9, CanvasSize::new(32, 32).unwrap(), Limits::default());
+    assert_eq!(publish(&mut e, 1, RED), Complete::Published(1));
+    let top = e.add_raster_layer("Top".into()).unwrap();
+    assert_eq!(publish(&mut e, 2, BLUE), Complete::Published(3));
+    let composite_pixel = |r: &Snapshot| {
+        let pixels = r.composite_rgba8(4096, 2048).unwrap();
+        let i = (12 * 32 + 12) * 4;
+        <[u8; 4]>::try_from(&pixels[i..i + 4]).unwrap()
+    };
+    assert_eq!(composite_pixel(&e.snapshot()), BLUE);
+    assert_eq!(
+        e.snapshot().composite_rgba8(4096, 2047),
+        Err(EngineError::BudgetExceeded)
+    );
+    assert_eq!(
+        e.snapshot().composite_rgba8(4095, 2048),
+        Err(EngineError::BudgetExceeded)
+    );
+    assert_eq!(
+        e.edit_layer(2, top, LayerEdit::Opacity(128)),
+        Err(EngineError::RevisionConflict)
+    );
+    assert!(e.edit_layer(3, top, LayerEdit::Opacity(128)).unwrap());
+    let mixed = e.snapshot();
+    assert_eq!(composite_pixel(&mixed), [127, 0, 128, 255]);
+    assert_eq!(pixel(&mixed, top), BLUE); // opacity never rewrites tile bytes
+    assert!(!e.edit_layer(4, top, LayerEdit::Opacity(128)).unwrap());
+    assert_eq!(e.snapshot().revision(), 4);
+    assert!(e.edit_layer(4, top, LayerEdit::Visible(false)).unwrap());
+    assert_eq!(composite_pixel(&e.snapshot()), RED);
+    assert_eq!(
+        e.submit(3, 5, Source::Human, brush(BLUE)),
+        Err(EngineError::LayerNotEditable)
+    );
+    assert!(e.edit_layer(5, top, LayerEdit::Visible(true)).unwrap());
+    assert!(e.edit_layer(6, top, LayerEdit::Locked(true)).unwrap());
+    assert_eq!(
+        e.submit(3, 7, Source::Human, brush(BLUE)),
+        Err(EngineError::LayerNotEditable)
+    );
+    // A locked target remains visible. Selecting the base is not an edit.
+    assert_eq!(composite_pixel(&e.snapshot()), [127, 0, 128, 255]);
+    let key = PreviewKey {
+        document: 9,
+        revision: 7,
+        layer: top,
+        generation: 1,
+        pending: None,
+        active: true,
+        stroke: 3,
+        stroke_start: 0,
+        sequence: 1,
+    };
+    assert!(matches!(
+        e.preview(key, Some(brush(BLUE))),
+        Err(EngineError::LayerNotEditable)
+    ));
+    assert!(e.edit_layer(7, top, LayerEdit::MoveTo(0)).unwrap());
+    assert_eq!(composite_pixel(&e.snapshot()), RED);
+    assert!(e
+        .edit_layer(8, top, LayerEdit::Rename("Renamed".into()))
+        .unwrap());
+    assert_eq!(e.snapshot().layer_info().next().unwrap().name, "Renamed");
+    assert!(e.edit_layer(9, top, LayerEdit::Delete).unwrap());
+    assert_eq!(e.snapshot().layer_count(), 1);
+    assert_eq!(e.snapshot().layer_id(), LayerId::BASE);
+    assert_eq!(
+        e.edit_layer(10, LayerId::BASE, LayerEdit::Delete),
+        Err(EngineError::InvalidLayer)
+    );
+    e.undo().unwrap(); // Restore deleted layer and exact metadata.
+    assert_eq!(e.snapshot().layer_info().next().unwrap().name, "Renamed");
+    let info = e.snapshot().layer_info().next().unwrap().clone();
+    assert!(info.locked && info.visible && info.opacity == 128);
+    assert_eq!(pixel(&e.snapshot(), top), BLUE);
+    e.undo().unwrap(); // Return original layer name, order stays reversed.
+    assert_eq!(e.snapshot().layer_info().next().unwrap().name, "Top");
+    e.undo().unwrap(); // Undo move; blend now top blue again.
+    assert_eq!(composite_pixel(&e.snapshot()), [127, 0, 128, 255]);
+    assert_eq!(composite_pixel(&mixed), [127, 0, 128, 255]);
+    assert_eq!(mixed.revision(), 4);
+}
