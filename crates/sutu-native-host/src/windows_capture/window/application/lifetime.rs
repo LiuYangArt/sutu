@@ -39,7 +39,9 @@ use windows::{
                 DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
             },
             Input::{
-                KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT},
+                KeyboardAndMouse::{
+                    GetKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT, VK_SPACE,
+                },
                 Pointer::EnableMouseInPointer,
             },
             WindowsAndMessaging::*,
@@ -69,6 +71,7 @@ pub(super) enum Event {
     Cancel,
     Command(u64, crate::CanvasCommand),
     Wheel(u64, [f32; 2], i16),
+    PanModifier(u64, bool),
     #[cfg(feature = "gpu-psd-copy")]
     ExportCopy,
     #[cfg(feature = "gpu-psd-copy")]
@@ -170,7 +173,12 @@ unsafe extern "system" fn procedure(
             WM_POINTERDOWN | WM_POINTERUPDATE | WM_POINTERUP => {
                 if ctx.backend == NativeInputBackend::Pointer && ctx.input.get() {
                     match ctx.capture.copy_application_batch(message, wparam.0) {
-                        Ok(Some(batch)) => ctx.deliver(Event::Pen(ctx.epoch.get(), batch)),
+                        Ok(Some(batch)) => {
+                            if message == WM_POINTERDOWN && !ctx.hidden {
+                                ctx.deliver(Event::PanModifier(ctx.epoch.get(), pan_key_pressed()));
+                            }
+                            ctx.deliver(Event::Pen(ctx.epoch.get(), batch));
+                        }
                         Ok(None) => {}
                         Err(error) => {
                             ctx.deliver(Event::Fence(ctx.bump()));
@@ -257,6 +265,18 @@ unsafe extern "system" fn procedure(
             }
             WM_KEYDOWN if wparam.0 == CANCEL => {
                 ctx.deliver(Event::Cancel);
+                return LRESULT(0);
+            }
+            WM_KEYDOWN if wparam.0 == usize::from(VK_SPACE.0) => {
+                if ctx.input.get() && lparam.0 & (1 << 30) == 0 {
+                    // No global key hook. Space is a temporary local capture
+                    // modifier, not a document command or tool change.
+                    ctx.deliver(Event::PanModifier(ctx.epoch.get(), true));
+                }
+                return LRESULT(0);
+            }
+            WM_KEYUP if wparam.0 == usize::from(VK_SPACE.0) => {
+                ctx.deliver(Event::PanModifier(ctx.epoch.get(), false));
                 return LRESULT(0);
             }
             WM_KEYDOWN => {
@@ -350,6 +370,10 @@ fn wheel_fields(wparam: WPARAM, lparam: LPARAM) -> ([f32; 2], i16) {
         ],
         (wparam.0 >> 16) as i16,
     )
+}
+
+pub(super) fn pan_key_pressed() -> bool {
+    unsafe { GetKeyState(i32::from(VK_SPACE.0)) < 0 }
 }
 
 fn canvas_key(wparam: WPARAM, lparam: LPARAM) -> Option<crate::CanvasCommand> {

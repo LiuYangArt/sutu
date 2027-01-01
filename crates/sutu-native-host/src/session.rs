@@ -55,6 +55,8 @@ pub struct HostSession<T: TileData = CpuTile> {
     ingress: Ingress,
     brush: Brush,
     tool: CanvasTool,
+    pan_modifier: bool,
+    pan_delta: [f64; 2],
     config_revision: u64,
     canvas_units_per_logical_pixel: f64,
     panel_lease: u64,
@@ -105,6 +107,8 @@ impl<T: TileData> HostSession<T> {
             ingress: Ingress::new(source, 4096),
             brush,
             tool: CanvasTool::Brush,
+            pan_modifier: false,
+            pan_delta: [0.; 2],
             config_revision: 0,
             canvas_units_per_logical_pixel,
             panel_lease: 0,
@@ -235,7 +239,25 @@ impl<T: TileData> HostSession<T> {
         self.ingress.generation()
     }
 
+    pub fn set_pan_modifier(&mut self, held: bool) {
+        // The modifier selects only the next Down, never changes a held owner.
+        self.pan_modifier = held;
+    }
+    pub fn pan_modifier(&self) -> bool {
+        self.pan_modifier
+    }
+    pub fn take_pan_delta(&mut self) -> [f64; 2] {
+        std::mem::take(&mut self.pan_delta)
+    }
+    pub fn pan_active(&self) -> bool {
+        self.ingress.pan_active()
+    }
+    pub fn capture_held(&self) -> bool {
+        self.ingress.held()
+    }
     pub fn fence(&mut self) -> Result<u64, HostError> {
+        self.pan_modifier = false;
+        self.pan_delta = [0.; 2];
         self.ingress.fence().map_err(HostError::Input)
     }
 
@@ -262,12 +284,14 @@ impl<T: TileData> HostSession<T> {
         }
         let snap = self.engine.snapshot();
         let rectangle = self.tool == CanvasTool::RectangleSelect;
-        let tool = if rectangle {
+        let tool = if self.pan_modifier {
+            CaptureTool::Pan
+        } else if rectangle {
             CaptureTool::Rectangle
         } else {
             CaptureTool::Paint(&self.brush)
         };
-        let editable = if rectangle {
+        let editable = if self.pan_modifier || rectangle {
             self.engine.queue_len() == 0
         } else {
             self.layer_editable && !self.engine.has_pending_discrete()
@@ -285,6 +309,12 @@ impl<T: TileData> HostSession<T> {
             .map_err(HostError::Input)?;
         let stroke = match route {
             Route::Finished(stroke) => stroke,
+            Route::PanMoved(delta) => {
+                for (i, d) in delta.into_iter().enumerate() {
+                    self.pan_delta[i] += d;
+                }
+                return Ok(None);
+            }
             Route::SelectionFinished(shape) => {
                 self.set_pixel_selection(snap.revision(), shape)?;
                 return Ok(None);

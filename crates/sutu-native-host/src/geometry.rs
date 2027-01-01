@@ -110,6 +110,18 @@ impl CanvasGeometry {
         self.update(p)
     }
 
+    /// Positive screen drag moves document content in that same direction.
+    pub fn pan_screen(self, delta: [f64; 2]) -> Result<Self, GeometryError> {
+        if !delta.into_iter().all(f64::is_finite) {
+            return Err(GeometryError::InvalidTransform);
+        }
+        let mut p = self.placement;
+        for (i, d) in delta.into_iter().enumerate() {
+            p.document_origin[i] =
+                (f64::from(p.document_origin[i]) - d / f64::from(self.physical_scale())) as f32;
+        }
+        self.update(p)
+    }
     pub fn physical_scale(self) -> f32 {
         self.placement.logical_zoom * self.placement.dpi_scale
     }

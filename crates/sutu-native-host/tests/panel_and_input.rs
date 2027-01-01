@@ -1026,7 +1026,7 @@ fn wintab_owner_uses_physical_geometry_and_never_admits_old_or_mixed_source() {
     assert_eq!(NativeInputBackend::Pointer.source(), Backend::PointerEvent);
     let mut h = host();
     let mut owner = PointerOwner::new(h.generation());
-    let geometry = CanvasGeometry::new(
+    let mut geometry = CanvasGeometry::new(
         1,
         CanvasPlacement {
             screen_origin: [-800., 100.],
@@ -1043,7 +1043,7 @@ fn wintab_owner_uses_physical_geometry_and_never_admits_old_or_mixed_source() {
     let up = event(3, Phase::Up, -650., 175.);
     assert_eq!(
         owner
-            .accept_wintab(&mut h, 0, vec![outside, entered, up], geometry)
+            .accept_wintab(&mut h, 0, vec![outside, entered, up], &mut geometry)
             .unwrap(),
         3
     );
@@ -1053,7 +1053,7 @@ fn wintab_owner_uses_physical_geometry_and_never_admits_old_or_mixed_source() {
     let mut other = event(5, Phase::Move, -620., 175.);
     other.source = Backend::PointerEvent;
     assert_eq!(
-        owner.accept_wintab(&mut h, 0, vec![down.clone(), other], geometry),
+        owner.accept_wintab(&mut h, 0, vec![down.clone(), other], &mut geometry),
         Err(PointerOwnerError::WrongBackend)
     );
     assert!(!h.state().drawing);
@@ -1061,7 +1061,7 @@ fn wintab_owner_uses_physical_geometry_and_never_admits_old_or_mixed_source() {
     owner.fence_to(&mut h, 1).unwrap();
     assert_eq!(
         owner
-            .accept_wintab(&mut h, 0, vec![down], geometry)
+            .accept_wintab(&mut h, 0, vec![down], &mut geometry)
             .unwrap(),
         0
     );
@@ -1074,7 +1074,7 @@ fn wintab_owner_uses_physical_geometry_and_never_admits_old_or_mixed_source() {
                 event(7, Phase::Move, -620., 175.),
                 event(8, Phase::Up, -620., 175.),
             ],
-            geometry,
+            &mut geometry,
         )
         .unwrap();
     let job = h.dispatch_next().unwrap().unwrap();

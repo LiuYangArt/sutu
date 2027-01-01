@@ -242,12 +242,14 @@ pub enum Route {
     Buffered,
     Finished(CapturedStroke),
     SelectionFinished(PixelSelection),
+    PanMoved([f64; 2]),
 }
 
 #[derive(Clone, Copy)]
 pub enum CaptureTool<'a> {
     Paint(&'a Brush),
     Rectangle,
+    Pan,
 }
 struct RectDrag {
     anchor: [f64; 2],
@@ -263,9 +265,30 @@ impl RectDrag {
         PixelRect::new(min, max).map_or(PixelSelection::Unrestricted, PixelSelection::Rect)
     }
 }
+struct PanDrag {
+    last: [f64; 2],
+    delta: [f64; 2],
+}
+impl PanDrag {
+    fn position(event: &NativeTabletEventV3) -> Result<[f64; 2], IngressError> {
+        let p = [f64::from(event.x_px), f64::from(event.y_px)];
+        if p.into_iter().all(f64::is_finite) {
+            Ok(p)
+        } else {
+            Err(IngressError::InvalidSample)
+        }
+    }
+    fn advance(&mut self, event: &NativeTabletEventV3) -> Result<(), IngressError> {
+        let p = Self::position(event)?;
+        self.delta = std::array::from_fn(|i| p[i] - self.last[i]);
+        self.last = p;
+        Ok(())
+    }
+}
 enum ActiveCapture {
     Paint(Brush),
     Rectangle(RectDrag),
+    Pan(PanDrag),
 }
 
 struct Active {
@@ -294,6 +317,10 @@ impl Active {
                 drag.current = self.viewport.selection_point(&event, size)?;
                 return Ok(());
             }
+            ActiveCapture::Pan(drag) => {
+                drag.advance(&event)?;
+                return Ok(());
+            }
         }
         self.events.push(event);
         Ok(())
@@ -318,6 +345,7 @@ impl Active {
         let brush = match self.capture {
             ActiveCapture::Paint(brush) => brush,
             ActiveCapture::Rectangle(drag) => return Route::SelectionFinished(drag.selection()),
+            ActiveCapture::Pan(drag) => return Route::PanMoved(drag.delta),
         };
         let stroke = match brush {
             Brush::Reference { diameter, color } => Stroke {
@@ -392,6 +420,11 @@ impl Ingress {
             _ => None,
         }
     }
+    pub(crate) fn pan_active(&self) -> bool {
+        self.active
+            .as_ref()
+            .is_some_and(|active| matches!(active.capture, ActiveCapture::Pan(_)))
+    }
     /// Explicitly retire the old stream on focus, capture, DPI or queue fault.
     pub fn fence(&mut self) -> Result<u64, IngressError> {
         self.active = None;
@@ -445,7 +478,13 @@ impl Ingress {
             if active.stroke != event.stroke_id {
                 return Err(IngressError::UnexpectedPhase);
             }
-            if active.viewport != viewport {
+            // A pan moves only the camera origin, not the physical scale.
+            // Window metrics/zoom changes still fence the capture at the owner.
+            if active.viewport != viewport
+                && !(matches!(active.capture, ActiveCapture::Pan(_))
+                    && active.viewport.physical_per_document_pixel
+                        == viewport.physical_per_document_pixel)
+            {
                 return Err(IngressError::ChangedViewport);
             }
             if active.last_time >= event.host_time_us {
@@ -465,6 +504,10 @@ impl Ingress {
                     viewport,
                     capture: match tool {
                         CaptureTool::Paint(brush) => ActiveCapture::Paint(brush.clone()),
+                        CaptureTool::Pan => ActiveCapture::Pan(PanDrag {
+                            last: PanDrag::position(&event)?,
+                            delta: [0.; 2],
+                        }),
                         CaptureTool::Rectangle => {
                             let anchor = viewport.selection_point(&event, size)?;
                             ActiveCapture::Rectangle(RectDrag {
@@ -492,6 +535,8 @@ impl Ingress {
                 if last {
                     let active = self.active.take().ok_or(IngressError::UnexpectedPhase)?;
                     Ok(active.finish())
+                } else if let ActiveCapture::Pan(drag) = &active.capture {
+                    Ok(Route::PanMoved(drag.delta))
                 } else {
                     Ok(Route::Buffered)
                 }

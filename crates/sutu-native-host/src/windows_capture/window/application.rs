@@ -463,6 +463,21 @@ impl Application {
                 }
             }
             Event::Wheel(..) => {}
+            Event::PanModifier(epoch, held)
+                if self.started && self.close.admits_input() && epoch == ctx.epoch.get() =>
+            {
+                // Native WinTab may have asynchronous, not-yet-admitted
+                // packets across the modifier edge. If not currently held,
+                // retire that ambiguous old tail rather than paint by mistake.
+                if ctx.backend == NativeInputBackend::WinTab
+                    && !self.live.capture_held()
+                    && self.live.pan_modifier() != held
+                {
+                    self.live.fence(gpu, ctx.bump())?;
+                }
+                self.live.set_pan_modifier(held);
+            }
+            Event::PanModifier(..) => {}
             Event::Fence(epoch) => self.live.fence(gpu, epoch)?,
             Event::Geometry(epoch, placement) => {
                 let geom = self
@@ -496,7 +511,7 @@ impl Application {
                     self.live.fence(gpu, ctx.bump())?;
                     self.ensure_wintab_available(ctx, gpu)?;
                     ctx.set_input(self.started);
-                } else if self.live.selection_drag_active() {
+                } else if self.live.selection_drag_active() || self.live.pan_active() {
                     self.live.fence(gpu, ctx.bump())?;
                 }
             }

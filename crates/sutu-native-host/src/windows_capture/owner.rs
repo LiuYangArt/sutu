@@ -11,6 +11,7 @@ pub enum PointerOwnerError {
     Host(HostError),
     FenceRequired,
     WrongBackend,
+    Geometry(crate::GeometryError),
 }
 impl std::fmt::Display for PointerOwnerError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -65,7 +66,7 @@ impl PointerOwner {
         host: &mut HostSession<T>,
         epoch: u64,
         events: Vec<NativeTabletEventV3>,
-        geometry: CanvasGeometry,
+        geometry: &mut CanvasGeometry,
     ) -> Result<usize, PointerOwnerError> {
         if epoch < self.epoch {
             return Ok(0);
@@ -86,11 +87,13 @@ impl PointerOwner {
             // The system context covers the desktop. Consume outside contacts
             // without ever allowing them to enter the document midway.
             let inside = geometry.contains_screen([event.x_px, event.y_px]);
-            if let Err(error) =
-                host.admit_input_scoped(self.generation, event, geometry.input_viewport(), inside)
+            if let Err(error) = host
+                .admit_input_scoped(self.generation, event, geometry.input_viewport(), inside)
+                .map_err(PointerOwnerError::Host)
+                .and_then(|_| apply_pan(host, geometry))
             {
                 self.block(host)?;
-                return Err(PointerOwnerError::Host(error));
+                return Err(error);
             }
         }
         Ok(n)
@@ -104,6 +107,38 @@ impl PointerOwner {
         epoch: u64,
         batch: PointerBatch,
         viewport: Viewport,
+    ) -> Result<usize, PointerOwnerError> {
+        self.accept_pointer(host, epoch, batch, |host, generation, event| {
+            host.admit_input(generation, event, viewport)
+                .map(|_| ())
+                .map_err(PointerOwnerError::Host)
+        })
+    }
+
+    pub fn accept_canvas<T: TileData>(
+        &mut self,
+        host: &mut HostSession<T>,
+        epoch: u64,
+        batch: PointerBatch,
+        geometry: &mut CanvasGeometry,
+    ) -> Result<usize, PointerOwnerError> {
+        self.accept_pointer(host, epoch, batch, |host, generation, event| {
+            host.admit_input(generation, event, geometry.input_viewport())
+                .map_err(PointerOwnerError::Host)?;
+            apply_pan(host, geometry)
+        })
+    }
+
+    fn accept_pointer<T: TileData>(
+        &mut self,
+        host: &mut HostSession<T>,
+        epoch: u64,
+        batch: PointerBatch,
+        mut admit: impl FnMut(
+            &mut HostSession<T>,
+            u64,
+            NativeTabletEventV3,
+        ) -> Result<(), PointerOwnerError>,
     ) -> Result<usize, PointerOwnerError> {
         if epoch < self.epoch {
             return Ok(0);
@@ -124,12 +159,28 @@ impl PointerOwner {
         };
         let mut admitted = 0;
         for event in events {
-            if let Err(error) = host.admit_input(self.generation, event, viewport) {
+            if let Err(error) = admit(host, self.generation, event) {
                 self.block(host)?;
-                return Err(PointerOwnerError::Host(error));
+                return Err(error);
             }
             admitted += 1;
         }
         Ok(admitted)
     }
+}
+
+/// Apply every navigation sample before interpreting the next V3 sample. A
+/// pan Up and a new paint Down can coexist in one WinTab batch.
+fn apply_pan<T: TileData>(
+    host: &mut HostSession<T>,
+    geometry: &mut CanvasGeometry,
+) -> Result<(), PointerOwnerError> {
+    let delta = host.take_pan_delta();
+    if delta == [0.; 2] {
+        return Ok(());
+    }
+    *geometry = geometry
+        .pan_screen(delta)
+        .map_err(PointerOwnerError::Geometry)?;
+    Ok(())
 }

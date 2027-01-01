@@ -147,6 +147,61 @@ impl CameraProof {
                 }
                 self.stage = 5;
                 println!("PASS hidden actual HWND wheel single route, cursor-anchor 1.2x, resize preserves camera, reverse zoom, held wheel ignored, doc rev0/undo0; synthetic WndProc fields only");
+                super::super::lifetime::post(hwnd, WM_KEYDOWN, 0x20)?;
+                Ok(false)
+            }
+            5 => {
+                if !owner.live.pan_modifier() {
+                    return Ok(false);
+                }
+                self.initial = Some(g);
+                super::super::probe_input::admit_fixture(&mut owner.live, gpu, ctx, 0..2)?;
+                let expected = g.pan_screen([17., 0.]).map_err(|e| format!("{e:?}"))?;
+                let actual = owner.live.geometry();
+                if !owner.live.pan_active()
+                    || owner.live.state().doc_revision != 0
+                    || (0..2).any(|i| {
+                        (expected.placement().document_origin[i]
+                            - actual.placement().document_origin[i])
+                            .abs()
+                            > 1e-4
+                    })
+                {
+                    return Err("Space drag painted or did not pan".into());
+                }
+                super::super::lifetime::post(hwnd, WM_KEYUP, 0x20)?;
+                self.stage = 6;
+                Ok(false)
+            }
+            6 => {
+                if owner.live.pan_modifier() {
+                    return Ok(false);
+                }
+                if !owner.live.pan_active() {
+                    return Err("Space release retargeted held pan".into());
+                }
+                super::super::probe_input::admit_fixture(&mut owner.live, gpu, ctx, 2..3)?;
+                let base = self.initial.ok_or("missing pan baseline")?;
+                let expected = base.pan_screen([22., 0.]).map_err(|e| format!("{e:?}"))?;
+                let actual = owner.live.geometry();
+                if owner.live.pan_active()
+                    || owner.live.state().doc_revision != 0
+                    || owner.live.state().undo != 0
+                    || (0..2).any(|i| {
+                        (expected.placement().document_origin[i]
+                            - actual.placement().document_origin[i])
+                            .abs()
+                            > 1e-4
+                    })
+                {
+                    return Err("Space drag Up lost last motion or wrote pixels".into());
+                }
+                owner.live.fence(gpu, ctx.bump())?;
+                if owner.live.geometry() != actual {
+                    return Err("pan fence unexpectedly reset camera".into());
+                }
+                self.stage = 7;
+                println!("PASS hidden actual HWND posted Space down/up and V3 drag: 22 physical pixels, release-before-Up preserved, no document edits, next fresh stroke uses panned view");
                 Ok(true)
             }
             _ => Ok(true),

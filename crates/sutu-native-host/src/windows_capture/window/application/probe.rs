@@ -16,6 +16,7 @@ mod camera;
 #[cfg(feature = "gpu-psd-copy")]
 mod psd_fixture;
 mod shortcut;
+mod wintab_pan;
 #[cfg(feature = "gpu-psd-copy")]
 use psd_fixture::{open_fixture_layers, open_fixture_pixels};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -37,6 +38,7 @@ pub(super) struct HiddenProbe {
     retired_wintab: Option<u64>,
     shortcut_stage: u8,
     camera: camera::CameraProof,
+    wintab_pan: wintab_pan::WinTabPanProof,
     #[cfg(feature = "gpu-psd-copy")]
     open_verified: bool,
     #[cfg(feature = "gpu-psd-copy")]
@@ -54,6 +56,7 @@ impl Default for HiddenProbe {
             retired_wintab: None,
             shortcut_stage: 0,
             camera: Default::default(),
+            wintab_pan: Default::default(),
             layer_probe: false,
             #[cfg(feature = "gpu-psd-copy")]
             open_verified: false,
@@ -168,6 +171,18 @@ impl HiddenProbe {
         if self.phase == Probe::Start
             && self.shortcut_stage == 4
             && !self.camera.advance(owner, hwnd, ctx, gpu)?
+        {
+            return Ok(());
+        }
+        if self.phase == Probe::Start
+            && owner.started
+            && ctx.backend == NativeInputBackend::WinTab
+            && matches!(ctx.brush, NativeBrushMode::Reference)
+            && !has_panel
+            && !has_export
+            && !has_save
+            && owner.restored.is_none()
+            && !self.wintab_pan.advance(owner, hwnd, ctx, gpu)?
         {
             return Ok(());
         }

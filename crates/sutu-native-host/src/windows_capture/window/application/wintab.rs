@@ -28,6 +28,12 @@ impl Application {
             self.live.fence(gpu, ctx.bump())?;
             return Ok(());
         }
+        if !ctx.hidden && !self.live.capture_held() {
+            // Reacquire the physical held key on a fresh contact after a focus
+            // or capture fence. An admitted paint/pan contact stays frozen.
+            self.live
+                .set_pan_modifier(super::lifetime::pan_key_pressed());
+        }
         // PacketStream has a 512-point bound and reads at most 32 at once.
         // A fixed budget prevents input from monopolizing the window message loop.
         for _ in 0..16 {
