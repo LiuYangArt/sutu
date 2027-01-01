@@ -1,7 +1,7 @@
 //! Independent panel binary. Its only document access is the command protocol.
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{Platform, PlatformError, PointerEventButton, WindowAdapter, WindowEvent};
-use slint::{ComponentHandle, LogicalPosition};
+use slint::{ComponentHandle, LogicalPosition, ModelRc, VecModel};
 mod gallery_probe;
 mod stream;
 use std::{
@@ -27,6 +27,38 @@ fn show_state(panel: &Panel, state: &HostState) {
     panel.set_drawing(state.drawing);
     panel.set_undo_count(state.undo as i32);
     panel.set_redo_count(state.redo as i32);
+    let token = format!(
+        "{}:{}:{}:{}",
+        state.panel_lease, state.document, state.doc_revision, state.layer_view_revision
+    );
+    if panel.get_layer_state_token().as_str() != token {
+        let rows = state
+            .layer_rows
+            .iter()
+            .rev()
+            .map(|v| LayerRow {
+                id: v.id.to_string().into(),
+                name: v.display_name.clone().into(),
+                opacity: i32::from(v.opacity),
+                visible: v.visible,
+                locked: v.locked,
+                selected: v.id == state.active_layer,
+            })
+            .collect::<Vec<_>>();
+        let active = state
+            .layer_rows
+            .iter()
+            .position(|v| v.id == state.active_layer);
+        panel.set_layer_count(state.layer_count as i32);
+        panel.set_layer_page_start(state.layer_page_start as i32);
+        panel.set_active_layer_id(state.active_layer.to_string().into());
+        panel.set_active_layer_index(active.map_or(-1, |i| (i + state.layer_page_start) as i32));
+        panel.set_active_layer_opacity(active.map_or(100, |i| {
+            (i32::from(state.layer_rows[i].opacity) * 100 + 127) / 255
+        }));
+        panel.set_layer_rows(ModelRc::new(VecModel::from(rows)));
+        panel.set_layer_state_token(token.into());
+    }
 }
 
 fn tap(window: &slint::Window, x: f32, y: f32) {
@@ -47,15 +79,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if mode == "--live" {
         return stream::run_live(std::env::args().any(|arg| arg == "--dev-mode"));
     }
-    if mode == "--stream-probe" {
+    if mode == "--stream-probe" || mode == "--stream-layer-probe" {
         slint::platform::set_platform(Box::new(Offscreen))?;
-        return stream::run_stream_probe();
+        return stream::run_stream_probe(mode == "--stream-layer-probe");
     }
     if mode == "--library-probe" {
         slint::platform::set_platform(Box::new(Offscreen))?;
         return gallery_probe::run();
     }
-    if !matches!(mode.as_str(), "--probe-first" | "--probe-second") {
+    if !matches!(
+        mode.as_str(),
+        "--probe-first" | "--probe-second" | "--probe-layers"
+    ) {
         return Err("only offscreen probes currently supported".into());
     }
     slint::platform::set_platform(Box::new(Offscreen))?;
@@ -123,8 +158,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
         button_send(action);
     });
+    let layer_send = send.clone();
+    let layer_state = state.clone();
+    panel.on_layer_action(move |kind, id, value| {
+        let action = {
+            let state = layer_state.borrow();
+            stream::layer_action(&state, kind.as_str(), id.as_str(), value)
+        };
+        if let Some(action) = action {
+            layer_send(action);
+        }
+    });
+    let brush_state = state.clone();
     panel.on_brush_committed(move |value| {
-        let expected_config_revision = state.borrow().config_revision;
+        let expected_config_revision = brush_state.borrow().config_revision;
         if let Ok(diameter) = u16::try_from(value) {
             send(PanelAction::SetBrushSize {
                 expected_config_revision,
@@ -132,9 +179,82 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             });
         }
     });
-    panel.window().set_size(slint::PhysicalSize::new(300, 244));
+    panel.window().set_size(slint::PhysicalSize::new(
+        300,
+        if mode == "--probe-layers" { 642 } else { 244 },
+    ));
     panel.show()?;
-    if mode == "--probe-first" {
+    if mode == "--probe-layers" {
+        let w = panel.window();
+        // The shared button identity changes while pressed: release is canceled.
+        let p = LogicalPosition::new(265., 286.);
+        w.dispatch_event(WindowEvent::PointerMoved { position: p });
+        w.dispatch_event(WindowEvent::PointerPressed {
+            position: p,
+            button: PointerEventButton::Left,
+        });
+        panel.set_layer_state_token("fenced".into());
+        slint::platform::update_timers_and_animations();
+        w.dispatch_event(WindowEvent::PointerReleased {
+            position: p,
+            button: PointerEventButton::Left,
+        });
+        if panel.get_layer_count() != 1 {
+            return Err("held button activated new identity".into());
+        }
+        show_state(&panel, &state.borrow());
+        tap(w, 265., 286.); // Add top layer
+        if panel.get_layer_count() != 2 {
+            return Err("layer add GUI failed".into());
+        }
+        let p = LogicalPosition::new(111., 582.);
+        w.dispatch_event(WindowEvent::PointerMoved { position: p });
+        w.dispatch_event(WindowEvent::PointerPressed {
+            position: p,
+            button: PointerEventButton::Left,
+        });
+        panel.set_layer_state_token("opacity-fenced".into());
+        slint::platform::update_timers_and_animations();
+        w.dispatch_event(WindowEvent::PointerReleased {
+            position: p,
+            button: PointerEventButton::Left,
+        });
+        if panel.get_active_layer_opacity() != 100 {
+            return Err("retired opacity drag committed".into());
+        }
+        show_state(&panel, &state.borrow());
+        tap(w, 111., 582.); // Opacity around midpoint
+        if !(45..=55).contains(&panel.get_active_layer_opacity()) {
+            return Err("actual layer opacity slider failed".into());
+        }
+        tap(w, 217., 320.); // visibility
+        tap(w, 260., 320.); // lock
+                            // Ctrl/Cmd/Shift layer row semantics are deliberately not yet enabled.
+                            // A modifier gesture must never fall through to plain selection.
+        w.dispatch_event(WindowEvent::KeyPressed {
+            text: slint::platform::Key::Control.into(),
+        });
+        tap(w, 90., 350.);
+        w.dispatch_event(WindowEvent::KeyReleased {
+            text: slint::platform::Key::Control.into(),
+        });
+        if panel.get_active_layer_id() == "1" {
+            return Err("modified row click incorrectly selected another layer".into());
+        }
+        tap(w, 90., 350.); // select bottom
+        if panel.get_active_layer_id() != "1" {
+            return Err("actual layer selection failed".into());
+        }
+        tap(w, 55., 614.); // move bottom to top
+        tap(w, 240., 614.); // delete selected
+        if panel.get_layer_count() != 1
+            || panel.get_active_layer_id() == "1"
+            || panel.get_revision() != "6"
+        {
+            return Err("layer move/delete GUI failed".into());
+        }
+        eprintln!("PASS actual Slint LayerPanel: add, opacity, visibility, lock, selection, move/delete, held identity cancellation");
+    } else if mode == "--probe-first" {
         if !panel.get_drawing() || panel.get_brush_size() != 16 {
             return Err("initial in-flight state not restored".into());
         }

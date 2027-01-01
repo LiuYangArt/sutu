@@ -22,6 +22,7 @@ pub(super) struct PanelLaunch {
     pub path: PathBuf,
     pub dev_mode: bool,
     pub probe: bool,
+    pub layer_probe: bool,
 }
 #[derive(Default)]
 struct Shared {
@@ -58,7 +59,9 @@ impl PanelBridge {
             .spawn(move || {
                 let mut command = Command::new(launch.path);
                 command
-                    .arg(if launch.probe {
+                    .arg(if launch.layer_probe {
+                        "--stream-layer-probe"
+                    } else if launch.probe {
                         "--stream-probe"
                     } else {
                         "--live"

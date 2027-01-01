@@ -35,6 +35,7 @@ fn admit_fixture(
     Ok(())
 }
 pub(super) struct HiddenProbe {
+    pub(super) layer_probe: bool,
     phase: Probe,
     #[cfg(feature = "gpu-psd-copy")]
     open_verified: bool,
@@ -47,6 +48,7 @@ impl Default for HiddenProbe {
     fn default() -> Self {
         Self {
             phase: Probe::Start,
+            layer_probe: false,
             #[cfg(feature = "gpu-psd-copy")]
             open_verified: false,
             #[cfg(feature = "gpu-psd-copy")]
@@ -139,12 +141,23 @@ impl HiddenProbe {
             (Probe::Start, CloseState::Open)
                 if owner.started && (!has_panel || owner.live.state().brush_size == 100) =>
             {
+                if self.layer_probe
+                    && (owner.live.state().doc_revision != 2
+                        || owner.live.state().layer_count != 2
+                        || owner.live.state().active_layer == 1)
+                {
+                    return Err(
+                        "streamed native layer operations not established before drawing".into(),
+                    );
+                }
                 admit_fixture(&mut owner.live, gpu, ctx, 0..3)?;
                 post(hwnd, WM_CLOSE, 0)?;
                 post(hwnd, WM_CLOSE, 0)?;
                 self.phase = Probe::First;
             }
-            (Probe::First, CloseState::Choose { revision: 1 }) => {
+            (Probe::First, CloseState::Choose { revision })
+                if revision == if self.layer_probe { 3 } else { 1 } =>
+            {
                 post(hwnd, WM_KEYDOWN, CANCEL)?;
                 self.phase = Probe::Cancelled;
             }
@@ -189,7 +202,9 @@ impl HiddenProbe {
                 post(hwnd, WM_CLOSE, 0)?;
                 self.phase = Probe::Second;
             }
-            (Probe::Second, CloseState::Choose { revision: 2 }) => {
+            (Probe::Second, CloseState::Choose { revision })
+                if revision == if self.layer_probe { 4 } else { 2 } =>
+            {
                 post(hwnd, WM_KEYDOWN, CONFIRM)?;
                 self.phase = Probe::Finished;
             }
@@ -226,10 +241,11 @@ impl HiddenProbe {
         };
         #[cfg(not(feature = "gpu-psd-copy"))]
         let expected_saved = None;
+        let final_revision = if self.layer_probe { 4 } else { 2 };
         if self.phase != Probe::Finished
-            || owner.live.durability().recoverable != Some(2)
+            || owner.live.durability().recoverable != Some(final_revision)
             || owner.live.durability().saved != expected_saved
-            || owner.live.state().undo != 2
+            || owner.live.state().undo != final_revision as usize
             || owner.live.geometry().revision() <= 1
             || (has_panel && owner.live.state().brush_size != 100)
             || unsafe { IsWindowVisible(hwnd).as_bool() }
@@ -326,7 +342,27 @@ impl HiddenProbe {
             }
             println!("PASS application copy command: copied_rev=1 final_rev=2 saved=None output_bytes={}",receipt.result.as_ref().unwrap().bytes);
         }
-        println!("PASS native application HWND: two close intents deduplicated; Cancel resumed input; resize fence=true; exact recovery rev2; saved={expected_saved:?}; undo=2; hidden=true");
+        if self.layer_probe {
+            let root = owner.live.snapshot();
+            if root.layer_count() != 2
+                || root.layer_id() == sutu_native_engine::LayerId::BASE
+                || root
+                    .for_layer(sutu_native_engine::LayerId::BASE)?
+                    .tile_count()
+                    != 0
+                || root.tile_count() == 0
+                || !root
+                    .layer_info()
+                    .any(|v| v.id == root.layer_id() && (115..=140).contains(&v.opacity))
+            {
+                return Err(
+                    "native layer command target was not preserved during actual GPU strokes"
+                        .into(),
+                );
+            }
+            println!("PASS native streamed layer panel: layer addition+opacity via actual Slint commands, then 2 GPU strokes on selected layer; base untouched, durable rev4");
+        }
+        println!("PASS native application HWND: two close intents deduplicated; Cancel resumed input; resize fence=true; exact recovery rev{final_revision}; saved={expected_saved:?}; undo={final_revision}; hidden=true");
 
         #[cfg(not(feature = "gpu-psd-copy"))]
         let _ = has_export;
@@ -476,6 +512,7 @@ fn run_hidden_inner(
             b"external target",
         )?;
     }
+    let layer_probe = launch.as_ref().is_some_and(|v| v.layer_probe);
     let result = run(
         path.clone(),
         true,
@@ -509,13 +546,17 @@ fn run_hidden_inner(
         }
         let image = sutu_native_storage::recovery::read_recovery(&path, RecoveryBudget::default())?
             .ok_or("no recovery")?;
-        if image.head.document != 7 || image.head.revision != 2 || image.tiles.is_empty() || (layered && image.manifest.layers.len()!=3) {
+        let final_revision=if layer_probe {4}else{2};
+        if image.head.document != 7 || image.head.revision != final_revision || image.tiles.is_empty() || (layered && image.manifest.layers.len()!=3) {
             return Err("wrong final recovery".into());
         }
         let expected_profile=if open_enabled {sutu_native_engine::DocumentProfile::psd8(180)?} else if save_enabled {sutu_native_engine::DocumentProfile::psd8(72)?} else {sutu_native_engine::DocumentProfile::native()};
         if image.head.profile!=expected_profile {return Err("durable declared document profile differs".into());}
+        if layer_probe && (image.manifest.layers.len()!=2 || image.tiles.keys().any(|key|key.layer!=image.manifest.active)) {
+            return Err("streamed layer recovery lost selected layer or modified base".into());
+        }
         println!(
-            "PASS reopened recovery after GPU/SQLite worker shutdown: rev2, tiles={}, raw_bytes={}",
+            "PASS reopened recovery after GPU/SQLite worker shutdown: rev{final_revision}, tiles={}, raw_bytes={}",
             image.tiles.len(),
             image.tiles.values().map(Vec::len).sum::<usize>()
         );

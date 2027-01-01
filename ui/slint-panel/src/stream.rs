@@ -15,7 +15,8 @@ use std::{
     },
 };
 use sutu_native_protocol::{
-    read_frame, write_frame, HostState, PanelAction, PanelReply, PanelRequest, PanelUpdate,
+    read_frame, write_frame, HostState, PanelAction, PanelLayerEdit, PanelReply, PanelRequest,
+    PanelUpdate, LAYER_PAGE_SIZE,
 };
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 #[derive(Default)]
@@ -43,6 +44,7 @@ impl Client {
                         || old.panel_lease != state.panel_lease
                         || old.doc_revision > state.doc_revision
                         || old.config_revision > state.config_revision
+                        || old.layer_view_revision > state.layer_view_revision
                 }) {
                     return Err("panel state regressed or session changed unexpectedly".into());
                 }
@@ -71,6 +73,7 @@ impl Client {
                         && old.panel_lease == state.panel_lease
                         && old.doc_revision <= state.doc_revision
                         && old.config_revision <= state.config_revision
+                        && old.layer_view_revision <= state.layer_view_revision
                 }) {
                     self.state = Some(state);
                 }
@@ -142,6 +145,27 @@ fn setup(panel: &Panel, model: Arc<Mutex<Client>>, tx: SyncSender<PanelRequest>)
         m.submit(&panel, &button_tx, action);
     });
     let weak = panel.as_weak();
+    let layer_model = model.clone();
+    let layer_tx = tx.clone();
+    panel.on_layer_action(move |kind, id, value| {
+        let Some(panel) = weak.upgrade() else {
+            return;
+        };
+        let Ok(mut m) = layer_model.lock() else {
+            return;
+        };
+        if kind == "modifier-unavailable" {
+            panel.set_status_text("Layer multi-selection is not available yet".into());
+            return;
+        }
+        let Some(state) = m.state.as_ref() else {
+            return;
+        };
+        if let Some(action) = layer_action(state, kind.as_str(), id.as_str(), value) {
+            m.submit(&panel, &layer_tx, action);
+        }
+    });
+    let weak = panel.as_weak();
     panel.on_brush_committed(move |size| {
         let Some(panel) = weak.upgrade() else {
             return;
@@ -161,6 +185,75 @@ fn setup(panel: &Panel, model: Arc<Mutex<Client>>, tx: SyncSender<PanelRequest>)
         };
         m.submit(&panel, &tx, action);
     });
+}
+pub(crate) fn layer_action(
+    state: &HostState,
+    kind: &str,
+    id: &str,
+    value: i32,
+) -> Option<PanelAction> {
+    let doc = state.doc_revision;
+    let view = state.layer_view_revision;
+    match kind {
+        "page-up" if state.layer_page_start + LAYER_PAGE_SIZE < state.layer_count => {
+            Some(PanelAction::LayerPage {
+                expected_doc_revision: doc,
+                expected_layer_view_revision: view,
+                start: state.layer_page_start + LAYER_PAGE_SIZE,
+            })
+        }
+        "page-down" if state.layer_page_start > 0 => Some(PanelAction::LayerPage {
+            expected_doc_revision: doc,
+            expected_layer_view_revision: view,
+            start: state.layer_page_start.saturating_sub(LAYER_PAGE_SIZE),
+        }),
+        "add" if !state.drawing => Some(PanelAction::LayerAdd {
+            expected_doc_revision: doc,
+            expected_layer_view_revision: view,
+            name: format!("Layer {}", state.layer_count + 1),
+        }),
+        _ if !state.drawing => {
+            let layer = id.parse::<u64>().ok()?;
+            let position = state.layer_rows.iter().position(|v| v.id == layer)?;
+            let row = &state.layer_rows[position];
+            let index = position + state.layer_page_start;
+            if kind == "select" {
+                return Some(PanelAction::LayerSelect {
+                    expected_doc_revision: doc,
+                    expected_layer_view_revision: view,
+                    layer,
+                });
+            }
+            let edit = match kind {
+                "visible" => PanelLayerEdit::Visible {
+                    value: !row.visible,
+                },
+                "lock" => PanelLayerEdit::Locked { value: !row.locked },
+                "opacity" if layer == state.active_layer && (0..=100).contains(&value) => {
+                    PanelLayerEdit::Opacity {
+                        value: ((value * 255 + 50) / 100) as u8,
+                    }
+                }
+                "move-up" if layer == state.active_layer && index + 1 < state.layer_count => {
+                    PanelLayerEdit::MoveTo { index: index + 1 }
+                }
+                "move-down" if layer == state.active_layer && index > 0 => {
+                    PanelLayerEdit::MoveTo { index: index - 1 }
+                }
+                "delete" if layer == state.active_layer && state.layer_count > 1 => {
+                    PanelLayerEdit::Delete
+                }
+                _ => return None,
+            };
+            Some(PanelAction::LayerEdit {
+                expected_doc_revision: doc,
+                expected_layer_view_revision: view,
+                layer,
+                edit,
+            })
+        }
+        _ => None,
+    }
 }
 /// The UI event loop is also bounded: neighbouring state snapshots can be
 /// replaced by the newest state, but never replace or drop a reply.
@@ -313,9 +406,12 @@ pub fn run_live(dev_mode: bool) -> Result<()> {
     Ok(())
 }
 
-pub fn run_stream_probe() -> Result<()> {
+pub fn run_stream_probe(layer_probe: bool) -> Result<()> {
     let panel = Panel::new()?;
-    panel.window().set_size(slint::PhysicalSize::new(300, 264));
+    panel.window().set_size(slint::PhysicalSize::new(
+        300,
+        if layer_probe { 642 } else { 264 },
+    ));
     panel.show()?;
     let model = Arc::new(Mutex::new(Client::default()));
     let (tx, rx) = mpsc::sync_channel(1);
@@ -323,6 +419,8 @@ pub fn run_stream_probe() -> Result<()> {
     let mut input = BufReader::new(io::stdin().lock());
     let mut output = io::stdout().lock();
     let mut stage = 0;
+    let base_stage = if layer_probe { 2 } else { 0 };
+    let final_revision = if layer_probe { 4 } else { 2 };
     let mut saw_final = false;
     while let Some(update) = read_frame::<PanelUpdate>(&mut input)? {
         model
@@ -333,17 +431,27 @@ pub fn run_stream_probe() -> Result<()> {
             let m = model.lock().map_err(|_| "panel model poisoned")?;
             m.accepting && m.pending.is_none()
         };
-        if ready && stage == 0 && panel.get_brush_size() == 16 {
-            super::tap(panel.window(), 225., 57.);
+        if ready && layer_probe && stage == 0 && panel.get_layer_count() == 1 {
+            super::tap(panel.window(), 265., 286.);
             stage = 1;
-        } else if ready && stage == 1 && panel.get_brush_size() == 24 {
-            super::tap(panel.window(), 111., 185.);
+        } else if ready && layer_probe && stage == 1 && panel.get_layer_count() == 2 {
+            super::tap(panel.window(), 111., 582.);
             stage = 2;
-        } else if ready && stage == 2 && panel.get_brush_size() == 100 {
-            stage = 3;
+        } else if ready
+            && stage == base_stage
+            && panel.get_brush_size() == 16
+            && (!layer_probe || (45..=55).contains(&panel.get_active_layer_opacity()))
+        {
+            super::tap(panel.window(), 225., 57.);
+            stage = base_stage + 1;
+        } else if ready && stage == base_stage + 1 && panel.get_brush_size() == 24 {
+            super::tap(panel.window(), 111., 185.);
+            stage = base_stage + 2;
+        } else if ready && stage == base_stage + 2 && panel.get_brush_size() == 100 {
+            stage = base_stage + 3;
         }
-        if panel.get_revision() == "2"
-            && panel.get_undo_count() == 2
+        if panel.get_revision() == final_revision.to_string().as_str()
+            && panel.get_undo_count() == final_revision
             && panel.get_brush_size() == 100
         {
             saw_final = true;
@@ -352,13 +460,13 @@ pub fn run_stream_probe() -> Result<()> {
             write_frame(&mut output, &request)?;
         }
     }
-    if stage != 3 || !saw_final {
+    if stage != base_stage + 3 || !saw_final {
         return Err(
             format!("live panel stream incomplete: stage={stage} final={saw_final}").into(),
         );
     }
     panel.hide()?;
-    eprintln!("PASS live Slint peer: async state/reply, actual slider/plus commands, final rev2 undo2, no visible window");
+    eprintln!("PASS live Slint peer: async state/reply, actual controls, layer_probe={layer_probe}, final rev{final_revision} undo{final_revision}, no visible window");
     Ok(())
 }
 
@@ -375,6 +483,12 @@ mod tests {
             undo: 0,
             redo: 0,
             drawing: false,
+            layer_view_revision: 0,
+            layer_count: 1,
+            layer_page_start: 0,
+            layer_rows: Arc::new(Vec::new()),
+            active_layer: 1,
+            layer_editable: true,
         }
     }
     #[test]

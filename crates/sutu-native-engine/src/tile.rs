@@ -107,7 +107,7 @@ impl<T: TileData> Snapshot<T> {
             && self.layers[0].info.visible
             && !self.layers[0].info.locked
     }
-    pub(crate) fn target_editable(&self) -> bool {
+    pub fn target_editable(&self) -> bool {
         self.layers
             .iter()
             .find(|v| v.info.id == self.layer)

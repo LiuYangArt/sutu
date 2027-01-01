@@ -160,3 +160,26 @@ pub fn run(panel: &Path, replacement: &Path) -> Result<(), Box<dyn std::error::E
     println!("PASS panel processes {a} -> {b}, same host {}, same document 7; 540800 RGBA bytes recovered after undo/redo",std::process::id());
     Ok(())
 }
+
+pub fn run_layers(panel: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let mut host = HostSession::new(
+        Engine::new(7, CanvasSize::new(32, 32)?, Limits::default()),
+        InputSourceV3::WinTab,
+    );
+    let _pid = run_panel(&mut host, panel, "--probe-layers", 7)?;
+    let root = host.snapshot();
+    let layer = root.layer_info().next().ok_or("missing remaining layer")?;
+    if root.revision() != 6
+        || root.layer_count() != 1
+        || host.state().undo != 6
+        || layer.id.get() == 1
+        || layer.name != "Layer 2"
+        || layer.visible
+        || !layer.locked
+        || !(115..=140).contains(&layer.opacity)
+    {
+        return Err("wrong actual LayerPanel authoritative state".into());
+    }
+    println!("PASS LayerPanel command process: 7 operations, rev6/undo6, stable remaining layer ID={}, opacity={}, hidden/locked, no visible window",layer.id.get(),layer.opacity);
+    Ok(())
+}

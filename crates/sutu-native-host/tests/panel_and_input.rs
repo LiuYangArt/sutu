@@ -686,3 +686,238 @@ fn panel_command_rejected_while_closing_is_not_replayed_as_new_edit_after_cancel
         PanelReply::Accepted { .. }
     ));
 }
+
+#[test]
+fn layer_owner_commands_are_versioned_and_held_contact_never_retargets() {
+    use sutu_native_protocol::PanelLayerEdit;
+    let mut h = host();
+    let lease = h.attach_panel().unwrap().panel_lease;
+    assert!(matches!(
+        h.panel(req(
+            lease,
+            1,
+            PanelAction::LayerAdd {
+                expected_doc_revision: 0,
+                expected_layer_view_revision: 0,
+                name: "Top".into()
+            }
+        )),
+        PanelReply::Accepted { .. }
+    ));
+    let s = h.state();
+    let top = s.active_layer;
+    assert_eq!(
+        (s.doc_revision, s.layer_count, s.layer_view_revision),
+        (1, 2, 1)
+    );
+    assert!(matches!(
+        h.panel(req(
+            lease,
+            2,
+            PanelAction::LayerEdit {
+                expected_doc_revision: 1,
+                expected_layer_view_revision: 1,
+                layer: top,
+                edit: PanelLayerEdit::Locked { value: true }
+            }
+        )),
+        PanelReply::Accepted { .. }
+    ));
+    let s = h.state();
+    assert!(!s.layer_editable);
+    assert_eq!(s.doc_revision, 2);
+    // The held contact on the locked layer must be consumed, not redirected
+    // into the base layer after a panel selection or external callback.
+    assert_eq!(
+        h.input(0, event(1, Phase::Down, 12., 12.), viewport())
+            .unwrap(),
+        None
+    );
+    assert!(h.state().drawing);
+    assert!(h.preview_key().is_none());
+    assert!(matches!(
+        h.panel(req(
+            lease,
+            3,
+            PanelAction::LayerSelect {
+                expected_doc_revision: 2,
+                expected_layer_view_revision: 2,
+                layer: LayerId::BASE.get()
+            }
+        )),
+        PanelReply::Rejected {
+            error: PanelError::Busy,
+            ..
+        }
+    ));
+    assert_eq!(
+        h.input(0, event(2, Phase::Move, 13., 12.), viewport())
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        h.input(0, event(3, Phase::Up, 14., 12.), viewport())
+            .unwrap(),
+        None
+    );
+    assert!(!h.state().drawing);
+    assert_eq!(h.snapshot().total_tile_count(), 0);
+    assert!(matches!(
+        h.panel(req(
+            lease,
+            4,
+            PanelAction::LayerSelect {
+                expected_doc_revision: 2,
+                expected_layer_view_revision: 2,
+                layer: LayerId::BASE.get()
+            }
+        )),
+        PanelReply::Accepted { .. }
+    ));
+    assert_eq!(h.state().doc_revision, 2);
+    assert_eq!(h.state().layer_view_revision, 3);
+    assert!(matches!(
+        h.panel(req(
+            lease,
+            5,
+            PanelAction::LayerSelect {
+                expected_doc_revision: 2,
+                expected_layer_view_revision: 2,
+                layer: top
+            }
+        )),
+        PanelReply::Rejected {
+            error: PanelError::RevisionConflict,
+            ..
+        }
+    ));
+    h.input(0, event(4, Phase::Down, 12., 12.), viewport())
+        .unwrap();
+    assert!(matches!(
+        h.panel(req(
+            lease,
+            6,
+            PanelAction::LayerSelect {
+                expected_doc_revision: 2,
+                expected_layer_view_revision: 3,
+                layer: top
+            }
+        )),
+        PanelReply::Rejected {
+            error: PanelError::Busy,
+            ..
+        }
+    ));
+    assert_eq!(
+        h.input(0, event(5, Phase::Up, 13., 12.), viewport())
+            .unwrap(),
+        Some(Complete::Published(3))
+    );
+    let root = h.snapshot();
+    assert_ne!(
+        root.for_layer(LayerId::BASE)
+            .unwrap()
+            .pixel(12, 12)
+            .unwrap(),
+        [0; 4]
+    );
+    assert_eq!(
+        root.for_layer(LayerId::from_raw(top).unwrap())
+            .unwrap()
+            .pixel(12, 12)
+            .unwrap(),
+        [0; 4]
+    );
+    assert_eq!(h.state().undo, 3);
+}
+
+#[test]
+fn layer_page_is_bounded_cached_and_stale_page_actions_do_not_execute() {
+    use sutu_native_protocol::{
+        write_frame, PanelUpdate, LAYER_DISPLAY_NAME_BYTES, LAYER_PAGE_SIZE,
+    };
+    let mut e = Engine::new(7, CanvasSize::new(32, 32).unwrap(), Limits::default());
+    for _ in 0..20 {
+        e.add_raster_layer("\"".repeat(256)).unwrap();
+    }
+    let mut h = HostSession::new(e, Backend::WinTab);
+    let first = h.attach_panel().unwrap();
+    assert_eq!(first.layer_count, 21);
+    assert_eq!(first.layer_rows.len(), LAYER_PAGE_SIZE);
+    assert!(first
+        .layer_rows
+        .iter()
+        .all(|v| v.display_name.len() <= LAYER_DISPLAY_NAME_BYTES));
+    assert!(std::sync::Arc::ptr_eq(
+        &first.layer_rows,
+        &h.state().layer_rows
+    ));
+    let mut bytes = Vec::new();
+    write_frame(
+        &mut bytes,
+        &PanelUpdate::Reply {
+            request_id: 1,
+            reply: PanelReply::Accepted {
+                state: first.clone(),
+            },
+        },
+    )
+    .unwrap();
+    assert!(bytes.len() <= 4096 + 4);
+    let lease = first.panel_lease;
+    assert!(matches!(
+        h.panel(req(
+            lease,
+            1,
+            PanelAction::LayerPage {
+                expected_doc_revision: 20,
+                expected_layer_view_revision: 0,
+                start: 16
+            }
+        )),
+        PanelReply::Accepted { .. }
+    ));
+    let page = h.state();
+    assert_eq!(
+        (
+            page.layer_page_start,
+            page.layer_rows.len(),
+            page.doc_revision,
+            page.layer_view_revision
+        ),
+        (16, 5, 20, 1)
+    );
+    assert!(matches!(
+        h.panel(req(
+            lease,
+            2,
+            PanelAction::LayerSelect {
+                expected_doc_revision: 20,
+                expected_layer_view_revision: 0,
+                layer: 1
+            }
+        )),
+        PanelReply::Rejected {
+            error: PanelError::RevisionConflict,
+            ..
+        }
+    ));
+    let second = h.attach_panel().unwrap();
+    assert_eq!(second.layer_page_start, 16);
+    assert_eq!(second.active_layer, page.active_layer);
+    assert!(matches!(
+        h.panel(req(
+            lease,
+            3,
+            PanelAction::LayerPage {
+                expected_doc_revision: 20,
+                expected_layer_view_revision: 1,
+                start: 0
+            }
+        )),
+        PanelReply::Rejected {
+            error: PanelError::StalePanel,
+            ..
+        }
+    ));
+}

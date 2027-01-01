@@ -1,9 +1,11 @@
 import { SutuTheme } from "components/theme.slint";
 import { SutuButton, ButtonVariant } from "components/button.slint";
 import { SliderField } from "components/slider-field.slint";
+import { LayerPanel, LayerRow } from "components/layer-panel.slint";
+export { LayerRow }
 export component Panel inherits Window {
     title: "Sutu Native Panel";
-    width: 300px; height: 264px;
+    width: 300px; height: 642px;
     background: SutuTheme.background;
     in property <int> brush-size;
     in property <string> revision;
@@ -14,6 +16,14 @@ export component Panel inherits Window {
     in property <bool> dev-mode: false;
     in property <bool> command-pending: false;
     in property <string> status-text;
+    in property <[LayerRow]> layer-rows;
+    in property <string> layer-state-token;
+    in property <int> layer-count;
+    in property <int> layer-page-start;
+    in property <string> active-layer-id;
+    in property <int> active-layer-index:-1;
+    in property <int> active-layer-opacity:100;
+    callback layer-action(string,string,int);
     callback command(string);
     callback brush-committed(int);
     callback open-library();
@@ -26,10 +36,18 @@ export component Panel inherits Window {
     SliderField { x:14px; y:170px; width:272px; height:30px; minimum:1; maximum:512; midpoint:100; exponent:2.5; value:root.brush-size; unit:"px"; label:"Brush size"; enabled:!root.command-pending; committed(v) => { root.brush-committed(v); } }
     Text { x:14px; y:240px; width:272px; height:20px; color:SutuTheme.secondary; text:root.status-text; overflow:elide; }
     if root.dev-mode : SutuButton { x:14px; y:208px; width:272px; height:28px; label:"UI Element Library"; activated => { root.open-library(); } }
+    LayerPanel {
+        x:14px;y:268px;width:272px;height:366px;
+        rows:root.layer-rows;view-token:root.layer-state-token;total:root.layer-count;page-start:root.layer-page-start;
+        active-id:root.active-layer-id;active-index:root.active-layer-index;active-opacity:root.active-layer-opacity;
+        commands-enabled:!root.command-pending;
+        mutations-enabled:!root.command-pending&&!root.drawing;
+        action(kind,id,value)=>{root.layer-action(kind,id,value);}
+    }
 }
 export component ElementGallery inherits Window {
     title:"Sutu · UI Element Library (Dev Mode)";
-    width: 360px; height: 220px;
+    width: 360px; height: 590px;
     background:SutuTheme.background;
     in-out property <int> brush-size:100;
     in-out property <int> sample-opacity:50;
@@ -54,4 +72,9 @@ export component ElementGallery inherits Window {
     }
     Text { x:14px; y:146px; color:SutuTheme.secondary; text:"Opacity · linear"; }
     SliderField { x:14px; y:171px; width:330px; height:30px; value:root.sample-opacity; unit:"%"; label:"Opacity"; committed(v) => { root.sample-opacity = v; } }
+    LayerPanel {x:14px;y:212px;width:330px;height:366px;
+        view-token:"gallery";total:3;page-start:0;active-id:"2";active-index:1;active-opacity:root.sample-opacity;
+        rows:[{id:"3",name:"Highlights",opacity:255,visible:true,locked:false,selected:false},{id:"2",name:"Paint",opacity:128,visible:true,locked:false,selected:true},{id:"1",name:"Background",opacity:255,visible:true,locked:true,selected:false}];
+        action(kind,id,value)=>{if kind=="opacity" {root.sample-opacity=value;}}
+    }
 }

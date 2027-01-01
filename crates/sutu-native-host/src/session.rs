@@ -2,14 +2,36 @@ use crate::{
     Brush, HostState, Ingress, IngressError, PanelAction, PanelError, PanelReply, PanelRequest,
     Route, Viewport,
 };
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 use sutu_input::types::{InputSourceV3, NativeTabletEventV3};
 use sutu_native_engine::{
-    rasterize_cpu, Candidate, Complete, CpuTile, Engine, EngineError, Job, RequestId, Snapshot,
-    Source, Ticket, TileData,
+    rasterize_cpu, Candidate, Complete, CpuTile, Engine, EngineError, Job, LayerEdit, LayerId,
+    RequestId, Snapshot, Source, Ticket, TileData,
 };
+use sutu_native_protocol::{PanelLayer, PanelLayerEdit, LAYER_DISPLAY_NAME_BYTES, LAYER_PAGE_SIZE};
 
 const PANEL_REQUEST_LIMIT: usize = 1024;
+
+fn bounded_layer_label(name: &str) -> String {
+    let mut label = String::new();
+    for ch in name.chars() {
+        let ch = if ch.is_control() { '�' } else { ch };
+        if label.len() + ch.len_utf8() > LAYER_DISPLAY_NAME_BYTES - 3 {
+            label.push('…');
+            break;
+        }
+        label.push(ch);
+    }
+    label
+}
+fn layer_error(error: EngineError) -> PanelError {
+    match error {
+        EngineError::Busy => PanelError::Busy,
+        EngineError::RevisionConflict => PanelError::RevisionConflict,
+        EngineError::BudgetExceeded | EngineError::IdentityExhausted => PanelError::Budget,
+        _ => PanelError::Rejected,
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum HostError {
@@ -30,11 +52,15 @@ pub struct HostSession<T: TileData = CpuTile> {
     last_panel_request: u64,
     next_stroke: u64,
     in_flight: Option<Ticket>,
+    layer_view_revision: u64,
+    layer_page_start: usize,
+    layer_rows: Arc<Vec<PanelLayer>>,
+    layer_editable: bool,
 }
 
 impl<T: TileData> HostSession<T> {
     pub fn new(engine: Engine<T>, source: InputSourceV3) -> Self {
-        Self {
+        let mut session = Self {
             engine,
             ingress: Ingress::new(source, 4096),
             brush: Brush {
@@ -47,7 +73,13 @@ impl<T: TileData> HostSession<T> {
             last_panel_request: 0,
             next_stroke: 1,
             in_flight: None,
-        }
+            layer_view_revision: 0,
+            layer_page_start: 0,
+            layer_rows: Arc::new(Vec::new()),
+            layer_editable: true,
+        };
+        session.refresh_layer_page();
+        session
     }
 
     pub fn attach_panel(&mut self) -> Result<HostState, HostError> {
@@ -71,7 +103,13 @@ impl<T: TileData> HostSession<T> {
             brush_size: self.brush.diameter,
             undo,
             redo,
-            drawing: self.ingress.active() || self.engine.queue_len() != 0,
+            drawing: self.ingress.held() || self.engine.queue_len() != 0,
+            layer_view_revision: self.layer_view_revision,
+            layer_count: snapshot.layer_count(),
+            layer_page_start: self.layer_page_start,
+            layer_rows: self.layer_rows.clone(),
+            active_layer: snapshot.layer_id().get(),
+            layer_editable: self.layer_editable,
         }
     }
 
@@ -138,7 +176,14 @@ impl<T: TileData> HostSession<T> {
         let snap = self.engine.snapshot();
         let route = self
             .ingress
-            .route(generation, event, viewport, snap.size(), self.brush)
+            .route(
+                generation,
+                event,
+                viewport,
+                snap.size(),
+                self.brush,
+                self.layer_editable,
+            )
             .map_err(HostError::Input)?;
         let Route::Finished(stroke) = route else {
             return Ok(None);
@@ -193,8 +238,43 @@ impl<T: TileData> HostSession<T> {
         }
     }
 
+    fn refresh_layer_page(&mut self) {
+        let root = self.engine.snapshot();
+        self.layer_editable = root.target_editable();
+        let last = (root.layer_count() - 1) / LAYER_PAGE_SIZE * LAYER_PAGE_SIZE;
+        self.layer_page_start = self.layer_page_start.min(last);
+        self.layer_rows = Arc::new(
+            root.layer_info()
+                .skip(self.layer_page_start)
+                .take(LAYER_PAGE_SIZE)
+                .map(|v| PanelLayer {
+                    id: v.id.get(),
+                    display_name: bounded_layer_label(&v.name),
+                    opacity: v.opacity,
+                    visible: v.visible,
+                    locked: v.locked,
+                })
+                .collect(),
+        );
+    }
+    fn check_layer_request(&self, doc: u64, view: u64, mutation: bool) -> Result<(), PanelError> {
+        if doc != self.engine.snapshot().revision() || view != self.layer_view_revision {
+            return Err(PanelError::RevisionConflict);
+        }
+        if mutation
+            && (self.ingress.held() || self.engine.queue_len() != 0 || self.in_flight.is_some())
+        {
+            return Err(PanelError::Busy);
+        }
+        Ok(())
+    }
+    fn bump_layer_view(&self) -> Result<u64, PanelError> {
+        self.layer_view_revision
+            .checked_add(1)
+            .ok_or(PanelError::Budget)
+    }
     fn apply(&mut self, request: &PanelRequest) -> Result<(), PanelError> {
-        match request.action {
+        match request.action.clone() {
             PanelAction::Inspect => Ok(()),
             PanelAction::SetBrushSize {
                 expected_config_revision,
@@ -225,7 +305,7 @@ impl<T: TileData> HostSession<T> {
                 if expected_doc_revision != self.engine.snapshot().revision() {
                     return Err(PanelError::RevisionConflict);
                 }
-                if self.ingress.active() || self.engine.queue_len() != 0 {
+                if self.ingress.held() || self.engine.queue_len() != 0 {
                     return Err(PanelError::Busy);
                 }
                 let result = if matches!(request.action, PanelAction::Undo { .. }) {
@@ -233,7 +313,97 @@ impl<T: TileData> HostSession<T> {
                 } else {
                     self.engine.redo()
                 };
-                result.map_err(|_| PanelError::Rejected)
+                result.map_err(|_| PanelError::Rejected)?;
+                self.refresh_layer_page();
+                Ok(())
+            }
+            PanelAction::LayerPage {
+                expected_doc_revision,
+                expected_layer_view_revision,
+                start,
+            } => {
+                self.check_layer_request(
+                    expected_doc_revision,
+                    expected_layer_view_revision,
+                    false,
+                )?;
+                if start >= self.engine.snapshot().layer_count() || start % LAYER_PAGE_SIZE != 0 {
+                    return Err(PanelError::Rejected);
+                }
+                if start != self.layer_page_start {
+                    self.layer_view_revision = self.bump_layer_view()?;
+                    self.layer_page_start = start;
+                    self.refresh_layer_page();
+                }
+                Ok(())
+            }
+            PanelAction::LayerAdd {
+                expected_doc_revision,
+                expected_layer_view_revision,
+                name,
+            } => {
+                self.check_layer_request(
+                    expected_doc_revision,
+                    expected_layer_view_revision,
+                    true,
+                )?;
+                let next = self.bump_layer_view()?;
+                self.engine.add_raster_layer(name).map_err(layer_error)?;
+                self.layer_view_revision = next;
+                self.layer_page_start =
+                    (self.engine.snapshot().layer_count() - 1) / LAYER_PAGE_SIZE * LAYER_PAGE_SIZE;
+                self.refresh_layer_page();
+                Ok(())
+            }
+            PanelAction::LayerSelect {
+                expected_doc_revision,
+                expected_layer_view_revision,
+                layer,
+            } => {
+                self.check_layer_request(
+                    expected_doc_revision,
+                    expected_layer_view_revision,
+                    true,
+                )?;
+                let layer = LayerId::from_raw(layer).map_err(layer_error)?;
+                if self.engine.snapshot().layer_id() != layer {
+                    let next = self.bump_layer_view()?;
+                    self.engine.select_layer(layer).map_err(layer_error)?;
+                    self.layer_editable = self.engine.snapshot().target_editable();
+                    self.layer_view_revision = next;
+                }
+                Ok(())
+            }
+            PanelAction::LayerEdit {
+                expected_doc_revision,
+                expected_layer_view_revision,
+                layer,
+                edit,
+            } => {
+                self.check_layer_request(
+                    expected_doc_revision,
+                    expected_layer_view_revision,
+                    true,
+                )?;
+                let layer = LayerId::from_raw(layer).map_err(layer_error)?;
+                let next = self.bump_layer_view()?;
+                let edit = match edit {
+                    PanelLayerEdit::Rename { name } => LayerEdit::Rename(name),
+                    PanelLayerEdit::Opacity { value } => LayerEdit::Opacity(value),
+                    PanelLayerEdit::Visible { value } => LayerEdit::Visible(value),
+                    PanelLayerEdit::Locked { value } => LayerEdit::Locked(value),
+                    PanelLayerEdit::MoveTo { index } => LayerEdit::MoveTo(index),
+                    PanelLayerEdit::Delete => LayerEdit::Delete,
+                };
+                if self
+                    .engine
+                    .edit_layer(expected_doc_revision, layer, edit)
+                    .map_err(layer_error)?
+                {
+                    self.layer_view_revision = next;
+                    self.refresh_layer_page();
+                }
+                Ok(())
             }
         }
     }

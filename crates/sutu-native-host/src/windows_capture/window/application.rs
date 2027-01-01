@@ -445,6 +445,7 @@ fn run_loop(
         opened,
     } = options;
     let mut probe = HiddenProbe::default();
+    probe.layer_probe = launch.as_ref().is_some_and(|v| v.layer_probe);
     let mut msg = MSG::default();
     loop {
         let status = unsafe { GetMessageW(&mut msg, None, 0, 0) }.0;
@@ -539,6 +540,7 @@ pub fn run_native_paint_with_panel(path: PathBuf, panel: PathBuf, dev_mode: bool
             path: panel,
             dev_mode,
             probe: false,
+            layer_probe: false,
         }),
         None,
         None,
@@ -567,6 +569,7 @@ pub fn run_native_paint_with_export(
             path,
             dev_mode,
             probe: false,
+            layer_probe: false,
         }),
         Some(target),
         None,
@@ -611,6 +614,7 @@ pub fn run_native_paint_open_psd(
             path,
             dev_mode,
             probe: false,
+            layer_probe: false,
         }),
         export,
         Some(source),
@@ -650,6 +654,7 @@ pub fn run_native_paint_new_psd8(
             path,
             dev_mode,
             probe: false,
+            layer_probe: false,
         }),
         export,
         None,
@@ -691,12 +696,24 @@ pub fn run_hidden_native_psd_window_probe() -> Result<()> {
 pub fn run_hidden_native_window_probe() -> Result<()> {
     run_hidden(None, false)
 }
+pub fn run_hidden_native_layer_panel_window_probe(panel: PathBuf) -> Result<()> {
+    run_hidden(
+        Some(PanelLaunch {
+            path: panel,
+            dev_mode: false,
+            probe: true,
+            layer_probe: true,
+        }),
+        false,
+    )
+}
 pub fn run_hidden_native_panel_window_probe(panel: PathBuf) -> Result<()> {
     run_hidden(
         Some(PanelLaunch {
             path: panel,
             dev_mode: false,
             probe: true,
+            layer_probe: false,
         }),
         false,
     )

@@ -85,6 +85,7 @@ pub struct Ingress {
     generation: u64,
     last_seq: Option<u64>,
     active: Option<Active>,
+    suppressed: Option<(String, u32, u64)>,
     reset_required: bool,
     max_points: usize,
 }
@@ -96,6 +97,7 @@ impl Ingress {
             generation: 0,
             last_seq: None,
             active: None,
+            suppressed: None,
             reset_required: false,
             max_points,
         }
@@ -106,6 +108,10 @@ impl Ingress {
     }
     pub fn active(&self) -> bool {
         self.active.is_some()
+    }
+    /// A blocked contact is still held until its matching terminal event.
+    pub fn held(&self) -> bool {
+        self.active.is_some() || self.suppressed.is_some()
     }
 
     pub(crate) fn prefix_identity(&self) -> Option<(u64, u64, u64, u64)> {
@@ -129,6 +135,7 @@ impl Ingress {
     /// Explicitly retire the old stream on focus, capture, DPI or queue fault.
     pub fn fence(&mut self) -> Result<u64, IngressError> {
         self.active = None;
+        self.suppressed = None;
         self.last_seq = None;
         self.reset_required = false;
         self.generation = self
@@ -140,6 +147,7 @@ impl Ingress {
 
     fn fault(&mut self, why: IngressError) -> Result<Route, IngressError> {
         self.active = None;
+        self.suppressed = None;
         self.reset_required = true;
         Err(why)
     }
@@ -150,7 +158,24 @@ impl Ingress {
         viewport: Viewport,
         size: CanvasSize,
         brush: Brush,
+        editable: bool,
     ) -> Result<Route, IngressError> {
+        // Consume blocked contacts without fabricating a Down after the user
+        // changes visibility or selection. Other devices cannot steal them.
+        if let Some((device, pointer, stroke)) = &self.suppressed {
+            if *device == event.device_id
+                && *pointer == event.pointer_id
+                && *stroke == event.stroke_id
+                && event.phase == Phase::Up
+            {
+                self.suppressed = None;
+            }
+            return Ok(Route::Ignored);
+        }
+        if !editable && event.phase == Phase::Down && self.active.is_none() {
+            self.suppressed = Some((event.device_id, event.pointer_id, event.stroke_id));
+            return Ok(Route::Ignored);
+        }
         // A different device must not steal the locked pen session, even if the
         // next message is a Down. All packets from this producer still count.
         if let Some(active) = &self.active {
@@ -223,6 +248,7 @@ impl Ingress {
         viewport: Viewport,
         size: CanvasSize,
         brush: Brush,
+        editable: bool,
     ) -> Result<Route, IngressError> {
         if generation != self.generation || event.source != self.backend {
             return Ok(Route::Ignored);
@@ -239,7 +265,7 @@ impl Ingress {
             }
         }
         self.last_seq = Some(event.seq);
-        let result = self.route_inner(event, viewport, size, brush);
+        let result = self.route_inner(event, viewport, size, brush, editable);
         match result {
             Ok(value) => Ok(value),
             Err(error) => self.fault(error),

@@ -5,6 +5,12 @@ export component SutuButton inherits Rectangle {
     in property <ButtonVariant> variant: ButtonVariant.normal;
     in property <bool> enabled: true;
     in property <bool> selected: false;
+    // A row may be replaced while the pointer is held. Never activate a new identity on Up.
+    in property <string> identity: "";
+    private property <string> pressed-identity;
+    in property <bool> plain-primary-only:false;
+    private property <bool> pressed-plain:true;
+    callback modifier-unavailable();
     callback activated();
     border-radius: SutuTheme.radius;
     border-width: 1px;
@@ -16,6 +22,7 @@ export component SutuButton inherits Rectangle {
     accessible-action-default => { if root.enabled { root.activated(); } }
     forward-focus: focus;
     Text {
+        width:root.width; height:root.height; overflow:elide;
         text: root.label;
         color: !root.enabled ? SutuTheme.disabled : root.variant == ButtonVariant.danger ? SutuTheme.danger : SutuTheme.text;
         font-size: SutuTheme.font;
@@ -26,10 +33,12 @@ export component SutuButton inherits Rectangle {
         enabled: root.enabled;
         pointer-event(event) => {
             if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                root.pressed-identity=root.identity;
+                root.pressed-plain=!(event.modifiers.control || event.modifiers.meta || event.modifiers.shift || event.modifiers.alt);
                 focus.focus();
             }
         }
-        clicked => { if root.enabled { root.activated(); } }
+        clicked => { if root.enabled && root.pressed-identity==root.identity { if root.plain-primary-only && !root.pressed-plain { root.modifier-unavailable(); } else { root.activated(); } } }
     }
     focus := FocusScope { x: 0; y: 0; width: 0px; height: 0px;
         enabled: root.enabled;

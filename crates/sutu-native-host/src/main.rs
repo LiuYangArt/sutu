@@ -129,6 +129,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return sutu_native_host::windows_capture::run_hidden_native_psd_window_probe();
     }
     #[cfg(all(windows, feature = "gpu-recovery"))]
+    if std::env::args().nth(1).as_deref() == Some("--hidden-native-layer-panel-window-probe") {
+        let panel = std::env::args_os()
+            .nth(2)
+            .ok_or("expected panel executable")?;
+        return sutu_native_host::windows_capture::run_hidden_native_layer_panel_window_probe(
+            panel.into(),
+        );
+    }
+    #[cfg(all(windows, feature = "gpu-recovery"))]
     if std::env::args().nth(1).as_deref() == Some("--hidden-native-panel-window-probe") {
         let panel = std::env::args_os()
             .nth(2)
@@ -180,6 +189,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(all(windows, feature = "gpu-runtime"))]
     if std::env::args().nth(1).as_deref() == Some("--gpu-tile-probe") {
         return sutu_native_gpu::run_gpu_tile_probe();
+    }
+    if std::env::args().nth(1).as_deref() == Some("--layer-panel-probe") {
+        let panel = std::env::args_os()
+            .nth(2)
+            .ok_or("missing layer panel executable")?;
+        return panel_probe::run_layers(std::path::Path::new(&panel));
     }
     if std::env::args().nth(1).as_deref() == Some("--panel-probe") {
         let path = std::env::args_os()

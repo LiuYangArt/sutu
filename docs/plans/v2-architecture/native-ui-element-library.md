@@ -100,3 +100,8 @@
 - `Panel` 和 `ElementGallery` 直接引用同一组件定义，不再手写 Action。在测试面板真实命令链中 SliderField 通过宿主 SetBrushSize / config revision 提交，运行时现阶段仅支持 1–512px（不是原版 5000px 的产品覆盖）；展厅组件按旧 `sliderScales.ts` 1–5000、100 在 50%、第二段 exponent 2.5，0/25/50/75/100% 为 1/51/100/966/5000，反向映射误差测试通过。展厅 opacity 是线性假数据，不能写文档。Dev-only `UI Element Library` 开启入口存在且正式模式无 hit target，实际可见 app 的菜单/展厅窗口连接仍待后续独立 panel 运行时接线。
 - 实际 Slint software window `--library-probe` 验证按钮变体/disabled、非线性映射、held draft 不提交、拖出右边界松开一次、Escape、禁用中途取消、数字编辑/取消、键盘步进、Dev gate，不显示真实窗口。旧的双 panel process proof 现在先 +8 由16→24，再共享 slider 到100、在途笔的冻结 brush 不变，替换 UI 后 Undo/Redo 恢复 540800 RGBA bytes；Host SHA 与 mtime 不变。两次 panel 编译换代通过，最终重编 B 2507ms。证据 `artifacts/v2/native-slint/ui-library-proof-20270101-172548`、对应 panel-proof summary。strict Slint Clippy、宿主 Clippy、2269 standard tests/1 skipped/8 todo、build audit 通过；root lock177/panel lock524 无新增依赖，累计 target 4478.7MiB 非发布体积。
 - 本轮实现仅首批共享原语与真实 offscreen 交互，未迁移其他 13 类，不宣布完整 UI。后续实际独立面板接到 Win32 owner 的异步消息桥、Dev Mode Gallery 窗口及真正菜单，再扩充 IconButton/PanelShell、Dock、Gradient/Curve、Canvas Gizmos；旧算法和输入路径均不改变。
+
+### 图层行/缩略图的 modifier 命中区验收（原版语义）
+
+- 原版 `src/components/LayerPanel/LayerPanelItem.tsx` 与 `LayerPanel/index.tsx` 的 Ctrl/Cmd+primary 有两个不可合并的行为：**缩略图命中、且无 Shift/Alt** 从对应 LayerId 的 alpha 载入画布选区（停止 row action）；**行正文命中** 为图层多选 toggle。普通选择不写像素历史，Shift 范围按完整显示顺序与稳定 anchor LayerId，不按持久化数组或当前 fetched page。当前 native LayerPanel 仅提供普通行选择/单层属性编辑；未完成多选/alpha-selection 不允许 modifier click 退化成普通单选，也不显示尚未可用的 thumbnail alpha action。
+- 两页及层序变化夹具：Ctrl/Cmd+正文只作用于该行；Ctrl/Cmd+缩略图只投递该 LayerId 的 alpha-selection intent；Shift 跨页以完整显示顺序稳定 anchor 解析。按下后回收/换页/重排/lease 变化或 doc/view revision 改变时取消旧输入，不能作用于新占位者；held stroke 不因 UI 选择/页重连而重定向。共享 Button/Slider 与 thumbnail 展示，但域 action 分开。
