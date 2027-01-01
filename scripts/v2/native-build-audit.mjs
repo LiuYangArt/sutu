@@ -1,0 +1,84 @@
+import { execFileSync } from 'node:child_process';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = fileURLToPath(new URL('../../', import.meta.url));
+const run = (program, args) =>
+  execFileSync(program, args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+
+const meta = JSON.parse(run('cargo', ['metadata', '--offline', '--locked', '--no-deps', '--format-version', '1']));
+const relative = (p) => path.relative(root, p).split(path.sep).join('/');
+if (relative(meta.target_directory) !== 'target') {
+  throw new Error('Native workspace must use the shared root target directory.');
+}
+
+const names = new Set(meta.packages.map((p) => p.name));
+const required = ['sutu-input', 'sutu-core-formats', 'sutu-native-engine', 'sutu-native-storage'];
+for (const name of required) {
+  if (!names.has(name)) throw new Error('Missing native workspace member: ' + name);
+}
+for (const p of meta.packages) {
+  const dir = path.dirname(p.manifest_path);
+  if (existsSync(path.join(dir, 'Cargo.lock'))) throw new Error('Duplicate native lock: ' + relative(dir));
+  if (existsSync(path.join(dir, 'target'))) {
+    console.warn('Existing standalone target retained (not used by native workspace): ' + relative(dir));
+  }
+}
+
+const depTree = run('cargo', ['tree', '--offline', '--locked', '--workspace', '--edges', 'normal', '--prefix', 'none']);
+if (/^\s*(tauri(?:-[\w-]+)?|webview2(?:-[\w-]+)?|wry|sutu-abr-wasm|sutu-formats-wasm) v/m.test(depTree)) {
+  throw new Error('Native dependency graph contains the legacy host or WASM runtime.');
+}
+
+const tracked = run('git', ['ls-files', '-z']).split('\0');
+if (tracked.some((p) => /^(target\/|crates\/sutu-(?:input|native-[^/]+)\/target\/)/.test(p))) {
+  throw new Error('Native build output is tracked by Git.');
+}
+
+function walk(dir, onFile) {
+  if (!existsSync(dir)) return;
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isSymbolicLink()) continue;
+    const p = path.join(dir, entry.name);
+    if (entry.isDirectory()) walk(p, onFile);
+    else if (entry.isFile()) onFile(p);
+  }
+}
+function size(dir) {
+  let bytes = 0;
+  walk(dir, (p) => { bytes += statSync(p).size; });
+  return bytes;
+}
+
+const sourceExceptions = new Map([
+  // Imported verbatim from a194beb0; don't grow this legacy adapter.
+  ['crates/sutu-input/src/wintab_backend.rs', 854],
+]);
+const longFiles = [];
+for (const pkg of meta.packages.filter((p) => p.name === 'sutu-input' || p.name.startsWith('sutu-native-'))) {
+  walk(path.join(path.dirname(pkg.manifest_path), 'src'), (p) => {
+    if (!p.endsWith('.rs')) return;
+    const lines = readFileSync(p, 'utf8').replace(/\r?\n$/, '').split(/\r?\n/).length;
+    const rel = relative(p);
+    const limit = sourceExceptions.get(rel) ?? 800;
+    if (lines > limit) throw new Error(rel + ' exceeds source limit ' + limit);
+    if (lines > 500) longFiles.push({ path: rel, lines, limit });
+  });
+}
+
+const target = meta.target_directory;
+const targetBytes = size(target);
+const budget = Number(process.env.SUTU_NATIVE_TARGET_WARN_MIB ?? '2048') * 1024 * 1024;
+if (targetBytes > budget) console.warn('Native target exceeds the current review threshold; inspect before adding dependencies.');
+const lock = readFileSync(path.join(root, 'Cargo.lock'), 'utf8');
+console.log(JSON.stringify({
+  workspace: required,
+  lockPackageCount: (lock.match(/^\[\[package\]\]/gm) ?? []).length,
+  targetMiB: Math.round(targetBytes / 1024 / 1024 * 10) / 10,
+  debugMiB: Math.round(size(path.join(target, 'debug')) / 1024 / 1024 * 10) / 10,
+  releaseMiB: Math.round(size(path.join(target, 'release')) / 1024 / 1024 * 10) / 10,
+  longFiles,
+  softBudgetMiB: budget / 1024 / 1024,
+  nativeContainsLegacyHost: false,
+}, null, 2));

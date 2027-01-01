@@ -1,0 +1,110 @@
+use crate::tile::{offset, ChangedTiles, TileCoord, TILE_BYTES};
+use crate::{EngineError, Job, Ticket};
+
+/// A candidate result has no write access to the committed document.
+pub struct Candidate {
+    pub(crate) ticket: Ticket,
+    pub(crate) changed: ChangedTiles,
+}
+
+impl Candidate {
+    pub fn changed_tile_count(&self) -> usize {
+        self.changed.len()
+    }
+}
+
+/// Fixed integer source-over reference. The GPU brush will have its own executor,
+/// but must return a candidate to the same sequencer rather than write history.
+fn over(dst: [u8; 4], src: [u8; 4]) -> [u8; 4] {
+    let sa = u32::from(src[3]);
+    let da = u32::from(dst[3]);
+    let n = sa * 255 + da * (255 - sa);
+    if n == 0 {
+        return [0; 4];
+    }
+    let mut out = [0; 4];
+    for k in 0..3 {
+        let v = u32::from(src[k]) * sa * 255 + u32::from(dst[k]) * da * (255 - sa);
+        out[k] = ((v + n / 2) / n) as u8;
+    }
+    out[3] = ((n + 127) / 255) as u8;
+    out
+}
+
+pub fn rasterize_cpu(job: &Job) -> Result<Candidate, EngineError> {
+    let mut changed = ChangedTiles::new();
+    let mut work = 0u64;
+    let stroke = job.stroke();
+    let size = job.snapshot().size();
+    let limits = job.limits();
+    let mut stamp = |x: u32, y: u32, pressure: u16| -> Result<(), EngineError> {
+        work = work.checked_add(1).ok_or(EngineError::BudgetExceeded)?;
+        if work > limits.max_raster_work {
+            return Err(EngineError::BudgetExceeded);
+        }
+        if pressure == 0 || stroke.color[3] == 0 {
+            return Ok(());
+        }
+        let radius = (u32::from(stroke.diameter) * u32::from(pressure) / 65535 / 2) as i64;
+        let lo_x = (i64::from(x) - radius).max(0);
+        let hi_x = (i64::from(x) + radius).min(i64::from(size.width()) - 1);
+        let lo_y = (i64::from(y) - radius).max(0);
+        let hi_y = (i64::from(y) + radius).min(i64::from(size.height()) - 1);
+        let area = ((hi_x - lo_x + 1) * (hi_y - lo_y + 1)) as u64;
+        work = work.checked_add(area).ok_or(EngineError::BudgetExceeded)?;
+        if work > limits.max_raster_work {
+            return Err(EngineError::BudgetExceeded);
+        }
+        for py in lo_y..=hi_y {
+            for px in lo_x..=hi_x {
+                let dx = px - i64::from(x);
+                let dy = py - i64::from(y);
+                if dx * dx + dy * dy > radius * radius {
+                    continue;
+                }
+                let x = px as u32;
+                let y = py as u32;
+                let coord = TileCoord::at(x, y);
+                if !changed.contains_key(&coord) {
+                    if changed.len() >= limits.max_changed_tiles {
+                        return Err(EngineError::BudgetExceeded);
+                    }
+                    let data = job
+                        .snapshot()
+                        .tiles
+                        .get(&coord)
+                        .map_or_else(|| vec![0; TILE_BYTES], |tile| tile.to_vec());
+                    changed.insert(coord, data);
+                }
+                let tile = changed
+                    .get_mut(&coord)
+                    .ok_or(EngineError::InvalidCandidate)?;
+                let i = offset(x, y);
+                let dst = [tile[i], tile[i + 1], tile[i + 2], tile[i + 3]];
+                tile[i..i + 4].copy_from_slice(&over(dst, stroke.color));
+            }
+        }
+        Ok(())
+    };
+    let first = stroke.points[0];
+    stamp(first.x, first.y, first.pressure)?;
+    for pair in stroke.points.windows(2) {
+        let a = pair[0];
+        let b = pair[1];
+        let dx = i64::from(b.x) - i64::from(a.x);
+        let dy = i64::from(b.y) - i64::from(a.y);
+        let steps = dx.abs().max(dy.abs());
+        // Exclude the already stamped first endpoint. Preserve order across segments.
+        for i in 1..=steps {
+            let x = (i64::from(a.x) + dx * i / steps) as u32;
+            let y = (i64::from(a.y) + dy * i / steps) as u32;
+            let dp = i64::from(b.pressure) - i64::from(a.pressure);
+            let pressure = (i64::from(a.pressure) + dp * i / steps) as u16;
+            stamp(x, y, pressure)?;
+        }
+    }
+    Ok(Candidate {
+        ticket: job.ticket(),
+        changed,
+    })
+}

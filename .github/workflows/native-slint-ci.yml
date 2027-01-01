@@ -1,0 +1,33 @@
+name: Native Sutu verification
+
+on:
+  push:
+    branches: ["v2/native-slint"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-slint-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    if: github.ref == 'refs/heads/v2/native-slint'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+      - run: cargo test --locked --workspace
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: node scripts/v2/native-build-audit.mjs

@@ -344,13 +344,10 @@ pub(crate) fn looks_like_ora(bytes: &[u8]) -> bool {
     };
 
     let mut mimetype = String::new();
-    match archive.by_name("mimetype") {
-        Ok(mut entry) => {
-            if entry.read_to_string(&mut mimetype).is_ok() && mimetype.trim() == ORA_MIMETYPE {
-                return true;
-            }
+    if let Ok(mut entry) = archive.by_name("mimetype") {
+        if entry.read_to_string(&mut mimetype).is_ok() && mimetype.trim() == ORA_MIMETYPE {
+            return true;
         }
-        Err(_) => {}
     }
 
     let has_stack_xml = archive.by_name("stack.xml").is_ok();

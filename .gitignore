@@ -113,3 +113,6 @@ temp/
 .playwright-cli/
 .alma-snapshots
 .agent
+
+# Single native Cargo workspace output
+/target/

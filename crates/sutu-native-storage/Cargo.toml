@@ -1,0 +1,11 @@
+[package]
+name = "sutu-native-storage"
+version = "0.1.0"
+edition = "2021"
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+sutu-native-engine = { path = "../sutu-native-engine" }
+sutu-core-formats = { path = "../sutu-core-formats" }
+lz4_flex = "0.11"

@@ -2,10 +2,11 @@
 name = "sutu-core-formats"
 version = "0.1.0"
 edition = "2021"
+rust-version.workspace = true
 
 [dependencies]
 byteorder = "1.5"
-image = "0.25"
+image = { version = "0.25", default-features = false, features = ["png"] }
 lz4_flex = "0.11"
 psd = "0.3"
 quick-xml = { version = "0.31", features = ["serialize"] }
