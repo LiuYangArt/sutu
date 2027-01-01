@@ -5,12 +5,12 @@
 ## Mac 复验
 
 - pnpm install --frozen-lockfile 后运行 pnpm exec tauri build --no-bundle。默认发布构建成功，不启动正式资料目录。
-- pnpm verify:v2 通过 452 项。pnpm verify:strict 通过 2475 项，跳过 2 项，待写 8 项。pnpm test:e2e:nightly 通过 9 项。
+- pnpm verify:v2 通过 452 项。pnpm verify:strict 通过 2477 项（含 2 项候选诊断测试），跳过 2 项，待写 8 项。pnpm test:e2e:nightly 通过 9 项。
 - pnpm v2:formats 通过 42 项，pnpm v2:abr 通过。cargo test --locked -p sutu-input --lib 通过 31 项。cargo test --locked -p sutu --lib 通过 105 项，忽略 1 项。
 - node scripts/v2/acceptance.mjs --functional 在干净的 bd7f99f6 上通过六步，含生成色卡、逐次授权、像素撤销重做、图层恢复、软打样和设备故障注入。结果写入 artifacts/v2/functional-*/summary.json。注入不能证明真实设备失效恢复。
 
 ## Windows 验收条件
 
-只有推送 v2/tauri-merge-candidate 才触发 tauri-candidate.yml。以相同提交的两个 Windows 作业都成功为前提。回归使用正式配置。便携版在临时检出中同步独立应用名、标识、配置目录和临时文件前缀，拒绝继承数据库及 WebView 等重定向。仅启动无安装器 release 程序，验证新工作区目录、WebView 数据、正常退出以及未创建正式路径。通过后 Actions 将 EXE 和 identity.txt 打入 ZIP。用 Get-FileHash 核对解压后的 EXE。
+只有推送 v2/tauri-merge-candidate 才触发 tauri-candidate.yml。以相同提交的两个 Windows 作业都成功为前提。回归使用正式配置。便携版在临时检出中同步独立应用名、标识、配置目录和临时文件前缀，拒绝继承数据库及 WebView 等重定向。首轮 da4a9b19 在工作区出现后请求退出，30 秒内未正常关闭，未上传。后续仅在独立便携版记录固定状态，不写入图像、路径或原始错误。等画布加载和 PNG 导出接口就绪后请求正常退出，验证新工作区、WebView 目录以及未创建正式路径，并从原库只读校验完整性、恢复头、图层数量和像素数据。通过后 Actions 将 EXE 和 identity.txt 打入 ZIP。用 Get-FileHash 核对解压后的 EXE。
 
 目录检查不覆盖企业策略、目录链接或用户主动指定的外部文件。隔离无法确认时仅在干净账户或虚拟机使用生成素材。不得打开真实画稿。手验只需确认数位板压感、倾角、移窗切焦后的首笔和收笔、大画布手感、保存重开与退出提示。实笔、显示器校准和实际 Present 未测。Electron 替换仍关闭，另行评估。

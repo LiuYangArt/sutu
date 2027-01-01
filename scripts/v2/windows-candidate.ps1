@@ -29,6 +29,7 @@ $exe = "$PWD\candidate-output\SutuCandidate.exe"
 Copy-Item src-tauri/target/release/sutu.exe $exe
 $production = @("$env:APPDATA\com.sutu", "$env:LOCALAPPDATA\com.sutu", "$env:TEMP\sutu-autosave.ora")
 $workspace = "$env:APPDATA\$id\workspaces\current"
+$ready = "$env:APPDATA\$id\candidate-canvas-ready.txt"
 $web = "$env:LOCALAPPDATA\$id\EBWebView"
 function Assert-NoProductionWrites {
     foreach ($item in $production) {
@@ -36,28 +37,33 @@ function Assert-NoProductionWrites {
     }
 }
 Assert-NoProductionWrites
-if ((Test-Path $workspace) -or (Test-Path $web)) { throw 'Expected a new profile' }
+if ((Test-Path $ready) -or (Test-Path $workspace) -or (Test-Path $web)) { throw 'Expected a new profile' }
 foreach ($key in @('SUTU_WORKSPACE_DB_PATH', 'WEBVIEW2_USER_DATA_FOLDER')) {
     $blocked = Start-Process $exe -Environment @{ $key = "$env:TEMP\reject-me" } -PassThru
     if (!$blocked.WaitForExit(10000) -or $blocked.ExitCode -ne 78) { throw "Override accepted: $key" }
 }
 $app = Start-Process $exe -PassThru
 try {
-    for ($i = 0; $i -lt 60; $i++) {
+    for ($i = 0; $i -lt 90; $i++) {
         Start-Sleep 1
         $app.Refresh()
         if ($app.HasExited) { throw 'Candidate closed before smoke check' }
-        if ($app.MainWindowHandle -ne 0 -and (Test-Path $workspace) -and (Test-Path $web)) { break }
+        if ((Test-Path $ready) -and $app.MainWindowHandle -ne 0 -and (Test-Path $workspace) -and (Test-Path $web)) { break }
     }
-    if ($i -eq 60) {
+    if ($i -eq 90) {
         throw "Isolation unverified: workspace=$(Test-Path $workspace), WebView=$(Test-Path $web), window=$($app.MainWindowHandle)"
     }
-    if (!$app.CloseMainWindow() -or !$app.WaitForExit(30000) -or $app.ExitCode -ne 0) {
-        throw 'Clean shutdown failed'
+    if (!$app.CloseMainWindow()) { throw 'Window refused close request' }
+    if (!$app.WaitForExit(30000)) { throw 'Close timed out' }
+    if ($app.ExitCode -ne 0) {
+        throw "Abnormal shutdown: $($app.ExitCode)"
     }
 } finally {
+    Get-ChildItem "$env:APPDATA\$id" -Filter 'candidate-*.txt' -Name
     if (!$app.HasExited) { $app.Kill() }
 }
 Assert-NoProductionWrites
+node scripts/v2/check-windows-recovery.mjs "$workspace\workspace.db"
+if ($LASTEXITCODE) { throw 'Recovery unavailable' }
 $hash = (Get-FileHash $exe -Algorithm SHA256).Hash
 "commit=$env:GITHUB_SHA`nsha256=$hash`nidentifier=$id" | Tee-Object candidate-output/identity.txt

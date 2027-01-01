@@ -928,6 +928,19 @@ function App() {
   const hasStartupShell = currentBoard !== null;
 
   useEffect(() => {
+    if (!isReady || APP_DISPLAY_NAME !== ('SutuCandidate' as string)) return;
+    let disposed = false;
+    let stop: (() => void) | undefined;
+    void import('./candidateReadiness').then(({ observeCandidate }) => {
+      if (!disposed) stop = observeCandidate();
+    });
+    return () => {
+      disposed = true;
+      stop?.();
+    };
+  }, [isReady]);
+
+  useEffect(() => {
     if (!hasStartupShell) return;
     logStartupTrace('app startup shell available', {
       app_mode: appMode,
