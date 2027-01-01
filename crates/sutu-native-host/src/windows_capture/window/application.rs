@@ -1,6 +1,9 @@
 //! First native canvas application entry. The HWND owns only capture and
 //! message dispatch; LiveCanvas owns document, GPU and recovery receipts.
-use crate::{CanvasGeometry, CloseGuard, CloseState, LiveCanvas, LiveRecovery};
+use crate::{
+    windows_capture::NativeInputBackend, CanvasGeometry, CloseGuard, CloseState, LiveCanvas,
+    LiveRecovery,
+};
 use std::{
     path::PathBuf,
     sync::{atomic::Ordering, mpsc::Receiver},
@@ -21,6 +24,7 @@ mod panel_bridge;
 mod probe;
 #[cfg(feature = "gpu-psd-copy")]
 mod save_as;
+mod wintab;
 use lifetime::{placement, run, title, Context, Event, PANEL_WAKE, WAKE};
 use panel_bridge::{PanelBridge, PanelLaunch};
 use probe::{run_hidden, HiddenProbe};
@@ -32,6 +36,7 @@ struct Application {
     recovery: LiveRecovery,
     close: CloseGuard,
     last_title: String,
+    backend: NativeInputBackend,
     capture_warning: Option<String>,
     started: bool,
     frozen: Option<String>,
@@ -55,10 +60,14 @@ impl Application {
         path: PathBuf,
         launch: Option<PanelLaunch>,
         targets: (Option<PathBuf>, Option<PathBuf>),
-        root: Option<sutu_native_engine::Snapshot<GpuTile>>,
+        startup: (
+            Option<sutu_native_engine::Snapshot<GpuTile>>,
+            NativeInputBackend,
+        ),
         #[cfg(feature = "gpu-psd-copy")] opened: Option<OpenedMeta>,
     ) -> Result<Self> {
         let (export, save_target) = targets;
+        let (root, backend) = startup;
         let geom = CanvasGeometry::new(1, placement(hwnd)?).map_err(|e| format!("{e:?}"))?;
         #[cfg(feature = "gpu-psd-copy")]
         let has_source = opened.is_some();
@@ -85,11 +94,7 @@ impl Application {
                 profile,
             )
         };
-        let live = if has_source {
-            LiveCanvas::from_opened(engine, geom)
-        } else {
-            LiveCanvas::new(engine, geom)
-        };
+        let live = LiveCanvas::with_backend(engine, geom, has_source, backend);
         let hwnd_value = hwnd.0;
         let recovery = LiveRecovery::create(path, RecoveryBudget::default(), move || {
             unsafe { PostMessageW(HWND(hwnd_value), WAKE, WPARAM(0), LPARAM(0)) }.is_ok()
@@ -101,6 +106,7 @@ impl Application {
             recovery,
             close: CloseGuard::new(7, 0),
             last_title: String::new(),
+            backend,
             capture_warning: None,
             started: false,
             frozen: None,
@@ -187,7 +193,11 @@ impl Application {
             .or(self.live.warning())
             .or(self.capture_warning.as_deref())
             .unwrap_or("");
-        let next = format!("Sutu Native Canvas prototype | {status} {warning}");
+        let input = match self.backend {
+            NativeInputBackend::Pointer => "Pointer",
+            NativeInputBackend::WinTab => "WinTab (pen only)",
+        };
+        let next = format!("Sutu Native Canvas prototype | {input} | {status} {warning}");
         #[cfg(feature = "gpu-psd-copy")]
         let mut next = next;
         #[cfg(feature = "gpu-psd-copy")]
@@ -344,6 +354,7 @@ impl Application {
         }
         match event {
             Event::PanelWake => self.panel_wake(gpu)?,
+            Event::WinTabWake => self.wintab_wake(hwnd, ctx, gpu)?,
             #[cfg(feature = "gpu-psd-copy")]
             Event::ExportCopy => self.request_copy(gpu)?,
             #[cfg(feature = "gpu-psd-copy")]
@@ -358,8 +369,9 @@ impl Application {
                 self.finish_save_as()?;
                 self.recovery.poll(&mut self.live, gpu)?;
                 if !self.started && self.recovery.is_ready() {
+                    self.ensure_wintab_available(ctx, gpu)?;
                     self.started = true;
-                    ctx.input.set(self.close.admits_input());
+                    ctx.set_input(self.close.admits_input());
                 }
             }
             Event::Pen(epoch, batch) if self.close.admits_input() => {
@@ -410,7 +422,8 @@ impl Application {
                         self.live.acknowledge_edit_failure();
                     }
                     self.live.fence(gpu, ctx.bump())?;
-                    ctx.input.set(self.started);
+                    self.ensure_wintab_available(ctx, gpu)?;
+                    ctx.set_input(self.started);
                 }
             }
             Event::Timeout => return Err("native application hidden probe watchdog".into()),
@@ -467,8 +480,9 @@ fn run_loop(
                     }
                 }
                 owner.capture_warning = Some("Input queue overflow; stream fenced".into());
-                ctx.input
-                    .set(owner.started && owner.frozen.is_none() && owner.close.admits_input());
+                ctx.set_input(
+                    owner.started && owner.frozen.is_none() && owner.close.admits_input(),
+                );
             } else {
                 return Err("startup event overflow".into());
             }
@@ -479,7 +493,7 @@ fn run_loop(
                     Ok(close) => close,
                     Err(error) if hidden => return Err(error),
                     Err(error) => {
-                        ctx.input.set(false);
+                        ctx.set_input(false);
                         owner.frozen = Some(error.to_string());
                         owner.frozen_close = false;
                         owner.update_title(hwnd)?;
@@ -507,7 +521,7 @@ fn run_loop(
                                 path.clone(),
                                 launch.clone(),
                                 (export.clone(), save_as_target.clone()),
-                                root,
+                                (root, ctx.backend),
                                 #[cfg(feature = "gpu-psd-copy")]
                                 opened.clone(),
                             )?;
@@ -529,10 +543,15 @@ fn run_loop(
         }
     }
 }
-pub fn run_native_paint(path: PathBuf) -> Result<()> {
-    run(path, false, None, None, None, None)
+pub fn run_native_paint(path: PathBuf, backend: NativeInputBackend) -> Result<()> {
+    run(path, false, None, None, None, None, backend)
 }
-pub fn run_native_paint_with_panel(path: PathBuf, panel: PathBuf, dev_mode: bool) -> Result<()> {
+pub fn run_native_paint_with_panel(
+    path: PathBuf,
+    panel: PathBuf,
+    dev_mode: bool,
+    backend: NativeInputBackend,
+) -> Result<()> {
     run(
         path,
         false,
@@ -545,6 +564,7 @@ pub fn run_native_paint_with_panel(path: PathBuf, panel: PathBuf, dev_mode: bool
         None,
         None,
         None,
+        backend,
     )
 }
 #[cfg(feature = "gpu-psd-copy")]
@@ -553,6 +573,7 @@ pub fn run_native_paint_with_export(
     panel: Option<PathBuf>,
     dev_mode: bool,
     target: PathBuf,
+    backend: NativeInputBackend,
 ) -> Result<()> {
     if !target.is_absolute()
         || !target
@@ -574,6 +595,7 @@ pub fn run_native_paint_with_export(
         Some(target),
         None,
         None,
+        backend,
     )
 }
 #[cfg(feature = "gpu-psd-copy")]
@@ -584,6 +606,7 @@ pub fn run_native_paint_open_psd(
     export: Option<PathBuf>,
     source: PathBuf,
     save_as_target: Option<PathBuf>,
+    backend: NativeInputBackend,
 ) -> Result<()> {
     if !source.is_absolute() {
         return Err("explicit absolute PSD source expected".into());
@@ -619,6 +642,7 @@ pub fn run_native_paint_open_psd(
         export,
         Some(source),
         save_as_target,
+        backend,
     )
 }
 #[cfg(feature = "gpu-psd-copy")]
@@ -628,6 +652,7 @@ pub fn run_native_paint_new_psd8(
     dev_mode: bool,
     export: Option<PathBuf>,
     target: PathBuf,
+    backend: NativeInputBackend,
 ) -> Result<()> {
     if !target.is_absolute()
         || !target
@@ -659,6 +684,7 @@ pub fn run_native_paint_new_psd8(
         export,
         None,
         Some(target),
+        backend,
     )
 }
 #[cfg(feature = "gpu-psd-copy")]
@@ -695,6 +721,9 @@ pub fn run_hidden_native_psd_window_probe() -> Result<()> {
 }
 pub fn run_hidden_native_window_probe() -> Result<()> {
     run_hidden(None, false)
+}
+pub fn run_hidden_native_wintab_window_probe() -> Result<()> {
+    probe::run_hidden_wintab()
 }
 pub fn run_hidden_native_layer_panel_window_probe(panel: PathBuf) -> Result<()> {
     run_hidden(

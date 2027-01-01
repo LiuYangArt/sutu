@@ -1,4 +1,4 @@
-//! Bounded handoff from the WinTab polling thread to the owner of the JS port.
+//! Bounded handoff from the WinTab polling thread to its consumer.
 use crate::types::{InputPhaseV3 as Phase, NativeTabletEventV3 as Point};
 use std::{collections::VecDeque, sync::Mutex};
 const CAPACITY: usize = 512;
@@ -6,6 +6,7 @@ const CAPACITY: usize = 512;
 #[derive(Default)]
 struct State {
     generation: u64,
+    capture_enabled: bool,
     seq: u64,
     coalesced: u64,
     abort: bool,
@@ -15,19 +16,47 @@ struct State {
 pub struct PacketStream {
     state: Mutex<State>,
     wake: Box<dyn Fn() + Send + Sync>,
+    coalesce_moves: bool,
 }
 impl PacketStream {
     pub fn new(wake: impl Fn() + Send + Sync + 'static) -> Self {
+        Self::with_policy(wake, true)
+    }
+    /// Native document admission requires consecutive samples. Overflow
+    /// cancels the generation instead of joining a discontinuous stroke.
+    pub fn new_fenced(wake: impl Fn() + Send + Sync + 'static) -> Self {
+        Self::with_policy(wake, false)
+    }
+    fn with_policy(wake: impl Fn() + Send + Sync + 'static, coalesce_moves: bool) -> Self {
         Self {
             state: Mutex::new(State {
                 points: VecDeque::with_capacity(CAPACITY),
+                capture_enabled: coalesce_moves,
                 ..State::default()
             }),
             wake: Box::new(wake),
+            coalesce_moves,
         }
     }
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    pub fn is_fenced(&self) -> bool {
+        !self.coalesce_moves
+    }
+    pub fn capture_enabled(&self) -> bool {
+        self.lock().capture_enabled
+    }
+    /// Only the native owner changes admission. Changing capture state retires
+    /// queued packets and requires the producer to see a fresh release.
+    pub fn set_capture_enabled(&self, enabled: bool) {
+        let mut s = self.lock();
+        if s.capture_enabled != enabled {
+            s.capture_enabled = enabled;
+            s.points.clear();
+            s.abort = false;
+            s.generation += 1;
+        }
     }
     pub fn generation(&self) -> u64 {
         self.lock().generation
@@ -39,13 +68,16 @@ impl PacketStream {
         s.generation += 1;
         std::mem::take(&mut s.coalesced)
     }
+    pub fn failure(&self) -> Option<&'static str> {
+        self.lock().failure
+    }
     pub fn fail(&self, message: &'static str) {
         self.lock().failure = Some(message);
         (self.wake)();
     }
     pub fn cancel(&self, generation: u64) {
         let mut s = self.lock();
-        if s.abort || s.generation != generation {
+        if !s.capture_enabled || s.abort || s.generation != generation {
             return;
         }
         s.abort = true;
@@ -54,14 +86,15 @@ impl PacketStream {
     }
     pub fn push(&self, generation: u64, mut point: Point) {
         let mut s = self.lock();
-        if s.generation != generation || s.abort || s.failure.is_some() {
+        if !s.capture_enabled || s.generation != generation || s.abort || s.failure.is_some() {
             return;
         }
         s.seq += 1;
         point.seq = s.seq;
         if s.points.len() == CAPACITY {
             if let Some(last) = s.points.back_mut() {
-                if point.phase == Phase::Move
+                if self.coalesce_moves
+                    && point.phase == Phase::Move
                     && last.phase == Phase::Move
                     && point.pointer_id == last.pointer_id
                     && point.stroke_id == last.stroke_id
@@ -125,6 +158,43 @@ mod tests {
         }
     }
     #[test]
+    fn native_stream_never_coalesces_and_retires_old_generation() {
+        let count = Arc::new(AtomicUsize::new(0));
+        let wake = count.clone();
+        let s = PacketStream::new_fenced(move || {
+            wake.fetch_add(1, Ordering::Relaxed);
+        });
+        assert!(!s.capture_enabled());
+        s.push(0, point(Phase::Down));
+        assert!(s.read().unwrap().unwrap().is_empty());
+        s.set_capture_enabled(true);
+        let generation = s.generation();
+        s.push(generation, point(Phase::Down));
+        for _ in 1..CAPACITY {
+            s.push(generation, point(Phase::Move));
+        }
+        s.push(generation, point(Phase::Move));
+        assert!(matches!(s.read(), Ok(None)));
+        assert_eq!(count.load(Ordering::Relaxed), 2);
+        assert_eq!(s.reset(), 0);
+        s.push(generation, point(Phase::Up));
+        let next = s.generation();
+        s.push(next, point(Phase::Down));
+        s.push(next, point(Phase::Up));
+        let points = s.read().unwrap().unwrap();
+        assert_eq!(points.len(), 2);
+        assert_eq!(points[0].phase, Phase::Down);
+        assert_eq!(points[1].phase, Phase::Up);
+        assert_eq!(points[1].seq, points[0].seq + 1);
+        s.push(next, point(Phase::Down));
+        s.set_capture_enabled(false);
+        s.push(next, point(Phase::Up));
+        assert!(s.read().unwrap().unwrap().is_empty());
+        s.set_capture_enabled(true);
+        s.push(next, point(Phase::Down));
+        assert!(s.read().unwrap().unwrap().is_empty());
+    }
+    #[test]
     fn bounded_wakeup_fences_and_fault() {
         let count = Arc::new(AtomicUsize::new(0));
         let wake = count.clone();
@@ -150,6 +220,7 @@ mod tests {
         assert!(matches!(s.read(), Ok(None)));
         s.fail("window gone");
         s.reset();
+        assert_eq!(s.failure(), Some("window gone"));
         assert!(s.read().is_err());
     }
 }

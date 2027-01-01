@@ -2,10 +2,11 @@
 //! resources and no document mutation. Call on GPU wake, raw batch or layout event.
 use crate::live_display::{LiveDisplay, SubmittedFrame};
 use crate::{
-    windows_capture::{PointerBatch, PointerOwner},
+    windows_capture::{NativeInputBackend, PointerBatch, PointerOwner},
     CanvasGeometry, Durability, DurabilityStatus, HostSession, HostState, PanelReply, PanelRequest,
 };
-use sutu_input::types::InputSourceV3;
+#[cfg(feature = "gpu-recovery")]
+use sutu_input::types::NativeTabletEventV3;
 use sutu_native_engine::{Complete, Engine, EngineError, Snapshot};
 use sutu_native_gpu::{GpuTile, GpuWorker};
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -20,14 +21,19 @@ pub struct LiveCanvas {
 }
 impl LiveCanvas {
     pub fn new(engine: Engine<GpuTile>, geometry: CanvasGeometry) -> Self {
-        Self::with_source(engine, geometry, false)
+        Self::with_backend(engine, geometry, false, NativeInputBackend::Pointer)
     }
     pub fn from_opened(engine: Engine<GpuTile>, geometry: CanvasGeometry) -> Self {
-        Self::with_source(engine, geometry, true)
+        Self::with_backend(engine, geometry, true, NativeInputBackend::Pointer)
     }
-    fn with_source(engine: Engine<GpuTile>, geometry: CanvasGeometry, opened: bool) -> Self {
+    pub(crate) fn with_backend(
+        engine: Engine<GpuTile>,
+        geometry: CanvasGeometry,
+        opened: bool,
+        backend: NativeInputBackend,
+    ) -> Self {
         let root = engine.snapshot();
-        let session = HostSession::new(engine, InputSourceV3::PointerEvent);
+        let session = HostSession::new(engine, backend.source());
         Self {
             input: PointerOwner::new(session.generation()),
             session,
@@ -118,6 +124,19 @@ impl LiveCanvas {
             batch,
             self.geometry.input_viewport(),
         )?;
+        self.refresh(worker)?;
+        Ok(n)
+    }
+    #[cfg(feature = "gpu-recovery")]
+    pub(crate) fn accept_wintab(
+        &mut self,
+        worker: &GpuWorker,
+        epoch: u64,
+        events: Vec<NativeTabletEventV3>,
+    ) -> Result<usize> {
+        let n = self
+            .input
+            .accept_wintab(&mut self.session, epoch, events, self.geometry)?;
         self.refresh(worker)?;
         Ok(n)
     }

@@ -19,6 +19,25 @@ mod owner;
 mod window;
 pub use adapter::{AdapterError, AdapterStats, CaptureClock, PointerAdapter, PointerBatch};
 pub use owner::{PointerOwner, PointerOwnerError};
+
+/// Explicit exclusive canvas capture. A WinTab session does not admit
+/// WM_POINTER, including the driver's compatibility mouse events.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum NativeInputBackend {
+    #[default]
+    Pointer,
+    WinTab,
+}
+impl NativeInputBackend {
+    pub fn source(self) -> sutu_input::types::InputSourceV3 {
+        use sutu_input::types::InputSourceV3;
+        match self {
+            Self::Pointer => InputSourceV3::PointerEvent,
+            Self::WinTab => InputSourceV3::WinTab,
+        }
+    }
+}
+
 pub use window::run_hidden_message_probe;
 #[cfg(feature = "gpu-runtime")]
 pub use window::{
@@ -387,5 +406,6 @@ pub use window::run_hidden_live_recovery_probe;
 #[cfg(feature = "gpu-recovery")]
 pub use window::{
     run_hidden_native_layer_panel_window_probe, run_hidden_native_panel_window_probe,
-    run_hidden_native_window_probe, run_native_paint, run_native_paint_with_panel,
+    run_hidden_native_window_probe, run_hidden_native_wintab_window_probe, run_native_paint,
+    run_native_paint_with_panel,
 };

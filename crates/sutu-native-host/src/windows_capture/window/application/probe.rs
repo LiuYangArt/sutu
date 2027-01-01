@@ -5,10 +5,14 @@ use super::{
     Application, CloseState, Context, GpuWorker, LiveCanvas, PanelLaunch, RecoveryBudget, Result,
     HWND,
 };
+use crate::windows_capture::{NativeInputBackend, PointerAdapter};
+use sutu_input::types::{InputPhaseV3, InputSourceV3};
 use windows::Win32::UI::WindowsAndMessaging::*;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Probe {
     Start,
+    WinTabHeld,
+    WinTabCancelled,
     First,
     Cancelled,
     CopyRequested,
@@ -23,6 +27,7 @@ fn admit_fixture(
     range: std::ops::Range<usize>,
 ) -> Result<()> {
     let origin = live.geometry().placement().screen_origin;
+    let mut adapter = PointerAdapter::default();
     for (message, mut points) in fixture().into_iter().skip(range.start).take(range.len()) {
         for p in &mut points {
             p.screen_x += origin[0] as i32;
@@ -30,13 +35,25 @@ fn admit_fixture(
             p.raw_screen_x += origin[0] as i32;
             p.raw_screen_y += origin[1] as i32;
         }
-        live.accept(gpu, ctx.epoch.get(), batch(message, points))?;
+        if let Some(stream) = ctx.wintab.get() {
+            let generation = stream.generation();
+            for mut event in adapter
+                .accept(batch(message, points))
+                .map_err(|e| format!("{e:?}"))?
+            {
+                event.source = InputSourceV3::WinTab;
+                stream.push(generation, event);
+            }
+        } else {
+            live.accept(gpu, ctx.epoch.get(), batch(message, points))?;
+        }
     }
     Ok(())
 }
 pub(super) struct HiddenProbe {
     pub(super) layer_probe: bool,
     phase: Probe,
+    retired_wintab: Option<u64>,
     #[cfg(feature = "gpu-psd-copy")]
     open_verified: bool,
     #[cfg(feature = "gpu-psd-copy")]
@@ -48,6 +65,7 @@ impl Default for HiddenProbe {
     fn default() -> Self {
         Self {
             phase: Probe::Start,
+            retired_wintab: None,
             layer_probe: false,
             #[cfg(feature = "gpu-psd-copy")]
             open_verified: false,
@@ -138,6 +156,61 @@ impl HiddenProbe {
         #[cfg(not(feature = "gpu-psd-copy"))]
         let has_save = false;
         match (self.phase, owner.close.state()) {
+            (Probe::Start, CloseState::Open)
+                if ctx.backend == NativeInputBackend::WinTab && owner.started =>
+            {
+                admit_fixture(&mut owner.live, gpu, ctx, 0..1)?;
+                self.phase = Probe::WinTabHeld;
+            }
+            (Probe::WinTabHeld, CloseState::Open) if owner.live.state().drawing => {
+                let stream = ctx.wintab.get().ok_or("missing synthetic stream")?;
+                let generation = stream.generation();
+                self.retired_wintab = Some(generation);
+                stream.cancel(generation);
+                self.phase = Probe::WinTabCancelled;
+            }
+            (Probe::WinTabCancelled, CloseState::Open) if !owner.live.state().drawing => {
+                let stream = ctx.wintab.get().ok_or("missing synthetic stream")?;
+                let retired = self.retired_wintab.ok_or("missing retired generation")?;
+                if stream.generation() == retired
+                    || owner.live.state().doc_revision != 0
+                    || !owner
+                        .capture_warning
+                        .as_deref()
+                        .is_some_and(|v| v.contains("discontinuity"))
+                {
+                    return Err("WinTab canceled prefix was not fenced".into());
+                }
+                // This is an explicit V3 fixture, not an OS pen injection.
+                // A retired tail cannot be accepted and an outside Down may not
+                // start painting when the contact moves into the canvas.
+                let origin = owner.live.geometry().placement().screen_origin;
+                let mut converter = PointerAdapter::default();
+                let mut point = converter
+                    .accept(batch(fixture()[0].0, fixture()[0].1.clone()))
+                    .map_err(|e| format!("{e:?}"))?
+                    .remove(0);
+                point.source = InputSourceV3::WinTab;
+                point.stroke_id = 90;
+                point.phase = InputPhaseV3::Up;
+                stream.push(retired, point.clone());
+                point.stroke_id = 91;
+                point.phase = InputPhaseV3::Down;
+                point.x_px = origin[0] - 30.;
+                point.y_px = origin[1] + 100.;
+                stream.push(stream.generation(), point.clone());
+                point.phase = InputPhaseV3::Move;
+                point.host_time_us += 1;
+                point.x_px = origin[0] + 50.;
+                stream.push(stream.generation(), point.clone());
+                point.phase = InputPhaseV3::Up;
+                point.host_time_us += 1;
+                stream.push(stream.generation(), point);
+                admit_fixture(&mut owner.live, gpu, ctx, 0..3)?;
+                post(hwnd, WM_CLOSE, 0)?;
+                post(hwnd, WM_CLOSE, 0)?;
+                self.phase = Probe::First;
+            }
             (Probe::Start, CloseState::Open)
                 if owner.started && (!has_panel || owner.live.state().brush_size == 100) =>
             {
@@ -362,6 +435,9 @@ impl HiddenProbe {
             }
             println!("PASS native streamed layer panel: layer addition+opacity via actual Slint commands, then 2 GPU strokes on selected layer; base untouched, durable rev4");
         }
+        if self.retired_wintab.is_some() {
+            println!("PASS WinTab-mode HWND: V3 stream wake, held prefix canceled, stale tail/outside contact ignored, two fresh GPU strokes; no actual tablet context");
+        }
         println!("PASS native application HWND: two close intents deduplicated; Cancel resumed input; resize fence=true; exact recovery rev{final_revision}; saved={expected_saved:?}; undo={final_revision}; hidden=true");
 
         #[cfg(not(feature = "gpu-psd-copy"))]
@@ -451,6 +527,17 @@ pub(super) fn run_hidden_open() -> Result<()> {
 pub(super) fn run_hidden(launch: Option<PanelLaunch>, copy_enabled: bool) -> Result<()> {
     run_hidden_inner(launch, copy_enabled, false, false, false, false)
 }
+pub(super) fn run_hidden_wintab() -> Result<()> {
+    run_hidden_with_input(
+        None,
+        false,
+        false,
+        false,
+        false,
+        false,
+        NativeInputBackend::WinTab,
+    )
+}
 fn run_hidden_inner(
     launch: Option<PanelLaunch>,
     copy_enabled: bool,
@@ -458,6 +545,25 @@ fn run_hidden_inner(
     save_enabled: bool,
     save_collision: bool,
     layered: bool,
+) -> Result<()> {
+    run_hidden_with_input(
+        launch,
+        copy_enabled,
+        open_enabled,
+        save_enabled,
+        save_collision,
+        layered,
+        NativeInputBackend::Pointer,
+    )
+}
+fn run_hidden_with_input(
+    launch: Option<PanelLaunch>,
+    copy_enabled: bool,
+    open_enabled: bool,
+    save_enabled: bool,
+    save_collision: bool,
+    layered: bool,
+    backend: NativeInputBackend,
 ) -> Result<()> {
     use std::time::{SystemTime, UNIX_EPOCH};
     let n = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
@@ -520,6 +626,7 @@ fn run_hidden_inner(
         export,
         source.as_ref().map(|pair| pair.0.clone()),
         save_target,
+        backend,
     )
     .and_then(|()| {
         if let Some((source, original)) = source {

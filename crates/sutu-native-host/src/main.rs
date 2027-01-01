@@ -9,6 +9,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return sutu_native_host::windows_capture::run_hidden_live_psd_copy_probe();
     }
     #[cfg(all(windows, feature = "gpu-recovery"))]
+    if std::env::args().nth(1).as_deref() == Some("--hidden-native-wintab-window-probe") {
+        return sutu_native_host::windows_capture::run_hidden_native_wintab_window_probe();
+    }
+    #[cfg(all(windows, feature = "gpu-recovery"))]
     if std::env::args().nth(1).as_deref() == Some("--native-paint") {
         let path = std::env::args_os()
             .nth(2)
@@ -20,6 +24,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut save_as_target = None;
         let mut new_psd8 = false;
         let mut dev = false;
+        let mut backend = None;
+        use sutu_native_host::windows_capture::NativeInputBackend;
         while let Some(flag) = args.next() {
             match flag.to_str() {
                 Some("--panel") if panel.is_none() => {
@@ -36,9 +42,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 Some("--new-psd8") if !new_psd8 => new_psd8 = true,
                 Some("--dev-mode") => dev = true,
+                Some("--input-backend") if backend.is_none() => {
+                    backend = Some(match args.next().as_deref().and_then(|v| v.to_str()) {
+                        Some("pointer") => NativeInputBackend::Pointer,
+                        Some("wintab") => NativeInputBackend::WinTab,
+                        _ => return Err("expected --input-backend pointer or wintab".into()),
+                    });
+                }
                 _ => return Err("unknown or duplicate native-paint option".into()),
             }
         }
+        let backend = backend.unwrap_or_default();
         if new_psd8 {
             if source.is_some() || save_as_target.is_none() {
                 return Err("--new-psd8 requires --save-as and no --open-psd".into());
@@ -50,6 +64,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 dev,
                 export.map(Into::into),
                 save_as_target.ok_or("missing new PSD target")?.into(),
+                backend,
             );
             #[cfg(not(feature = "gpu-psd-copy"))]
             return Err("new PSD requires gpu-psd-copy feature".into());
@@ -63,6 +78,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 export.map(Into::into),
                 source.into(),
                 save_as_target.map(Into::into),
+                backend,
             );
             #[cfg(not(feature = "gpu-psd-copy"))]
             {
@@ -80,6 +96,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 panel.map(Into::into),
                 dev,
                 target.into(),
+                backend,
             );
             #[cfg(not(feature = "gpu-psd-copy"))]
             {
@@ -92,9 +109,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 path.into(),
                 panel.into(),
                 dev,
+                backend,
             );
         }
-        return sutu_native_host::windows_capture::run_native_paint(path.into());
+        return sutu_native_host::windows_capture::run_native_paint(path.into(), backend);
     }
     #[cfg(all(windows, feature = "gpu-psd-copy"))]
     if std::env::args().nth(1).as_deref() == Some("--hidden-native-save-collision-probe") {

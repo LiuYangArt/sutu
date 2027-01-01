@@ -1,18 +1,24 @@
 //! Win32 window and worker lifetime, with no drawing in WndProc.
 use super::{run_loop, Application, PanelLaunch, Result, RunOptions};
 use crate::{
-    windows_capture::{PointerBatch, PointerHistory},
+    windows_capture::{NativeInputBackend, PointerBatch, PointerHistory},
     CanvasPlacement,
 };
 use std::{
-    cell::Cell,
+    cell::{Cell, OnceCell},
     num::NonZeroIsize,
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc::{self, SyncSender},
+        Arc,
     },
     time::Duration,
+};
+use sutu_input::{
+    backend::{TabletBackend, TabletConfig},
+    packet_stream::PacketStream,
+    wintab_backend::WinTabBackend,
 };
 use sutu_native_gpu::GpuWorker;
 use windows::{
@@ -33,6 +39,7 @@ use windows::{
 };
 pub(super) const WAKE: u32 = WM_APP + 20;
 pub(super) const PANEL_WAKE: u32 = WM_APP + 21;
+pub(super) const WINTAB_WAKE: u32 = WM_APP + 22;
 pub(super) const CONFIRM: usize = 13;
 pub(super) const CANCEL: usize = 27;
 #[cfg(feature = "gpu-psd-copy")]
@@ -43,6 +50,7 @@ pub(super) const SAVE_AS: usize = 0x78; // prototype F8; not a production shortc
 pub(super) enum Event {
     Wake,
     PanelWake,
+    WinTabWake,
     Pen(u64, PointerBatch),
     Fence(u64),
     Geometry(u64, CanvasPlacement),
@@ -59,15 +67,27 @@ pub(super) enum Event {
 }
 pub(super) struct Context {
     capture: PointerHistory,
+    pub(super) backend: NativeInputBackend,
+    pub(super) wintab: OnceCell<Arc<PacketStream>>,
+    pub(super) hidden: bool,
     tx: SyncSender<Event>,
     pub(super) epoch: Cell<u64>,
     pub(super) placement: Cell<Option<CanvasPlacement>>,
     pub(super) input: Cell<bool>,
     stopping: Cell<bool>,
-    pub(super) overflow: AtomicBool,
+    pub(super) overflow: Arc<AtomicBool>,
 }
 impl Context {
+    pub(super) fn set_input(&self, enabled: bool) {
+        self.input.set(enabled);
+        if let Some(stream) = self.wintab.get() {
+            stream.set_capture_enabled(enabled);
+        }
+    }
     pub(super) fn bump(&self) -> u64 {
+        if let Some(stream) = self.wintab.get() {
+            stream.reset();
+        }
         if let Some(next) = self.epoch.get().checked_add(1) {
             self.epoch.set(next);
         } else {
@@ -85,7 +105,7 @@ impl Context {
     fn deliver(&self, event: Event) {
         if !self.stopping.get() && self.tx.try_send(event).is_err() {
             self.overflow.store(true, Ordering::Release);
-            self.input.set(false);
+            self.set_input(false);
         }
     }
 }
@@ -136,7 +156,7 @@ unsafe extern "system" fn procedure(
     if let Some(ctx) = unsafe { ptr.as_ref() } {
         match message {
             WM_POINTERDOWN | WM_POINTERUPDATE | WM_POINTERUP => {
-                if ctx.input.get() {
+                if ctx.backend == NativeInputBackend::Pointer && ctx.input.get() {
                     match ctx.capture.copy_application_batch(message, wparam.0) {
                         Ok(Some(batch)) => ctx.deliver(Event::Pen(ctx.epoch.get(), batch)),
                         Ok(None) => {}
@@ -151,7 +171,13 @@ unsafe extern "system" fn procedure(
             // Mouse is explicitly opted into WM_POINTER, no duplicate WM_MOUSE
             // input even when a digitizer synthesizes compatibility messages.
             WM_LBUTTONDOWN | WM_LBUTTONUP | WM_MOUSEMOVE => return LRESULT(0),
-            WM_POINTERCAPTURECHANGED | WM_KILLFOCUS => ctx.deliver(Event::Fence(ctx.bump())),
+            WM_POINTERCAPTURECHANGED if ctx.backend == NativeInputBackend::Pointer => {
+                ctx.deliver(Event::Fence(ctx.bump()))
+            }
+            WM_KILLFOCUS => ctx.deliver(Event::Fence(ctx.bump())),
+            WM_ACTIVATE if ctx.backend == NativeInputBackend::WinTab && wparam.0 & 0xffff == 0 => {
+                ctx.deliver(Event::Fence(ctx.bump()));
+            }
             WM_DPICHANGED => {
                 // Windows owns suggested physical bounds. WM_SIZE/MOVE may
                 // synchronously send further geometry events, never draw here.
@@ -186,7 +212,7 @@ unsafe extern "system" fn procedure(
             }
             WM_ERASEBKGND => return LRESULT(1),
             WM_CLOSE => {
-                ctx.input.set(false);
+                ctx.set_input(false);
                 ctx.deliver(Event::Close);
                 return LRESULT(0);
             }
@@ -210,6 +236,10 @@ unsafe extern "system" fn procedure(
             }
             PANEL_WAKE => {
                 ctx.deliver(Event::PanelWake);
+                return LRESULT(0);
+            }
+            WINTAB_WAKE => {
+                ctx.deliver(Event::WinTabWake);
                 return LRESULT(0);
             }
             WAKE => {
@@ -241,7 +271,7 @@ pub(super) fn title(hwnd: HWND, text: &str) -> Result<()> {
 }
 fn pump_shutdown(ctx: &Context, gpu: &mut GpuWorker, app: Option<&mut Application>) {
     ctx.stopping.set(true);
-    ctx.input.set(false);
+    ctx.set_input(false);
     let mut app = app;
     if let Some(a) = app.as_mut() {
         a.recovery.begin_shutdown();
@@ -292,6 +322,7 @@ pub(super) fn run(
     export: Option<PathBuf>,
     source: Option<PathBuf>,
     save_as_target: Option<PathBuf>,
+    backend: NativeInputBackend,
 ) -> Result<()> {
     #[cfg(not(feature = "gpu-psd-copy"))]
     if source.is_some() {
@@ -303,16 +334,21 @@ pub(super) fn run(
     let (tx, rx) = mpsc::sync_channel(256);
     let mut ctx = Context {
         capture: PointerHistory::on_window_thread(),
+        backend,
+        wintab: OnceCell::new(),
+        hidden,
         tx,
         epoch: Cell::new(0),
         placement: Cell::new(None),
         input: Cell::new(false),
         stopping: Cell::new(false),
-        overflow: AtomicBool::new(false),
+        overflow: Arc::new(AtomicBool::new(false)),
     };
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)?;
-        EnableMouseInPointer(true)?;
+        if backend == NativeInputBackend::Pointer {
+            EnableMouseInPointer(true)?;
+        }
         let instance = GetModuleHandleW(None)?;
         let class = w!("SutuNativeCanvasPrototype");
         let wc = WNDCLASSW {
@@ -348,6 +384,27 @@ pub(super) fn run(
                 return Err("hidden watchdog failed".into());
             }
             let hwnd_value = hwnd.0;
+            let mut wintab_backend = None;
+            if backend == NativeInputBackend::WinTab {
+                let overflow = ctx.overflow.clone();
+                let stream = Arc::new(PacketStream::new_fenced(move || {
+                    if PostMessageW(HWND(hwnd_value), WINTAB_WAKE, WPARAM(0), LPARAM(0)).is_err() {
+                        overflow.store(true, Ordering::Release);
+                    }
+                }));
+                ctx.wintab
+                    .set(stream.clone())
+                    .map_err(|_| "duplicate WinTab stream")?;
+                // A hidden probe injects V3 fixtures into this exact stream.
+                // It never loads WinTab or acquires a real tablet context.
+                if !hidden {
+                    let mut tablet = WinTabBackend::new();
+                    tablet.bind_native_stream(hwnd_value, stream)?;
+                    tablet.init(&TabletConfig::default())?;
+                    tablet.start()?;
+                    wintab_backend = Some(tablet);
+                }
+            }
             #[cfg(feature = "gpu-psd-copy")]
             let (mut gpu, opened) = if let Some(source) = source {
                 // Read/validate and convert off the window owner. Until the
@@ -394,6 +451,8 @@ pub(super) fn run(
                     opened,
                 },
             );
+            ctx.set_input(false);
+            drop(wintab_backend);
             pump_shutdown(&ctx, &mut gpu, app.as_mut());
             if result.is_ok()
                 && hidden

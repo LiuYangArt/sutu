@@ -171,6 +171,16 @@ impl<T: TileData> HostSession<T> {
         event: NativeTabletEventV3,
         viewport: Viewport,
     ) -> Result<Option<RequestId>, HostError> {
+        self.admit_input_scoped(generation, event, viewport, true)
+    }
+
+    pub(crate) fn admit_input_scoped(
+        &mut self,
+        generation: u64,
+        event: NativeTabletEventV3,
+        viewport: Viewport,
+        allow_new_contact: bool,
+    ) -> Result<Option<RequestId>, HostError> {
         if self.engine.requires_recovery() {
             return Err(HostError::Engine(EngineError::DeviceLost));
         }
@@ -183,7 +193,7 @@ impl<T: TileData> HostSession<T> {
                 viewport,
                 snap.size(),
                 self.brush,
-                self.layer_editable,
+                self.layer_editable && allow_new_contact,
             )
             .map_err(HostError::Input)?;
         let Route::Finished(stroke) = route else {

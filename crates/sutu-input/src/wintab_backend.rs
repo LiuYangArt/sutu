@@ -27,9 +27,7 @@ use std::time::Duration;
 #[cfg(windows)]
 use crate::packet_stream::PacketStream;
 #[cfg(target_os = "windows")]
-use windows::Win32::Foundation::{GetLastError, SetLastError, HWND, POINT, RECT, WIN32_ERROR};
-#[cfg(target_os = "windows")]
-use windows::Win32::Graphics::Gdi::MapWindowPoints;
+use windows::Win32::Foundation::{HWND, RECT};
 #[cfg(target_os = "windows")]
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 #[cfg(target_os = "windows")]
@@ -44,21 +42,12 @@ fn owner(hwnd: HWND) -> Option<u32> {
     (tid != 0 && pid == std::process::id()).then_some(tid)
 }
 #[cfg(target_os = "windows")]
-use wintab_lite::{cast_void, Packet, AXIS, CXO, DVC, HCTX, INT, LOGCONTEXT, LPVOID, WTI, WTPKT};
+use wintab_lite::{cast_void, Packet, CXO, LOGCONTEXT, WTI, WTPKT};
 
-// Function pointer types for WinTab API
-#[cfg(target_os = "windows")]
-type WTInfoFn = unsafe extern "C" fn(WTI, u32, LPVOID) -> u32;
-#[cfg(target_os = "windows")]
-type WTOpenFn = unsafe extern "C" fn(HWND, *mut LOGCONTEXT, i32) -> *mut HCTX;
-#[cfg(target_os = "windows")]
-type WTCloseFn = unsafe extern "C" fn(*mut HCTX) -> i32;
-#[cfg(target_os = "windows")]
-type WTPacketsGetFn = unsafe extern "C" fn(*mut HCTX, INT, LPVOID) -> INT;
-#[cfg(target_os = "windows")]
-type WTEnableFn = unsafe extern "C" fn(*mut HCTX, i32) -> i32;
-#[cfg(target_os = "windows")]
-type WTOverlapFn = unsafe extern "C" fn(*mut HCTX, i32) -> i32;
+#[cfg(windows)]
+mod driver;
+#[cfg(windows)]
+use driver::{load_wintab_functions, query_device_info};
 
 #[cfg(target_os = "windows")]
 const CONTEXT_REENABLE_INTERVAL_LOOPS: u64 = 100;
@@ -74,58 +63,12 @@ fn should_drop_unfocused_contact_sample(
     !window_focused && (contact_bit || has_pressure)
 }
 
-#[cfg(target_os = "windows")]
-fn map_window_points_checked(
-    hwnd_from: HWND,
-    hwnd_to: HWND,
-    points: &mut [POINT],
-) -> Result<(), String> {
-    unsafe {
-        SetLastError(WIN32_ERROR(0));
-    }
-    let result = unsafe { MapWindowPoints(hwnd_from, hwnd_to, points) };
-    if result == 0 {
-        let last_error = unsafe { GetLastError() };
-        if last_error.0 != 0 {
-            return Err(format!(
-                "MapWindowPoints({}, {}) failed with {}",
-                hwnd_from.0, hwnd_to.0, last_error.0
-            ));
-        }
-    }
-    Ok(())
-}
-
-#[cfg(target_os = "windows")]
-fn map_wintab_screen_to_client_px(
-    hwnd: HWND,
-    screen_x_px: f32,
-    screen_y_px: f32,
-) -> Result<(f32, f32), String> {
-    let mut point = [POINT {
-        x: screen_x_px.round() as i32,
-        y: screen_y_px.round() as i32,
-    }];
-    map_window_points_checked(HWND(0), hwnd, &mut point)?;
-    Ok((point[0].x as f32, point[0].y as f32))
-}
-
-#[cfg(target_os = "windows")]
-fn resolve_client_origin_screen_px(hwnd: HWND) -> Result<(i32, i32), String> {
-    let mut point = [POINT { x: 0, y: 0 }];
-    map_window_points_checked(hwnd, HWND(0), &mut point)?;
-    Ok((point[0].x, point[0].y))
-}
-
-#[cfg(any(target_os = "windows", test))]
-fn normalize_wintab_client_px_to_css_client_px(
-    client_x_physical_px: f32,
-    client_y_physical_px: f32,
-    dpi: u32,
-) -> (f32, f32) {
-    let scale = ((dpi.max(1) as f32) / 96.0).max(0.0001);
-    (client_x_physical_px / scale, client_y_physical_px / scale)
-}
+#[cfg(any(windows, test))]
+mod coordinates;
+#[cfg(any(windows, test))]
+use coordinates::normalize_wintab_client_px_to_css_client_px;
+#[cfg(windows)]
+use coordinates::{map_wintab_screen_to_client_px, resolve_client_origin_screen_px};
 
 #[cfg(target_os = "windows")]
 pub fn set_wintab_trace_enabled(enabled: bool) {
@@ -155,6 +98,11 @@ fn is_wintab_target_window_focused(hwnd: HWND) -> bool {
     foreground.0 != 0 && foreground == hwnd
 }
 
+#[cfg(windows)]
+mod native_gate;
+#[cfg(windows)]
+use native_gate::{NativePacketDecision, NativePacketGate};
+
 /// WinTab backend for Windows tablet input
 pub struct WinTabBackend {
     status: TabletStatus,
@@ -168,6 +116,8 @@ pub struct WinTabBackend {
     pressure_max: f32,
     #[cfg(target_os = "windows")]
     stream: Option<Arc<PacketStream>>,
+    #[cfg(windows)]
+    native_screen: bool,
     #[cfg(windows)]
     hwnd: Option<isize>, // Window handle for WinTab context
 }
@@ -188,6 +138,8 @@ impl WinTabBackend {
             #[cfg(target_os = "windows")]
             stream: None,
             #[cfg(windows)]
+            native_screen: false,
+            #[cfg(windows)]
             hwnd: None,
         }
     }
@@ -199,6 +151,24 @@ impl WinTabBackend {
         }
         self.set_hwnd(hwnd);
         self.stream = Some(stream);
+        self.native_screen = false;
+        Ok(())
+    }
+
+    /// Native HWNDs consume physical screen coordinates, not legacy CSS px.
+    /// Only activate this system context while the native owner admits input
+    /// and its own window is foreground.
+    #[cfg(windows)]
+    pub fn bind_native_stream(
+        &mut self,
+        hwnd: isize,
+        stream: Arc<PacketStream>,
+    ) -> Result<(), String> {
+        if !stream.is_fenced() {
+            return Err("Native WinTab requires a fenced packet stream".into());
+        }
+        self.bind_stream(hwnd, stream)?;
+        self.native_screen = true;
         Ok(())
     }
 
@@ -206,108 +176,6 @@ impl WinTabBackend {
     #[cfg(target_os = "windows")]
     pub fn set_hwnd(&mut self, hwnd: isize) {
         self.hwnd = Some(hwnd);
-    }
-
-    #[cfg(target_os = "windows")]
-    #[allow(clippy::type_complexity)]
-    fn load_wintab_functions() -> Result<
-        (
-            libloading::Library,
-            WTInfoFn,
-            WTOpenFn,
-            WTCloseFn,
-            WTPacketsGetFn,
-            WTEnableFn,
-            WTOverlapFn,
-        ),
-        String,
-    > {
-        let lib = unsafe { libloading::Library::new("Wintab32.dll") }
-            .map_err(|e| format!("Failed to load Wintab32.dll: {}", e))?;
-
-        let wt_info: WTInfoFn = unsafe {
-            match lib.get::<WTInfoFn>(b"WTInfoA") {
-                Ok(f) => *f,
-                Err(e) => return Err(format!("Failed to get WTInfoA: {}", e)),
-            }
-        };
-
-        let wt_open: WTOpenFn = unsafe {
-            match lib.get::<WTOpenFn>(b"WTOpenA") {
-                Ok(f) => *f,
-                Err(e) => return Err(format!("Failed to get WTOpenA: {}", e)),
-            }
-        };
-
-        let wt_close: WTCloseFn = unsafe {
-            match lib.get::<WTCloseFn>(b"WTClose") {
-                Ok(f) => *f,
-                Err(e) => return Err(format!("Failed to get WTClose: {}", e)),
-            }
-        };
-
-        let wt_packets_get: WTPacketsGetFn = unsafe {
-            match lib.get::<WTPacketsGetFn>(b"WTPacketsGet") {
-                Ok(f) => *f,
-                Err(e) => return Err(format!("Failed to get WTPacketsGet: {}", e)),
-            }
-        };
-
-        let wt_enable: WTEnableFn = unsafe {
-            match lib.get::<WTEnableFn>(b"WTEnable") {
-                Ok(f) => *f,
-                Err(e) => return Err(format!("Failed to get WTEnable: {}", e)),
-            }
-        };
-
-        let wt_overlap: WTOverlapFn = unsafe {
-            match lib.get::<WTOverlapFn>(b"WTOverlap") {
-                Ok(f) => *f,
-                Err(e) => return Err(format!("Failed to get WTOverlap: {}", e)),
-            }
-        };
-
-        Ok((
-            lib,
-            wt_info,
-            wt_open,
-            wt_close,
-            wt_packets_get,
-            wt_enable,
-            wt_overlap,
-        ))
-    }
-
-    #[cfg(target_os = "windows")]
-    fn query_device_info(wt_info: WTInfoFn) -> Option<(String, (i32, i32), bool)> {
-        let mut device_name = wintab_lite::CString40::default();
-        let name_result =
-            unsafe { wt_info(WTI::DEVICES, DVC::NAME as u32, cast_void!(device_name)) };
-
-        if name_result == 0 {
-            return None;
-        }
-
-        let mut pressure_axis = AXIS::default();
-        let pressure_result = unsafe {
-            wt_info(
-                WTI::DEVICES,
-                DVC::NPRESSURE as u32,
-                cast_void!(pressure_axis),
-            )
-        };
-
-        let pressure_range = if pressure_result > 0 {
-            (pressure_axis.axMin, pressure_axis.axMax)
-        } else {
-            (0, 1024)
-        };
-
-        // Tilt support detection: assume true for Wacom devices
-        // (DVC::TILTX constant not available in wintab_lite, but most Wacom tablets support it)
-        let supports_tilt = true;
-
-        Some((device_name.to_string(), pressure_range, supports_tilt))
     }
 }
 
@@ -324,12 +192,22 @@ impl TabletBackend for WinTabBackend {
         self.events = Arc::new(InputEventQueue::new(default_event_queue_capacity()));
 
         let (lib, wt_info, _wt_open, _wt_close, _wt_packets_get, _wt_enable, _wt_overlap) =
-            Self::load_wintab_functions()?;
+            load_wintab_functions()?;
 
         // Query device info
-        let (name, pressure_range, supports_tilt) =
-            Self::query_device_info(wt_info).ok_or_else(|| "No tablet device found".to_string())?;
+        let (name, pressure_range, supports_tilt) = query_device_info(wt_info, self.native_screen)
+            .ok_or_else(|| {
+                if self.native_screen {
+                    "No WinTab device with a declared pressure axis"
+                } else {
+                    "No tablet device found"
+                }
+                .to_string()
+            })?;
 
+        if self.native_screen && (pressure_range.0 != 0 || pressure_range.1 <= 0) {
+            return Err("Native WinTab unsupported pressure axis".into());
+        }
         self.pressure_max = pressure_range.1 as f32;
 
         self.info = Some(TabletInfo {
@@ -343,7 +221,11 @@ impl TabletBackend for WinTabBackend {
         self.status = TabletStatus::Connected;
 
         // Keep library loaded
-        std::mem::forget(lib);
+        if self.native_screen {
+            drop(lib);
+        } else {
+            std::mem::forget(lib);
+        }
 
         tracing::info!("[WinTab] Initialized: {:?}", self.info);
         Ok(())
@@ -364,6 +246,9 @@ impl TabletBackend for WinTabBackend {
             return Ok(()); // Already running
         }
 
+        if self.native_screen && !(1..=1000).contains(&self.config.polling_rate_hz) {
+            return Err("Native WinTab invalid polling rate".into());
+        }
         self.events.reopen();
         self.running.store(true, Ordering::SeqCst);
 
@@ -375,6 +260,7 @@ impl TabletBackend for WinTabBackend {
         let hwnd_value = self.hwnd; // Copy the stored HWND
 
         let stream = self.stream.clone();
+        let native_screen = self.native_screen;
         let owner_tid = hwnd_value.and_then(|h| owner(HWND(h)));
         if stream.is_some() && owner_tid.is_none() {
             self.running.store(false, Ordering::SeqCst);
@@ -384,7 +270,7 @@ impl TabletBackend for WinTabBackend {
         let handle = thread::spawn(move || {
             // Load WinTab functions in this thread
             let Ok((_lib, wt_info, wt_open, wt_close, wt_packets_get, wt_enable, wt_overlap)) =
-                WinTabBackend::load_wintab_functions()
+                load_wintab_functions()
             else {
                 tracing::error!("[WinTab] Failed to load functions in poll thread");
                 return;
@@ -422,7 +308,13 @@ impl TabletBackend for WinTabBackend {
             }
             tracing::info!("[WinTab] Using window handle: {:?}", hwnd_val);
 
-            let context_ptr = unsafe { wt_open(hwnd_val, &mut log_context as *mut LOGCONTEXT, 1) };
+            let context_ptr = unsafe {
+                wt_open(
+                    hwnd_val,
+                    &mut log_context as *mut LOGCONTEXT,
+                    i32::from(!native_screen),
+                )
+            };
             if context_ptr.is_null() {
                 tracing::error!("[WinTab] Failed to open context");
                 return;
@@ -430,15 +322,17 @@ impl TabletBackend for WinTabBackend {
 
             // Enable the context and bring it to the top of the overlap order
             // This ensures the context receives tablet data even when window loses focus
-            unsafe {
-                let enabled = wt_enable(context_ptr, 1);
-                let top = wt_overlap(context_ptr, 1);
-                if stream.is_some() && (enabled == 0 || top == 0) {
-                    wt_close(context_ptr);
-                    return;
+            if !native_screen {
+                unsafe {
+                    let enabled = wt_enable(context_ptr, 1);
+                    let top = wt_overlap(context_ptr, 1);
+                    if stream.is_some() && (enabled == 0 || top == 0) {
+                        wt_close(context_ptr);
+                        return;
+                    }
                 }
             }
-            tracing::info!("[WinTab] Context enabled and set to top of overlap order");
+            tracing::info!("[WinTab] Context opened (native foreground gate: {native_screen})");
 
             tracing::info!(
                 "[WinTab] Polling thread started at {}Hz, context opened successfully",
@@ -504,7 +398,9 @@ impl TabletBackend for WinTabBackend {
                 return;
             }
             let mut generation = 0;
-            let mut suspended = false;
+            let mut suspended = native_screen;
+            let mut native_enabled = false;
+            let mut native_gate = NativePacketGate::default();
             let mut was_in_proximity = false;
             let mut loop_count: u64 = 0;
 
@@ -535,9 +431,35 @@ impl TabletBackend for WinTabBackend {
                     if current != generation {
                         generation = current;
                         adapters.clear();
+                        native_gate.retire();
                         was_in_proximity = false;
                         suspended = true;
                         dpi = unsafe { GetDpiForWindow(hwnd_val) }.max(1);
+                    }
+                }
+                if native_screen {
+                    let s = stream.as_ref().expect("native stream binding");
+                    let should_enable =
+                        s.capture_enabled() && is_wintab_target_window_focused(hwnd_val);
+                    if should_enable != native_enabled {
+                        if unsafe { wt_enable(context_ptr, i32::from(should_enable)) } == 0 {
+                            s.fail("Native WinTab activation transition failed");
+                            break;
+                        }
+                        if should_enable && unsafe { wt_overlap(context_ptr, 1) } == 0 {
+                            s.fail("Native WinTab foreground overlap failed");
+                            break;
+                        }
+                        native_enabled = should_enable;
+                        native_gate.retire();
+                        adapters.clear();
+                        if !should_enable {
+                            s.cancel(generation);
+                        }
+                    }
+                    if !native_enabled {
+                        thread::sleep(Duration::from_millis(polling_interval_ms));
+                        continue;
                     }
                 }
                 loop_count += 1;
@@ -550,7 +472,7 @@ impl TabletBackend for WinTabBackend {
 
                 // Periodically re-enable context to prevent it from being disabled
                 // This is a workaround for WinTab context being disabled by other apps
-                if loop_count.is_multiple_of(CONTEXT_REENABLE_INTERVAL_LOOPS) {
+                if !native_screen && loop_count.is_multiple_of(CONTEXT_REENABLE_INTERVAL_LOOPS) {
                     let enabled = unsafe { wt_enable(context_ptr, 1) };
                     let top = unsafe { wt_overlap(context_ptr, 1) };
                     if let Some(s) = &stream {
@@ -575,12 +497,12 @@ impl TabletBackend for WinTabBackend {
                 };
 
                 if let Some(s) = &stream {
-                    if count < 0 {
+                    if !(0..=MAX_PACKETS).contains(&count) {
                         s.fail("WinTab packet read failed");
                         break;
                     }
                     if !is_wintab_target_window_focused(hwnd_val) {
-                        if was_in_proximity {
+                        if native_screen || was_in_proximity {
                             s.cancel(generation);
                         }
                         was_in_proximity = false;
@@ -601,7 +523,25 @@ impl TabletBackend for WinTabBackend {
                         // Check proximity from pkStatus (TPS::PROXIMITY = 0x01)
                         let proximity_bit = packet.pkStatus.bits() & 0x01 != 0;
                         let contact_bit = packet.pkButtons.0 & 0x01 != 0;
-                        if stream.is_some() && suspended {
+                        if native_screen {
+                            match native_gate.check(
+                                packet.pkSerialNumber,
+                                packet.pkCursor,
+                                packet.pkStatus.bits(),
+                                contact_bit || packet.pkNormalPressure > 0,
+                            ) {
+                                NativePacketDecision::Accept => {}
+                                NativePacketDecision::Skip => continue,
+                                NativePacketDecision::Fence => {
+                                    stream
+                                        .as_ref()
+                                        .expect("native stream binding")
+                                        .cancel(generation);
+                                    break;
+                                }
+                            }
+                        }
+                        if !native_screen && stream.is_some() && suspended {
                             if contact_bit || packet.pkNormalPressure > 0 {
                                 continue;
                             }
@@ -635,16 +575,40 @@ impl TabletBackend for WinTabBackend {
                         was_in_proximity = in_proximity;
                         let pointer_id = packet.pkCursor;
                         let adapter = adapters.entry(pointer_id).or_insert_with(|| {
-                            WinTabAdapter::new(
+                            let create = if native_screen {
+                                WinTabAdapter::new_native
+                            } else {
+                                WinTabAdapter::new
+                            };
+                            create(
                                 pointer_id,
                                 format!("wintab_cursor_{}", pointer_id),
                                 pressure_max,
                                 position_mapper,
                             )
                         });
-                        if let Some(mut sample) =
-                            adapter.convert_packet(packet, super::current_time_us())
-                        {
+                        let host_time = if native_screen {
+                            crate::clock::monotonic_us()
+                        } else {
+                            super::current_time_us()
+                        };
+                        if native_screen && host_time == 0 {
+                            stream
+                                .as_ref()
+                                .expect("native stream binding")
+                                .fail("Native WinTab host clock unavailable");
+                            break 'poll;
+                        }
+                        if let Some(mut sample) = adapter.convert_packet(packet, host_time) {
+                            if native_screen {
+                                // The same physical desktop domain as WM_POINTER and
+                                // CanvasGeometry. Never roundtrip through CSS or DPI.
+                                stream
+                                    .as_ref()
+                                    .expect("native stream binding")
+                                    .push(generation, sample);
+                                continue;
+                            }
                             let screen_x = sample.x_px;
                             let screen_y = sample.y_px;
                             let (client_x_physical, client_y_physical) =

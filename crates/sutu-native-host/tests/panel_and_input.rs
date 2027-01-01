@@ -1014,3 +1014,73 @@ fn active_layer_page_follows_selection_and_history_but_not_manual_navigation() {
     assert_eq!(h.state().active_layer, 1);
     assert_eq!(h.state().layer_page_start, 0);
 }
+
+#[cfg(windows)]
+#[test]
+fn wintab_owner_uses_physical_geometry_and_never_admits_old_or_mixed_source() {
+    use sutu_native_host::windows_capture::{NativeInputBackend, PointerOwner, PointerOwnerError};
+    assert_eq!(NativeInputBackend::WinTab.source(), Backend::WinTab);
+    assert_eq!(NativeInputBackend::Pointer.source(), Backend::PointerEvent);
+    let mut h = host();
+    let mut owner = PointerOwner::new(h.generation());
+    let geometry = CanvasGeometry::new(
+        1,
+        CanvasPlacement {
+            screen_origin: [-800., 100.],
+            physical_extent: [400, 300],
+            document_origin: [20., 30.],
+            logical_zoom: 1.,
+            dpi_scale: 1.5,
+        },
+    )
+    .unwrap();
+    // Outside the actual client even though inside the larger document.
+    let outside = event(1, Phase::Down, -399., 175.);
+    let entered = event(2, Phase::Move, -650., 175.);
+    let up = event(3, Phase::Up, -650., 175.);
+    assert_eq!(
+        owner
+            .accept_wintab(&mut h, 0, vec![outside, entered, up], geometry)
+            .unwrap(),
+        3
+    );
+    assert!(h.dispatch_next().unwrap().is_none());
+    assert!(!h.state().drawing);
+    let down = event(4, Phase::Down, -650., 175.);
+    let mut other = event(5, Phase::Move, -620., 175.);
+    other.source = Backend::PointerEvent;
+    assert_eq!(
+        owner.accept_wintab(&mut h, 0, vec![down.clone(), other], geometry),
+        Err(PointerOwnerError::WrongBackend)
+    );
+    assert!(!h.state().drawing);
+    assert!(h.dispatch_next().unwrap().is_none());
+    owner.fence_to(&mut h, 1).unwrap();
+    assert_eq!(
+        owner
+            .accept_wintab(&mut h, 0, vec![down], geometry)
+            .unwrap(),
+        0
+    );
+    owner
+        .accept_wintab(
+            &mut h,
+            1,
+            vec![
+                event(6, Phase::Down, -650., 175.),
+                event(7, Phase::Move, -620., 175.),
+                event(8, Phase::Up, -620., 175.),
+            ],
+            geometry,
+        )
+        .unwrap();
+    let job = h.dispatch_next().unwrap().unwrap();
+    assert_eq!(
+        h.complete_job(job.ticket(), rasterize_cpu(&job)).unwrap(),
+        Complete::Published(1)
+    );
+    assert_ne!(h.snapshot().pixel(120, 80).unwrap(), [0; 4]);
+    assert_ne!(h.snapshot().pixel(140, 80).unwrap(), [0; 4]);
+    assert_eq!(h.snapshot().pixel(300, 80).unwrap(), [0; 4]);
+    assert_eq!(h.state().undo, 1);
+}

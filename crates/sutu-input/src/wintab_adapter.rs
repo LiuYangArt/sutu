@@ -92,6 +92,7 @@ pub struct WinTabAdapter {
     mapper: PacketPositionMapper,
     phase_machine: PhaseMachine,
     timebase: MonotonicTimebase,
+    native_status: bool,
 }
 
 impl WinTabAdapter {
@@ -108,7 +109,21 @@ impl WinTabAdapter {
             mapper,
             phase_machine: PhaseMachine::new(),
             timebase: MonotonicTimebase::new(),
+            native_status: false,
         }
+    }
+
+    /// WinTab's TPS_PROXIMITY means out of context, not in proximity.
+    /// Keep the legacy adapter contract untouched for the existing host.
+    pub fn new_native(
+        pointer_id: u32,
+        device_id: String,
+        pressure_max: f32,
+        mapper: PacketPositionMapper,
+    ) -> Self {
+        let mut adapter = Self::new(pointer_id, device_id, pressure_max, mapper);
+        adapter.native_status = true;
+        adapter
     }
 
     #[cfg(target_os = "windows")]
@@ -118,6 +133,11 @@ impl WinTabAdapter {
         host_time_us: u64,
     ) -> Option<NativeTabletEventV3> {
         let proximity_bit = packet.pkStatus.bits() & WINTAB_PROXIMITY_STATUS_BIT != 0;
+        let in_proximity = if self.native_status {
+            !proximity_bit
+        } else {
+            proximity_bit
+        };
         let contact_bit = packet.pkButtons.0 & WINTAB_CONTACT_BUTTON_MASK != 0;
         let normalized_pressure =
             clamp_pressure_0_1(packet.pkNormalPressure as f32 / self.pressure_max);
@@ -125,7 +145,7 @@ impl WinTabAdapter {
 
         let phase = self
             .phase_machine
-            .resolve(self.pointer_id, in_contact, proximity_bit)?;
+            .resolve(self.pointer_id, in_contact, in_proximity)?;
 
         let (x_px, y_px) = self.mapper.map_packet_xy(packet.pkXYZ.x, packet.pkXYZ.y);
         let (tilt_x_deg, tilt_y_deg) = orientation_to_tilt_degrees(
@@ -183,6 +203,42 @@ impl WinTabAdapter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_packet_edges_preserve_physical_coordinates_and_pressure() {
+        let mut adapter =
+            WinTabAdapter::new_native(7, "pen".into(), 8191., PacketPositionMapper::ScreenPixels);
+        let mut p = Packet::default();
+        p.pkXYZ.x = -320;
+        p.pkXYZ.y = 900;
+        p.pkOrientation.orAltitude = 450;
+        p.pkOrientation.orAzimuth = 0;
+        let hover = adapter.convert_packet(&p, 100).unwrap();
+        assert_eq!(hover.phase, InputPhaseV3::Hover);
+        p.pkButtons.0 = 1;
+        let down = adapter.convert_packet(&p, 101).unwrap();
+        assert_eq!(down.phase, InputPhaseV3::Down);
+        assert_eq!(down.pressure_0_1, 0.);
+        assert_eq!((down.x_px, down.y_px), (-320., 900.));
+        assert!((down.tilt_x_deg - 45.).abs() < 0.01);
+        p.pkNormalPressure = 4096;
+        let moved = adapter.convert_packet(&p, 102).unwrap();
+        assert_eq!(moved.phase, InputPhaseV3::Move);
+        assert_eq!(moved.stroke_id, down.stroke_id);
+        assert!((moved.pressure_0_1 - 0.5).abs() < 0.001);
+        p.pkButtons.0 = 0;
+        p.pkNormalPressure = 0;
+        p.pkStatus = p
+            .pkStatus
+            .complement()
+            .iter()
+            .find(|flag| flag.bits() == WINTAB_PROXIMITY_STATUS_BIT)
+            .unwrap();
+        let up = adapter.convert_packet(&p, 103).unwrap();
+        assert_eq!(up.phase, InputPhaseV3::Up);
+        assert_eq!(up.stroke_id, down.stroke_id);
+        assert!(adapter.convert_packet(&p, 104).is_none());
+    }
 
     #[test]
     fn screen_pixels_mapper_preserves_virtual_screen_coordinates() {
