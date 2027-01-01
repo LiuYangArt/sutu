@@ -10,6 +10,7 @@ default = ["ora"]
 ora = ["dep:sutu-core-formats"]
 psd = ["dep:sutu-core-formats", "dep:sha2"]
 recovery = ["dep:rusqlite", "dep:sha2"]
+legacy-sutu = ["dep:rusqlite", "rusqlite/limits", "dep:sha2", "dep:serde_json", "dep:image", "dep:zstd"]
 
 [dependencies]
 sutu-native-engine = { path = "../sutu-native-engine" }
@@ -18,3 +19,7 @@ lz4_flex = "0.11"
 
 rusqlite = { version = "=0.31.0", default-features = false, features = ["bundled"], optional = true }
 sha2 = { version = "=0.10.9", optional = true }
+
+serde_json = { version = "1", optional = true }
+image = { version = "=0.25.9", default-features = false, features = ["png"], optional = true }
+zstd = { version = "=0.13.3", default-features = false, optional = true }

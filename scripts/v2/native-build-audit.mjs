@@ -97,6 +97,17 @@ if (process.argv.includes('--gpu-brush-assets')) {
   gpuInfo.gpuBrushAssetsFeatures = {gpu, db, sharedFormats: true, coldBrushAssets: true, parallelImport: false};
 }
 
+if (process.argv.includes('--legacy-sutu')) {
+  const tree = (features) => run('cargo', ['tree','--offline','--locked','-p','sutu-native-storage','--no-default-features','--features',features,'-e','normal','--prefix','none','-f','{p} features={f}']);
+  const graph = tree('legacy-sutu');
+  const required = ['zstd v0.13.3','zstd-safe v7.2.4','zstd-sys v2.0.16+zstd.1.5.7','image v0.25.9','rusqlite v0.31.0'];
+  if (required.some(value => !graph.includes(value)) || ['psd','ora','recovery'].some(feature => tree(feature).includes('zstd v'))) {
+    throw new Error('Unreviewed legacy Sutu decoder dependencies or leakage into another storage feature.');
+  }
+  if (/\b(tauri(?:-[\w-]+)?|webview2(?:-[\w-]+)?|wry) v/m.test(graph)) throw new Error('Legacy Sutu decoder acquired legacy host.');
+  gpuInfo.legacySutuFeatures = {zstd:'0.13.3',nativeCodec:'1.5.7',coldOnly:true};
+}
+
 const tracked = run('git', ['ls-files', '-z']).split('\0');
 if (tracked.some((p) => /^(target\/|crates\/sutu-(?:input|native-[^/]+)\/target\/)/.test(p))) {
   throw new Error('Native build output is tracked by Git.');

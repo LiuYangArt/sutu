@@ -18,3 +18,6 @@ pub use ora::*;
 
 #[cfg(feature = "recovery")]
 pub mod recovery;
+
+#[cfg(feature = "legacy-sutu")]
+pub mod legacy_sutu;
