@@ -13,12 +13,13 @@ use sutu_native_engine::{
 };
 
 const APP_ID: i64 = 0x53555452; // SUTR, distinct from legacy .sutu
-const VERSION: i64 = 5;
+const VERSION: i64 = 6;
+const BLEND_VERSION: i64 = 5;
 const READ_ONLY_VERSION: i64 = 3;
 const SELECTION_VERSION: i64 = 4;
 const SCHEMA: &str = r#"
 PRAGMA application_id=1398101074;
-PRAGMA user_version=5;
+PRAGMA user_version=6;
 CREATE TABLE recovery_head(
  singleton INTEGER PRIMARY KEY CHECK(singleton=1),
  document INTEGER NOT NULL, revision INTEGER NOT NULL,
@@ -34,7 +35,7 @@ CREATE TABLE recovery_manifest(
 ) STRICT;
 CREATE TABLE recovery_layer(
  layer INTEGER PRIMARY KEY, position INTEGER NOT NULL UNIQUE,
- name TEXT NOT NULL, opacity INTEGER NOT NULL, visible INTEGER NOT NULL, locked INTEGER NOT NULL, blend INTEGER NOT NULL CHECK(blend BETWEEN 0 AND 3)
+ name TEXT NOT NULL, opacity INTEGER NOT NULL, visible INTEGER NOT NULL, locked INTEGER NOT NULL, blend INTEGER NOT NULL CHECK(blend BETWEEN 0 AND 255)
 ) STRICT;
 CREATE TABLE recovery_tile(
  layer INTEGER NOT NULL, x INTEGER NOT NULL, y INTEGER NOT NULL,
@@ -46,7 +47,12 @@ CREATE TABLE recovery_tile(
 fn inspect(conn: &Connection) -> RecoveryResult<i64> {
     let app: i64 = conn.query_row("PRAGMA application_id", [], |r| r.get(0))?;
     let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    if app != APP_ID || !matches!(version, VERSION | SELECTION_VERSION | READ_ONLY_VERSION) {
+    if app != APP_ID
+        || !matches!(
+            version,
+            VERSION | BLEND_VERSION | SELECTION_VERSION | READ_ONLY_VERSION
+        )
+    {
         return Err(RecoveryError::Unsupported);
     }
     Ok(version)
@@ -166,7 +172,7 @@ fn manifest_digest(manifest: &LayerManifest, version: i64) -> [u8; 32] {
             u8::from(layer.visible),
             u8::from(layer.locked),
         ]);
-        if version == VERSION {
+        if version >= BLEND_VERSION {
             h.update([layer.blend.code()]);
         }
     }
@@ -206,7 +212,7 @@ fn read_manifest(conn: &Connection) -> RecoveryResult<Option<LayerManifest>> {
         }
         return Ok(None);
     };
-    let sql = if version == VERSION {
+    let sql = if version >= BLEND_VERSION {
         "SELECT layer,position,name,opacity,visible,locked,blend FROM recovery_layer ORDER BY position"
     } else {
         "SELECT layer,position,name,opacity,visible,locked FROM recovery_layer ORDER BY position"
@@ -234,8 +240,14 @@ fn read_manifest(conn: &Connection) -> RecoveryResult<Option<LayerManifest>> {
             id: layer_id(row.get(0)?)?,
             name: name.to_owned(),
             opacity: row.get(3)?,
-            blend: if version == VERSION {
-                LayerBlend::from_code(row.get(6)?).ok_or(RecoveryError::Corrupt)?
+            blend: if version >= BLEND_VERSION {
+                {
+                    let code: u8 = row.get(6)?;
+                    if version == BLEND_VERSION && code > 3 {
+                        return Err(RecoveryError::Corrupt);
+                    }
+                    LayerBlend::from_code(code).ok_or(RecoveryError::Corrupt)?
+                }
             } else {
                 LayerBlend::Normal
             },
@@ -424,7 +436,7 @@ impl RecoveryWriter {
         inspect(&conn)?;
         Ok(Self { conn, budget })
     }
-    /// Older native recovery is read-only input to a fresh v4 destination.
+    /// Older native recovery is read-only input to a fresh current-schema destination.
     /// Never alter an older schema in place or apply writer PRAGMAs to it.
     pub fn open(path: &Path, budget: RecoveryBudget) -> RecoveryResult<Self> {
         let check = connection(path, true)?;

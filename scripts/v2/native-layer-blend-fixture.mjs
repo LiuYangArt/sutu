@@ -29,8 +29,11 @@ const cases = [
   [[0.1,0.8,0.5,0.95], [0.4,0.9,0.2,0.0001], 1],
   [[0.1,0.8,0.5,0.95], [0.4,0.9,0.2,0.00011], 1],
   [[0.2,0.4,0.8,0], [0.2,0.4,0.8,0], 0.5],
+  [[0.249,0.25,0.251,1], [0.499,0.5,0.501,1], 1],
+  [[0.01,0.11,0.24,0.85], [0.6,0.9,1,0.7], 0.8],
+  [[0.75,0.25,0.42,0.9], [0.8,0.12,0.38,0.8], 0.6],
 ];
-const modes = ['normal','multiply','screen','overlay'];
+const modes = ['normal','multiply','screen','overlay','darken','lighten','difference','exclusion','hard-light','soft-light'];
 const lines = [
   '# Original layerBlendMath.ts SHA256(LF): '+createHash('sha256').update(source).digest('hex'),
   '# mode dst_straight_RGBA src_straight_RGBA opacity expected_premultiplied_RGBA',

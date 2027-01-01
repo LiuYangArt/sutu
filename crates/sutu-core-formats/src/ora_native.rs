@@ -208,6 +208,12 @@ fn layer(e: &BytesStart<'_>) -> Result<Layer> {
         "svg:multiply" => LayerBlend::Multiply,
         "svg:screen" => LayerBlend::Screen,
         "svg:overlay" => LayerBlend::Overlay,
+        "svg:darken" => LayerBlend::Darken,
+        "svg:lighten" => LayerBlend::Lighten,
+        "svg:difference" => LayerBlend::Difference,
+        "svg:exclusion" => LayerBlend::Exclusion,
+        "svg:hard-light" => LayerBlend::HardLight,
+        "svg:soft-light" => LayerBlend::SoftLight,
         _ => return Err(unsupported("layer blend mode")),
     };
     if extension(&mut a, "type", "raster")? != "raster"
@@ -567,7 +573,7 @@ mod tests {
         let files = [("data/a.png", png(2, 2, [1, 2, 3, 255]))];
         for xml in [
             r#"<image w="4" h="4"><stack><stack><layer src="data/a.png"/></stack></stack></image>"#,
-            r#"<image w="4" h="4"><stack><layer src="data/a.png" composite-op="svg:soft-light"/></stack></image>"#,
+            r#"<image w="4" h="4"><stack><layer src="data/a.png" composite-op="svg:hard-mix"/></stack></image>"#,
             r#"<image w="4" h="4"><stack><layer src="data/a.png" sutu:is-background="true"/></stack></image>"#,
             r#"<image w="4" h="4"><stack><layer src="data/a.png" opacity="0.5"/></stack></image>"#,
             r#"<image w="4" h="4"><stack><layer src="data/a.png" x="3"/></stack></image>"#,

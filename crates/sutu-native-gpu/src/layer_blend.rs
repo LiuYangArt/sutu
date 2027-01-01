@@ -91,12 +91,7 @@ impl BlendPipeline {
         {
             return Err("invalid or aliased layer blend tile inputs".into());
         }
-        let mode: u32 = match params.mode {
-            LayerBlend::Normal => 0,
-            LayerBlend::Multiply => 1,
-            LayerBlend::Screen => 2,
-            LayerBlend::Overlay => 3,
-        };
+        let mode = u32::from(params.mode.code());
         let bytes: Vec<u8> = [
             mode,
             params.opacity.to_bits(),

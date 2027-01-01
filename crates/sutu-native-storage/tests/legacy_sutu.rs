@@ -340,6 +340,12 @@ fn supported_legacy_layer_blend_exactly_maps_and_unknown_modes_remain_rejected()
         ("multiply", LayerBlend::Multiply),
         ("screen", LayerBlend::Screen),
         ("overlay", LayerBlend::Overlay),
+        ("darken", LayerBlend::Darken),
+        ("lighten", LayerBlend::Lighten),
+        ("difference", LayerBlend::Difference),
+        ("exclusion", LayerBlend::Exclusion),
+        ("hard-light", LayerBlend::HardLight),
+        ("soft-light", LayerBlend::SoftLight),
     ] {
         f.edit(&format!(
             "UPDATE canvas_layers SET blend_mode='{value}' WHERE layer_order=1"
@@ -366,7 +372,7 @@ fn supported_legacy_layer_blend_exactly_maps_and_unknown_modes_remain_rejected()
             .unwrap();
         output.write_all(&std::fs::read(&f.file).unwrap()).unwrap();
     }
-    f.edit("UPDATE canvas_layers SET blend_mode='soft-light' WHERE layer_order=1");
+    f.edit("UPDATE canvas_layers SET blend_mode='hard-mix' WHERE layer_order=1");
     assert!(extract_canvas(&f.file, "embedded", LegacyBudget::default())
         .unwrap()
         .native_manifest()

@@ -86,6 +86,12 @@ fn stack_xml(ora: &NativeRasterOra) -> Result<Vec<u8>> {
                 sutu_core_color::LayerBlend::Multiply => "svg:multiply",
                 sutu_core_color::LayerBlend::Screen => "svg:screen",
                 sutu_core_color::LayerBlend::Overlay => "svg:overlay",
+                sutu_core_color::LayerBlend::Darken => "svg:darken",
+                sutu_core_color::LayerBlend::Lighten => "svg:lighten",
+                sutu_core_color::LayerBlend::Difference => "svg:difference",
+                sutu_core_color::LayerBlend::Exclusion => "svg:exclusion",
+                sutu_core_color::LayerBlend::HardLight => "svg:hard-light",
+                sutu_core_color::LayerBlend::SoftLight => "svg:soft-light",
             },
         ));
         layer.push_attribute(("sutu:id", id.as_str()));
@@ -224,6 +230,12 @@ mod tests {
             (sutu_core_color::LayerBlend::Multiply, [127, 0, 0, 255]),
             (sutu_core_color::LayerBlend::Screen, [255, 0, 128, 255]),
             (sutu_core_color::LayerBlend::Overlay, [255, 0, 0, 255]),
+            (sutu_core_color::LayerBlend::Darken, [127, 0, 0, 255]),
+            (sutu_core_color::LayerBlend::Lighten, [255, 0, 128, 255]),
+            (sutu_core_color::LayerBlend::Difference, [255, 0, 128, 255]),
+            (sutu_core_color::LayerBlend::Exclusion, [255, 0, 128, 255]),
+            (sutu_core_color::LayerBlend::HardLight, [127, 0, 128, 255]),
+            (sutu_core_color::LayerBlend::SoftLight, [255, 0, 0, 255]),
         ] {
             let mut mixed = ora.clone();
             mixed.layers[1].blend = mode;

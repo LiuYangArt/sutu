@@ -105,6 +105,12 @@ fn show_state(panel: &Panel, state: &HostState) {
             sutu_native_protocol::PanelBlendMode::Multiply => 1,
             sutu_native_protocol::PanelBlendMode::Screen => 2,
             sutu_native_protocol::PanelBlendMode::Overlay => 3,
+            sutu_native_protocol::PanelBlendMode::Darken => 4,
+            sutu_native_protocol::PanelBlendMode::Lighten => 5,
+            sutu_native_protocol::PanelBlendMode::Difference => 6,
+            sutu_native_protocol::PanelBlendMode::Exclusion => 7,
+            sutu_native_protocol::PanelBlendMode::HardLight => 8,
+            sutu_native_protocol::PanelBlendMode::SoftLight => 9,
         }));
         panel.set_layer_rows(ModelRc::new(VecModel::from(rows)));
         panel.set_layer_state_token(token.into());
@@ -325,7 +331,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // The menu's captured document/layer identity must survive neither
         // a replaced token nor an active-layer switch while the menu is open.
         tap(w, 150., 564.);
-        let p = LogicalPosition::new(150., 500.);
+        let p = LogicalPosition::new(150., 332.);
         w.dispatch_event(WindowEvent::PointerMoved { position: p });
         w.dispatch_event(WindowEvent::PointerPressed {
             position: p,
@@ -342,7 +348,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         show_state(&panel, &state.borrow());
         tap(w, 150., 564.);
-        tap(w, 150., 500.); // Screen
+        tap(w, 150., 332.); // Screen
         if panel.get_active_layer_blend() != 2 {
             return Err(format!(
                 "actual layer Blend Select failed: {}",

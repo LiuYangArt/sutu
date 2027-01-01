@@ -1,4 +1,4 @@
-//! Native hidden recovery-open acceptance. The source is a real SUTR v4
+//! Native hidden recovery-open acceptance. The source is a real current-schema SUTR
 //! fixture; prove the new application uses its complete root and writes only
 //! to a new independent recovery store.
 use super::{
@@ -184,7 +184,7 @@ pub(super) fn run() -> Result<()> {
         if affected == 0 {
             return Err("recovered selection produced no pixels".into());
         }
-        println!("PASS actual SUTR v4 restored selection rev10: {affected} new pixels constrained to hard rectangle, original source untouched");
+        println!("PASS actual SUTR restored selection rev10: {affected} new pixels constrained to hard rectangle, original source untouched");
         if std::fs::read(&source)? != source_bytes
             || read_recovery(&source, budget)?.as_ref() != Some(&image)
         {

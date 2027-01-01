@@ -150,7 +150,7 @@ pub fn run() -> Result<()> {
 
     tap(w, 190., 508.);
     // Menu is above the trigger: Normal, Multiply, Screen, Overlay.
-    tap(w, 190., 444.);
+    tap(w, 190., 276.);
     if gallery.get_sample_blend() != 2 {
         return Err(format!(
             "actual gallery Select mouse choice failed: {}",
@@ -159,17 +159,17 @@ pub fn run() -> Result<()> {
         .into());
     }
     tap(w, 190., 508.);
-    pointer(w, 280., 416., None);
+    pointer(w, 280., 248., None);
     let image = w.take_snapshot()?;
     let rgb = |x: usize, y: usize| {
         let p = image.as_slice()[y * image.width() as usize + x];
         [p.r, p.g, p.b]
     };
-    if rgb(280, 416) != [65, 65, 65] || rgb(280, 444) != [36, 36, 36] {
+    if rgb(280, 248) != [65, 65, 65] || rgb(280, 276) != [36, 36, 36] {
         return Err(format!(
             "menu hover must be single neutral grey, got {:?} / {:?}",
-            rgb(280, 416),
-            rgb(280, 444)
+            rgb(280, 248),
+            rgb(280, 276)
         )
         .into());
     }
@@ -195,26 +195,33 @@ pub fn run() -> Result<()> {
     }
     // All four choices, no duplicate commits, and disabling a held menu.
     tap(w, 190., 508.);
-    tap(w, 190., 388.);
+    tap(w, 190., 220.);
     if gallery.get_sample_blend() != 0 {
         return Err("Select Normal choice failed".into());
     }
     tap(w, 190., 508.);
-    tap(w, 190., 416.);
+    tap(w, 190., 248.);
     if gallery.get_sample_blend() != 1 {
         return Err("Select Multiply choice failed".into());
     }
     tap(w, 190., 508.);
-    pointer(w, 190., 444., Some(true));
+    pointer(w, 190., 276., Some(true));
     gallery.set_layer_controls_enabled(false);
     slint::platform::update_timers_and_animations();
-    pointer(w, 190., 444., Some(false));
+    pointer(w, 190., 276., Some(false));
     tap(w, 190., 508.);
-    tap(w, 190., 472.);
+    tap(w, 190., 304.);
     if gallery.get_sample_blend() != 1 {
         return Err("disabled or retired menu committed".into());
     }
     gallery.set_layer_controls_enabled(true);
+    for index in 4..10 {
+        tap(w, 190., 508.);
+        tap(w, 190., 220. + index as f32 * 28.);
+        if gallery.get_sample_blend() != index {
+            return Err(format!("Select expanded mode {index} failed").into());
+        }
+    }
     gallery.hide()?;
 
     let panel = Panel::new()?;

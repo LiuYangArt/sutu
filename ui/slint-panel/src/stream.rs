@@ -325,6 +325,12 @@ pub(crate) fn layer_action(
                         1 => PanelBlendMode::Multiply,
                         2 => PanelBlendMode::Screen,
                         3 => PanelBlendMode::Overlay,
+                        4 => PanelBlendMode::Darken,
+                        5 => PanelBlendMode::Lighten,
+                        6 => PanelBlendMode::Difference,
+                        7 => PanelBlendMode::Exclusion,
+                        8 => PanelBlendMode::HardLight,
+                        9 => PanelBlendMode::SoftLight,
                         _ => return None,
                     },
                 },
@@ -576,14 +582,14 @@ pub fn run_stream_probe(layer_probe: bool) -> Result<()> {
             && (45..=55).contains(&panel.get_active_layer_opacity())
         {
             super::tap(panel.window(), 150., 564.);
-            super::tap(panel.window(), 150., 500.);
+            super::tap(panel.window(), 150., 528.);
             stage = 3;
         } else if ready
             && stage == base_stage
             && matches!(panel.get_brush_size(), 16 | 20)
             && (!layer_probe
                 || ((45..=55).contains(&panel.get_active_layer_opacity())
-                    && panel.get_active_layer_blend() == 2))
+                    && panel.get_active_layer_blend() == 9))
         {
             super::tap(panel.window(), 225., 57.);
             stage = base_stage + 1;

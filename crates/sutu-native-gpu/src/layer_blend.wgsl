@@ -23,6 +23,15 @@ fn overlap(d:vec3<f32>,s:vec3<f32>)->vec3<f32>{
         case 1u: {return d*s;}
         case 2u: {return vec3<f32>(1.0)-(vec3<f32>(1.0)-d)*(vec3<f32>(1.0)-s);}
         case 3u: {return select(1.0-2.0*(1.0-d)*(1.0-s),2.0*d*s,d<vec3<f32>(0.5));}
+        case 4u: {return min(d,s);}
+        case 5u: {return max(d,s);}
+        case 6u: {return abs(d-s);}
+        case 7u: {return d+s-2.0*d*s;}
+        case 8u: {return select(1.0-2.0*(1.0-d)*(1.0-s),2.0*d*s,s<vec3<f32>(0.5));}
+        case 9u: {
+            let g=select(((16.0*d-12.0)*d+4.0)*d,sqrt(d),d>vec3<f32>(0.25));
+            return select(d+(2.0*s-1.0)*(g-d),d-(1.0-2.0*s)*d*(1.0-d),s<=vec3<f32>(0.5));
+        }
         default: {return s;}
     }
 }

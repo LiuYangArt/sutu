@@ -27,6 +27,12 @@ pub enum PanelBlendMode {
     Multiply,
     Screen,
     Overlay,
+    Darken,
+    Lighten,
+    Difference,
+    Exclusion,
+    HardLight,
+    SoftLight,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -261,6 +267,12 @@ mod blend_tests {
             (PanelBlendMode::Multiply, "multiply"),
             (PanelBlendMode::Screen, "screen"),
             (PanelBlendMode::Overlay, "overlay"),
+            (PanelBlendMode::Darken, "darken"),
+            (PanelBlendMode::Lighten, "lighten"),
+            (PanelBlendMode::Difference, "difference"),
+            (PanelBlendMode::Exclusion, "exclusion"),
+            (PanelBlendMode::HardLight, "hard_light"),
+            (PanelBlendMode::SoftLight, "soft_light"),
         ] {
             let edit = PanelLayerEdit::Blend { value: mode };
             let json = serde_json::to_string(&edit).unwrap();
@@ -268,7 +280,7 @@ mod blend_tests {
             assert_eq!(serde_json::from_str::<PanelLayerEdit>(&json).unwrap(), edit);
         }
         assert!(serde_json::from_str::<PanelLayerEdit>(
-            r#"{"operation":"blend","value":"soft_light"}"#
+            r#"{"operation":"blend","value":"hard_mix"}"#
         )
         .is_err());
         let row = serde_json::from_str::<PanelLayer>(

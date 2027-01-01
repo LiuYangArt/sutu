@@ -108,7 +108,7 @@ pub fn run_gpu_layer_blend_probe() -> Result<()> {
     if let Some(e) = crate::executor::await_native(scope.pop()) {
         return Err(e.into());
     }
-    if count != 48 || gpu.available_tiles() != 5 {
+    if count != 150 || gpu.available_tiles() != 5 {
         return Err("fixture or scratch budget mismatch".into());
     }
     println!("PASS actual GPU layer blend independent kernel cases={count} channels={channels} exact_bits={exact} max_abs_error={max_error:.8}; partial outside zero, immutable sources, alias/origin rejected, budget restored; not display integration");

@@ -50,9 +50,9 @@ pub(crate) fn persisted_fixture(
     let mut writer = RecoveryWriter::create(&path, budget)?;
     writer.checkpoint(None, image)?;
     drop(writer);
-    let saved = read_recovery(&path, budget)?.ok_or("fresh v5 checkpoint absent")?;
+    let saved = read_recovery(&path, budget)?.ok_or("fresh v6 checkpoint absent")?;
     if &saved != image {
-        return Err("fresh v5 checkpoint lost blend manifest or F16 pixels".into());
+        return Err("fresh v6 checkpoint lost blend manifest or F16 pixels".into());
     }
     Ok(saved)
 }
@@ -340,7 +340,7 @@ fn verify_layered_recovery(gpu: &Executor, fresh: &Executor, budget: RecoveryBud
     if new.get() != saved.manifest.next_layer || new.get() <= retired.get() {
         return Err("retired layer identity reused".into());
     }
-    println!("PASS actual layered F16 SQLite v3 recovery: exact {} tiles {} bytes, same-coordinate layer keys distinct, async tile staging exact, metadata-only delta, new GPU device and continuation exact, retired identity protected",saved.tiles.len(),saved.tiles.values().map(Vec::len).sum::<usize>());
+    println!("PASS actual layered F16 SQLite recovery: exact {} tiles {} bytes, same-coordinate layer keys distinct, async tile staging exact, metadata-only delta, new GPU device and continuation exact, retired identity protected",saved.tiles.len(),saved.tiles.values().map(Vec::len).sum::<usize>());
     Ok(())
 }
 

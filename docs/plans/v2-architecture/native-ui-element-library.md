@@ -164,3 +164,5 @@
 
 - Draft06 菜单 token 实际迁移共享 SutuSelect：trigger/popup 同 R10、4px inset、row R6、灰 #414141 唯一 hover 或键盘导航项，无已选色块；trigger 显示权威值。PopupWindow 支持上下布局、外部点击/Esc 取消、键盘上下与 Enter/Space 提交、可访问 combobox/list。菜单仅在 host enabled 且 identity 仍匹配时提交；值/选项/身份更新或 disabled 取消，不另存应用状态。LayerPanel 与 Dev Mode ElementGallery 引用同一组件，展厅假数据不进文档。
 - 真实 Slint 软件窗口像素快照验证当前 Screen 已选时，Multiply hover 为 RGB(65,65,65)，Screen 行为容器 RGB(36,36,36)，无重复选中高亮；四种菜单项真实点击、keyboard/Esc、外部点击、禁用中断均通过。实际独立 panel 进程 held menu item 期间修改 identity 后 release 不产生错误请求。生产 LayerPanel 只公开已验证的 Normal/Multiply/Screen/Overlay，owner revision/lease 与历史/恢复见 Round62。其他 Menu / Context Menu / Safe Triangle、Dock/PanelShell 与专用工具仍待落地。
+
+- Round 63：LayerPanel Select 已开放十种原版支持的图层混合模式，十项实际点击和共享样式/取消验证通过；更多模式需要统一滚动与键盘定位，并保留选中语义。不扩展笔刷颜料混合，亦不修改旧版 UI。

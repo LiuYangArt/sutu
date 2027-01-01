@@ -591,7 +591,7 @@ fn v3_manifest_without_pixel_selection_is_read_only_compatible() {
     let original = image(7, 0x38, TileEncoding::GpuRgba16fPremultiplied);
     // Reproduce the previous exact v3 schema and digest independently of the
     // v4 writer. The source is opened read-only, not migrated in place.
-    let old_schema=SCHEMA.replace("PRAGMA user_version=5;","PRAGMA user_version=3;").replace(", blend INTEGER NOT NULL CHECK(blend BETWEEN 0 AND 3)","").replace(" selection_kind INTEGER NOT NULL, selection_revision INTEGER NOT NULL,\n x0 INTEGER NOT NULL, y0 INTEGER NOT NULL, x1 INTEGER NOT NULL, y1 INTEGER NOT NULL,\n","");
+    let old_schema=SCHEMA.replace("PRAGMA user_version=6;","PRAGMA user_version=3;").replace(", blend INTEGER NOT NULL CHECK(blend BETWEEN 0 AND 255)","").replace(" selection_kind INTEGER NOT NULL, selection_revision INTEGER NOT NULL,\n x0 INTEGER NOT NULL, y0 INTEGER NOT NULL, x1 INTEGER NOT NULL, y1 INTEGER NOT NULL,\n","");
     let c = Connection::open(&path).unwrap();
     c.execute_batch(&old_schema).unwrap();
     c.execute(
@@ -626,7 +626,7 @@ fn v3_manifest_without_pixel_selection_is_read_only_compatible() {
 }
 
 #[test]
-fn v5_blend_only_delta_is_durable_and_digest_protected() {
+fn v6_blend_only_delta_is_durable_and_digest_protected() {
     let scratch = Scratch::new();
     let path = scratch.db();
     let budget = RecoveryBudget::default();
@@ -635,7 +635,7 @@ fn v5_blend_only_delta_is_durable_and_digest_protected() {
     writer.checkpoint(None, &first).unwrap();
     let mut after = first.clone();
     after.head.revision = 8;
-    after.manifest.layers[0].blend = LayerBlend::Multiply;
+    after.manifest.layers[0].blend = LayerBlend::SoftLight;
     let delta = RecoveryDelta::between(&first, &after, budget).unwrap();
     assert!(delta.changes.is_empty());
     writer.append(&delta).unwrap();
@@ -662,8 +662,11 @@ fn v4_selection_manifest_is_read_only_compatible_and_defaults_normal() {
         revision: 7,
     };
     let old_schema = SCHEMA
-        .replace("PRAGMA user_version=5;", "PRAGMA user_version=4;")
-        .replace(", blend INTEGER NOT NULL CHECK(blend BETWEEN 0 AND 3)", "");
+        .replace("PRAGMA user_version=6;", "PRAGMA user_version=4;")
+        .replace(
+            ", blend INTEGER NOT NULL CHECK(blend BETWEEN 0 AND 255)",
+            "",
+        );
     let c = Connection::open(&path).unwrap();
     c.execute_batch(&old_schema).unwrap();
     c.execute(
@@ -695,4 +698,80 @@ fn v4_selection_manifest_is_read_only_compatible_and_defaults_normal() {
     let mut writer = RecoveryWriter::create(&fresh.db(), budget).unwrap();
     writer.checkpoint(None, &original).unwrap();
     assert_eq!(writer.load().unwrap(), Some(original));
+}
+
+#[test]
+fn v5_blend_manifest_is_read_only_compatible_and_v6_rejects_unknown_modes() {
+    let scratch = Scratch::new();
+    let path = scratch.db();
+    let budget = RecoveryBudget::default();
+    let mut original = image(7, 0x38, TileEncoding::GpuRgba16fPremultiplied);
+    original.manifest.layers[0].blend = LayerBlend::Screen;
+    let old_schema = SCHEMA
+        .replace("PRAGMA user_version=6;", "PRAGMA user_version=5;")
+        .replace(
+            "CHECK(blend BETWEEN 0 AND 255)",
+            "CHECK(blend BETWEEN 0 AND 3)",
+        );
+    let c = Connection::open(&path).unwrap();
+    c.execute_batch(&old_schema).unwrap();
+    save_manifest(&c, &original.manifest).unwrap();
+    for (&key, raw) in &original.tiles {
+        save_tile(&c, key, raw).unwrap();
+    }
+    save_head(&c, original.head).unwrap();
+    drop(c);
+    let before = fs::read(&path).unwrap();
+    assert_eq!(
+        read_recovery(&path, budget).unwrap(),
+        Some(original.clone())
+    );
+    assert!(matches!(
+        RecoveryWriter::open(&path, budget),
+        Err(RecoveryError::Unsupported)
+    ));
+    assert_eq!(fs::read(&path).unwrap(), before);
+    let fresh = Scratch::new();
+    let mut writer = RecoveryWriter::create(&fresh.db(), budget).unwrap();
+    writer.checkpoint(None, &original).unwrap();
+    assert_eq!(writer.load().unwrap(), Some(original));
+    drop(writer);
+    let c = Connection::open(fresh.db()).unwrap();
+    c.execute("UPDATE recovery_layer SET blend=254", [])
+        .unwrap();
+    drop(c);
+    assert!(matches!(
+        read_recovery(&fresh.db(), budget),
+        Err(RecoveryError::Corrupt)
+    ));
+}
+
+#[test]
+#[ignore = "requires an actual earlier v5 recovery proof file"]
+fn actual_v5_recovery_file_opens_read_only_and_copies_to_v6() {
+    let path = std::path::PathBuf::from(std::env::var_os("SUTU_V5_RECOVERY_PROOF").unwrap());
+    let budget = RecoveryBudget::default();
+    let before = fs::read(&path).unwrap();
+    let conn = connection(&path, true).unwrap();
+    assert_eq!(inspect(&conn).unwrap(), BLEND_VERSION);
+    drop(conn);
+    let image = read_recovery(&path, budget).unwrap().unwrap();
+    assert_eq!(image.head.revision, 2);
+    assert_eq!(image.head.profile.dpi(), 180);
+    assert_eq!(image.manifest.layers.len(), 2);
+    assert_eq!(image.manifest.layers[1].blend, LayerBlend::Multiply);
+    assert_eq!(image.tiles.values().map(Vec::len).sum::<usize>(), 2097152);
+    assert!(matches!(
+        RecoveryWriter::open(&path, budget),
+        Err(RecoveryError::Unsupported)
+    ));
+    assert_eq!(fs::read(&path).unwrap(), before);
+    let fresh = Scratch::new();
+    let mut writer = RecoveryWriter::create(&fresh.db(), budget).unwrap();
+    writer.checkpoint(None, &image).unwrap();
+    assert_eq!(writer.load().unwrap(), Some(image));
+    drop(writer);
+    let conn = connection(&fresh.db(), true).unwrap();
+    assert_eq!(inspect(&conn).unwrap(), VERSION);
+    assert_eq!(fs::read(&path).unwrap(), before);
 }

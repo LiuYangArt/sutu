@@ -6,6 +6,12 @@ pub enum LayerBlend {
     Multiply = 1,
     Screen = 2,
     Overlay = 3,
+    Darken = 4,
+    Lighten = 5,
+    Difference = 6,
+    Exclusion = 7,
+    HardLight = 8,
+    SoftLight = 9,
 }
 impl LayerBlend {
     pub const fn code(self) -> u8 {
@@ -17,6 +23,12 @@ impl LayerBlend {
             1 => Some(Self::Multiply),
             2 => Some(Self::Screen),
             3 => Some(Self::Overlay),
+            4 => Some(Self::Darken),
+            5 => Some(Self::Lighten),
+            6 => Some(Self::Difference),
+            7 => Some(Self::Exclusion),
+            8 => Some(Self::HardLight),
+            9 => Some(Self::SoftLight),
             _ => None,
         }
     }
@@ -26,6 +38,12 @@ impl LayerBlend {
             Self::Multiply => "multiply",
             Self::Screen => "screen",
             Self::Overlay => "overlay",
+            Self::Darken => "darken",
+            Self::Lighten => "lighten",
+            Self::Difference => "difference",
+            Self::Exclusion => "exclusion",
+            Self::HardLight => "hard-light",
+            Self::SoftLight => "soft-light",
         }
     }
     pub fn parse(value: &str) -> Option<Self> {
@@ -34,6 +52,12 @@ impl LayerBlend {
             "multiply" => Some(Self::Multiply),
             "screen" => Some(Self::Screen),
             "overlay" => Some(Self::Overlay),
+            "darken" => Some(Self::Darken),
+            "lighten" => Some(Self::Lighten),
+            "difference" => Some(Self::Difference),
+            "exclusion" => Some(Self::Exclusion),
+            "hard-light" => Some(Self::HardLight),
+            "soft-light" => Some(Self::SoftLight),
             _ => None,
         }
     }
@@ -44,6 +68,21 @@ impl LayerBlend {
             Self::Screen => 1. - (1. - dst) * (1. - src),
             Self::Overlay if dst < 0.5 => 2. * dst * src,
             Self::Overlay => 1. - 2. * (1. - dst) * (1. - src),
+            Self::Darken => dst.min(src),
+            Self::Lighten => dst.max(src),
+            Self::Difference => (dst - src).abs(),
+            Self::Exclusion => dst + src - 2. * dst * src,
+            Self::HardLight if src < 0.5 => 2. * dst * src,
+            Self::HardLight => 1. - 2. * (1. - dst) * (1. - src),
+            Self::SoftLight if src <= 0.5 => dst - (1. - 2. * src) * dst * (1. - dst),
+            Self::SoftLight => {
+                let g = if dst > 0.25 {
+                    dst.sqrt()
+                } else {
+                    ((16. * dst - 12.) * dst + 4.) * dst
+                };
+                dst + (2. * src - 1.) * (g - dst)
+            }
         }
     }
 }
@@ -160,7 +199,7 @@ mod tests {
             }
             count += 1;
         }
-        assert_eq!(count, 48);
+        assert_eq!(count, 150);
         assert_eq!(LayerBlend::parse("unsupported"), None);
     }
 }
