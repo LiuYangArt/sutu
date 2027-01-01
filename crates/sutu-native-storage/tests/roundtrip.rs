@@ -1,3 +1,4 @@
+#![cfg(feature = "ora")]
 use std::fs;
 use sutu_native_engine::*;
 use sutu_native_storage::*;

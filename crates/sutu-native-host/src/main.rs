@@ -1,7 +1,13 @@
 #[cfg(all(windows, feature = "gpu-runtime"))]
 mod gpu_host_probe;
+#[cfg(all(windows, feature = "gpu-recovery"))]
+mod gpu_recovery_worker_probe;
 mod panel_probe;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(all(windows, feature = "gpu-recovery"))]
+    if std::env::args().nth(1).as_deref() == Some("--gpu-recovery-worker-probe") {
+        return gpu_recovery_worker_probe::run();
+    }
     #[cfg(all(windows, feature = "gpu-recovery"))]
     if std::env::args().nth(1).as_deref() == Some("--gpu-recovery-probe") {
         return sutu_native_gpu::run_gpu_recovery_probe();

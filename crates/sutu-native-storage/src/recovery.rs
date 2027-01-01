@@ -6,3 +6,6 @@ pub use model::{
     TileEncoding,
 };
 pub use sqlite::{read_recovery, RecoveryWriter};
+
+mod worker;
+pub use worker::{DispatchError, RecoveryStoreEvent, RecoveryStoreReceipt, RecoveryStoreWorker};

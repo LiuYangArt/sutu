@@ -990,6 +990,7 @@ dependencies = [
  "sutu-native-engine",
  "sutu-native-gpu",
  "sutu-native-protocol",
+ "sutu-native-storage",
  "windows 0.56.0",
 ]
 

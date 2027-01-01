@@ -79,6 +79,27 @@ pub fn run_gpu_recovery_probe() -> Result<()> {
     )?;
     let start = Instant::now();
     let first = capture(&gpu, &e.snapshot(), budget)?;
+    let mut async_task = crate::recovery_capture::CaptureTask::new(
+        &gpu,
+        crate::recovery_capture::RecoveryCaptureRequest {
+            id: 1,
+            root: e.snapshot(),
+            budget,
+        },
+    )?;
+    let deadline = Instant::now() + std::time::Duration::from_secs(30);
+    let staged = loop {
+        if let Some(image) = async_task.step(&gpu)? {
+            break image;
+        }
+        if Instant::now() > deadline {
+            return Err("staging comparison timed out".into());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1)); // diagnostic only
+    };
+    if staged != first {
+        return Err("asynchronous exact F16 staging differs from blocking cold reference".into());
+    }
     let capture_ms = start.elapsed().as_secs_f64() * 1000.;
     if first.tiles.len() < 2 {
         return Err("sparse cross-tile recovery fixture absent".into());
@@ -151,6 +172,6 @@ pub fn run_gpu_recovery_probe() -> Result<()> {
         return Err("continued GPU painting after recovery differs".into());
     }
     let bytes = second.tiles.values().map(Vec::len).sum::<usize>();
-    println!("PASS GPU F16 SQLite recovery adapter={:?} restored_adapter={:?} durable_rev=2 exact_raw_bytes={bytes} tiles={} changed_tiles={} fresh_document=8 old_identity_rejected=true foreign_device_rejected=true continued_rev=3 exact=true capture_ms={capture_ms:.3} checkpoint_ms={checkpoint_ms:.3} delta_ms={delta_ms:.3} read_ms={read_ms:.3} restore_ms={restore_ms:.3} cold_diagnostic_only=true physical_pen=false visible_present=false",gpu.info.name,fresh.info.name,second.tiles.len(),delta.changes.len());
+    println!("PASS GPU F16 SQLite recovery adapter={:?} restored_adapter={:?} durable_rev=2 exact_raw_bytes={bytes} tiles={} changed_tiles={} fresh_document=8 old_identity_rejected=true foreign_device_rejected=true continued_rev=3 exact=true async_staging_exact=true capture_ms={capture_ms:.3} checkpoint_ms={checkpoint_ms:.3} delta_ms={delta_ms:.3} read_ms={read_ms:.3} restore_ms={restore_ms:.3} cold_diagnostic_only=true physical_pen=false visible_present=false",gpu.info.name,fresh.info.name,second.tiles.len(),delta.changes.len());
     Ok(())
 }

@@ -14,3 +14,6 @@ pub use panel::{
     parse_panel_request, HostState, PanelAction, PanelError, PanelReply, PanelRequest,
 };
 pub use session::{HostError, HostSession};
+
+mod durability;
+pub use durability::{Durability, DurabilityError, DurabilityStatus, RecoveryToken, SaveToken};

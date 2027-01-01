@@ -1,3 +1,5 @@
+#[cfg(feature = "recovery-runtime")]
+use crate::recovery_capture::{CaptureTask, RecoveryCaptureCompletion, RecoveryCaptureRequest};
 use crate::{
     document::{cold_rgba8, execute, GpuTile},
     executor::Executor,
@@ -25,6 +27,8 @@ enum Command {
     Render(Job<GpuTile>),
     Preview(PreviewWork<GpuTile>),
     Frame(FrameRequest),
+    #[cfg(feature = "recovery-runtime")]
+    Capture(RecoveryCaptureRequest),
     // Deliberate cold validation path. No panel or live input calls this.
     Readback(
         Snapshot<GpuTile>,
@@ -49,6 +53,12 @@ pub struct GpuWorker {
     rx: Receiver<GpuCompletion>,
     preview_rx: Receiver<GpuPreviewCompletion>,
     frame_rx: Receiver<GpuFrameCompletion>,
+    #[cfg(feature = "recovery-runtime")]
+    capture_rx: Receiver<RecoveryCaptureCompletion>,
+    #[cfg(feature = "recovery-runtime")]
+    capture_pending: Cell<bool>,
+    #[cfg(feature = "recovery-runtime")]
+    last_capture_id: Cell<u64>,
     ready: Option<Receiver<std::result::Result<(), String>>>,
     frame_epoch: Arc<AtomicU64>,
     frame_pending: Cell<bool>,
@@ -92,7 +102,13 @@ impl GpuWorker {
         wakeup: impl Fn() -> bool + Send + 'static,
     ) -> std::result::Result<Self, Box<dyn std::error::Error>> {
         // Reserve one queued edit, preview and display; none may consume another slot.
-        let (tx, jobs) = mpsc::sync_channel(3);
+        let (tx, jobs) = mpsc::sync_channel(if cfg!(feature = "recovery-runtime") {
+            4
+        } else {
+            3
+        });
+        #[cfg(feature = "recovery-runtime")]
+        let (capture_results, capture_rx) = mpsc::sync_channel(1);
         let (frame_results, frame_rx) = mpsc::sync_channel(1);
         let frame_epoch = Arc::new(AtomicU64::new(0));
         let latest = frame_epoch.clone();
@@ -125,7 +141,46 @@ impl GpuWorker {
                         return;
                     }
                 };
-                while let Ok(command) = jobs.recv() {
+                #[cfg(feature = "recovery-runtime")]
+                let mut capture: Option<CaptureTask> = None;
+                loop {
+                    #[cfg(feature = "recovery-runtime")]
+                    let command = if capture.is_some() {
+                        match jobs.recv_timeout(Duration::from_millis(2)) {
+                            Ok(command) => command,
+                            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                                let task = capture.as_mut().expect("capture present");
+                                let completed = match task.step(&gpu) {
+                                    Ok(None) => None,
+                                    Ok(Some(image)) => Some(Ok(image)),
+                                    Err(error) => Some(Err(error.to_string())),
+                                };
+                                if let Some(result) = completed {
+                                    let key = task.key();
+                                    capture.take();
+                                    if capture_results
+                                        .try_send(RecoveryCaptureCompletion { key, result })
+                                        .is_err()
+                                        || !wakeup()
+                                    {
+                                        break;
+                                    }
+                                }
+                                continue;
+                            }
+                        }
+                    } else {
+                        match jobs.recv() {
+                            Ok(command) => command,
+                            Err(_) => break,
+                        }
+                    };
+                    #[cfg(not(feature = "recovery-runtime"))]
+                    let command = match jobs.recv() {
+                        Ok(command) => command,
+                        Err(_) => break,
+                    };
                     match command {
                         Command::Render(job) => {
                             let ticket = job.ticket();
@@ -159,6 +214,28 @@ impl GpuWorker {
                                 break;
                             }
                         }
+                        #[cfg(feature = "recovery-runtime")]
+                        Command::Capture(request) => {
+                            let key = request.key();
+                            if capture.is_some() {
+                                break;
+                            }
+                            match CaptureTask::new(&gpu, request) {
+                                Ok(task) => capture = Some(task),
+                                Err(error) => {
+                                    if capture_results
+                                        .try_send(RecoveryCaptureCompletion {
+                                            key,
+                                            result: Err(error.to_string()),
+                                        })
+                                        .is_err()
+                                        || !wakeup()
+                                    {
+                                        break;
+                                    }
+                                }
+                            }
+                        }
                         Command::Readback(snapshot, reply) => {
                             let _ =
                                 reply.send(cold_rgba8(&gpu, &snapshot).map_err(|e| e.to_string()));
@@ -172,6 +249,12 @@ impl GpuWorker {
             rx,
             preview_rx,
             frame_rx,
+            #[cfg(feature = "recovery-runtime")]
+            capture_rx,
+            #[cfg(feature = "recovery-runtime")]
+            capture_pending: Cell::new(false),
+            #[cfg(feature = "recovery-runtime")]
+            last_capture_id: Cell::new(0),
             ready: Some(ready),
             frame_epoch,
             frame_pending: Cell::new(false),
@@ -231,6 +314,34 @@ impl GpuWorker {
             Err(TryRecvError::Disconnected) => Err(EngineError::DeviceLost),
         }
     }
+    /// Request a snapshot only. Copies/maps advance on worker idle ticks, never
+    /// wait on the window owner or consume an interactive job slot.
+    #[cfg(feature = "recovery-runtime")]
+    pub fn dispatch_capture(&self, request: RecoveryCaptureRequest) -> Result<()> {
+        if self.capture_pending.get() {
+            return Err(EngineError::Busy);
+        }
+        if request.id <= self.last_capture_id.get() {
+            return Err(EngineError::RevisionConflict);
+        }
+        let id = request.id;
+        self.send(Command::Capture(request))?;
+        self.last_capture_id.set(id);
+        self.capture_pending.set(true);
+        Ok(())
+    }
+    #[cfg(feature = "recovery-runtime")]
+    pub fn poll_capture(&self) -> Result<Option<RecoveryCaptureCompletion>> {
+        match self.capture_rx.try_recv() {
+            Ok(value) => {
+                self.capture_pending.set(false);
+                Ok(Some(value))
+            }
+            Err(TryRecvError::Empty) => Ok(None),
+            Err(TryRecvError::Disconnected) => Err(EngineError::DeviceLost),
+        }
+    }
+
     pub fn begin_shutdown(&mut self) {
         let _ = self.reserve_frame_epoch();
         self.tx.take();
@@ -289,6 +400,10 @@ impl GpuWorker {
     ) -> std::result::Result<Vec<u8>, Box<dyn std::error::Error>> {
         if self.edit_pending.get() || self.preview_pending.get() || self.frame_pending.get() {
             return Err("worker has pending GPU results".into());
+        }
+        #[cfg(feature = "recovery-runtime")]
+        if self.capture_pending.get() {
+            return Err("worker has pending recovery capture".into());
         }
         let (send, receive) = mpsc::sync_channel(1);
         self.tx

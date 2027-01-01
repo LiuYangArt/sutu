@@ -17,8 +17,13 @@ windows = { version = "0.56", features = ["Win32_Foundation", "Win32_UI_Input_Po
 [features]
 default = []
 gpu-runtime = ["dep:sutu-native-gpu", "sutu-native-gpu/runtime"]
-gpu-recovery = ["gpu-runtime", "sutu-native-gpu/recovery-runtime"]
+gpu-recovery = ["gpu-runtime", "sutu-native-gpu/recovery-runtime", "dep:sutu-native-storage", "sutu-native-storage/recovery"]
 
 [target.'cfg(windows)'.dependencies.sutu-native-gpu]
 path = "../sutu-native-gpu"
+optional = true
+
+[target.'cfg(windows)'.dependencies.sutu-native-storage]
+path = "../sutu-native-storage"
+default-features = false
 optional = true

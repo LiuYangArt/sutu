@@ -90,6 +90,38 @@ impl Tile {
         !self.lost.load(Ordering::Acquire)
     }
 }
+/// One explicit cold staging copy. No waiting is needed to start or poll it.
+pub(crate) struct PendingReadback {
+    buffer: wgpu::Buffer,
+    submission: wgpu::SubmissionIndex,
+    ready: std::sync::mpsc::Receiver<std::result::Result<(), wgpu::BufferAsyncError>>,
+}
+impl PendingReadback {
+    fn bytes(&self) -> Result<Vec<u8>> {
+        let data = self.buffer.slice(..).get_mapped_range()?;
+        let bytes = data.to_vec();
+        drop(data);
+        self.buffer.unmap();
+        if bytes.len() as u64 != TILE_BYTES {
+            return Err("invalid cold staging size".into());
+        }
+        Ok(bytes)
+    }
+    #[cfg(feature = "recovery-runtime")]
+    pub(crate) fn try_bytes(&self) -> Result<Option<Vec<u8>>> {
+        match self.ready.try_recv() {
+            Ok(result) => {
+                result?;
+                Ok(Some(self.bytes()?))
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => Ok(None),
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                Err("cold staging callback disconnected".into())
+            }
+        }
+    }
+}
+
 pub(crate) struct PendingTile {
     tile: Tile,
     submission: wgpu::SubmissionIndex,
@@ -368,9 +400,22 @@ impl Executor {
 
     /// Explicit cold path only. The caller must not wait in the drawing owner.
     pub(crate) fn readback_tile_bits_cold(&self, tile: &Tile) -> Result<Vec<u16>> {
+        let pending = self.begin_tile_readback_cold(tile)?;
+        self.wait(pending.submission.clone())?;
+        pending.ready.recv_timeout(TIMEOUT)??;
+        let data = pending.bytes()?;
+        let (pairs, remainder) = data.as_chunks::<2>();
+        if !remainder.is_empty() {
+            return Err("unaligned GPU staging data".into());
+        }
+        self.owns(tile)?;
+        Ok(pairs.iter().copied().map(u16::from_le_bytes).collect())
+    }
+
+    pub(crate) fn begin_tile_readback_cold(&self, tile: &Tile) -> Result<PendingReadback> {
         self.owns(tile)?;
         let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("validation staging"),
+            label: Some("cold immutable tile staging"),
             size: TILE_BYTES,
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
@@ -399,18 +444,11 @@ impl Executor {
         slice.map_async(wgpu::MapMode::Read, move |result| {
             let _ = send.send(result);
         });
-        self.wait(submission)?;
-        receive.recv_timeout(TIMEOUT)??;
-        let bytes = slice.get_mapped_range()?;
-        let (pairs, remainder) = bytes.as_chunks::<2>();
-        if !remainder.is_empty() {
-            return Err("unaligned GPU staging data".into());
-        }
-        let result = pairs.iter().copied().map(u16::from_le_bytes).collect();
-        drop(bytes);
-        buffer.unmap();
-        self.owns(tile)?;
-        Ok(result)
+        Ok(PendingReadback {
+            buffer,
+            submission,
+            ready: receive,
+        })
     }
 }
 fn extent() -> wgpu::Extent3d {
