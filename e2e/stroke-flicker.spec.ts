@@ -32,6 +32,26 @@ test.describe('Stroke Flicker Tests', () => {
     const cols = 10;
     const spacing = 30;
     const points: Array<{ x: number; y: number }> = [];
+    // A GPU canvas does not mirror each stroke into the hidden 2D canvas.
+    // Compare committed pixels against the untouched background at the actual zoom.
+    const sampleGrid = () =>
+      page.evaluate(
+        async ({ rows, cols, spacing, width, height }) => {
+          const read = (window as Window & {
+            __getFlattenedImageDataRaw?: () => Promise<ImageData | null>;
+          }).__getFlattenedImageDataRaw;
+          const image = await read?.();
+          if (!image) throw new Error('Missing GPU composite for stroke verification');
+          return Array.from({ length: rows * cols }, (_, i) => {
+            const x = Math.floor(((50 + (i % cols) * spacing) * image.width) / width);
+            const y = Math.floor(((50 + Math.floor(i / cols) * spacing) * image.height) / height);
+            const index = (y * image.width + x) * 4;
+            return Array.from(image.data.subarray(index, index + 4));
+          });
+        },
+        { rows, cols, spacing, width: box.width, height: box.height }
+      );
+    const before = await sampleGrid();
 
     // Draw a grid of taps
     for (let r = 0; r < rows; r++) {
@@ -51,53 +71,12 @@ test.describe('Stroke Flicker Tests', () => {
     // Wait for rendering to complete
     await page.waitForTimeout(500);
 
-    // Post-test verification: check each point for pixels
-    const result = await page.evaluate(
-      ({ points, boxX, boxY }) => {
-        const canvas = document.querySelector<HTMLCanvasElement>('[data-testid="main-canvas"]');
-        if (!canvas) return { passed: false, missing: points.length, total: points.length };
-
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return { passed: false, missing: points.length, total: points.length };
-
-        const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-        let missing = 0;
-
-        for (const pt of points) {
-          // Convert to canvas coordinates
-          const canvasX = Math.round(pt.x - boxX);
-          const canvasY = Math.round(pt.y - boxY);
-
-          // Check 5x5 area around the point
-          let found = false;
-          for (let dy = -2; dy <= 2 && !found; dy++) {
-            for (let dx = -2; dx <= 2 && !found; dx++) {
-              const x = canvasX + dx;
-              const y = canvasY + dy;
-              if (x < 0 || x >= canvas.width || y < 0 || y >= canvas.height) continue;
-
-              const i = (y * canvas.width + x) * 4;
-              if (imgData.data[i + 3] > 10) {
-                found = true;
-              }
-            }
-          }
-
-          if (!found) missing++;
-        }
-
-        return {
-          passed: missing === 0,
-          missing,
-          total: points.length,
-          found: points.length - missing,
-        };
-      },
-      { points, boxX: box.x, boxY: box.y }
+    const after = await sampleGrid();
+    const missing = points.filter((_, i) =>
+      after[i]!.every((channel, k) => Math.abs(channel - before[i]![k]!) <= 10)
     );
-
-    console.log(`Grid Test: ${result.found}/${result.total} points found`);
-    expect(result.passed, `Missing ${result.missing} points out of ${result.total}`).toBe(true);
+    console.log(`Grid Test: ${points.length - missing.length}/${points.length} points found`);
+    expect(missing).toEqual([]);
   });
 
   test('should handle rapid taps (100x) without crash', async ({ page }) => {

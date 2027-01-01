@@ -120,6 +120,9 @@ pub fn save_project_core_to_path(
     format: FileFormat,
     project: &ProjectDataCore,
 ) -> Result<(), CoreError> {
+    if format == FileFormat::Psd {
+        return psd::save_path(path, project);
+    }
     let bytes = save_project_core_to_bytes(format, project)?;
     std::fs::write(path, bytes)
         .map_err(|err| CoreError::encode_failed(format!("Failed to write project file: {err}")))
@@ -246,6 +249,76 @@ mod tests {
         let bytes = save_project_core_to_bytes(FileFormat::Psd, &project).unwrap();
         let loaded = load_project_core_from_bytes(&bytes, Some("sample.psd")).unwrap();
         assert_equivalent(&loaded, &project);
+    }
+
+    #[test]
+    fn psd_sparse_and_blank_layers_keep_pixels_and_offsets() {
+        let mut doc = sample_project();
+        doc.width = 9;
+        doc.height = 5;
+        doc.flattened_png_bytes = None;
+        let mut pixels = vec![0; 9 * 5 * 4];
+        pixels[104..108].copy_from_slice(&[12, 0, 78, 255]);
+        pixels[176..180].copy_from_slice(&[9, 8, 7, 88]);
+        doc.layers[0].raster_payload =
+            Some(encode_raw_rgba_lz4_payload(pixels, 9, 5, 0, 0).unwrap());
+        doc.layers[1].raster_payload =
+            Some(encode_raw_rgba_lz4_payload(vec![0; 180], 9, 5, 0, 0).unwrap());
+        for _ in 0..2 {
+            let bytes = save_project_core_to_bytes(FileFormat::Psd, &doc).unwrap();
+            doc = load_project_core_from_bytes(&bytes, Some("local.psd")).unwrap();
+            let p = doc.layers[0].raster_payload.as_ref().unwrap();
+            assert_eq!(
+                (p.offset_x, p.offset_y, p.rgba_width, p.rgba_height),
+                (8, 2, 1, 3)
+            );
+            assert_eq!(
+                lz4_flex::decompress_size_prepended(&p.rgba_bytes).unwrap(),
+                [12, 0, 78, 255, 0, 0, 0, 0, 9, 8, 7, 88]
+            );
+            let empty = doc.layers[1].raster_payload.as_ref().unwrap();
+            assert_eq!((empty.rgba_width, empty.rgba_height), (1, 1));
+            assert_eq!(
+                lz4_flex::decompress_size_prepended(&empty.rgba_bytes).unwrap(),
+                [0; 4]
+            );
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn psd_replaces_plain_files_but_preserves_unknown_structures_and_failed_saves() {
+        let dir = std::env::temp_dir().join(format!("sutu_psd_guard_{}", generate_session_id()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("document.psd");
+        let mut doc = sample_project();
+        let save = |doc: &ProjectDataCore| save_project_core_to_path(&path, FileFormat::Psd, doc);
+        save(&doc).unwrap();
+        doc.layers[0].name = "Updated".into();
+        doc.dpi = 300;
+        save(&doc).unwrap();
+        assert_eq!(load_project_core_from_path(&path).unwrap().dpi, 300);
+        assert_eq!(
+            load_project_core_from_path(&path).unwrap().layers[0].name,
+            "Updated"
+        );
+        let last = std::fs::read(&path).unwrap();
+        doc.width = 30001;
+        assert!(save(&doc).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), last);
+        doc.width = 2;
+        let mut original = last.clone();
+        original[22..24].copy_from_slice(&16u16.to_be_bytes());
+        for input in [original.as_slice(), &last[..30]] {
+            std::fs::write(&path, input).unwrap();
+            assert!(save(&doc)
+                .unwrap_err()
+                .message()
+                .contains("PSD_ORIGINAL_PROTECTED"));
+            assert_eq!(std::fs::read(&path).unwrap(), input);
+        }
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(dir).unwrap();
     }
 
     #[cfg(not(target_arch = "wasm32"))]

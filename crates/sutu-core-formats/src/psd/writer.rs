@@ -11,6 +11,12 @@ use image::{ImageFormat, RgbaImage};
 use std::io::Write;
 
 pub(crate) fn save_psd_project_to_bytes(project: &ProjectDataCore) -> Result<Vec<u8>, CoreError> {
+    if !(1..=30000).contains(&project.width)
+        || !(1..=30000).contains(&project.height)
+        || project.layers.len() > i16::MAX as usize
+    {
+        return Err(CoreError::invalid_input("Document exceeds PSD limits"));
+    }
     let mut writer = Vec::new();
     let prepared_layers = prepare_layers_core(project)?;
 
@@ -25,6 +31,11 @@ pub(crate) fn save_psd_project_to_bytes(project: &ProjectDataCore) -> Result<Vec
     write_image_resources(&mut writer, project.dpi)?;
     write_layer_section(&mut writer, &prepared_layers)?;
     write_composite_image_core(&mut writer, project)?;
+    if writer.len() > i32::MAX as usize {
+        return Err(CoreError::invalid_input(
+            "Encoded document exceeds PSD size limit",
+        ));
+    }
     Ok(writer)
 }
 
@@ -32,82 +43,84 @@ fn prepare_layers_core(project: &ProjectDataCore) -> Result<Vec<PreparedLayer>, 
     let mut prepared = Vec::with_capacity(project.layers.len());
     for layer in &project.layers {
         let Some(image) = decode_layer_image_for_export(layer)? else {
+            if layer.layer_type == "raster" {
+                return Err(CoreError::invalid_input(format!(
+                    "Missing PSD raster for {}",
+                    layer.name
+                )));
+            }
             continue;
         };
-        let image = expand_layer_to_document(&image, layer, project.width, project.height);
-        prepared.push(build_prepared_layer(
-            &layer.name,
-            layer.visible,
-            layer.opacity,
-            layer.blend_mode.as_str(),
-            &image,
-            project.width,
-            project.height,
-        )?);
+        let (image, left, top) = local_raster(image, layer, project)?;
+        let (width, height) = image.dimensions();
+        let channels = prepare_channels(&image, width, height)?;
+        prepared.push(PreparedLayer {
+            name: layer.name.clone(),
+            top,
+            left,
+            bottom: top + height as i32,
+            right: left + width as i32,
+            opacity: (layer.opacity * 255.0).round() as u8,
+            blend_mode: blend_mode_to_psd(&layer.blend_mode),
+            flags: LayerFlags {
+                visible: layer.visible,
+                has_useful_info: true,
+                ..Default::default()
+            },
+            channels,
+        });
     }
     Ok(prepared)
 }
 
-fn expand_layer_to_document(
-    layer_image: &RgbaImage,
+// Preserve explicit local bounds. For full-canvas exports trim only zero RGBA,
+// not colored pixels with zero alpha. Keep empty layers as transparent records.
+fn local_raster(
+    image: RgbaImage,
     layer: &LayerDataCore,
-    doc_width: u32,
-    doc_height: u32,
-) -> RgbaImage {
-    if layer_image.width() == doc_width
-        && layer_image.height() == doc_height
-        && layer.offset_x == 0
-        && layer.offset_y == 0
+    project: &ProjectDataCore,
+) -> Result<(RgbaImage, i32, i32), CoreError> {
+    let (w, h) = image.dimensions();
+    let (left, top) = (layer.offset_x, layer.offset_y);
+    if w == 0
+        || h == 0
+        || w > 30000
+        || h > 30000
+        || left.checked_add(w as i32).is_none()
+        || top.checked_add(h as i32).is_none()
     {
-        return layer_image.clone();
+        return Err(CoreError::invalid_input("Invalid PSD layer extent"));
     }
-
-    let mut canvas = RgbaImage::new(doc_width, doc_height);
-    for y in 0..layer_image.height() {
-        let target_y = layer.offset_y + y as i32;
-        if target_y < 0 || target_y >= doc_height as i32 {
+    if (left, top, w, h) != (0, 0, project.width, project.height) {
+        return Ok((image, left, top));
+    }
+    let mut min_x = w;
+    let mut min_y = h;
+    let mut max_x = 0;
+    let mut max_y = 0;
+    for (y, row) in image.as_raw().chunks_exact(w as usize * 4).enumerate() {
+        let mut pixels = row.as_chunks::<4>().0.iter().copied();
+        let Some(first) = pixels.position(|p| p != [0, 0, 0, 0]) else {
             continue;
-        }
-        for x in 0..layer_image.width() {
-            let target_x = layer.offset_x + x as i32;
-            if target_x < 0 || target_x >= doc_width as i32 {
-                continue;
-            }
-            canvas.put_pixel(
-                target_x as u32,
-                target_y as u32,
-                *layer_image.get_pixel(x, y),
-            );
-        }
+        };
+        let last = pixels
+            .rev()
+            .position(|p| p != [0, 0, 0, 0])
+            .map_or(first as u32, |i| w - 1 - i as u32);
+        min_x = min_x.min(first as u32);
+        max_x = max_x.max(last);
+        min_y = min_y.min(y as u32);
+        max_y = y as u32;
     }
-    canvas
-}
-
-fn build_prepared_layer(
-    name: &str,
-    visible: bool,
-    opacity: f32,
-    blend_mode: &str,
-    image: &RgbaImage,
-    doc_width: u32,
-    doc_height: u32,
-) -> Result<PreparedLayer, CoreError> {
-    let channels = prepare_channels(image, doc_width, doc_height)?;
-    Ok(PreparedLayer {
-        name: name.to_string(),
-        top: 0,
-        left: 0,
-        bottom: doc_height as i32,
-        right: doc_width as i32,
-        opacity: (opacity * 255.0).round() as u8,
-        blend_mode: blend_mode_to_psd(blend_mode),
-        flags: LayerFlags {
-            visible,
-            has_useful_info: true,
-            ..Default::default()
-        },
-        channels,
-    })
+    if min_y == h {
+        return Ok((RgbaImage::new(1, 1), 0, 0));
+    }
+    if (min_x, min_y, max_x + 1, max_y + 1) == (0, 0, w, h) {
+        return Ok((image, 0, 0));
+    }
+    let cropped =
+        image::imageops::crop_imm(&image, min_x, min_y, max_x - min_x + 1, max_y - min_y + 1);
+    Ok((cropped.to_image(), min_x as i32, min_y as i32))
 }
 
 fn prepare_channels(

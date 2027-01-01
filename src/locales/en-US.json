@@ -230,6 +230,8 @@
     "fileStore.dialog.saveProject.defaultPath": "untitled",
     "fileStore.dialog.saveProject.title": "Title",
     "fileStore.error.unknownSaveError": "Unknown Save Error",
+    "fileStore.error.psdOriginalProtected": "Cannot safely overwrite this PSD. The original is unchanged. Save a copy. Groups and smart objects may be lost.",
+    "fileStore.error.psdWriteFailed": "PSD not saved. Check free space and write access or save a copy.",
     "fileStore.webDraft.toast.corruptData": "The browser draft is corrupted. Clear site data and try again.",
     "fileStore.webDraft.toast.originMismatch": "This site address is different from the one that saved the last web draft, so the browser cannot restore it here.",
     "fileStore.webDraft.toast.restoreFailed": "Failed to restore the last web draft.",

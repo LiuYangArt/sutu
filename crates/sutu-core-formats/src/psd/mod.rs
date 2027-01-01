@@ -1,4 +1,8 @@
 mod compression;
+#[cfg(not(target_arch = "wasm32"))]
+mod disk;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use disk::save_path;
 mod types;
 mod writer;
 
@@ -69,7 +73,7 @@ pub(crate) fn load_psd_project_from_bytes(
     Ok(ProjectDataCore {
         width,
         height,
-        dpi: 72,
+        dpi: resolution_dpi(bytes).unwrap_or(72),
         layers,
         flattened_raster_payload: None,
         flattened_png_bytes,
@@ -92,6 +96,28 @@ pub(crate) fn load_psd_project_from_bytes(
             send_timestamp: None,
         }),
     })
+}
+
+// Read the resolution resource without scanning compressed image data for signatures.
+fn resolution_dpi(bytes: &[u8]) -> Option<u32> {
+    let word = |b: &[u8]| Some(u32::from_be_bytes(b.get(..4)?.try_into().ok()?));
+    let colors = word(bytes.get(26..)?)? as usize;
+    let rest = bytes.get(30usize.checked_add(colors)?..)?;
+    let mut resources = rest.get(4..)?.get(..word(rest)? as usize)?;
+    while !resources.is_empty() {
+        let id = resources.get(..6)?;
+        let padded_name = (usize::from(*resources.get(6)?) + 2) & !1;
+        let block = resources.get(6 + padded_name..)?;
+        let size = word(block)? as usize;
+        let data = block.get(4..)?;
+        if id == b"8BIM\x03\xed" && size == 16 {
+            let fixed = word(data.get(..16)?)?;
+            let dpi = (fixed >> 16) + u32::from(fixed & 0xffff >= 0x8000);
+            return (dpi > 0).then_some(dpi);
+        }
+        resources = data.get(size.checked_add(size % 2)?..)?;
+    }
+    None
 }
 
 pub(crate) fn blend_mode_to_psd(mode: &str) -> [u8; 4] {
@@ -171,12 +197,16 @@ fn process_layer(
 ) -> Result<(LayerDataCore, usize, usize, f64), CoreError> {
     let rgba_data = psd_layer.rgba();
     let (layer_image, offset_x, offset_y) = build_layer_image(
-        &rgba_data,
+        rgba_data,
         psd_layer.name(),
         psd_layer.layer_left(),
         psd_layer.layer_top(),
-        (psd_layer.layer_right() - psd_layer.layer_left()).max(0) as u32,
-        (psd_layer.layer_bottom() - psd_layer.layer_top()).max(0) as u32,
+        (i64::from(psd_layer.layer_right()) - i64::from(psd_layer.layer_left()) + 1)
+            .try_into()
+            .unwrap_or(0),
+        (i64::from(psd_layer.layer_bottom()) - i64::from(psd_layer.layer_top()) + 1)
+            .try_into()
+            .unwrap_or(0),
         doc_width,
         doc_height,
     )?;
@@ -217,8 +247,9 @@ fn process_layer(
     ))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_layer_image(
-    rgba_data: &[u8],
+    rgba_data: Vec<u8>,
     name: &str,
     layer_left: i32,
     layer_top: i32,
@@ -227,38 +258,35 @@ fn build_layer_image(
     doc_width: u32,
     doc_height: u32,
 ) -> Result<(RgbaImage, i32, i32), CoreError> {
-    let full_canvas_size = (doc_width * doc_height * 4) as usize;
-    let layer_size = (layer_width * layer_height * 4) as usize;
-
-    if rgba_data.len() == layer_size && layer_width > 0 && layer_height > 0 {
-        let image = RgbaImage::from_raw(layer_width, layer_height, rgba_data.to_vec()).ok_or_else(
-            || CoreError::invalid_file("Invalid PSD layer RGBA bounds data".to_string()),
-        )?;
-        return Ok((image, layer_left, layer_top));
-    }
-
-    if rgba_data.len() == full_canvas_size {
-        let image =
-            RgbaImage::from_raw(doc_width, doc_height, rgba_data.to_vec()).ok_or_else(|| {
-                CoreError::invalid_file("Invalid PSD full-canvas RGBA data".to_string())
-            })?;
+    let size = |w: u32, h: u32| (w as usize).checked_mul(h as usize)?.checked_mul(4);
+    let invalid = || CoreError::invalid_file(format!("Invalid PSD pixels for layer '{name}'"));
+    // psd 0.3 returns a canvas-sized buffer with the layer already positioned.
+    if size(doc_width, doc_height) == Some(rgba_data.len()) {
+        let image = RgbaImage::from_raw(doc_width, doc_height, rgba_data).ok_or_else(invalid)?;
+        let (Ok(x), Ok(y)) = (u32::try_from(layer_left), u32::try_from(layer_top)) else {
+            return Ok((image, 0, 0));
+        };
+        if layer_width > 0
+            && layer_height > 0
+            && (layer_width, layer_height) != (doc_width, doc_height)
+            && x.checked_add(layer_width).is_some_and(|r| r <= doc_width)
+            && y.checked_add(layer_height).is_some_and(|b| b <= doc_height)
+        {
+            let local =
+                image::imageops::crop_imm(&image, x, y, layer_width, layer_height).to_image();
+            return Ok((local, layer_left, layer_top));
+        }
         return Ok((image, 0, 0));
     }
-
-    if rgba_data.len() >= layer_size && layer_width > 0 && layer_height > 0 {
-        if let Some(image) =
-            RgbaImage::from_raw(layer_width, layer_height, rgba_data[..layer_size].to_vec())
-        {
-            return Ok((image, layer_left, layer_top));
-        }
+    if layer_width != 0
+        && layer_height != 0
+        && size(layer_width, layer_height) == Some(rgba_data.len())
+    {
+        let local =
+            RgbaImage::from_raw(layer_width, layer_height, rgba_data).ok_or_else(invalid)?;
+        return Ok((local, layer_left, layer_top));
     }
-
-    tracing::warn!(
-        "[PSD] Falling back to 1x1 transparent layer for '{}': rgba_len={}",
-        name,
-        rgba_data.len()
-    );
-    Ok((RgbaImage::new(1, 1), 0, 0))
+    Err(invalid())
 }
 
 fn create_background_layer_from_composite(

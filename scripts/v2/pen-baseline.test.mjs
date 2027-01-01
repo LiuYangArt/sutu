@@ -46,6 +46,18 @@ function fixture(runtime, platform = 'windows') {
 }
 
 describe('native pen evidence', () => {
+  it('applies the same Present checks and regression limits to the native host', () => {
+    const candidate = fixture('native-windows');
+    const before = fixture('tauri');
+    expect(compare(before, candidate).regressions).toEqual([]);
+    candidate.samples.at(-5).presentUs += 200;
+    expect(compare(before, candidate).regressions).toEqual(['move.p99']);
+    candidate.environment.endpoint = 'gpuComplete';
+    expect(() => compare(before, candidate)).toThrow(/Present/);
+    expect(() => compare(before, fixture('native-windows', 'macos'))).toThrow(/platform/);
+    expect(() => compare(before, fixture('unrecognized'))).toThrow(/runtime/);
+  });
+
   it.each(['windows', 'macos'])('checks all nine metrics on %s', (platform) => {
     const before = fixture('tauri', platform);
     const after = fixture('electron', platform);

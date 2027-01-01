@@ -230,6 +230,8 @@
     "fileStore.dialog.saveProject.defaultPath": "未命名",
     "fileStore.dialog.saveProject.title": "保存项目",
     "fileStore.error.unknownSaveError": "未知保存错误",
+    "fileStore.error.psdOriginalProtected": "无法安全覆盖此 PSD，原件已保留。请另存副本，图层组、智能对象等可能无法保留。",
+    "fileStore.error.psdWriteFailed": "PSD 未保存。请检查剩余空间和写入权限，或另存副本。",
     "fileStore.webDraft.toast.corruptData": "浏览器中的草稿数据已损坏，请清除站点数据后重试。",
     "fileStore.webDraft.toast.originMismatch": "当前网页地址和上次保存草稿的地址不同，浏览器无法在这里恢复该草稿。",
     "fileStore.webDraft.toast.restoreFailed": "恢复上次 Web 草稿失败。",

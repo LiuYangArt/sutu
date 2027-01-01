@@ -141,6 +141,18 @@ mod tests {
     }
 
     #[test]
+    fn complex_psd_is_not_replaced_by_a_raster_copy() {
+        let original = fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/icons/icon.psd")).unwrap();
+        let path = temp_file_path("psd");
+        fs::write(&path, &original).unwrap();
+        let doc = load_project_core(&path).unwrap();
+        let error = save_project_core(&path, FileFormat::Psd, &doc).unwrap_err();
+        assert!(error.to_string().contains("PSD_ORIGINAL_PROTECTED"));
+        assert_eq!(fs::read(&path).unwrap(), original);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn psd_roundtrip_keeps_document_shape() {
         let path = temp_file_path("psd");
         let project = sample_project_core();

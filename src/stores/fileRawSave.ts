@@ -1,4 +1,6 @@
 import { invoke } from '@/platform/adapter';
+import { t } from '@/i18n';
+import { useToastStore } from './toast';
 import type { ProjectDataV2, ProjectFormat } from '@/platform/formats/types';
 import type { FileFormat } from './document';
 import { useDocumentStore } from './document';
@@ -268,11 +270,27 @@ async function trySaveProjectRaw(payload: DesktopSavePayload): Promise<FileOpera
       workspaceSynced: result.workspaceSynced,
     };
   }
+  if (isProtectedPsdError(result)) return result;
   console.warn(
     '[file] Raw project save returned failure, falling back to JSON save',
     result?.error
   );
   return null;
+}
+
+function isProtectedPsdError(result: FileOperationResult | null): boolean {
+  return /PSD_(ORIGINAL_PROTECTED|WRITE_FAILED):/.test(result?.error ?? '');
+}
+
+function reportPsdFailure(result: FileOperationResult): FileOperationResult {
+  if (!isProtectedPsdError(result)) return result;
+  const error = t(
+    result.error?.includes('PSD_ORIGINAL_PROTECTED:')
+      ? 'fileStore.error.psdOriginalProtected'
+      : 'fileStore.error.psdWriteFailed'
+  );
+  useToastStore.getState().pushToast(error, { variant: 'error' });
+  return { ...result, error };
 }
 
 async function saveProjectJson(payload: DesktopSavePayload): Promise<FileOperationResult> {
@@ -295,7 +313,8 @@ export async function saveDesktopProjectWithRawFallback(
       console.warn('[file] Raw project save failed, falling back to JSON save', rawError);
     }
   }
-  if (rawResult?.success) return rawResult;
+  // Only transport failures can retry. A refused disk write must stay refused.
+  if (rawResult) return reportPsdFailure(rawResult);
   const project = args.useRaw ? await args.buildJsonFallbackProject() : args.payload.project;
-  return saveProjectJson({ ...args.payload, project });
+  return reportPsdFailure(await saveProjectJson({ ...args.payload, project }));
 }

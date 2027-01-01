@@ -1,0 +1,86 @@
+component Label inherits Text {
+    font-family: "Microsoft YaHei UI";
+    color: #eae9e7;
+    font-size: 14px;
+    vertical-alignment: center;
+}
+component Action inherits Rectangle {
+    in property <string> caption;
+    in property <bool> active: true;
+    in property <bool> primary;
+    in property <color> accent;
+    callback pressed();
+    height: 36px;
+    border-radius: 7px;
+    background: primary ? accent : (tap.has-hover ? #444950 : #33373f);
+    opacity: active ? 1 : 0.5;
+    Label { text: root.caption; font-weight: 600; horizontal-alignment: center;
+            color: root.primary ? #17191c : #f5f5f5; }
+    tap := TouchArea { enabled: root.active; clicked => { root.pressed(); } }
+}
+export component Panel inherits Window {
+    title: "Sutu / Slint";
+    width: 936px;
+    height: 554px;
+    background: #181a1f;
+    in property <image> sheet;
+    in property <int> count;
+    in property <int> brush;
+    in property <int> revision;
+    in property <bool> redo-ready;
+    in property <bool> dirty;
+    in property <string> build-id;
+    out property <bool> left-dock: false;
+    property <color> accent: #ffa478;
+    callback command(string);
+    Rectangle {
+        x: 0px; y: 0px; width: parent.width; height: 60px; background: #23262c;
+        Rectangle { x: 24px; y: 17px; width: 26px; height: 26px; border-radius: 7px;
+            background: root.accent;
+            Label { text:"S"; color: #212329; horizontal-alignment: center; font-weight: 800; font-size: 18px; }
+        }
+        Label {x: 60px; height: 60px; text: "Sutu"; font-size: 20px; font-weight: 700; }
+        Rectangle { x: 136px; y: 19px; width: 1px; height: 22px; background: #494c52; }
+        Label { x: 160px; height: 60px; text: "色彩练习  01"; font-size: 15px; }
+        Label { x: 271px; height: 60px; text: root.dirty ? "●  未保存" : "空白画布"; color: root.accent; font-size: 12px; }
+        Action { x: 728px; y: 12px; width: 86px; caption: "撤销"; active: root.count > 0; pressed => { root.command("undo"); } }
+        Action { x: 826px; y: 12px; width: 86px; caption: "重做"; active: root.redo-ready; pressed => { root.command("redo"); } }
+    }
+    Image {
+        x: root.left-dock ? 280px : 36px; y: 91px;
+        width: 620px; height: 400px; source: root.sheet;
+    }
+    Rectangle {
+        x: root.left-dock ? 0px : 692px;
+        y: 61px; width: 244px; height: 460px;
+        background: #23262c;
+        Label {x: 22px; y: 22px; text: "画笔"; font-size: 18px; font-weight: 650;}
+        Label {x: 164px; y: 27px; text: "BRUSH"; font-size: 12px; color: #a3abb6;}
+        Rectangle {x:22px; y:65px; width:200px; height:1px; background:#3a3e44;}
+        Label {x:22px; y:84px; text:"笔尖大小"; color:#bdc3cd;}
+        Label {x:133px; y:82px; width:89px; horizontal-alignment:right; text: root.brush + " px"; font-size:16px; font-weight:600;}
+        Rectangle { x: 22px; y: 125px; width: 200px; height: 4px; background: #484c52; border-radius:2px;
+            Rectangle { x: 0px; width: root.brush * 1.25px; height: 4px; background: root.accent; border-radius: 2px; }
+            Rectangle { x: root.brush * 1.25px - 6px; y: -4px; width:12px; height:12px; border-radius:6px; background: #ffffff; }
+        }
+        Action {x:22px; y:150px; width:94px; caption:"−  8"; active: root.brush > 8; pressed => { root.command("minus"); } }
+        Action {x:128px; y:150px; width:94px; caption:"+  8"; active: root.brush < 160; pressed => { root.command("plus"); } }
+        Rectangle {x:22px; y:211px; width:200px; height:1px; background:#3a3e44;}
+        Label {x:22px; y:231px; text:"笔触记录"; color:#bdc3cd;}
+        for entry[index] in ["朱砂红", "靛青蓝", "松石绿"]: Rectangle {
+            x: 22px; y: 266px + index * 33px; width: 200px; height: 28px;
+            opacity: root.count > index ? 1 : 0.45;
+            Rectangle { x:0px; y:6px; width:16px; height:16px; border-radius:8px;
+                background: index == 0 ? #e45e39 : index == 1 ? #4664ba : #31a58f; }
+            Label { x:28px; text: entry; height:28px; }
+            Label { x:132px; width:68px; text: root.count > index ? "已落笔" : "待绘制"; height:28px; color:#aab1be; font-size:12px; horizontal-alignment:right; }
+        }
+        Action {x:22px; y:393px; width:200px; height:42px; primary:true; accent:root.accent;
+            caption: root.count == 3 ? "已画完三笔" : "画下一笔"; active:root.count < 3;
+            pressed => { root.command("stroke"); } }
+    }
+    Rectangle {y:521px; width:parent.width; height:33px; background:#292c32;
+        Label { x:24px; height:33px; text:"620 × 400 px     /     100%      ·      UI " + root.build-id; color:#bac0c9; font-size:12px;}
+        Label { x:670px; width:242px; height:33px; text: "画布版本  " + root.revision + "      ·      可撤销  " + root.count + "  笔"; horizontal-alignment:right; color:#bac0c9; font-size:12px; }
+    }
+}

@@ -1562,6 +1562,34 @@ describe('file store autosave and startup restore', () => {
     ]);
   });
 
+  it('keeps edits dirty and never retries a protected PSD overwrite via JSON', async () => {
+    const win = window as ExportWindow;
+    const image = new ImageData(new Uint8ClampedArray([1, 2, 3, 255]), 1, 1);
+    win.__getLayerImageDataRaw = vi.fn().mockResolvedValue(image);
+    win.__getFlattenedImageDataRaw = vi.fn().mockResolvedValue(image);
+    useDocumentStore.setState({
+      width: 1,
+      height: 1,
+      layers: [DEFAULT_RASTER_LAYER],
+      activeLayerId: 'layer_1',
+      filePath: 'C:/work/original.psd',
+      fileFormat: 'psd',
+      isDirty: true,
+    });
+    coreMocks.invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'save_project_v2_raw') {
+        return { success: false, error: 'File format error: PSD_ORIGINAL_PROTECTED: save a copy' };
+      }
+      throw new Error(`Unexpected invoke: ${cmd}`);
+    });
+    expect(await useFileStore.getState().save()).toBe(false);
+    expect(getInvokeCalls('save_project_v2_raw')).toHaveLength(1);
+    expect(getInvokeCalls('save_project_v2')).toHaveLength(0);
+    expect(useDocumentStore.getState().isDirty).toBe(true);
+    expect(useFileStore.getState().isSaving).toBe(false);
+    expect(useToastStore.getState().toasts.length).toBeGreaterThan(0);
+  });
+
   it('saves desktop PSD through raw IPC without calling JSON save', async () => {
     dialogMocks.save.mockResolvedValue('C:/work/raw.psd');
     const layerRaw = new ImageData(new Uint8ClampedArray([1, 2, 3, 4]), 1, 1);

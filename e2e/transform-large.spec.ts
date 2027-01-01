@@ -73,14 +73,15 @@ for (const scenario of ['T1', 'T2', 'T3', 'T4-full', 'T4-sparse', 'T4-empty']) {
           });
         }
         if (scenario !== 'T4-empty') window.__canvasFillLayer!('#e13a3a');
-        if (scenario === 'T4-sparse') {
+        // Finish the setup fill before measuring transform-only uploads.
+        if (scenario !== 'T4-empty') {
           const history = (await import('/src/stores/history.ts')).useHistoryStore;
           const deadline = performance.now() + 10000;
           while (history.getState().undoStack.at(-1)?.type !== 'stroke') {
-            if (performance.now() > deadline) throw new Error('Sparse layer fill did not complete');
+            if (performance.now() > deadline) throw new Error('Layer fill did not complete');
             await new Promise(requestAnimationFrame);
           }
-          useSelectionStore.getState().applySnapshot(null);
+          if (scenario === 'T4-sparse') useSelectionStore.getState().applySnapshot(null);
         }
         Object.assign(window, { __gpuTransformTiming: true, __disableReadOnlyTransform: legacy });
         window.__gpuTransformDiagReset!();

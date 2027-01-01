@@ -1,0 +1,1536 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sutu · 桌面绘图架构手册 v2.3</title>
+<style>
+:root{--bg:#f8f7f3;--paper:#fffefa;--ink:#242521;--muted:#64645e;--line:#dddcd4;--red:#b63c21;--orange:#d94d29;--blue:#235cb5;--mono:Consolas,ui-monospace,monospace;--nav:68px;--max:1160px}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:calc(var(--nav) + 12px)}
+body{margin:0;background:var(--bg);font:16px/1.75 "Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;color:var(--ink);-webkit-font-smoothing:antialiased}
+button,input,select{font:inherit;color:inherit}
+button,a,select{touch-action:manipulation}button{padding:0;background:none;border:0;cursor:pointer}button:disabled{cursor:default;opacity:.4}
+a{color:inherit;text-underline-offset:4px;text-decoration-thickness:1px}
+a:hover{color:var(--red)}button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #4988c9;outline-offset:3px}
+svg{vertical-align:middle;flex:none}.ic{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+h1,h2,h3,h4,p{margin:0}h1,h2,h3,h4{line-height:1.36;letter-spacing:-.028em}h1{font-size:clamp(32px,3.35vw,48px);font-weight:750}h2{font-size:clamp(26px,2.55vw,36px)}h3{font-size:23px}small{font-size:13px;color:var(--muted)}
+.wrap{width:min(calc(100% - 100px),var(--max));margin:auto}
+#topbar{position:sticky;top:0;background:var(--bg);border-bottom:1px solid var(--line);z-index:4}
+.row,.logo,nav,.book,.sectionHead,.demoFoot,.stepTools,.actions,.eyebrow,.link,.badge,.canvasMeta,.scenario,.node,.navItem,.stats,.route,.dial{display:flex;align-items:center}
+.row,.sectionHead,.demoFoot,.canvasMeta,.actions,.stats,.route,.dial{justify-content:space-between}
+.row{height:var(--nav);gap:18px}
+.logo{gap:9px;text-decoration:none;white-space:nowrap}
+.logo b{font:bold 27px/1.1 "Segoe UI",Arial,sans-serif;letter-spacing:-1.6px}.logo span{font-size:15px;font-weight:600;border-left:1px solid #c9c7bd;padding-left:13px;margin-left:4px;line-height:19px}
+.logo em{font:13px var(--mono);color:var(--muted);padding-top:3px}
+nav{height:100%;gap:clamp(19px,2.5vw,40px)}
+nav a{display:grid;align-items:center;text-decoration:none;color:var(--muted);font-size:15px;height:100%;position:relative}
+nav a.active{color:var(--ink);font-weight:650}nav a.active:after{position:absolute;bottom:-1px;content:"";width:100%;height:3px;background:var(--orange)}
+.book,.borderBtn{gap:8px;border:1px solid #cdccc5;border-radius:9px;background:var(--paper);font-size:14px;padding:7px 14px;font-weight:600}
+.book:hover,.borderBtn:hover:not(:disabled),.node:hover,.choice:hover,.route:hover{background:#efeee8}
+section{padding:56px 0 62px;border-bottom:1px solid var(--line)}#demo{padding-top:42px;padding-bottom:52px}
+.sectionHead{gap:20px;margin-bottom:26px;align-items:flex-end}
+.eyebrow{gap:10px;font-size:13px;color:var(--red);font-weight:600;letter-spacing:.05em;margin-bottom:10px}
+.eyebrow:before{content:"";width:26px;height:2px;background:var(--orange)}
+.lead{color:var(--muted);margin-top:10px;font-size:16px;max-width:48em}
+.badge{gap:7px;border:1px solid var(--line);padding:5px 10px;border-radius:50px;white-space:nowrap;font-size:13px;color:var(--muted)}
+.badge:before{content:'';width:7px;height:7px;border-radius:50%;background:var(--orange)}
+.frame{background:var(--paper);border:1px solid #d6d5cd;border-radius:18px;overflow:hidden}
+#stage{box-shadow:0 7px 20px #56432506}
+.demoMain{display:grid;grid-template-columns:1.53fr 1fr}
+.board{position:relative;min-width:0;display:flex;align-items:center;justify-content:center;isolation:isolate;background:#f4f2eb radial-gradient(#cfcabe 0.85px,transparent 1px) center/18px 18px;overflow:hidden}
+.board>canvas{position:absolute;width:100%;height:100%;inset:0;z-index:-1}
+.canvasMeta{position:absolute;left:22px;right:22px;top:19px;font:13px var(--mono);color:#585850}
+.canvasMeta span{display:flex;align-items:center;gap:7px;font:600 14px 'Microsoft YaHei',sans-serif}
+.legend{position:absolute;left:19px;bottom:17px;display:flex;gap:18px;padding:5px 10px;background:#f5f3ede8;border-radius:7px;align-items:center;flex-wrap:wrap;font-size:13px}
+.key{display:inline-flex;align-items:center;gap:7px}.key:before{content:"";width:10px;height:10px;background:#e74c2b;border-radius:50%}.key.blue:before{background:#2864c2}.key.off{color:var(--muted)}.key.off:before{background:#afafa7}
+.story{padding:29px clamp(22px,2.45vw,38px) 27px;border-left:1px solid var(--line);display:flex;flex-direction:column;min-width:0}
+.scenario{padding:4px;gap:3px;background:#efeee8;border-radius:10px;align-self:flex-start;width:100%;margin-bottom:26px}
+.choice{flex:1;white-space:nowrap;font-size:14px;font-weight:550;color:#60615b;border-radius:7px;padding:6px 4px}
+.choice[aria-pressed=true]{background:var(--paper);box-shadow:0 1px 4px #2723181b;color:var(--ink);font-weight:700}
+.storyCopy{flex:1;min-height:128px}
+.storyCopy p{color:#595b55;font-size:15px;margin-top:10px;line-height:1.8}
+.stats{padding:18px 0;margin:14px 0 0;border-top:1px solid #e3e1d9;gap:8px;align-items:flex-start}
+.stats div{flex:1;display:grid;gap:1px}
+.stats div+div{border-left:1px solid var(--line);padding-left:16px}
+.stats dt{font-size:13px;color:var(--muted)}.stats dd{margin:0;font-weight:650;font-size:18px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.actions{gap:10px;margin-top:2px}
+.action,.back,.again{display:inline-flex;justify-content:center;align-items:center;gap:9px;height:43px;border-radius:9px;font-size:15px;font-weight:600}
+.action{background:var(--ink);color:white;padding:0 18px;flex:1;min-width:115px;max-width:180px}
+.action:hover{background:#3b3c35}.back{width:45px;border:1px solid #d8d6cd}
+.again{font-size:14px;font-weight:500;color:var(--muted);margin-left:auto;padding:0 5px}.again:hover,.link:hover{color:var(--orange)}
+.demoFoot{padding:18px 28px;border-top:1px solid var(--line);gap:24px}
+.progress{display:flex;align-items:center;gap:14px;flex:1;max-width:720px}
+.progress i{height:1px;background:#d9d8d0;flex:1}
+.stepTools{gap:9px;white-space:nowrap;color:#73736b;font-size:14px}
+.stepTools b{width:25px;height:25px;line-height:23px;border:1px solid #cdccc3;border-radius:50%;font:13px/23px var(--mono)}
+.stepTools[aria-current=step]{color:var(--red);font-weight:650}
+.stepTools[aria-current=step] b{background:var(--orange);color:white;border-color:var(--orange)}
+.stepTools:hover{color:var(--red)}.link{color:var(--red);font-size:14px;gap:6px;font-weight:600;text-decoration:none;white-space:nowrap}
+.nodes{display:flex;gap:9px;align-items:center}.nodes>.ic{color:#8c8a80}
+.node{flex:1;min-width:0;flex-direction:column;gap:6px;justify-content:center;border:1px solid var(--line);background:var(--paper);border-radius:12px;padding:20px 8px}
+.node b{font-size:16px}.node .ic{width:30px;height:30px;margin-bottom:4px;stroke-width:1.45}.node small{font:13px var(--mono)}
+.node[aria-pressed=true]{background:#fff1e9;border-color:#d66c4e;color:var(--red)}
+.node[aria-pressed=true] small{color:var(--red)}
+#nodeDetail{padding:25px 30px;display:grid;grid-template-columns:.9fr 1.25fr 1.25fr;gap:32px;margin:18px 0 34px}
+#nodeDetail h3{font-size:20px}#nodeDetail p,.brief p,.routeInfo p,.ruleText p{font-size:15px;margin-top:6px;color:#595952}
+#nodeDetail b,.routeInfo b{font-size:14px}
+.subhead{font-size:22px;margin:32px 0 16px}
+.checkpoints{display:grid;grid-template-columns:repeat(4,1fr);gap:22px}
+.brief{border-top:2px solid #a4a294;padding:15px 3px 0}.brief:nth-child(2){border-color:var(--orange)}.brief h4{font-size:17px}
+.routePanel,.rulesPane{display:grid;grid-template-columns:36% 1fr}
+.routes{border-right:1px solid var(--line);background:#f2f1eb;display:grid}
+.route{gap:16px;padding:23px;text-align:left;border-left:4px solid transparent}.route+.route{border-top:1px solid var(--line)}
+.route span{flex:1;font-weight:600}.route em{font:600 15px var(--mono);color:#6b6b63}
+.route[aria-pressed=true]{background:var(--paper);color:var(--red);border-left-color:var(--orange)}
+.route[aria-pressed=true] em{color:inherit}.routeInfo,.ruleText{padding:30px 36px}
+.routeInfo h3{margin:6px 0 16px}.routeInfo p{margin:0 0 12px}.routeInfo .link{margin-top:19px}
+.routeInfo small{font-weight:600;color:var(--red)}
+.rulesPane{grid-template-columns:1fr 1fr}.ruleText:first-child{border-right:1px solid var(--line)}
+.ruleText h3{font-size:20px;margin-bottom:12px}.dial output{font-weight:700;font-size:26px}.dial select{background:var(--paper);font-size:14px;border:1px solid #ccc9bf;padding:5px 8px;border-radius:7px}
+input[type=range]{width:100%;margin:18px 0 2px;accent-color:var(--orange);cursor:pointer}
+.scale{display:flex;justify-content:space-between;color:var(--muted);font:13px var(--mono);margin-bottom:18px}
+#limit{font-weight:700;color:var(--red)}.note{margin-top:17px;font-size:14px;color:var(--muted)}
+footer{display:flex;justify-content:space-between;align-items:center;gap:24px;padding:34px 0 48px;color:var(--muted);font-size:14px}
+footer div{display:flex;align-items:center;gap:20px}
+dialog{border:1px solid var(--line);border-radius:16px;max-width:1200px;width:94%;height:90dvh;padding:0;background:var(--paper);color:var(--ink);overflow:hidden}
+dialog::backdrop{background:#191b16a6}body:has(dialog[open]){overflow:hidden}
+.modalTop{display:flex;align-items:center;gap:18px;padding:14px 24px;border-bottom:1px solid var(--line)}
+.modalTop b{font-size:18px;margin-right:auto}.modalTop input{width:min(42%,320px);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 11px;font-size:15px}
+.close{display:flex;align-items:center;justify-content:center;width:36px;height:36px;border-radius:50%}.close:hover{background:#ebe9e2}
+.readerGrid{display:grid;grid-template-columns:265px 1fr;height:calc(100% - 71px)}
+aside{overflow:auto;background:var(--bg);border-right:1px solid var(--line);padding:14px}
+aside button{display:block;text-align:left;width:100%;font-size:14px;border-radius:7px;line-height:1.5;padding:10px 12px}
+aside button:hover,aside button[aria-current=true]{background:#f6e4da;color:var(--red)}
+article{overflow:auto;overscroll-behavior:contain;min-width:0;padding:32px clamp(22px,3vw,50px) 75px;font-size:16px;line-height:1.9;overflow-wrap:anywhere}
+article h1,article h2{font-size:26px;margin-bottom:18px}article h3{font-size:21px;margin:34px 0 16px}article h4{font-size:18px;margin:24px 0 12px}
+article p,article ul,article ol{margin:12px 0}article ul,article ol{padding-left:1.4em}article li{margin:7px 0}
+code{font:.91em var(--mono);border-radius:4px;padding:1px 4px;background:#efeee9;color:#653526;overflow-wrap:anywhere}
+article a{color:#9c4027}
+article table{border-collapse:collapse;font-size:14px;line-height:1.65;margin:20px 0;width:100%}article th,article td{text-align:left;border:1px solid var(--line);padding:9px;vertical-align:top}article th{background:var(--bg)}
+article mark{background:#ffda82}
+.stack{padding:16px;border:1px solid var(--line);border-radius:10px;text-align:center}
+.stack div{padding:7px;background:#f5efe1;border-radius:6px;margin:4px 0}.stack div:nth-child(3){background:#e7effc}.stack div:nth-child(4){background:#fae2d8}
+[hidden]{display:none!important}
+@media(max-width:1020px){.wrap{width:92%}.demoMain{grid-template-columns:1.18fr 1fr}.story{padding:22px}.storyCopy{min-height:140px}.logo span{display:none}.progress{max-width:580px}.nodes{gap:6px}.node b{font-size:15px}.node small{font-size:12px}.route{padding:16px}.routeInfo,.ruleText{padding:24px}.checkpoints{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:780px){:root{--nav:98px}.row{flex-wrap:wrap;gap:0;padding-top:7px}.logo span{display:block}.logo b{font-size:24px}nav{order:3;width:100%;height:44px;justify-content:space-between;gap:4px}nav a{font-size:14px}.book{font-size:13px;padding:6px 10px}.sectionHead{align-items:flex-start;flex-direction:column;gap:12px;margin-bottom:20px}.badge{display:none}
+section,#demo{padding:32px 0 38px}.lead{font-size:15px}h1{font-size:clamp(26px,5.5vw,34px)}.demoMain,.routePanel,.rulesPane{grid-template-columns:1fr}.board{height:clamp(220px,55vw,340px)}.canvasMeta{left:14px;right:14px;top:12px}.canvasMeta span{font-size:12px}.legend{font-size:12px;bottom:7px;left:6px}.story{border-left:0;border-top:1px solid var(--line);padding:18px}.scenario{margin-bottom:17px}.storyCopy{min-height:auto}.storyCopy h3{font-size:20px}.stats{margin-top:13px;padding:12px 0}.demoFoot{padding:14px 18px;flex-wrap:wrap;gap:12px}.progress{flex-basis:100%;gap:6px;max-width:100%}.stepTools{font-size:13px;gap:5px}.stepTools b{width:21px;height:21px;font-size:12px;line-height:19px}
+.nodes{gap:5px}.nodes>.ic{display:none}.node{padding:12px 0;gap:3px}.node small{display:none}.node b{font-size:14px}.node .ic{width:24px;height:24px}
+#nodeDetail{grid-template-columns:1fr;gap:12px;padding:20px;margin:12px 0 20px}
+.routes{grid-template-columns:1fr 1fr;border-right:0;border-bottom:1px solid var(--line)}.route{padding:10px;gap:8px;font-size:14px}.route .ic{display:none}.routeInfo,.ruleText{padding:19px}.ruleText:first-child{border:0;border-bottom:1px solid var(--line)}
+footer{flex-wrap:wrap;gap:12px}dialog{width:100%;max-width:100%;height:100dvh;max-height:100dvh;border:0;border-radius:0}.readerGrid{display:flex;flex-direction:column;height:calc(100% - 66px)}aside{display:flex;flex:none;gap:4px;overflow:auto;border:0;padding:6px}aside button{white-space:nowrap;width:auto}.modalTop{padding:12px;gap:8px}.modalTop b{font-size:16px}.modalTop input{width:48%}article{padding:22px 16px 64px;font-size:15px}article table{display:block;overflow:auto}article td,article th{min-width:110px}
+}
+@media(max-width:430px){.wrap{width:92%}.logo span{font-size:13px;padding-left:8px}.logo{gap:6px}.logo em{font-size:12px}.logo svg{width:26px}.book{padding:6px 8px}.checkpoints{grid-template-columns:1fr;gap:12px}.stepTools{font-size:12px}.node b{font-size:12px}.stats dd{font-size:16px}.story{padding:14px}.route{font-size:13px;gap:5px;padding:11px 6px}.route em{font-size:13px}.stats div+div{padding-left:9px}.demoFoot{padding:14px}.again{font-size:13px}.action{padding:0 10px}.modalTop b{font-size:14px}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+@media print{#topbar,.modalTop,aside,footer,.actions,.scenario,.link,.demoFoot,.badge{display:none!important}body:has(dialog[open]) main{display:none}dialog[open],.readerGrid,article,body{height:auto!important;max-height:none!important;width:100%!important;overflow:visible!important;position:static!important;display:block!important;border:0!important}dialog[open] article [hidden]{display:block!important}article h2{break-before:page}.frame,.checkpoints{break-inside:avoid}.wrap{width:100%}body{print-color-adjust:exact}}
+@media(max-width:780px){.route:last-child{grid-column:1/-1}}@media(max-width:400px){nav a{font-size:12px}}
+</style></head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<symbol id="book" viewBox="0 0 24 24"><path d="M12 6Q7 3 2 5V20Q7 18 12 21Q17 18 22 20V5Q17 3 12 6V21"/></symbol>
+<symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+<symbol id="left" viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></symbol>
+<symbol id="reset" viewBox="0 0 24 24"><path d="M3 5v6h6M4 10a8 8 0 1 1 2 8"/></symbol>
+<symbol id="layers" viewBox="0 0 24 24"><path d="m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></symbol>
+<symbol id="pen" viewBox="0 0 24 24"><path d="m4 20 2-6L18 2l4 4-12 12-6 2Zm2-6 4 4M15 5l4 4M2 22h9"/></symbol>
+<symbol id="curve" viewBox="0 0 24 24"><path d="M3 18C15 18 9 6 21 6M3 6h5M16 18h5"/><circle cx="3" cy="18" r="2"/><circle cx="21" cy="6" r="2"/></symbol>
+<symbol id="grid" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/></symbol>
+<symbol id="commit" viewBox="0 0 24 24"><path d="M2 12h4m12 0h4M9 12l2 2 4-4"/><circle cx="12" cy="12" r="6.5"/></symbol>
+<symbol id="save" viewBox="0 0 24 24"><path d="M4 3h12l5 5v13H3V3zm3 0v6h9V3M7 21v-7h10v7"/></symbol>
+<symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+</defs></svg>
+<header id="topbar"><div class="wrap row">
+<a class="logo" href="#demo"><svg viewBox="0 0 34 34" width="33" height="33" aria-hidden="true"><path d="M2 22 13 3 25 1 12 23ZM8 32 22 10 33 8 20 30Z" fill="#da4924"/></svg><b>Sutu</b><span>架构手册</span><em>v2.3</em></a>
+<nav aria-label="快速导览"><a href="#demo" class="active">笔触演示</a><a href="#engine">引擎分工</a><a href="#psd">PSD 读写</a><a href="#tests">验证路线</a><a href="#ai">AI 开发</a></nav>
+<button class="book" data-doc="0"><svg class="ic" aria-hidden="true"><use href="#book"/></svg> 完整文档</button></div></header>
+<main class="wrap">
+<section id="demo">
+<div class="sectionHead"><div><div class="eyebrow">01　笔触与撤销</div>
+<h1>画了两笔，撤销后还剩什么？</h1>
+<p class="lead">先画红色 A，再画蓝色 B。试试在不同时间撤销，看看画布、历史和保存文件各自发生什么变化。</p></div><button class="book" data-doc="9" data-sub="9.5">开工结论</button></div>
+<div id="stage" class="frame">
+<div class="demoMain">
+<div class="board"><canvas id="painting" role="img" aria-label="半透明红色与蓝色笔触交叠的示意图"></canvas>
+<div class="canvasMeta"><span><svg class="ic" aria-hidden="true"><use href="#layers"/></svg> 画布预览</span><small>原理示意</small></div>
+<div class="legend"><span class="key">A · 已提交</span><span class="key blue" id="keyB">B · 预览中</span></div></div>
+<div class="story">
+<div class="scenario" role="group" aria-label="切换操作情境"><button class="choice" aria-pressed="true">正常撤销</button><button class="choice" aria-pressed="false">提前撤销</button><button class="choice" aria-pressed="false">中途保存</button></div>
+<div aria-live="polite" class="storyCopy"><h3 id="storyTitle">两笔都看见了，只记了一笔</h3><p id="storyText"></p></div>
+<dl class="stats"><div><dt>文档版本</dt><dd id="rev">v41</dd></div><div><dt>可撤销</dt><dd id="undo">1 笔</dd></div><div><dt>已保存</dt><dd id="fileRev">v40</dd></div></dl>
+<div class="actions"><button class="back borderBtn" aria-label="上一步" id="prev"><svg class="ic" aria-hidden="true"><use href="#left"/></svg></button><button class="again" id="reset"><svg class="ic" aria-hidden="true"><use href="#reset"/></svg> 重置</button><button class="action" id="next"><span>下一步</span><svg class="ic" aria-hidden="true"><use href="#arrow"/></svg></button></div>
+</div></div>
+<div class="demoFoot"><div class="progress" role="group" aria-label="选择步骤"></div><button class="link" data-doc="4" data-sub="4.3">查看提交协议 <svg class="ic" aria-hidden="true"><use href="#arrow"/></svg></button></div>
+</div>
+</section>
+<section id="engine">
+<div class="sectionHead"><div><div class="eyebrow">02　引擎分工</div><h2>一笔是怎么进入文档的？</h2><p class="lead">GPU 负责算像素，引擎决定哪一版生效。点选下面的环节，查看谁能改动什么。</p></div><button class="link" data-doc="9" data-sub="9.1">查看模块职责表 <svg class="ic" aria-hidden="true"><use href="#arrow"/></svg></button></div>
+<div class="nodes" role="group" aria-label="绘图处理环节"></div>
+<div class="frame" id="nodeDetail" aria-live="polite"></div>
+<h3 class="subhead">从算完到保存，有四个不同的确认点</h3>
+<div class="checkpoints">
+<div class="brief"><h4>① 像素算完了</h4><p>GPU 交出一批候选图块。即使计算完成，过期的结果也不能写回画布。</p></div>
+<div class="brief"><h4>② 文档已提交</h4><p>引擎确认顺序，画布和历史一起更新。现在可以撤销这笔。</p></div>
+<div class="brief"><h4>③ 崩溃后可恢复</h4><p>检查点和增量数据足够重建这一版。设备丢失时，能恢复到哪一版取决于这里。</p></div>
+<div class="brief"><h4>④ 目标文件已保存</h4><p>指定版本已写入文件。若写盘时又画了一笔，当前画布依然有未保存的更改。</p></div>
+</div><p class="note">恢复记录和手动保存各自推进。最后两项的完成时间可以不同。 <button class="link" style="display:inline-flex" data-doc="5" data-sub="5.2">查看恢复规则 <svg class="ic" aria-hidden="true"><use href="#arrow"/></svg></button></p>
+</section>
+<section id="psd">
+<div class="sectionHead"><div><div class="eyebrow">03　PSD 日常读写</div><h2>打开 PSD 后，多久能画上第一笔？</h2><p class="lead">日常工作直接打开 PSD。简单文件可用 Ctrl+S 保存，复杂文件会提示另存。自动恢复另走工作区，不必来回转换格式。</p></div><button class="link" data-doc="6" data-sub="6.3">查看 PSD 读写协议 <svg class="ic" aria-hidden="true"><use href="#arrow"/></svg></button></div>
+<div class="frame rulesPane">
+<div class="ruleText"><h3>打开时，分开测两次等待</h3><p><strong>看到画面。</strong> 从确认打开到第一帧有效图像。能先看到合成预览，也要标明还在加载。</p><p><strong>落下第一笔。</strong> 从确认打开到目标图层能正确画出第一笔。切到其他图层的等待也要单独记录。</p></div>
+<div class="ruleText"><h3>保存时，分开看两件事</h3><p><strong>能否接着画。</strong> 按下 Ctrl+S 后继续画，记录最长停顿和笔迹延迟，检查有没有漏笔。</p><p><strong>文件何时写好。</strong> 从按键到成功替换目标文件并确认落盘。后台任务刚开始时，不能显示已保存。</p></div></div>
+<p class="note"><strong>兼容性与速度一起验收。</strong> 保存副本后在 Photoshop 中重开，核对图层、蒙版、颜色和位深。遇到无法保留的内容，先保护原文件，再提示另存。<button class="link" style="display:inline-flex" data-doc="9" data-sub="P5">查看 P5 测试方法 <svg class="ic" aria-hidden="true"><use href="#arrow"/></svg></button></p>
+</section>
+<section id="tests">
+<div class="sectionHead"><div><div class="eyebrow">04　开工复测 · 2027-01-01</div><h2>可以正式开工，先保留现版</h2><p class="lead">先做能画、能撤销、能保存再打开的第一版。新窗口和数位板通过实机验证后再替换现版。</p></div><button class="book" data-doc="9" data-sub="9.5">完整复测报告</button></div>
+<div class="frame rulesPane" style="margin-bottom:24px">
+<div class="ruleText"><h3>PSD 保存 · 只改一笔</h3><p>4096 × 4096 画布，12 个 256 × 256 图层。保留小图层范围后，保存耗时中位数明显下降。</p>
+<div style="margin:16px 0 7px;font-size:14px">修改前　<strong>1,754 ms</strong></div><div style="height:10px;background:#817d73;border-radius:3px"></div>
+<div style="margin:14px 0 7px;font-size:14px">修改后　<strong>143 ms</strong></div><div style="height:10px;background:var(--orange);width:8.14%;border-radius:3px"></div>
+<p><small>本地读写代码，各测 20 次。没有计入界面等待时间。</small></p></div>
+<div class="ruleText"><h3>原件有保护，画布测试已通过</h3><p><strong>复杂 PSD 会提示另存。</strong> 不能可靠保留分组、智能对象等内容时，桌面版不直接覆盖原件。副本可能缺少这些可编辑内容。</p><p><strong>大画布测试 20 项通过。</strong> 之前未通过的 5 项选区测试已复测通过。局部提高精度的画笔原型也通过了颜色检查。</p></div></div>
+<h3 class="subhead">五个原型的验证方法</h3><div class="frame routePanel"><div class="routes" role="group" aria-label="验证原型"></div><div class="routeInfo" aria-live="polite"></div></div>
+</section>
+<section id="ai">
+<div class="sectionHead"><div><div class="eyebrow">05　AI 开发</div><h2>让下一次 AI 会话也能接手</h2><p class="lead">每次改一个用户行为。先说清哪个模块负责、什么不能变，再用可重复的样例检查结果。</p></div><button class="link" data-doc="11">阅读全部开发规范 <svg class="ic" aria-hidden="true"><use href="#arrow"/></svg></button></div>
+<div class="frame rulesPane"><div class="ruleText"><h3>试一试文件行数规则</h3>
+<div class="dial"><output id="count" for="lines">650 行</output><select id="kind" aria-label="文件类型"><option value="new">新增手写文件</option><option value="old">旧文件 · 原有 950 行</option></select></div>
+<input id="lines" type="range" min="0" max="1200" step="10" value="650" aria-label="文件行数"><div class="scale"><span>0</span><span>300</span><span>600</span><span>900</span><span>1200</span></div>
+<div aria-live="polite"><div id="limit"></div><p id="reason"></p></div></div>
+<div class="ruleText"><h3>例子 · 修改撤销逻辑</h3>
+<p><strong>只改提交队列。</strong> GPU 继续返回候选图块，历史由引擎统一管理。改撤销顺序时，无需碰着色器或窗口代码。</p>
+<p><strong>先固定一个失败场景。</strong> 红笔已提交，蓝笔等待中。先撤销蓝笔，再让它的计算结果迟到。画面和历史都只能保留红笔。</p>
+<p><strong>按职责拆文件。</strong> 如果拆完仍要一起改五个文件，先检查共享状态归谁管。不要按行号机械切分。</p></div></div>
+<p class="note">行数规则是 v2.3 的试行建议，尚未启用。新文件通常以 200–400 行为目标，超过 500 行提醒，超过 800 行默认拦截。</p>
+</section></main>
+<footer class="wrap"><span>Sutu 速涂　/　桌面绘图架构 v2.3　·　含开工复测结果</span><div><a href="./sutu-desktop-architecture-v2.3.md">Markdown 源文档</a><button class="book" data-doc="0"><svg class="ic" aria-hidden="true"><use href="#book"/></svg> 阅读 11 章</button></div></footer>
+<dialog id="reader" aria-labelledby="readTitle"><div class="modalTop"><b id="readTitle">完整架构文档</b><input id="search" type="search" placeholder="搜索全部章节" aria-label="搜索全部章节"><button class="close" aria-label="关闭文档"><svg class="ic" aria-hidden="true"><use href="#close"/></svg></button></div>
+<div class="readerGrid"><aside aria-label="文档章节"></aside><article tabindex="0"><div id="results" role="status" hidden></div><div class="chapter" hidden><h1>Sutu 桌面绘图架构与核心协议 v2.3</h1>
+<p><strong>文档状态</strong>　Windows 优先的候选设计，供独立原型与架构评审使用。保留 macOS 扩展能力。当前产品仍以现有实现为准。本文不授权替换宿主、原地升级文件或改变其他平台的共享契约。</p>
+<p><strong>推荐起点</strong>　并行验证笔触提交顺序（P3）和 PSD 日常读写（P5）。原生输入、真实 GPU 和原生文件恢复可分别验证。可以正式开工，最新结论见第 9.5 节。纯 AI 开发的任务范围、文件大小和自动检查见第 11 节。</p>
+<table>
+<thead>
+<tr>
+<th>决策</th>
+<th>v2.3 采用的起点</th>
+<th>扩大范围前需要的证据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>桌面宿主</td>
+<td>Rust 原生画布、DirectComposition 与 WebView2 面板</td>
+<td>同机原生笔延迟、窗口交互与跨屏色彩对照</td>
+</tr>
+<tr>
+<td>文档提交</td>
+<td>每份文档一个写入口，按顺序提交，预览可并行</td>
+<td>乱序完成、失败、撤销、关闭重开均不丢笔或串文档</td>
+</tr>
+<tr>
+<td>画布精度</td>
+<td>以 Mip0 为权威，预览独立，按精度分别定预算</td>
+<td>同轨迹跨分帧对照，明确高位深编辑与导出误差</td>
+</tr>
+<tr>
+<td>PSD 日常读写</td>
+<td>打开、分层编辑、Ctrl+S 保存回 PSD</td>
+<td>首屏、可落笔、保存停顿与落盘时间达标，Photoshop 重开保真</td>
+</tr>
+<tr>
+<td>原生工作区与恢复</td>
+<td>先以现有 SQLite 格式为基线</td>
+<td>有量化瓶颈和迁移、回退证据后才启用双 Superblock 容器</td>
+</tr>
+<tr>
+<td>AI 开发</td>
+<td>每项任务有模块入口、最小失败样例和验收条件</td>
+<td>编译依赖、契约、文件规模和真实行为均有检查</td>
+</tr>
+</tbody>
+</table>
+<p><strong>阅读顺序</strong>　宿主和输入见第 2–3 节，渲染与数据安全见第 4–5 节，色彩、格式、UI、插件与外部 Agent 见第 6–8 节，模块与验证见第 9 节，代码复用见第 10 节。</p>
+<p><a href="./sutu-ai-native-architecture.md">早期 Electron 候选方案</a>保留作历史对照。复用其中的操作分类、版本校验与测量方法。本文的原型只验证原生宿主路线。现有 <a href="./phase-0.md">Phase 0 清单</a>中的 Electron 专用命令不能直接验收本方案。</p>
+</div>
+<div class="chapter" hidden><h2>1. 核心原则和操作分类</h2>
+<h3>1.1 必须保持的行为</h3>
+<ul>
+<li><strong>热路径原生执行。</strong> 输入去重、笔触、合成、光标、选区、变形框和 Pie Menu 由原生宿主与 GPU 管线处理。面板可以热更新。UI 卡顿或重启时，画布和原生恢复入口仍可用。</li>
+<li><strong>无头引擎。</strong> 文档、命令和历史可在无窗口环境测试。UI、CLI、插件与 MCP 的文档写入经同一个提交入口。实时采样沿专用通道进入交互会话。</li>
+<li><strong>同一份定义。</strong> Schema 定义状态、单位和版本。Operator 定义参数、适用条件、诊断及可见范围。菜单、搜索、快捷键、Pie Menu 和授权后的 AI 工具由注册信息派生。提交时重新校验，不能依赖界面曾经允许操作。</li>
+<li><strong>预览与权威结果隔离。</strong> 只有已发布的全分辨率瓦片属于文档。绘画热路径不做 GPU 到 CPU 像素回读。CPU 用于无 GPU 时的降级和一致性校验。保存、导出和截图所需的数据传输独立调度。</li>
+<li><strong>性能有条件。</strong> 记录硬件、画布、缩放、笔刷、图层依赖、缓存和压力条件。延迟、吞吐、积压、内存分开报告。功能目标不作为已经达到的实测结果。</li>
+<li><strong>可移植与许可。</strong> 共享格式和数据契约不得依赖 Tauri、React、WebGPU、Swift 或 Metal。引入外部代码前核对具体版本、许可证、归属声明和测试素材使用范围。</li>
+</ul>
+<h3>1.2 区分四种操作</h3>
+<table>
+<thead>
+<tr>
+<th>操作</th>
+<th>例子</th>
+<th>生命周期与副作用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>UI 命令</td>
+<td>开关面板、切换工具</td>
+<td>由焦点与上下文路由。只改变界面时不进入文档历史</td>
+</tr>
+<tr>
+<td>交互会话</td>
+<td>画一笔、套索、调曲线、变换</td>
+<td>开始时绑定目标和参数。更新只产生预览，结束时申请一次提交或取消</td>
+</tr>
+<tr>
+<td>文档操作</td>
+<td>删层、重排、改变蒙版、置入图片</td>
+<td>有类型、可验证、可撤销。整批成功后发布一条历史</td>
+</tr>
+<tr>
+<td>外部任务</td>
+<td>导出、导入、AI 生图、备份</td>
+<td>绑定不可变快照，耗时工作在提交队列外执行。回贴需重新发起文档操作</td>
+</tr>
+</tbody>
+</table>
+<p>撤销只改变可回滚的数据，不能撤销已发出的网络请求或已交付的外部文件。全局预设、布局和快捷键使用独立配置历史。</p>
+</div>
+<div class="chapter" hidden><h2>2. 系统分层、三层 DirectComposition 合成与输入仲裁</h2>
+<h3>2.1 原生宿主与三层视觉树</h3>
+<p>视觉透明度不能代替交互区域。宿主按输入归属分发消息，在面板上方另设原生浮层。</p>
+<div class="stack"><strong>窗口视觉树 · 从上到下</strong><div>原生浮层　光标 / Pie Menu / HUD</div><div>WebView2　面板 / 菜单 / 资产库</div><div>原生画布　图层 / 选区 / 变形框</div></div>
+<p>Win32 消息泵先判断指针归属。面板与宿主交换热区和指针事件，画布输入经统一路由和有界队列进入引擎。面板、CLI、MCP 和插件经授权命令访问引擎。</p>
+<p>单写者引擎发送冻结的笔刷计划给 GPU，接收候选图块，并与存储交换快照和版本确认。呈现端同时接收已提交文档和独立预览。</p>
+<p>上图描述运行时消息。编译依赖按第 9.1 节约束。宿主线程不等待笔刷精算、数据库或 WebView2 响应。</p>
+<h3>2.2 命中测试、指针锁定与焦点</h3>
+<ol>
+<li><strong>命中与捕获</strong>　布局或缩放变化时，前端异步发布带版本和 DPI 变换的交互热区。宿主在 Down 时决定指针流归属，直到 Up 或 Cancel。面板事件通过 <code>SendPointerInput</code> 等对应入口转发。UI 无响应时沿用最后有效热区，并提供原生重启快捷键。</li>
+<li><strong>顶层交互</strong>　Pie Menu、实时光标和拖拽 HUD 在 <code>NativeOverlayVisual</code> 绘制。Pie Menu 激活期间取得模态输入权。仅提示的 HUD 不截获指针。</li>
+<li><strong>尺寸拖拽（#250）</strong>　右键水平拖拽复用工具栏的 <code>brush.active.size</code> 映射。激活时按归一化位置 <code>t</code> 计算 <code>trackStartX = cursorX - t * trackWidth</code>，滑块中心对齐光标，首帧不跳值。滑条默认位于光标下方，底边空间不足则上翻。拖动中保持轨道固定，靠边修正不能改变值。松开、取消和失焦时隐藏。硬度、不透明度和流量复用同一交互协议。</li>
+<li><strong>键盘优先级</strong>　文本输入与 IME 优先，然后依次为模态工具、临时修饰键、应用全局快捷键。</li>
+</ol>
+<p>热区需携带窗口代次、布局代次、DPI 和视口变换版本。过期表丢弃。失焦、捕获切换和窗口销毁都要结束原归属，不能把一段拖动中途移交画布。UI 重连先收全量快照，后收连续差量。检测到版本缺口则重新同步，不重放旧点击。</p>
+</div>
+<div class="chapter" hidden><h2>3. 数位板原生输入协议与 Curve-Native 笔触内核</h2>
+<h3>3.1 Windows 线程安全数位板管线</h3>
+<ul>
+<li><strong>同步拷贝 + 异步消费</strong>　窗口所属线程在收到 <code>WM_POINTER*</code> 或 WinTab 包时<strong>立即同步拷贝历史点，按后端规定恢复时间正序，去重并记录单调时间戳</strong>，再推入无锁 SPSC RingBuffer 给高优先级笔触引擎消费，不跨线程延后读取 OS 历史队列。<code>GetPointerPenInfoHistory</code> 返回的倒序样本需反转，已正序的包不可再次反转。</li>
+<li><strong>单设备单后端排他锁定</strong>　按设备/笔会话锁定唯一驱动后端（WinTab 1.4 或 Windows Ink），支持用户按硬件偏好切换并拦截重复合成鼠标消息。</li>
+<li><strong>完整性与边界状态机</strong>
+<ul>
+<li>允许有悬停和无悬停两种起笔路径。每次 Down 后只能出现一次 Up 或 Cancel。</li>
+<li>完整处理 <code>WM_POINTERCAPTURECHANGED</code>、窗口失焦/<code>Alt+Tab</code>、<code>WTEnable</code>/<code>WTOverlap</code>、跨 DPI 显示器（<code>WM_DPICHANGED</code>）、队列溢出丢包告警、笔尖/橡皮端切换。</li>
+<li>根据硬件有效标志位和设备物理量程归一化压感，严格区分**“设备无压感能力”<strong>与</strong>“合法 0 压触碰”**。所有坐标先统一至物理像素，再经带版本号的视口逆变换进入文档坐标系。</li>
+</ul>
+</li>
+</ul>
+<p>迁移保留 <code>UnifiedSessionRouterV3 + IngressGateStateV3</code> 的单入口和回归样例。WinTab、Windows Ink、PointerEvent 及未来的 macnative 都必须经同一套会话判定。<code>native_pump</code> 仅供调试。SPSC 队列限定单生产者与单消费者。队列满时预留终止事件通道，无法完整保留轨迹则显式取消受影响会话并报告丢包，禁止丢掉 Up 后继续画线。</p>
+<h3>3.2 Curve-Native 笔触内核</h3>
+<p>绘制中的每一笔原生构建为参数化 <code>StrokeCurve</code>（控制点、切线和独立属性通道 <code>pressure / tilt_x / tilt_y / rotation / velocity / timestamp</code>），冻结关联的 <code>brush_version</code>、<code>rng_seed</code>、<code>global_stamp_seq_start</code>、<code>selection_rev</code> 与 <code>base_doc_rev</code>。曲线支持实时平滑（One-Euro + 弦拉平滑）、收笔曲线拟合、一键转可编辑 Spline、非破坏更换笔刷重算、后台精确 Mip0 重算以及 AI Agent 矢量曲线绘制。</p>
+<p>冻结内容还包括文档打开代次、目标图层、笔尖与纹理内容引用、算法版本、投影、混合空间及笔刷所需依赖。双笔刷随机流按笔触和笔印序号确定。会话中的设置变化默认从下一笔生效。轨迹可用于重放和转样条，普通像素层不因此承诺永久可编辑。</p>
+</div>
+<div class="chapter" hidden><h2>4. 稀疏瓦片、笔刷执行与权威像素</h2>
+<h3>4.1 内存预算与压力处理</h3>
+<p>以 <code>256×256</code> 瓦片和 <code>RGBA16F</code> 计算，每块 <code>512 KiB</code>。</p>
+<ul>
+<li><code>15000×15000</code> 画布需要 <code>59×59</code> 个瓦片，共 <strong>3,481 块</strong>。单个全满密集图层 <code>Mip0</code> 约 <strong>1.70 GiB</strong>，含 <code>Mip0–6</code> 金字塔约 <strong>2.27 GiB</strong>。</li>
+<li><code>5000×5000</code> 方形笔刷最坏跨格对齐覆盖 <code>21×21</code> = <strong>441 块</strong>。单份 <code>Mip0</code> 占 <strong>220.5 MiB</strong>，若旧版 + 新版 + 精算暂存同时驻留，瞬时峰值可达 <strong>661.5 MiB</strong>。</li>
+</ul>
+<p>这些数字只覆盖一个固定足迹。连续拖动、积压笔触、图层合成、撤销保留和邻域读取都增加开销。RGBA32F 每像素占用翻倍，同一 441 块三份约 <strong>1,323 MiB</strong>。以各精度独立测量，不能复用 16F 的容量结论。</p>
+<p><strong>三级预算池与治理策略</strong></p>
+<ol>
+<li><strong>L1 VRAM 分片纹理池 + 页表</strong>　定期调用 <code>IDXGIAdapter3::QueryVideoMemoryInfo</code> 监听 OS 显存预算，硬性保留<strong>当前活跃笔触、视口合成、Undo 热区、设备恢复</strong>所需的容量。</li>
+<li><strong>L2 RAM 缓存（LZ4 压缩冷热分层）与 L3 NVMe 溢写</strong>　设明确容量上限与后台溢写速率上限。当显存/内存/精算积压触及阈值时，触发显式<strong>背压（Backpressure）、降级预览或安全拒绝</strong>，记录资源不足的原因。</li>
+<li><strong>区分“可见性裁剪”与“依赖驻留”</strong>　屏幕外 Artboard 允许降级显示资源，但若正被跨画板引用、全局调整层或 MCP 异步任务引用，保留其内容引用和可恢复来源。仅在任务实际使用期间锁定相应 GPU 资源。</li>
+</ol>
+<p>压力处理按顺序执行。先回收可重建缓存，再降低预览精度、推迟外部任务，最后限制新会话。若仍无法为一次原子提交提供最低预算，明确拒绝并保留旧根。为每种硬件记录实际阈值、峰值和恢复到正常状态的条件。</p>
+<h3>4.2 笔刷执行等级与分块计算</h3>
+<table>
+<thead>
+<tr>
+<th style="text-align:left">执行等级</th>
+<th style="text-align:left">典型笔刷</th>
+<th style="text-align:left">GPU 调度模型</th>
+<th style="text-align:left">性能承诺边界</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Class A　无状态盖章</strong></td>
+<td style="text-align:left">常规笔刷、Dual Brush、纹理、散布、颜色动态</td>
+<td style="text-align:left"><strong>全局 Stamp 序号稳定排序</strong> + 子块分桶分批 Compute（寄存器累加）</td>
+<td style="text-align:left">支持实时交互预览与后台 Mip0 精算</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Class B　邻域只读采样</strong></td>
+<td style="text-align:left">边缘感知纹理、高度图采样</td>
+<td style="text-align:left">声明读取半径 + 自动补齐 Tile Halo 后并行 Compute</td>
+<td style="text-align:left">随采样半径增加带宽开销</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Class C　状态反馈</strong></td>
+<td style="text-align:left">湿混、涂抹（Smudge）、颜料拖拽（Mixer）</td>
+<td style="text-align:left"><strong>有序时间步 + Ping-Pong 双缓冲 + 显式依赖屏障</strong>。笔尖携色状态独立持久化</td>
+<td style="text-align:left">用跨四瓦片交点的正反向轨迹验证连续性，分别记录不同直径和间距的耗时</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Class A 大笔刷的分块与累加</strong></p>
+<ul>
+<li>
+<p><code>256×256</code> 瓦片内部细分为 <strong><code>8×8</code> 或 <code>16×16</code> Sub-Tile Workgroup</strong>。</p>
+</li>
+<li>
+<p>仅将与该 Sub-Tile 相交的 Stamp 索引加载进共享内存（严格控制在 <code>&lt;= 16 KiB</code>），<strong>以线程局部累加为目标，实测寄存器压力与溢出</strong>，按全局 Stamp 序号顺序混合主笔尖与 Dual 副笔尖，单批执行完毕后写回显存。</p>
+</li>
+<li>
+<p>极小间距下限制每批笔印数。自适应步进仅调整预览或调度分批。最终笔印间距、顺序和随机序列由冻结输入决定。主动改变精度或间距须写入笔触记录。分批中间精度引入的误差须落在预先定义的容差内。</p>
+</li>
+<li>
+<p>第一版使用 wgpu 主队列分帧提交，测量 120 Hz 下 8.33 ms 帧预算。只有确认队列调度是瓶颈时才评估原生 DX12 异步计算。帧时间不能替代输入到呈现的延迟。</p>
+</li>
+<li>
+<p><strong>画布投影（#253）</strong> 由一个映射接口处理平面、水平环绕和球面坐标。默认平面直接通过。笔刷、合成、选区和脏区都遵守同一坐标约定，跨缝去重。球面相机与预设在插件内实现。</p>
+</li>
+</ul>
+<h3>4.3 预览、精算和提交顺序</h3>
+<p>例如 4×4 区域内，同一二值笔尖连续两次覆盖相同 8 个像素。全分辨率绘制后降采样的 Alpha 为 0.5，直接把两次 0.5 覆盖在低分辨率上会得到 0.75。因此预览不能写回主图。原子换页可以消除半成品接缝，预览与精算之间仍可能有可见差异，应以对照样例测量。</p>
+<p><strong>提交协议</strong></p>
+<ol>
+<li>落笔时分配会话标识，收笔时分配文档内单调顺序号。采样和预览可以继续。首版按序执行同一文档的精算，后续只有经证明无冲突的工作才能并行准备。</li>
+<li>精算以队列前驱已发布的根为输入。落笔时的 <code>base_doc_rev</code> 用于识别上下文，不能让两笔各自覆盖同一旧瓦片。对外部写入、删除或选区变化重新检查读写依赖。</li>
+<li>GPU 完成栅栏后只返回候选页表、脏区及任务标识。引擎再次校验文档、设备代次、操作和依赖，统一发布文档根、历史和版本通知。所需邻域与可见 Mip 同步就绪后，呈现端在同一帧换页并移除对应预览，其余预览保留顺序。</li>
+<li>取消和失败作废候选及下游失效结果。可安全重算时重算，无法重算时列明未生效的笔触，不能静默丢笔。设备失效见第 7.4 节。</li>
+</ol>
+<p><strong>最小反例</strong>　版本 40 上画半透明红色 A，紧接着在同处画半透明蓝色 B。两笔即使都是 Class A 也有叠色顺序。</p>
+<table>
+<thead>
+<tr>
+<th>时刻</th>
+<th>允许的行为</th>
+<th>必须验证</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A 收笔，B 落笔</td>
+<td>记录 A 的提交顺序。B 继续收点，保留对 A 的依赖</td>
+<td>等待不堵塞窗口消息线程。预览不进历史</td>
+</tr>
+<tr>
+<td>A 完成</td>
+<td>GPU 返回候选瓦片。引擎校验后发布 41，新增一条历史</td>
+<td>页表、文档根、历史对外同时可见</td>
+</tr>
+<tr>
+<td>B 完成</td>
+<td>B 在 41 的结果上混合，发布 42</td>
+<td>与严格串行绘制一致。撤销一次只剩红色</td>
+</tr>
+<tr>
+<td>B 等待中按撤销</td>
+<td>取消最新待发布笔 B，保留 A。若 B 已发布则走正常撤销</td>
+<td>在同一提交队列内裁决。晚到的 B 不能复活</td>
+</tr>
+<tr>
+<td>A 失败</td>
+<td>作废依赖它的候选结果，能重算的从有效根重算，无法重算的明确反馈</td>
+<td>不吞笔、不新增空历史、不遗留预览</td>
+</tr>
+</tbody>
+</table>
+<p><strong>读取与等待规则</strong></p>
+<table>
+<thead>
+<tr>
+<th>请求</th>
+<th>读取版本</th>
+<th>对会话的影响</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>后台检查、默认 MCP 读取</td>
+<td>最近已提交快照，连同版本返回</td>
+<td>不结束笔触或变换</td>
+</tr>
+<tr>
+<td>吸管、湿混、选区计算、放大到预览精度以上</td>
+<td>等实际依赖的 Mip0，或显示仍在精算</td>
+<td>不把预览当作权威结果，不阻塞窗口消息泵</td>
+</tr>
+<tr>
+<td>手动保存、用户导出</td>
+<td>固定请求在提交队列中的位置，等待此前已收笔操作，捕获快照后异步执行</td>
+<td>后续笔触不延长本次等待。前序失败要报告。活动工具未确认时明确导出范围</td>
+</tr>
+<tr>
+<td>自动恢复记录、备份</td>
+<td>绑定指定已提交版本和依赖</td>
+<td>不改变用户编辑状态，不清除手动保存标记</td>
+</tr>
+</tbody>
+</table>
+<h3>4.4 图层合成依赖与缓存</h3>
+<ul>
+<li><strong>缓存限制</strong>　如果活跃层上方存在非线性调整层（如 Curves <code>f(x)=x²</code>）、<code>Pass Through</code> 组、剪贴蒙版链或 <code>Blend If</code>，上方结果依赖正在变化的底图，无法烘焙成普通静态 RGBA 图像做仿射叠盖。</li>
+<li><strong>依赖感知缓存</strong>
+<ul>
+<li>图层树编译为显式 Compositor DAG，按节点对背景的依赖分类。
+<ul>
+<li>活跃层下方静态子树可高度合并为 <code>BelowCache</code>。</li>
+<li>活跃层上方仅对<strong>可证明背景无关的连续普通透明子树</strong>做预合成折叠。遇到非线性调整层、穿透组、剪贴链、特殊混合则保留显式依赖边，仅沿脏 Tile 区域向上传播重算。</li>
+</ul>
+</li>
+<li>缓存键至少包含有序输入版本、瓦片坐标与精度、蒙版版本、混合空间、参数摘要、投影及算子版本。性能验收按**“脏区 Tile 数 × 活跃非线性依赖链深度”**量化评估。</li>
+</ul>
+</li>
+</ul>
+<p>邻域算子扩大脏区，全局归约按权威源版本失效。跨画板引用在建图时检查循环。有环则拒绝该变更并指出依赖路径。用关闭缓存的结果做像素对照。</p>
+</div>
+<div class="chapter" hidden><h2>5. 文档模型、分级事务隔离与可恢复持久化</h2>
+<h3>5.1 文档、图层选择与会话隔离</h3>
+<p>工作区包含多份文档。每份文档有一个不可变根，包含有序画板集合、图层树、选区、蒙版、像素引用和调整参数。一个画板也走相同路径。窗口焦点、缩放、悬停和图层列表选中项属于会话状态。像素选区属于文档。图层选择变化本身不新增像素历史，操作开始时冻结实际目标。</p>
+<ul>
+<li><strong>双历史域分离</strong>
+<ol>
+<li><strong>Document History</strong>　基于不可变文档根 + 完整操作 Delta（同时涵盖像素 Tile 变更、图层树/画板结构变更、调整层参数、选区与蒙版）。</li>
+<li><strong>Global Config History</strong>　独立管理笔刷预设、快捷键、UI 布局等全局配置变更，不污染画布撤销流，但同样支持回滚。</li>
+</ol>
+</li>
+<li><strong>图层多选与批量原子操作模型</strong>
+<ul>
+<li>每个视图按 Artboard 维护 <code>LayerSelection { primary_active: Option&lt;LayerId&gt;, selected_ids: OrderedSet&lt;LayerId&gt;, anchor_id: Option&lt;LayerId&gt; }</code>，支持 <code>Ctrl</code> 点选、<code>Shift</code> 范围连选与跨层级选择（自动规避“同时选中父组与子层”导致的重复变换/重复删除）。</li>
+<li><strong>批量原子提交（1 步 <code>Ctrl+Z</code> 整体撤销）</strong>　所有多选操作——<strong>批量合并（<code>layer.merge_selected</code>）、批量删除（<code>layer.delete_selected</code>）、批量成组（<code>layer.group_selected</code>）、批量修改混合模式/不透明度/填充度/可见性/锁定、批量拖拽重排、以及多图层联合自由变换（<code>ModalSession.target_ids = normalized_ids</code>）</strong>——统一折叠为单一原子 <code>MainCommit</code>。</li>
+<li><strong>RNA 属性多值态（Mixed State）</strong>　当所选图层的混合模式或不透明度不一致时，<code>ui.prop</code> 自动进入 <code>Mixed</code> 显示态。修改后统一原子写回所有有效目标层（不支持某属性的层自动跳过并汇报，不报错中断）。</li>
+<li><strong>多选与 MCP 联动</strong>　AI Agent 写接口原生接受 <code>layer_ids: Vec&lt;LayerId&gt;</code> 批量执行。单层绘制与多选冲突由第 7.2 节守卫链明确拦截提示。</li>
+</ul>
+</li>
+</ul>
+<p>多选先移除已被父组覆盖的子目标。不支持的属性在预检中明确列出跳过项。支持的目标构成一批，任一写入失败则整批回退。无有效变更时不增加版本或历史。</p>
+<p><strong>版本和重试</strong></p>
+<ul>
+<li>文档身份由 <code>doc_id + document_epoch</code> 确定，关闭后重新打开分配新代次。每次成功提交、撤销和重做都递增 <code>doc_rev</code>。回到相同内容也不复用旧版本。撤销后新提交清空重做分支，历史中仍被引用的内容继续保留。</li>
+<li>异步任务绑定上述身份、操作 ID、基准版本、目标 ID 和实际依赖的选区、设备、插件代次。提交点统一检查。快照在释放或过期前保持内容稳定。</li>
+<li>首版在交互或待提交期间拒绝外部写入并返回 <code>Busy</code>。过期目标返回 <code>Conflict</code>。版本冲突不能仅靠把请求中的旧版本改为最新版本重试。</li>
+</ul>
+<p><strong>模态工具</strong></p>
+<table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>自由变换、液化或样条会话</th>
+<th>主历史</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Begin</td>
+<td>冻结目标、基准版本、读写集，创建私有预览和工具历史</td>
+<td>不变</td>
+</tr>
+<tr>
+<td>Update / Undo</td>
+<td>只改工具分支，Ctrl+Z 优先撤销工具内步骤</td>
+<td>不变</td>
+</tr>
+<tr>
+<td>Apply</td>
+<td>校验目标与依赖，成功时发布一份完整变更。失败保留可恢复的编辑现场</td>
+<td>成功时一条记录</td>
+</tr>
+<tr>
+<td>Cancel</td>
+<td>仅丢弃本会话分支，不回滚其他已提交内容</td>
+<td>不变</td>
+</tr>
+</tbody>
+</table>
+<p>切画板、删目标、重载相关插件前要求明确应用或取消。只有实现了可靠的挂起和恢复协议后才提供挂起。后续允许不相交的并发写入前，读写集必须覆盖父组、图层顺序、蒙版、选区、调整层和跨画板引用。Apply 在最新根上重放已验证的变更，禁止用旧根整体覆盖。</p>
+<h3>5.2 持久化进度与退出条件</h3>
+<table>
+<thead>
+<tr>
+<th>进度</th>
+<th>谁确认</th>
+<th>确认依据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>候选结果就绪</td>
+<td>GPU 模块</td>
+<td>工作完成且设备代次有效。无权推进文档版本</td>
+</tr>
+<tr>
+<td>已提交</td>
+<td>引擎</td>
+<td>单写者校验后一次发布文档根、历史、变更通知</td>
+</tr>
+<tr>
+<td>可恢复</td>
+<td>存储模块</td>
+<td>独立于 GPU 的检查点和完整增量已持久化，能重建该版本</td>
+</tr>
+<tr>
+<td>已保存</td>
+<td>存储模块</td>
+<td>目标文件的指定快照写入成功。若当前版本已前进，仍显示有未保存更改</td>
+</tr>
+</tbody>
+</table>
+<p>实时笔触路径不做 GPU 回读。首版只承诺恢复到有证据的版本。可重放的笔触需保留算法版本、笔刷与纹理内容、种子、选区和依赖快照。无法可靠重放的效果须有独立像素检查点才能推进可恢复版本。未提交笔触只在输入记录与依赖完整时尝试恢复。</p>
+<p>分别维护已提交、可恢复和目标文件已保存的版本。只有连续完整的恢复链才能前推可恢复版本，提交后仍有风险的区间要可观察。若保存进行中又产生提交，成功回执只更新实际写入的快照，界面仍显示未保存。退出时等待用户要求的保存完成。失败时保留会话，提供重试、另存和明确放弃。</p>
+<h3>5.3 原生文件后端与升级</h3>
+<p>本节限定为 <code>.sutu</code> 工作区与恢复存储。日常 PSD 的打开和原路径保存遵循第 6.3 节。</p>
+<p><strong>首版基线</strong>　沿用 SQLite 格式的事务、瓦片和检查点。先核验当前实现的写锁、并发保存、恢复日志、版本兼容与清理行为，不能由数据库类型推断应用层已经满足全部要求。每份文件仅允许一个有效写入者。后续打开者只读或明确拒绝写入。保存可合并尚未启动的请求，每份回执标明实际版本，旧任务不能倒写。</p>
+<p><strong>可选容器</strong>　若基线超出事先登记的保存延迟、空间增长或恢复时间预算，才评估按内容寻址的追加式块容器。两种后端共享快照和恢复测试。</p>
+<ol>
+<li>数据块可用 Zstd 或 LZ4。版本化 Manifest 覆盖画板、图层、参数、色彩、瓦片页表及所有纯元数据变更。内容摘要和块校验分别记录算法与版本。</li>
+<li>追加块与 Manifest，执行 <code>FlushFileBuffers</code>。再更新较旧的 Superblock，写入代次、索引和校验并再次刷盘。成功后才能确认该代。重开按代次从高到低验证完整引用链，选最高有效代。均无效时停止写入，报告损坏并保留原文件。</li>
+<li>回收前标记当前根、<strong>两份有效 Superblock 引用的完整数据</strong>、恢复日志、撤销和重做、活动会话、在途保存与读取、受保护检查点。整理时保护并发新增引用。整理后破坏最新根，上一代仍须能读出完整像素和元数据。</li>
+<li>恢复日志记录格式版本、顺序、依赖和校验。只重放连续、有效且未包含在检查点内的记录。新检查点及所需数据确认持久化前不得截断旧链。应用恢复日志与 SQLite 内部 WAL 分开定义。</li>
+<li>根据文件头与版本识别旧格式。迁移时只读打开原件、另存新文件、重开核对结构和像素，保留旧文件。不得用同一扩展名假定格式相同。</li>
+</ol>
+<p>核心负责最低恢复点、提交确认、退出仲裁和只读检查点索引。可选备份插件失败不阻断保存，也无权删除核心恢复点。</p>
+</div>
+<div class="chapter" hidden><h2>6. Windows 广色域色彩管理与 Photoshop 生态兼容</h2>
+<h3>6.1 四个色彩空间与 Windows 输出</h3>
+<p>文档编辑使用 <code>WorkingSpace</code>，混合使用 <code>BlendSpace</code>，窗口呈现使用 <code>DisplayOutputSpace</code>，导出使用 <code>ExportSpace</code>。在格式与笔刷协议中明确线性化、Alpha 预乘和解除预乘的顺序、超范围值处理及透明像素规则。显示变换不能写回文档。</p>
+<table>
+<thead>
+<tr>
+<th style="text-align:left">Windows 显示模式</th>
+<th style="text-align:left">SwapChain 配置</th>
+<th style="text-align:left">色彩转换职责</th>
+<th style="text-align:left">白点与 UI 对齐策略</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>路径 A　Advanced Color / ACM / HDR 开启</strong></td>
+<td style="text-align:left"><code>R16G16B16A16_FLOAT</code> + <code>DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709</code> (scRGB)</td>
+<td style="text-align:left">引擎仅将 <code>WorkingSpace</code> 转为线性 scRGB。<strong>禁止再套显示器 ICC</strong>，交由 Windows DWM / 系统色管执行面板映射</td>
+<td style="text-align:left">查询 <code>DISPLAYCONFIG_SDR_WHITE_LEVEL</code>，将 SDR 画布乘以 <code>sdr_nits / 80.0</code>，实测画布与 WebView2 的白点和亮度差异</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>路径 B　传统非 ACM 的 SDR 模式</strong></td>
+<td style="text-align:left"><code>R10G10B10A2_UNORM</code> / <code>R8G8B8A8_UNORM</code></td>
+<td style="text-align:left">引擎读取目标显示器 ICC（<code>moxcms</code>/<code>lcms2</code>）生成 GPU <code>33×33×33</code> 3D LUT 执行设备映射</td>
+<td style="text-align:left">以目标显示器对照色块校验。色轮/取色器共用同一校准链路</td>
+</tr>
+</tbody>
+</table>
+<p>宿主监听主覆盖显示器、DPI、ICC、系统显示模式和 SDR 亮度变化，切换输出配置时让旧显示缓存失效。检查跨屏过程中重复校色和白点跳变。文档吸管采样指定工作空间的权威结果。外部屏幕取色标注来源和转换条件，发生裁剪或色调映射时不承诺可逆。</p>
+<h3>6.2 高位深与 Photoshop 格式</h3>
+<p>共享格式库的 Format IR 保留 PSD/PSB 的色彩模式（RGB、灰度、CMYK、Lab）、8/16/32 位深、原始通道、ICC、PSB 长度和 RLE 差异。RGB 的渲染缓存不能替代原始 CMYK 通道。RGBA16F 不能无损容纳所有 16 位整数或 32 位浮点值。</p>
+<table>
+<thead>
+<tr>
+<th>输入</th>
+<th>未编辑</th>
+<th>编辑与导出</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>RGB 8 位</td>
+<td>保留可安全复用的原始通道</td>
+<td>首批编辑目标。固定量化、混合和 Alpha 规则，按语料对照</td>
+</tr>
+<tr>
+<td>RGB 16 位整数</td>
+<td>保留原始整数</td>
+<td>需经验证的整数或更高精度路径。只有 16F 路径时先提示转换及损失</td>
+</tr>
+<tr>
+<td>RGB 32 位浮点</td>
+<td>保留原始浮点</td>
+<td>单独验证 32F 计算、内存和导出误差。资源不足时明确拒绝或由用户选择转换</td>
+</tr>
+<tr>
+<td>灰度、CMYK、Lab 与额外通道</td>
+<td>保留模式、通道和关联信息</td>
+<td>未实现对应编辑语义前，只提供可验证的透传、转换副本或拒绝</td>
+</tr>
+</tbody>
+</table>
+<p>每个功能按样本登记 <strong>无损透传、可编辑、烘焙降级、拒绝或告警</strong>。结构变更后必须核对未知块的依赖锚点。目标覆盖图层组、Pass Through、剪贴蒙版、基础调整层、混合模式、Fill Opacity 特殊响应和 Behind、Clear、Dissolve 等工具行为。文字、矢量或效果需要烘焙时在导出前列出影响。未通过样本的能力不得标为完整可编辑。</p>
+<p><strong>ABR / PAT 行为级规格</strong></p>
+<ul>
+<li>建立版本化 ABR 与 <code>.pat</code>（Photoshop Pattern）解析与导出规范，明确笔刷 Modifier 执行顺序、参数单位、纹理相位与伪随机源。<strong>无法由 ABR 表示的自定义扩展属性在导回 ABR 时显式报告损失</strong>，同时完整保留原生预设。</li>
+<li>用固定曲线轨迹、压感序列对比真实 Photoshop 输出做笔迹回归，并用真实 PSD 语料库分位深规定 CPU 参考核 vs GPU 输出的像素误差上限。</li>
+</ul>
+<p>测试表固定真实来源文件、软件版本、输入轨迹、色域、参考输出和各位深的误差条件。共享契约变更至少覆盖路径与字节输入一致性或往返测试。PSD 解析成功不代表渲染一致。</p>
+<h3>6.3 PSD 日常打开、编辑与保存</h3>
+<p><strong>使用约定</strong>　PSD 是日常工作和跨软件交付的主格式。打开 PSD 后，常规 Ctrl+S 以当前 PSD 路径为目标，保留可编辑图层。无需先转成 <code>.sutu</code> 再导出。原生工作区负责恢复、历史与 PSD 无法表达的状态。自动恢复不能反复重写用户的 PSD，也不能代替手动保存。新建文档的默认扩展名由产品设置决定。</p>
+<p><strong>一次打开与保存要分开看四个时间点</strong></p>
+<table>
+<thead>
+<tr>
+<th>用户感受</th>
+<th>计时起止</th>
+<th>验收边界</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>多久看到画面</td>
+<td>确认打开 → 首个包含有效图像的呈现帧</td>
+<td>可先显示可信的嵌入合成图，明确预览状态。空白画布和缩略图不算可编辑</td>
+</tr>
+<tr>
+<td>多久可以落笔</td>
+<td>确认打开 → 指定图层可正确接受首笔并呈现</td>
+<td>固定目标层、可见区域和测试笔迹。另记全部依赖就绪时间及首次切到未加载层的等待</td>
+</tr>
+<tr>
+<td>保存会卡多久</td>
+<td>按下 Ctrl+S → 下一笔可以正常采样和呈现</td>
+<td>记录快照准备、最长交互停顿和保存期间的笔延迟，检查漏笔、粘笔及队列积压</td>
+</tr>
+<tr>
+<td>多久真正存好</td>
+<td>按下 Ctrl+S → 目标文件替换与约定的落盘确认完成</td>
+<td>包括等待先前提交、快照、传输、合成、压缩、写盘及替换。后台任务入队不算保存完成</td>
+</tr>
+</tbody>
+</table>
+<p><strong>读取路径</strong>　先校验头部、大小、通道和图层索引，再优先解码当前视口、目标层及其蒙版和合成依赖。合成图缺失或不可信时直接走分层重建，不能用错误预览放行编辑。候选优化包括按需读取、限制并行解码数量和分块上传。晚到结果按图层 ID 和版本校验，不得覆盖首笔或改变层序。尚未解码的图层也必须进入保存快照。</p>
+<p><strong>写入路径</strong>　按第 4.3 节固定保存版本，在后台生成分层数据和与之匹配的合成图。优先验证按实际图层范围处理、分通道分批压缩及有界缓冲写入。未改通道仅在来源可用、尺寸、位深、编码及关联信息均匹配时复用。保存前固定依赖的原始文件版本，防止覆盖后延迟读取指向错误内容。复用编码数据不等于允许就地修改原件。</p>
+<p><strong>覆盖保护</strong>　写入前检查格式容量、未知数据、图层语义和外部文件变化。遇到不可安全表达的内容，保留原件并明确列出损失，可另存原生文件或经确认生成兼容副本。超过 PSD 可表达范围时，仅在对应能力通过验收后提供 PSB 另存。不得静默扁平化、降位深或删除图层。兼容副本不能让尚未保全的编辑状态显示为已保存。</p>
+<p>同一目标路径串行写入。先生成同目录临时文件，校验结构与关键长度，刷盘后再次确认原件未变化，再按平台能力安全替换。写盘失败、空间不足、外部冲突或取消时保留可用原件和未保存标记。替换前失败不动原件，替换成功后按实际结果回执。若已保存 v41 而画布已到 v42，只确认 v41。不能安全替换的目标应提示另存。</p>
+<p><strong>首轮基线与优化假设</strong>　<a href="../../../src-tauri/src/core/formats/mod.rs">桌面格式入口</a>调用<a href="../../../crates/sutu-core-formats/src/lib.rs">共享路径入口</a>。首轮路径先读入整份文件，保存先构建完整字节。<a href="../../../crates/sutu-core-formats/src/psd/mod.rs">读取逻辑</a>处理全部图层并编码合成 PNG，<a href="../../../crates/sutu-core-formats/src/psd/writer.rs">写入逻辑</a>将图层扩至文档范围并准备通道。分别测量这些步骤的时间、临时内存及复制量，再选择优化。保留跨端字节入口与结果一致性，桌面大文件路径可独立验证流式实现。</p>
+</div>
+<div class="chapter" hidden><h2>7. 声明式 UI、调整层与插件</h2>
+<h3>7.1 面板与专业控件</h3>
+<ul>
+<li><strong>基础声明式原语</strong>　<code>ui.prop</code> / <code>ui.operator</code> / <code>ui.section</code> / <code>ui.row</code> / <code>ui.pie_sector</code> 用于常规参数面板、菜单与 Pie Menu。面向用户的 Operator 必须声明 <code>menu_path</code>、<code>context_scope</code>、<code>search_aliases</code>、<code>i18n_key</code>、<code>tooltip_key</code> 与默认快捷键冲突检测。</li>
+<li><strong>版本化 <code>ui.custom</code> 扩展接口</strong>　专门承载色轮/色域图、色调曲线编辑器、实时笔尖/双笔刷预览、虚拟化大数据量图层树拖拽排序与画板大纲——提供增量状态订阅、由宿主管理的受限渲染表面引用、独立命中测试及标准 <strong><code>begin / update / commit / cancel</code></strong> 交互事务生命周期。</li>
+</ul>
+<p>属性变化使用类型化增量。连续拖动复用交互会话，确认生成一次操作，取消恢复原参数。UI 热重载后通过版本化快照恢复，不取得引擎内部可写对象。迁移过渡期沿用现有命令注册和快捷键显示规则，生成绑定不得再维护第二套默认值。</p>
+<h3>7.2 拒画诊断</h3>
+<ol>
+<li><strong>静态拦截（<code>PollResult::Blocked</code>）</strong>　落笔前检查图层锁定、隐藏、调整层或组、多选、画板激活状态。指出阻塞对象并给出修复入口，例如“仅保留主选中层”。</li>
+<li><strong>动态零覆盖（<code>StrokeDiagnostic::ZeroEffectiveCoverage</code>）</strong>　笔尖中心落在选区外时允许继续，边缘可能已经覆盖选区。抬笔后确认整笔无有效覆盖，并且原因为选区或蒙版无交集时，才提示相应原因与操作。</li>
+</ol>
+<p>持续拖动中可给非阻断提示，仍允许进入有效区域。不透明度为零时提示调整不透明度。覆盖未知时不猜测原因，不为提示增加绘画热路径的同步像素回读。</p>
+<h3>7.3 调整图层与缓存</h3>
+<p>调整图层包（<code>manifest.toml + shader.wgsl + locales/*.ftl</code>）按<strong>算子数学类型</strong>严格声明，由渲染图按下表调度。</p>
+<table>
+<thead>
+<tr>
+<th style="text-align:left">算子模板 (<code>kind</code>)</th>
+<th style="text-align:left">典型调整图层</th>
+<th style="text-align:left">Render Graph 调度契约</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>pointwise</code></td>
+<td style="text-align:left">色阶、曲线、HSL、色彩平衡、3D LUT</td>
+<td style="text-align:left">零扩边逐像素执行，可与相邻同类算子自动 Shader Fusion 合并 Pass</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>coordinate_dependent</code></td>
+<td style="text-align:left">空间渐变填充、径向暗角、程序化噪点</td>
+<td style="text-align:left">注入权威画板归一化坐标与像素尺寸，防止跨 Tile 接缝</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>neighborhood</code></td>
+<td style="text-align:left">胶片光晕、锐化、高斯/方框模糊</td>
+<td style="text-align:left">声明 <code>footprint_fn(params)</code>、边缘模式（Clamp/Mirror/Transparent）、多 Pass 可分离序列与最大半径预算</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>global_reduce</code></td>
+<td style="text-align:left">自动色阶、全图直方图均衡</td>
+<td style="text-align:left">先在稳定权威源上做版本化缓存归约，再逐像素应用——<strong>以缩放前后相同权威源的结果做一致性验证</strong></td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>插件热重载兼容</strong>　调整层插件升级或热重载时，历史记录与旧文档绑定可用的旧算子与资源或保存烘焙快照。仅记录版本号无法恢复算法，缺少依赖时保留原数据并标明受限状态。</li>
+</ul>
+<h3>7.4 插件执行与设备失效</h3>
+<ul>
+<li>WASM 插件使用 WIT 描述能力。宿主限制执行时间、内存、调用频率、文件与网络范围、格式解压尺寸和解压比。第三方 UI 在隔离 Origin 中运行，只能使用显式授权的消息。</li>
+<li>官方内置算子先进入白名单。第三方 WGSL 开放前验证绑定、资源、循环和派发预算，分批执行。静态检查不能保证驱动不超时。未完成恢复演练前不开启任意第三方着色器。</li>
+<li>发生 DeviceLost 或驱动重置时冻结写入，作废旧设备代次、在途结果和仅存在于 GPU 的缓存。记录最近任务，隔离可疑插件，防止重启循环。重建设备后从独立检查点和完整恢复链重建。若只能恢复较早版本，向用户展示恢复到的版本、受影响操作和不可用历史。不得用不完整状态覆盖原件。</li>
+<li>普通操作失败只释放本次候选资源并保留有效根。设备丢失要重新确认旧根引用的内容是否可用。未提交笔触仅在所有依赖仍可用时重建预览，由用户决定是否继续。</li>
+</ul>
+<h3>7.5 可禁用的内置插件</h3>
+<p>禁用时停止新任务、撤销授权、取消可取消的在途工作并拒绝迟到结果。保留文档内容和基础访问能力。</p>
+<table>
+<thead>
+<tr>
+<th style="text-align:left">官方内置插件</th>
+<th style="text-align:left">核心保留最小能力</th>
+<th style="text-align:left">插件承载部分与禁用降级契约</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>AI 生图工作流（<code>#252</code>）</strong></td>
+<td style="text-align:left">宿主持有受保护 <strong>Credential Vault</strong>（凭据引用 ID、日志脱敏）+ 受控快照读/新图层事务置入接口</td>
+<td style="text-align:left">生图面板、各供应商适配器、提示词与参数预设全放插件。异步作业强绑定 <code>(doc_id, document_epoch, expected_rev, target_id, job_id, plugin_epoch)</code>，<strong>等待期间切文档/删目标层/禁用插件时严禁迟到写入</strong>。置入失败不留空层，成功一步原子撤销。禁用后不再发起网络请求</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>增量备份与历史管理（<code>#254</code>）</strong></td>
+<td style="text-align:left">后端原子提交、恢复日志与启动恢复、最低安全恢复点、退出仲裁、只读 Checkpoint 索引</td>
+<td style="text-align:left">版本保留策略、定时/外部备份调度、历史列表浏览与恢复预览 UI 放插件。插件无权直删核心恢复点，备份失败不阻断保存，禁用后历史数据仍可读</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Artboard 工作区管理 UI（<code>#251</code>）</strong></td>
+<td style="text-align:left">统一场景树 <code>Workspace → Document → Artboard</code>、画布渲染、历史与 <code>.sutu</code> 持久化（单画布即 1 个 Artboard，共用渲染器）</td>
+<td style="text-align:left">多画板卡片总览、画板布局/模板管理与批量导出工作区 UI 放插件。禁用后保留基础画板切换与单画布编辑，不删除已有画板数据且支持随时重新启用</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Skysphere 天空盒模式（<code>#253</code>）</strong></td>
+<td style="text-align:left">轻量正交 Canvas Projection Hook、基础平面像素存储与元数据透传</td>
+<td style="text-align:left">2:1 全景预设、模式入口、3D 球面相机预览窗与交互控件放插件。禁用后自动降级为标准 2:1 平面图查看、编辑与导出，绝不静默破坏原像素与文档类型</td>
+</tr>
+</tbody>
+</table>
+</div>
+<div class="chapter" hidden><h2>8. 外部 Agent、MCP 与大图传输</h2>
+<h3>8.1 读写契约</h3>
+<p>本地服务支持受控的 Streamable HTTP 或 Windows Named Pipe，CLI 使用同一组无头操作。以下为拟议协议，字段由 Schema 派生。</p>
+<table>
+<thead>
+<tr>
+<th>调用</th>
+<th>主要字段与结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>doc.inspect_tree</code>、<code>canvas.read</code></td>
+<td>返回文档身份、<code>snapshot_id</code>、<code>doc_rev</code>、<code>selection_rev</code>、画板与区域变换、ICC、像素格式、快照有效期</td>
+</tr>
+<tr>
+<td><code>layer.set_adjustment</code>、<code>canvas.push_image</code>、<code>canvas.paint_curves</code></td>
+<td>必填文档身份、<code>expected_rev</code>、明确目标和 <code>idempotency_key</code>。依赖选区时还需选区版本。成功返回操作 ID、版本和实际目标</td>
+</tr>
+<tr>
+<td><code>brush.patch</code> 等配置操作</td>
+<td>绑定配置对象、配置版本和权限，使用配置历史。不得推进无关文档的版本</td>
+</tr>
+</tbody>
+</table>
+<p>相同调用方、文档代次和幂等键对应同一请求内容。在约定有效期内，重试返回原结果或处理中状态，重复键携带不同内容则拒绝。先检查授权和重复请求，再判定新写入的版本。失去确认时可按操作 ID 查询，不能盲目再贴一层。跨进程重启的去重保证需有持久化记录与对应测试。</p>
+<p>人类活跃笔触优先。涉及外部生成时先捕获快照、区域与坐标变换，再异步执行，最后由引擎核对版本、目标、插件代次和作业状态。冲突时保留结果供显式选择，不得自动覆盖或无条件创建 AI Result 层。成功置入可一步撤销，失败不留空层，历史标明来源。</p>
+<h3>8.2 传输与权限</h3>
+<ul>
+<li>大图按 ROI 和原始精度裁剪，经分块二进制流、短期共享内存或受控临时文件句柄传输。元数据附尺寸、行跨度、格式、色域和长度。校验区域和容量，限制带宽、内存、生命周期和在途快照数量，取消或断开后释放引用。</li>
+<li>HTTP 仅监听本机回环，校验来源和本地凭据。Named Pipe 使用当前用户专属访问控制。按调用方、文档、图层与操作类别区分只读、需确认和允许写入。配置接口无权为调用方自行提权。</li>
+<li>插件仅接触被授权的凭据引用，令牌和敏感图像不进入普通诊断日志。测试应覆盖权限撤销、目标删除、切换文档、重放、超时和任务晚到。</li>
+</ul>
+</div>
+<div class="chapter" hidden><h2>9. 模块职责与独立验证</h2>
+<h3>9.1 模块地图</h3>
+<p>先确定逻辑模块。只有需要编译隔离、独立测试或跨端复用时再拆为独立 Rust crate。第一天无需为每个目录建包。</p>
+<table>
+<thead>
+<tr>
+<th>模块</th>
+<th>唯一职责</th>
+<th>禁止承担</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>schema</td>
+<td>稳定标识、命令参数、错误与版本，派生绑定</td>
+<td>依赖具体面板、驱动或持有可变文档</td>
+</tr>
+<tr>
+<td>document</td>
+<td>不可变文档根、画板、图层、历史与变更规则</td>
+<td>文件读写、GPU 句柄、窗口焦点</td>
+</tr>
+<tr>
+<td>tile</td>
+<td>瓦片地址、内容引用、快照共享和写时复制</td>
+<td>撤销策略、写盘、GPU 驻留预算</td>
+</tr>
+<tr>
+<td>paint / color</td>
+<td>轨迹到有序笔印、算子语义、颜色与混合参考</td>
+<td>发布文档、读取 UI 当前值</td>
+</tr>
+<tr>
+<td>engine</td>
+<td>每份文档唯一的提交队列，校验目标、顺序、冲突和取消</td>
+<td>实现着色器、解析文件、处理窗口消息</td>
+</tr>
+<tr>
+<td>gpu</td>
+<td>驻留预算、光栅化、合成缓存、候选结果和设备代次</td>
+<td>直接写历史、发布文档或决定保存成功</td>
+</tr>
+<tr>
+<td>storage / formats</td>
+<td>前者负责原生恢复与文件安全替换，后者负责 PSD 等格式的解析、保真与编码</td>
+<td>持有活文档写权限、依赖 UI</td>
+</tr>
+<tr>
+<td>host / UI / MCP / plugins</td>
+<td>输入与展示、调用受控命令、订阅结果</td>
+<td>持有第二份可写文档、绕过提交校验</td>
+</tr>
+</tbody>
+</table>
+<p><strong>依赖约束</strong>　宿主组装实现。引擎只认识领域类型和它需要的执行、存储接口。GPU 与存储通过这些接口返回结果。用构建依赖图检查禁止的跨模块引用。</p>
+<p>推荐目录以 <code>crates/</code> 容纳 Rust 模块。<code>core-schema</code> 只承载稳定契约。<code>core-document</code>、<code>core-tile</code>、<code>core-paint</code> 与 <code>core-color</code> 构成领域层。<code>core-engine</code> 持有提交队列，<code>core-gpu</code> 和 <code>core-storage</code> 实现执行与存储。<code>sutu-core-formats</code> 延续共享格式库。<code>host-windows</code> 完成组装，<code>core-mcp</code> 和 <code>core-plugins</code> 只通过受控接口调用引擎。前端分为 <code>ui/shell</code>、<code>ui/panels</code> 与 <code>ui/sdk</code>。可禁用扩展放在 <code>plugins/</code>。这是目标布局，原型无需先移动旧目录。</p>
+<p><strong>最小接口的验收方式</strong>　测试通过生产调用方使用的入口提交操作、观察版本和快照。替换 GPU 执行器后能控制完成与失败顺序，替换存储后能模拟写盘中断。测试不应取得直接修改文档根的权限。只为真实变化点引入可替换接口。</p>
+<h3>9.2 五个独立原型</h3>
+<p>首轮实测见第 9.4 节，复测结论见第 9.5 节。P1–P5 是原型编号。P3 与 P5 优先并行，P1 和 P2 同时准备设备基线。P4 可先用固定快照，后续用 P3 产生的快照做联测。</p>
+<h4>P1　Windows 原生输入、合成和显示</h4>
+<p><strong>决定</strong>　原生画布配 WebView2 是否值得替换现有交互路径。</p>
+<ul>
+<li>最小窗口只有原生画布、可拖面板和顶层浮层。对照同机 Tauri，固定数位板、驱动、GPU、刷新率、DPI、负载和版本。先跑相同的基础笔迹，再在功能对齐后跑 <code>dual-wet-8k-v1</code>，两种负载分开判定。</li>
+<li>用真实 WinTab 与 Windows Ink 分别测试跨面板、跨屏、拖出窗口、切焦点、UI 卡住与重启、队列压力。检查一次按下只有一个归属和终止事件，零漏笔、粘笔、混源、误画。在 SDR、ACM 与 HDR 的可用组合下对照白点和色块。缺失的硬件组合单列未测。</li>
+<li>每端每轮至少预热 10 笔、正式 100 笔。按笔触、点和帧关联驱动采样与首个包含该点的 Present，校准时钟，报告未匹配样本。分别比较按下、移动、抬起的 P50/P95/P99，要求同条件各项无退化。另列 Wacom 小于 12 ms 的目标及各分位达标情况。Present 是呈现事件，不能证明实际面板发光时刻。</li>
+<li><a href="../../../scripts/v2/pen-baseline.mjs">pen-baseline.mjs</a> 支持 Tauri 对照 Electron 或 native-windows。它只分析已有数据，需另行采集和关联呈现帧。缺真实证据时保留旧宿主。退化时先按采样、队列、GPU 和呈现分段定位。</li>
+</ul>
+<h4>P2　真实 GPU、笔刷精度与积压</h4>
+<p><strong>决定</strong>　当前分桶、分帧和内存策略能支持哪些笔刷与硬件档位。</p>
+<ul>
+<li>不依赖面板和真人操作。固定轨迹、压力、随机种子、纹理与版本。先以小图建立串行参考，再用 15,000 × 15,000 画布、5,000 px Dual Brush、1% 间距连续拖动和快速收笔。分开验证 Class B 邻域、Class C 湿混正反穿过四块交点、噪点预览、低预算和设备丢失。</li>
+<li>对比不同分批、不同缩放及缓存开关的最终 Mip0。确定性场景逐像素核对，浮点场景预先登记误差。测量帧耗时 P95/P99、预览延迟、抬笔到发布、队列峰值、清空时间、显存与内存峰值。记录真实适配器，软件渲染结果单列。</li>
+<li>先规定该轮的负载时长、内存上限、允许的积压与清空时间。相同重复负载下积压不能持续增长。若声明某档达到 120 Hz，列出 P95/P99 对 8.33 ms 的结果及超预算帧占比。超限时先收窄该档实时规格或调整调度，不降低最终笔印密度来通过。</li>
+</ul>
+<h4>P3　无头提交、取消和撤销</h4>
+<p><strong>决定</strong>　单写者协议能否在异步返回时保持用户的操作顺序。这是首个适合开发 AI 全自动验证的原型。</p>
+<p>用一份文档、一个画板、一个普通像素层、少量瓦片和可控的模拟执行器。无需 UI、真实 GPU、MCP 服务或真实文件。每步记录根标识、版本、像素摘要、历史深度、队列和返回值。参考结果由独立的串行模型生成。</p>
+<table>
+<thead>
+<tr>
+<th>用例</th>
+<th>预期结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A 红 B 蓝，注入 B 提前完成通知</td>
+<td>不能先发布 B，旧输入的候选必须失效。最终与串行参考一致，历史增加两条</td>
+</tr>
+<tr>
+<td>等待中的 B 被撤销，随后 B 返回</td>
+<td>只剩 A，重复通知无额外效果</td>
+</tr>
+<tr>
+<td>B 已提交后撤销、重做，再撤销并画 C</td>
+<td>内容依次正确，版本持续递增，不能重做旧 B</td>
+</tr>
+<tr>
+<td>A 执行失败或中途取消</td>
+<td>不产生 A 的空历史，B 明确重算或报告失败，预览清理完成</td>
+</tr>
+<tr>
+<td>A 收笔、请求保存、B 收笔</td>
+<td>保存拿到仅含 A 的快照，B 发布后文档仍为未保存</td>
+</tr>
+<tr>
+<td>重复请求、关闭重开、旧设备或旧插件返回</td>
+<td>同键同内容只产生一次效果，旧代次不能改变像素与历史</td>
+</tr>
+<tr>
+<td>模态取消、外部写冲突</td>
+<td>工具预览消失，主历史不回退，忙时写入明确拒绝</td>
+</tr>
+</tbody>
+</table>
+<p>任一用例失败先修提交协议，再连接 GPU 或对外写入。固定失败序列为可重复运行的回归用例。</p>
+<h4>P4　原生工作区、恢复与文件升级</h4>
+<p><strong>决定</strong>　既有 SQLite 是否达到目标，是否需要承担新容器与格式迁移成本。</p>
+<ul>
+<li>使用已知内容的快照，包括纯元数据变化、稀疏与密集层、多画板、撤销保留和在途读取。先测现有后端，按第 5 节核对保存回执和重开结果。</li>
+<li>注入写入中断、进程异常退出、磁盘满、双进程写、保存期间继续绘制、整理与坏块。故障恢复只能选完整有效版本。对已确认且存储未损坏的版本不得静默回退。若底层数据损坏，明确报告可恢复的最高完整版本或拒绝打开。进程终止测试与真实断电证据分开。</li>
+<li>记录保存 P95/P99、恢复耗时、逻辑修改量、文件增长和峰值内存。新容器还要覆盖两次刷盘前后、整理后破坏最新根、迁移重开和原件保留。无量化收益或恢复能力退化时保留现有后端。</li>
+</ul>
+<h4>P5　PSD 日常读写性能与兼容性</h4>
+<p><strong>决定</strong>　能否把 PSD 作为高频工作文件。M0 与 P3 并行建立当前桌面版基线，P5 可独立使用同一批文件测试读写内核。M1 接入真实画布验证端到端表现。P4 的原生恢复测试不能替代 P5。</p>
+<ul>
+<li><strong>固定语料</strong>　以真实 Photoshop 工作文件为主，保存只用样本副本。首批覆盖常用分层插画、大画布多小图层、全幅密集纹理、分组与蒙版、嵌入 ICC 和高位深。加入无合成预览、未支持特性、接近容量边界和损坏样本。记录文件大小、尺寸、层数、有效像素面积、位深、压缩方式与样本版本。PSB 与 PSD 分组统计。</li>
+<li><strong>固定动作</strong>　分别测冷开、热开、首次切层、只改一笔后覆盖保存、连续 Ctrl+S、全图修改后另存，以及保存过程中持续画笔。另测打开后立即保存，确认尚未加载的隐藏层和原始通道未丢失。磁盘满、取消和目标被外部改动时检查原件与恢复状态。</li>
+<li><strong>性能判定</strong>　同机、同盘、同一构建配置，按样本和冷暖状态分组报告第 6.3 节的四项时间、峰值 RAM / VRAM、读写字节与保存期间笔延迟。记录次数、原始值、P50 和 P95，样本充足时再报告 P99。端到端以用户操作的墙钟时间为准，不重复累加重叠阶段。首轮只建基线，评测候选前冻结各档绝对时间和内存预算。常用样本的四项时间 P95 均须满足预算且不劣于现版对照。不能用平均加速掩盖单项退化或用更快首屏抵消更晚可编辑。</li>
+<li><strong>兼容判定</strong>　用 Sutu 和 Photoshop 分别重开保存副本，对照编辑区域、合成图、图层范围与顺序、蒙版、透明度、混合模式、ICC、位深和分辨率。保真项超差、静默降级、崩溃或原件损坏均不通过。未获得 Photoshop 对照证据时单列未测。性能达标不能抵消兼容性失败。</li>
+</ul>
+<h3>9.3 集成顺序与证据</h3>
+<table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>进入范围</th>
+<th>退出条件</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>M0</td>
+<td>P3 与 P5 并行，接入 P4 最小快照接口</td>
+<td>回放与撤销正确，完成 PSD 现版基线、首批语料往返和性能预算</td>
+</tr>
+<tr>
+<td>M1</td>
+<td>P1、P2 接入 M0，P5 端到端联测</td>
+<td>常用 PSD 读写性能和重开保真通过，保存时真笔无退化，GPU 回放和恢复通过</td>
+</tr>
+<tr>
+<td>M2</td>
+<td>多画板、多选、模态工具、声明式 UI、调整层</td>
+<td>一次批量操作一条历史，取消安全，UI 重连与缓存失效正确</td>
+</tr>
+<tr>
+<td>M3</td>
+<td>扩大 PSD 高级特性、PSB、ABR/PAT、ORA 和色彩覆盖</td>
+<td>按位深与功能公布样本、误差、透传和降级结果</td>
+</tr>
+<tr>
+<td>M4</td>
+<td>MCP 写入、外部生图与第三方插件</td>
+<td>权限、并发、取消、资源限制、失效恢复及禁用测试通过</td>
+</tr>
+</tbody>
+</table>
+<p>每轮记录提交号、工作区差异、原型、场景、硬件与驱动、输入摘要、阈值、实际结果和原始证据位置。沿用 <code>artifacts/v2/&lt;platform&gt;/&lt;build&gt;/&lt;round&gt;/</code>。状态分为通过、失败、未测、证据不足。自动化通过不能替代真机项。阈值缺失的测试只能建立基线。</p>
+<h3>9.4 首轮验证结果 · 2027-01-01</h3>
+<p><strong>决策</strong>　可以继续开发无头提交模型、PSD 局部图层读写和独立 GPU 原型。暂缓替换宿主、开放 PSD 无提示覆盖和全面迁移。最重要的阻塞是分层 PSD 回写会丢失可编辑结构。P1–P5 编号表示五项工作，不能用其中一项的通过替代其余验收。</p>
+<p>Windows，Ryzen 9 9950X，RTX 5090，驱动 621.47。仓库基线 <code>6d066be4</code>。试验代码和复现命令见<a href="../../../tests/v2-preflight/README.md">验证目录</a>，本机<a href="../../../artifacts/v2/windows/6d066be4/preflight-01/">日志与原始样本</a>单独保留。本轮没有改产品运行时代码。</p>
+<table>
+<thead>
+<tr>
+<th>原型</th>
+<th>本轮证据</th>
+<th>判断与未覆盖范围</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>P1 原生输入</td>
+<td>输入与契约回归 51 项通过。无窗口 DirectComposition 三层表面创建和提交成功，支持查询 scRGB</td>
+<td>部分验证。中间层为占位表面，未接 WebView2。没有真笔到 Present 的同机证据，不能判定 12 ms 达标</td>
+</tr>
+<tr>
+<td>P2 GPU</td>
+<td>D3D12 简化计算正常。16F 循环量化和分批误差超过试验阈值，32F 对照通过。当前应用 GPU 压测 15/20 通过</td>
+<td>未通过。先固定精度策略并定位 5 个浮动选区失败，尚未验证真实笔刷积压、低预算和设备丢失</td>
+</tr>
+<tr>
+<td>P3 提交与撤销</td>
+<td>独立 Rust 模型 9 项通过，覆盖 5 笔全部 120 种返回顺序，以及撤销、重做、保存位置、取消、重试、模态拒写与代次变化</td>
+<td>模型范围通过。只验证单像素与模拟执行器，尚未接入正式 GPU、真实历史和持久化</td>
+</tr>
+<tr>
+<td>P4 原生恢复</td>
+<td>工作区 29 项通过，5 组基准完成。SQLite 副本验证进程中断、写锁、容量不足和读快照隔离</td>
+<td>部分验证。优先保留 SQLite。未模拟真实断电、介质损坏和完整应用退出恢复</td>
+</tr>
+<tr>
+<td>P5 PSD</td>
+<td>共享格式 5 项通过。仓库图标及 3 个合成分层文件完成读写。保留图层范围的隔离副本明显改善稀疏图层耗时</td>
+<td>兼容性未通过。格式库速度可优化，复杂结构仍丢失。未测 Photoshop 重开、真实作品批量、冷启动和前端交互</td>
+</tr>
+</tbody>
+</table>
+<h4>PSD 读写对照</h4>
+<p>全程只操作新副本。现版读写使用共享库 release 路径入口。隔离实验仍由相同解码器取得像素，在图层范围处裁剪并保留偏移，写出时直接编码该范围。没有改动正式读写路径。每组单列首次运行，再测 20 次，以下均为毫秒，按最近秩统计。顺序运行，未控制系统缓存，不能由此给出面向用户的绝对耗时承诺。</p>
+<table>
+<thead>
+<tr>
+<th>样本</th>
+<th style="text-align:right">现版打开 P50 → 实验</th>
+<th style="text-align:right">现版保存 P50 → 实验</th>
+<th style="text-align:right">现版保存 P95 → 实验</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>640² 仓库图标，含组和智能对象</td>
+<td style="text-align:right">28.5 → 28.3</td>
+<td style="text-align:right">37.1 → 33.1</td>
+<td style="text-align:right">41.3 → 35.2</td>
+</tr>
+<tr>
+<td>1024²，8 个 128² 图层</td>
+<td style="text-align:right">14.3 → 6.7</td>
+<td style="text-align:right">75.9 → 11.1</td>
+<td style="text-align:right">92.0 → 14.4</td>
+</tr>
+<tr>
+<td>1024²，8 个全幅图层</td>
+<td style="text-align:right">69.5 → 73.7</td>
+<td style="text-align:right">105.8 → 103.1</td>
+<td style="text-align:right">140.8 → 120.5</td>
+</tr>
+<tr>
+<td>4096²，12 个 256² 图层</td>
+<td style="text-align:right">275.4 → 76.9</td>
+<td style="text-align:right">1619.9 → 116.8</td>
+<td style="text-align:right">1890.3 → 127.7</td>
+</tr>
+<tr>
+<td>同一 4096²，顶层修改 32×4 像素</td>
+<td style="text-align:right">319.7 → 83.7</td>
+<td style="text-align:right">1754.1 → 128.9</td>
+<td style="text-align:right">2156.6 → 142.7</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>范围决定收益</strong>　最后一行的保存中位耗时约缩短 93%。独立读取核对了全部图层的像素、名称、可见性、不透明度和合成 RGB，实验副本还保留了原始边界。全幅样本的打开中位数反而略慢，不能外推统一加速倍数。</li>
+<li><strong>时间边界</strong>　打开截至共享库返回文档，保存从已准备好的快照到路径写入返回。单笔样本在计时外更新图层和合成图，额外同步中位数为现版 6.0 ms、实验 11.1 ms。未测快照准备、界面响应、原件安全替换和持续绘画。重开与独立检查针对每组最终副本。</li>
+<li><strong>保真阻塞</strong>　用 psd-tools 独立读仓库图标，原件有两个组、一个形状、一个智能对象和四个像素层。两种输出都只剩六个像素层。合成 RGB 一致没有证明可编辑性。应先检测不受支持的结构并保护原件，再实现可安全透传与回写的范围。未使用 Photoshop 或用户作品。</li>
+</ul>
+<h4>GPU 与交互风险</h4>
+<ul>
+<li>分配两张 15000² 纹理，按 5632² 区域运行直径 5000、步距 50 的简化双笔尖。每档预热 5 次、计时 100 次。每批 24 个笔印时，16F 的 P95/P99 为 0.95/1.33 ms，32F 为 1.18/1.46 ms。测量从发起派发到队列完成，不含视口合成与呈现。不能据此宣称 120 fps。</li>
+<li>将 512² 区域分成四个乱序瓦片，正反向各做 16 次邻域反馈。16F 与 CPU 最近舍入参考的最大差为 0.00390625，超过本次试验阈值 0.001。与向零截断参考一致。另对比 12 个笔印一次与分 12 批，中心 512² 最大差 0.00244141，超过试验阈值 0.002。32F 两项均为 0。先验证局部高精度累加和统一量化点，避免直接把整张画布的内存翻倍。</li>
+<li>当前应用的 <a href="../../../e2e/move-floating-large.spec.ts">浮动选区压测</a> 有 3 项读不到合成图，2 项等待会话清理计数从 0 变为 1 超时。标准验证结束后，单独复跑两类失败各一项，均再次出现。 这只确认了失败点，未区分功能错误、读取接口和测试时序问题。与简化 GPU 数值实验分别处理。</li>
+<li>本机 2026-03-11 的旧输入记录共解析 7457 行。第 83 笔在日志末段出现收到输入但无消费记录，不能确认真实漏笔。该记录不含实际呈现帧。后续在同机、同设备采集当前 Tauri 和新宿主各至少 100 笔，分开比较起笔、移动与收笔。</li>
+</ul>
+<h4>工作区与回归</h4>
+<p>当前工作区基准的元数据保存 P50 为 9.82 ms。4096²、4 层、1024 个脏瓦片的 4 次保存中，平均总耗时为 639.63 ms，其中收集瓦片 607.82 ms，写瓦片 17.17 ms，提交事务 2.41 ms。先剖析收集步骤，再评估是否需要替换容器。测试副本用页限额模拟 SQLITE_FULL，用子进程退出测试未提交事务。故障后核对逻辑转储、数据库完整性和外键。以上结果不证明突然断电时的数据安全。</p>
+<p>项目标准验证通过，2267 项测试通过、1 项跳过、8 项待补。标准验证不包含上述独立 GPU 压测和硬件原型。</p>
+<h3>9.5 开工结论 · 2027-01-01 复测</h3>
+<p><strong>可以正式开工。</strong> 先完成一条能实际画画的流程，从落笔、撤销到保存、重开。当前桌面版继续保留。新宿主通过真笔和显示验证后再考虑替换。第 9.4 节记录整改前的情况，以本节作为当前判断。</p>
+<table>
+<thead>
+<tr>
+<th>使用场景</th>
+<th>本轮处理</th>
+<th>结果和边界</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>打开与保存 PSD</td>
+<td>在共享格式库保留小图层范围和偏移，保存全幅图层时只裁掉四通道全零的外边。保留空白图层、边缘单像素和常规整数 DPI</td>
+<td>4K 单笔样本核对 12 层和合成图通过。复杂文档的结构回写仍不完整</td>
+</tr>
+<tr>
+<td>防止覆盖损失</td>
+<td>桌面路径保存先识别可安全处理的简单结构，再写同目录临时文件，同步后复查目标长度与修改时间并替换。拒绝覆盖时提示另存且保留未保存状态</td>
+<td>仓库图标原件逐字节不变。未知附加信息也可能触发保护。另存的像素副本可能缺少分组、智能对象和其他不可编辑内容。此检查不能识别所有并发外部修改</td>
+</tr>
+<tr>
+<td>移动选区、撤销、变形和点按</td>
+<td>统一 GPU 测试启动方式，读取呈现画面，按实际缩放比较点按前后像素，等准备操作完成后再统计变形开销</td>
+<td>整套 20 项通过，100 个点全部命中。修正了测试环境和判定方式，未放宽颜色、历史、上传次数要求，没有改绘画交互实现</td>
+</tr>
+<tr>
+<td>连续混色与大笔刷</td>
+<td>独立原型只在局部用高精度暂存，发布时再转成 16 位浮点</td>
+<td>正反方向反馈和分批对照误差均为 0，最终转换抽样误差约 0.00049。每批 24 个笔印含写回 P95 为 1.59 ms。尚未接入产品，不能当作真实绘画帧率</td>
+</tr>
+<tr>
+<td>文件恢复</td>
+<td>保留 SQLite，单独运行大画布恢复测试</td>
+<td>7680×4320、7000×7000 像素恢复检查通过。真实断电尚未验证</td>
+</tr>
+<tr>
+<td>数位板</td>
+<td>比较工具已接受 Windows 新宿主的数据，仍要求实际呈现帧</td>
+<td>没有真笔数据，尚不能确认延迟目标。保留旧输入链和宿主，避免提前影响日常使用</td>
+</tr>
+</tbody>
+</table>
+<h4>本地正式读写路径复测</h4>
+<p>沿用首轮相同输入。每组排除首次，保留 20 次。下表为中位数，单位毫秒。新保存路径额外包含临时文件同步和替换。读写时间不含 UI 与画面准备。</p>
+<table>
+<thead>
+<tr>
+<th>样本</th>
+<th style="text-align:right">打开，修改前 → 修改后</th>
+<th style="text-align:right">保存，修改前 → 修改后</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1024²，8 个小图层</td>
+<td style="text-align:right">14.3 → 6.7</td>
+<td style="text-align:right">75.9 → 15.7</td>
+</tr>
+<tr>
+<td>1024²，8 个全幅图层</td>
+<td style="text-align:right">69.5 → 64.2</td>
+<td style="text-align:right">105.8 → 110.2</td>
+</tr>
+<tr>
+<td>4096²，12 个小图层</td>
+<td style="text-align:right">275.4 → 77.9</td>
+<td style="text-align:right">1619.9 → 144.4</td>
+</tr>
+<tr>
+<td>同一 4096²，顶层修改 32×4 像素</td>
+<td style="text-align:right">319.7 → 77.7</td>
+<td style="text-align:right">1754.1 → 142.7</td>
+</tr>
+</tbody>
+</table>
+<p>最后一项保存 P95 从 2156.6 ms 降到 149.7 ms。全幅图层的中位保存时间略增，不能将小图层收益推广到所有 PSD。独立解析器验证了修改区域、全部图层像素、图层边界、名称、透明度、可见性和合成 RGB。没有启动 Photoshop，也未用用户作品做测试。</p>
+<p><strong>验证依据</strong>　项目标准检查通过，2269 项通过、1 项跳过、8 项待补。输入和契约专项 52 项通过，桌面 Rust 168 项通过，格式库 8 项通过。各套检查有重叠，不相加计算。详见<a href="../../../artifacts/v2/windows/6d066be4/readiness-02/">本机复测记录</a>与<a href="../../../tests/v2-preflight/README.md">复现说明</a>。</p>
+</div>
+<div class="chapter" hidden><h2>10. 现有资产复用与迁移</h2>
+<table>
+<thead>
+<tr>
+<th>现有来源</th>
+<th>保留内容</th>
+<th>迁移前验证</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="../../../crates/sutu-core-formats/src/lib.rs">共享格式库</a></td>
+<td>PSD、ORA、共享数据和错误定义</td>
+<td>保留现有跨端入口，检查路径与字节、往返和未支持格式诊断</td>
+</tr>
+<tr>
+<td><a href="../../../src-tauri/src/abr/">ABR</a>、<a href="../../../src-tauri/src/pattern/">PAT</a>、<a href="../../../src-tauri/src/brush/">笔刷库</a></td>
+<td>解析、笔尖资源与预设</td>
+<td>分离应用目录、缓存和资源管理依赖，再验证桌面与 WASM 一致性</td>
+</tr>
+<tr>
+<td><a href="../../../src-tauri/src/workspace/sutu_file.rs">现有 .sutu 文件实现</a></td>
+<td>SQLite、瓦片记录、检查点与样本</td>
+<td>先跑 P4。可复用的数据契约和新容器的实现分别评估</td>
+</tr>
+<tr>
+<td><a href="../../../src-tauri/src/bridge/">桥接层</a></td>
+<td>分帧、共享内存、压缩传输</td>
+<td>分离 AppHandle、事件与图层缓存，验证句柄生命周期和授权</td>
+</tr>
+<tr>
+<td><a href="../../../src-tauri/src/input/">原生输入</a> 与 <a href="../../../src/components/Canvas/useUnifiedInputIngress.ts">统一入口</a></td>
+<td>设备处理、路由和回归轨迹</td>
+<td>对照采样顺序、归属、取消与失焦，再迁移宿主</td>
+</tr>
+<tr>
+<td><a href="../../../src/gpu/shaders/">现有 WGSL</a></td>
+<td>笔刷与图层算法、回归基准</td>
+<td>重新验证绑定、分桶、数值精度、跨瓦片和投影行为</td>
+</tr>
+<tr>
+<td><a href="../../../src/commands/">命令</a>、曲线与渐变控件、国际化资源</td>
+<td>用户行为、交互样例与译文</td>
+<td>切断对旧可写状态的直连，验证快捷键与拖拽取消</td>
+</tr>
+<tr>
+<td>PhotoCraft 的 PSD、算法与混合模块</td>
+<td>仅列为候选参考</td>
+<td>核对上游版本、代码和语料许可，再以相同样本比较准确度。未经验证不纳入依赖</td>
+</tr>
+</tbody>
+</table>
+<p>迁移每次只替换一个行为，用同一份输入对照旧版与原型。保行为迁移和功能改变分开验收。当前版本可先复用 <code>pnpm verify:v2</code> 的输入与契约测试、<code>pnpm v2:formats</code> 及 <code>pnpm v2:abr</code>。这些命令不覆盖新提交器、原生 Present 或新容器。</p>
+</div>
+<div class="chapter" hidden><h2>11. 纯 AI 开发规范</h2>
+<p>开发 AI 负责仓库内的实现和验证。第 8 节的 Agent 是产品运行时调用者，两者的权限与任务规则分别管理。本节供新架构试行，现有仓库检查不会因本文自动改变。</p>
+<h3>11.1 文件大小与拆分</h3>
+<p>按格式化后的物理行统计，含空行和注释。下列是首版试行值，依据第 11.4 节的仓库分布选取。</p>
+<table>
+<thead>
+<tr>
+<th>对象</th>
+<th>建议规则</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>新手写生产文件，含 Rust、TS、TSX、WGSL</td>
+<td>通常以 200–400 行为目标，短文件不用凑行。超过 500 行提醒检查职责，超过 800 行默认阻止合入</td>
+</tr>
+<tr>
+<td>旧文件</td>
+<td>已超 800 行时允许修错和缩减，默认不净增长。迁移时保留原文件基线，不全仓强拆</td>
+</tr>
+<tr>
+<td>连贯状态机、算法、着色器</td>
+<td>拆开会破坏可读性时，可登记单文件例外，写明理由、上限、覆盖测试和复查条件。禁止目录级豁免</td>
+</tr>
+<tr>
+<td>测试、生成物和外部代码</td>
+<td>测试按行为场景组织，单独告警。生成文件由生成器校验，外部原样代码单列来源。手写实现不能借名绕过</td>
+</tr>
+<tr>
+<td>单次任务</td>
+<td>一个用户行为、一组可观察结果。日常改动尽量集中在一个模块。跨模块先写明接口变化与受影响调用方，文件数只作提示</td>
+</tr>
+</tbody>
+</table>
+<p><strong>何时拆</strong>　同时有两类互不相干的修改原因、两个独立生命周期，或测试某项规则必须启动无关环境时，即使只有 250 行也值得拆。反过来，拆成多个文件后还要传同一大包可变状态、同时修改所有文件，说明职责没有拆开。禁止按行号分成 <code>part1/part2</code>、堆到 <code>utils</code> 或压缩排版绕检查。</p>
+<p><strong>仓库实例（<code>6d066be4</code>）</strong>　<a href="../../../src/gpu/layers/GpuCanvasRenderer.ts">GpuCanvasRenderer.ts</a> 共 2,067 行。第 632 行起画帧，第 1,364 行提交笔触，第 1,695 行起处理历史，第 1,754 行起处理回读。新架构优先把“哪一笔进入历史”交给引擎，渲染器只提供候选瓦片。这样改撤销规则时可以用假的执行结果测试，完全不启动 GPU。不要先切成五个仍互相读写内部状态的文件。</p>
+<h3>11.2 让独立会话能接手任务</h3>
+<p>根目录只保留一张维护地图，按用户动作链接到模块入口、不可违反的规则和最小测试。复杂模块放一页说明，写清谁拥有状态、允许依赖、公开入口、失败语义与测试命令。字段从 Schema 派生，不在多份说明里重复维护。</p>
+<table>
+<thead>
+<tr>
+<th>任务示例</th>
+<th>改动入口</th>
+<th>必须保持</th>
+<th>最小验证</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>调笔刷大小映射</td>
+<td>笔刷属性定义</td>
+<td>HUD 与工具栏共用映射</td>
+<td>相同输入值相同，首帧无跳动，取消还原</td>
+</tr>
+<tr>
+<td>改笔触撤销顺序</td>
+<td>engine 的提交队列</td>
+<td>GPU 不写历史</td>
+<td>两笔重叠、乱序返回、撤销后迟到结果</td>
+</tr>
+<tr>
+<td>改笔刷分桶</td>
+<td>gpu 的分桶实现</td>
+<td>冻结笔印顺序和精度约定</td>
+<td>不同分批结果对照、跨瓦片、延迟分位数</td>
+</tr>
+<tr>
+<td>改 PSD 读写</td>
+<td>formats 的解码与编码，storage 的目标替换</td>
+<td>预览不充当可编辑层，失败不破坏原件</td>
+<td>P5 冷热打开、局部改动后保存、跨软件重开</td>
+</tr>
+<tr>
+<td>改保存清理</td>
+<td>storage 的可达性判定</td>
+<td>两代根和在途快照均有效</td>
+<td>整理后旧根恢复、磁盘满、保存期间继续绘制</td>
+</tr>
+</tbody>
+</table>
+<p>每个任务单只需写明 <strong>用户行为、允许范围、必须保持的行为、复现输入、验收命令与预期结果</strong>。修错先固定失败样例，再改实现。更新参考图、放宽误差、停用测试或扩大文件豁免要单独说明依据，不允许用它们掩盖本次失败。</p>
+<p>新增跨模块接口时，附一条成功和一条拒绝或取消样例。涉及输入改动补统一入口回归。共享格式变更补跨端一致性验证。开发 AI 不得自行放宽验收阈值、改变功能范围、以软件模拟替代设备实测或把未运行的检查标为通过。</p>
+<h3>11.3 自动检查的迁移范围</h3>
+<ul>
+<li><a href="../../../scripts/file_size_guard.mjs">file_size_guard.mjs 第 22–47、123–187 行</a> 默认 500 / 800 行告警，首次越过 1,000 行失败，已超 1,000 行可继续增长到 1,500 行。实测分类函数对 1,050 → 1,100 只告警。</li>
+<li>默认检查范围只有 <code>src/</code>、<code>src-tauri/</code>、<code>scripts/</code> 和指定后缀。已用路径样例确认 <code>crates/core-engine/src/lib.rs</code>、<code>ui/shell/index.tsx</code>、<code>plugins/test/index.ts</code>、<code>src/gpu/shaders/computeBrush.wgsl</code> 均未命中。新架构需补目录与后缀，并给检查器本身加这些回归样例。</li>
+<li><a href="../../../scripts/check_file_size_limits.mjs">check_file_size_limits.mjs</a> 的 <code>--base-ref</code> 用于读取旧行数，默认取文件清单没有按该基线列出整个变更范围。CI 应从合并基点列出全部改动，再用同一基点取旧行数。新增目录要展开到文件，重命名要追踪旧路径。</li>
+<li><a href="../../../scripts/check-core-boundaries.mjs">check-core-boundaries.mjs</a> 当前仅检查旧核心路径中的 Tauri 引用。新架构补 Rust 依赖方向、TS 禁止跨模块访问私有实现、生成绑定一致性。优先让错误在编译和测试时直接暴露。</li>
+</ul>
+<p>新检查应先验证自己能捕获违规，包括新目录、WGSL、重命名、跨多个提交的超限增长、禁止依赖和生成绑定漂移。现有项目内的前端与脚本改动沿用 <code>pnpm verify:standard</code>。合并前依项目规则执行严格验证。只改文档时检查结构、引用与协议一致性。</p>
+<h3>11.4 阈值依据</h3>
+<p>以下为 Sutu 本地版本 <code>6d066be4</code> 的统计快照，供试行后复查。</p>
+<p>统计 <code>git ls-files</code> 中 <code>src/</code>、<code>src-tauri/src/</code>、<code>crates/</code> 的下列后缀，按路径排除常见测试、生成、夹具、声明及 benches 目录，保留文件内嵌测试。P90 为按行数升序排列后第 90 百分位。统计描述当前规模，不证明行数与缺陷有因果关系。</p>
+<table>
+<thead>
+<tr>
+<th>后缀</th>
+<th style="text-align:right">文件数</th>
+<th style="text-align:right">中位行数</th>
+<th style="text-align:right">P90 行数</th>
+<th style="text-align:right">超过 500 行</th>
+<th style="text-align:right">超过 800 行</th>
+<th style="text-align:right">超过 1,000 行</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Rust</td>
+<td style="text-align:right">97</td>
+<td style="text-align:right">175</td>
+<td style="text-align:right">756</td>
+<td style="text-align:right">24</td>
+<td style="text-align:right">9</td>
+<td style="text-align:right">3</td>
+</tr>
+<tr>
+<td>TS</td>
+<td style="text-align:right">585</td>
+<td style="text-align:right">144</td>
+<td style="text-align:right">574</td>
+<td style="text-align:right">72</td>
+<td style="text-align:right">29</td>
+<td style="text-align:right">4</td>
+</tr>
+<tr>
+<td>TSX</td>
+<td style="text-align:right">102</td>
+<td style="text-align:right">175</td>
+<td style="text-align:right">683</td>
+<td style="text-align:right">20</td>
+<td style="text-align:right">8</td>
+<td style="text-align:right">4</td>
+</tr>
+<tr>
+<td>WGSL</td>
+<td style="text-align:right">20</td>
+<td style="text-align:right">207</td>
+<td style="text-align:right">611</td>
+<td style="text-align:right">5</td>
+<td style="text-align:right">0</td>
+<td style="text-align:right">0</td>
+</tr>
+<tr>
+<td>合计</td>
+<td style="text-align:right">804</td>
+<td style="text-align:right">—</td>
+<td style="text-align:right">—</td>
+<td style="text-align:right">121</td>
+<td style="text-align:right">46</td>
+<td style="text-align:right">11</td>
+</tr>
+</tbody>
+</table>
+<p>若把 500 行设为全仓硬限制，当前样本涉及 121 个文件。建议只对新代码收紧，试行一批真实需求后回看每项需求涉及的模块数、额外拆分次数、同一行为反复修复次数，再决定是否调整。</p>
+</div></article></div></dialog>
+<script>
+'use strict';
+const $=q=>document.querySelector(q), all=q=>Array.from(document.querySelectorAll(q));
+const icon=id=>'<svg class="ic" aria-hidden="true"><use href="#'+id+'"/></svg>';
+const situations=[
+[
+['蓝笔预览','两笔都看见了，只记了一笔','红笔 A 已写进文档。蓝笔 B 先显示在预览层，等精确像素算好才进入历史。此时文件里还是动笔前的空白画布。',41,1,40,'预览中','提交蓝笔'],
+['蓝笔提交','两笔都进入了历史','引擎在红笔的结果上叠加蓝笔，文档更新到 v42。两笔各占一条历史。现在撤销一次，会移除最后提交的蓝笔。',42,2,40,'已提交','撤销蓝笔'],
+['撤销蓝笔','只剩红笔，版本仍向前走','画面回到了只有红笔的样子。文档版本从 v42 变为 v43，旧任务不能把曾经的 v41 当作当前版本。',43,1,40,'已撤销','重新演示']
+],[
+['蓝笔预览','蓝笔还没算完','红笔已经提交，蓝笔只有临时预览。此时按下撤销，应该取消正在等待的蓝笔，保留红笔的历史。',41,1,40,'预览中','提前撤销'],
+['取消蓝笔','取消预览，红笔留在原地','引擎移除了蓝笔的预览，并让它的任务失效。蓝笔从未进入文档，所以版本和历史数量都不变。',41,1,40,'已取消','模拟迟到结果'],
+['结果迟到','蓝笔算完了，也不会回来','GPU 仍可能发回蓝笔的像素。引擎发现这个任务已取消，丢弃结果。再次按撤销，才会轮到红笔。',41,1,40,'已丢弃','重新演示']
+],[
+['保存红笔','红笔收笔后，按下保存','保存请求排在红笔之后、蓝笔之前。它指定 v41 这份只有红笔的画布。写入磁盘的同时，你仍然可以继续画。',41,1,40,'未落笔','再画蓝笔'],
+['再画蓝笔','画布更新了，保存目标没变','蓝笔已经提交。屏幕上有红蓝两笔，文档是 v42。后台仍在把只含红笔的 v41 写入文件。',42,2,40,'已提交','完成保存'],
+['写盘完成','文件只有红笔，画布有两笔','文件已保存到 v41，蓝笔属于之后的 v42，界面应继续提示有未保存的更改。再保存一次才会把蓝笔也写进去。',42,2,41,'未保存','重新演示']
+]];
+let scene=0,step=0;
+const canv=$('#painting');
+function brushLayer(blue){
+ const layer=document.createElement('canvas');layer.width=1440;layer.height=800;
+ const c=layer.getContext('2d');c.scale(2,2);
+ let seed=blue?133:52;
+ const rand=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
+ const wave=(t,u)=>blue? 78+268*t+31*Math.sin(t*6.25-.53)+7*Math.cos(11*t)+u*(46+13*Math.sin(2.9*t)): 315-238*t+25*Math.sin(6.1*t+.1)-9*Math.cos(10*t)+u*(53+9*Math.sin(4*t));
+ const dx=t=>blue?156+422*t:79+539*t;
+ for(let i=0;i<2300;i++){
+  let u=rand()*2-1,edge=Math.abs(u),lo=(blue?.1:.054)*rand()**2 + .045*u*u -.027*u,hi=1-(blue?.18:.14)*rand()**3-.038*u*u+.015*u;
+  if(rand()<.07){u*=1.13;hi+=rand()*.072;lo-=rand()*.035}
+  let light=rand(),phase=rand()*6.28,alpha=(.18+rand()*.45)*(1-.62*edge**6);
+  c.strokeStyle=blue?'rgba('+Math.floor(17+light*25)+','+Math.floor(71+light*53)+','+Math.floor(164+light*83)+','+alpha+')':'rgba('+Math.floor(221+light*34)+','+Math.floor(53+light*53)+','+Math.floor(21+light*39)+','+alpha+')';
+  c.lineWidth=.32+rand()*1.9;c.lineCap='round';c.beginPath();
+  for(let j=0;j<=92;j++){
+   let t=lo+(hi-lo)*j/92;
+   let x=dx(t)+(blue?-u*25:u*20)+Math.sin(14*t+phase)*1.8;
+   let y=wave(t,u)+Math.sin(23*t+phase)*1.15 +rand()*.92;
+   if(!j||rand()<.019)c.moveTo(x,y);else c.lineTo(x,y)
+  }c.stroke();
+ }
+ c.globalCompositeOperation='destination-out';
+ for(let i=0;i<290;i++){
+  let u=rand()*2.15-1.075,t0=rand(),len=rand()**2*.48,ph=rand()*5;c.strokeStyle='rgba(0,0,0,'+(.04+rand()*.25)+')';c.lineWidth=.2+rand()*1.5;c.beginPath();
+  for(let j=0;j<30;j++){let t=t0+len*j/30;c.lineTo(dx(t)+(blue?-u*25:u*20),wave(t,u)+1.8*Math.sin(ph+t*19))}c.stroke()
+ }
+ c.globalCompositeOperation='source-over';
+ for(let i=0;i<470;i++){
+  let t=rand(),u=(rand()<.5?-1:1)*(1+rand()**3*.39);c.fillStyle=blue?'#2468bb77':'#db421980';c.beginPath();c.arc(dx(t)+(blue?-u*25:u*20),wave(t,u),.12+rand()**6*1.8,0,7);c.fill()
+ }
+ return layer
+}
+const strokes=[brushLayer(false),brushLayer(true)];
+function paint(){
+ const w=canv.clientWidth,h=canv.clientHeight;if(!w||!h)return;
+ const dpr=Math.min(2,window.devicePixelRatio||1);
+ canv.width=Math.round(w*dpr);canv.height=Math.round(h*dpr);
+ const c=canv.getContext('2d');c.scale(dpr,dpr);
+ const scale=Math.min(w/701,(h-32)/400);
+ const rect=[(w-710*scale)/2,(h-400*scale)/2,720*scale,400*scale];
+ const status=situations[scene][step][6];c.globalAlpha=.93;c.drawImage(strokes[0],...rect);
+ const shown=['预览中','已提交','未保存'].includes(status);
+ if(shown){c.globalAlpha=status==='预览中'?.77:.9;c.drawImage(strokes[1],...rect)}
+ canv.setAttribute('aria-label',shown?'红笔和蓝笔相交，蓝笔'+status:'画布仅保留红笔，蓝笔'+status)
+}
+function setStep(index){
+ step=index;const state=situations[scene][step];
+ $('#storyTitle').textContent=state[1];$('#storyText').textContent=state[2];
+ $('#rev').textContent='v'+state[3];$('#undo').textContent=state[4]+' 笔';$('#fileRev').textContent='v'+state[5];
+ $('#keyB').textContent='B · '+state[6];$('#keyB').classList.toggle('off',!['预览中','已提交','未保存'].includes(state[6]));
+ $('#next span').textContent=state[7];$('#prev').disabled=!step;
+ all('.stepTools').forEach((b,i)=>b.setAttribute('aria-current',i===step?'step':'false'));
+ paint()
+}
+function setScene(n){
+ scene=n;all('.choice').forEach((b,i)=>b.setAttribute('aria-pressed',i===n));
+ $('.progress').innerHTML=situations[n].map((s,i)=>'<button class="stepTools"><b>'+(i+1)+'</b>'+s[0]+'</button>').join('<i></i>');
+ all('.stepTools').forEach((b,i)=>b.onclick=()=>setStep(i));setStep(0)
+}
+all('.choice').forEach((b,i)=>b.onclick=()=>setScene(i));
+$('#next').onclick=()=>setStep((step+1)%3);$('#prev').onclick=()=>setStep(Math.max(0,step-1));$('#reset').onclick=()=>setStep(0);setScene(0);
+new ResizeObserver(paint).observe($('.board'));
+const nodes=[
+ ['pen','捕获输入','Host','先确认笔落在哪里','按下时确定指针属于画布还是面板，连续记录位置、压力和时间。','拖动面板滑杆时，即使笔尖滑进画布，也不能突然画出一条线。',2,'2.2'],
+ ['curve','生成笔触','Paint','用一串点描述一笔','把位置、压感和倾斜拟合为轨迹，固定笔刷、纹理与随机种子，决定沿途在哪里盖下笔印。','回放同一笔时，不能因为机器快慢或分帧不同就改变笔印密度。',3,'3.2'],
+ ['grid','计算像素','GPU','只算需要更新的图块','把大画布切成 256 × 256 的小块，先给出快速预览，再计算受影响区域的全分辨率像素。','预览可能与最终颜色有差异。取色和后续混色须读取精确结果。',4,'4.1'],
+ ['commit','提交版本','Engine','每份文档只有一个写入口','引擎按顺序核对结果，同时更新文档、历史和版本。画面里会短暂出现尚未写入文档的预览。','即使蓝笔更早算完，也不能抢在红笔之前写入，更不能覆盖红笔的结果。',4,'4.3'],
+ ['save','保存快照','Storage','固定要保存的版本','保存请求固定当时的文档版本，后台写入 PSD。工作区的恢复记录独立保存。','晚完成的旧保存不能覆盖更新的文件。写盘失败要保留当前画布和未保存提示。',5,'5.3']
+];
+$('.nodes').innerHTML=nodes.map(x=>'<button class="node">'+icon(x[0])+'<b>'+x[1]+'</b><small>'+x[2]+'</small></button>').join(icon('arrow'));
+function pickNode(n){
+ all('.node').forEach((b,i)=>b.setAttribute('aria-pressed',i===n));const x=nodes[n];
+ $('#nodeDetail').innerHTML='<div><h3>'+x[3]+'</h3><button class="link" style="margin-top:12px" data-doc="'+x[6]+'" data-sub="'+x[7]+'">第 '+x[7]+' 节 '+icon('arrow')+'</button></div><div><b>负责什么</b><p>'+x[4]+'</p></div><div><b>不能出什么错</b><p>'+x[5]+'</p></div>'
+}
+all('.node').forEach((b,i)=>b.onclick=()=>pickNode(i));pickNode(3);
+const routes=[
+ ['输入与显示','P1 · 已测合成树，缺真笔数据','写下的这一笔，多久能看见？','只做一个原生画布、一个可拖面板和一个顶层浮层。与当前 Tauri 版在同一台机器上比较。','笔尖跨过面板、系统切换焦点或 UI 卡住时，不能漏笔、粘笔或误画。分别测起笔、移动和抬笔到呈现的延迟。','先查采样、排队、GPU 和呈现各自的耗时，再决定是否换宿主。'],
+ ['大笔刷性能','P2 · 局部高精度原型通过','画得越久，后台会不会越算越慢？','在 15,000 × 15,000 画布上连续拖动 5,000 像素双笔刷，再让湿混笔尖往返跨过四块交点。','对比最终像素，记录预览帧耗时、抬笔后等待时间与显存峰值。相同负载下，待处理笔触不能一直增加。','调整每批工作量或缩小承诺的实时规格，保留最终笔印密度。'],
+ ['提交与撤销','P3 · 模型 9 项通过','晚到的蓝笔会不会重新出现？','只用一个图层和模拟执行器。故意打乱返回顺序，在蓝笔计算期间撤销，再送回它的结果。','红笔留下，蓝笔不复活。历史只记录一次。重复请求和关闭前的旧任务不能再写入。','先修正提交顺序与取消规则，再把真实 GPU 接进来。'],
+ ['原生恢复','P4 · 数据库副本 4 项通过','写盘中断后，能找回哪一版？','先测现有 SQLite。准备已知内容的文件，模拟盘满、进程退出、两次保存重叠和清理后的重开。','重开后逐项核对像素、图层和元数据。记录保存延迟、恢复时间和文件增长。','先定位现有后端的瓶颈。自研容器还必须验证迁移和旧版本回退。'],
+ ['PSD 日常读写','P5 · 已保护原件，复杂分层待完善','只改一笔就保存，需要等多久？','对同一组真实 PSD 分别测首次打开、再次打开、局部修改后保存、连续保存和全图另存。重点覆盖大画布上的许多小图层。','分别看首屏、可落笔、保存停顿和写盘完成的耗时。常用样本的 P95 要满足预先设定的预算，且不比现版慢。Sutu 和 Photoshop 重开都要保真。','按阶段排查整文件复制、全部图层解码、小图层扩成全画布和通道压缩。不能靠合并图层或降低位深提速。']
+];
+$('.routes').innerHTML=routes.map((r,i)=>'<button class="route"><em>P'+(i+1)+'</em><span>'+r[0]+'</span>'+icon('arrow')+'</button>').join('');
+function pickRoute(n){
+ const x=routes[n];all('.route').forEach((b,i)=>b.setAttribute('aria-pressed',i===n));
+ $('.routeInfo').innerHTML='<small>'+x[1]+'</small><h3>'+x[2]+'</h3><p>'+x[3]+'</p><b>怎么判定</b><p>'+x[4]+'</p><b>如果没通过</b><p>'+x[5]+'</p><button class="link" data-doc="9" data-sub="P'+(n+1)+'">查看 P'+(n+1)+' 验收用例 '+icon('arrow')+'</button>'
+}
+all('.route').forEach((b,i)=>b.onclick=()=>pickRoute(i));pickRoute(4);
+function limit(){
+ const n=Number($('#lines').value),old=$('#kind').value==='old';$('#count').textContent=n+' 行';
+ const out=old&&n>800?(n>950?['默认拦截 · 旧文件继续增长','原有文件已经超过 800 行。新增职责应分离，避免扩大维护范围。']:['允许保留 · 未净增长','原有 950 行。允许就地修错或缩减，不要求本次清理全部旧代码。']):n>800?['默认拦截 · 先拆职责','连续算法或状态机可登记单文件例外，需要说明理由、上限、测试与复查条件。']:n>500?['提醒 · 检查职责','如果这个文件既决定提交顺序，又管理 GPU 资源，就该拆开。职责单一时可以继续保留。']:['通过 · 无行数提醒','继续检查模块是否只做一件事。短文件无需凑行数。'];
+ $('#limit').textContent=out[0];$('#reason').textContent=out[1];
+}
+$('#lines').oninput=limit;$('#kind').onchange=()=>{$('#lines').value=$('#kind').value==='old'?950:650;limit()};limit();
+
+const chapters=all('.chapter'),reader=$('#reader'),article=$('article'),search=$('#search');
+const titles=['导读与设计决策','核心原则和操作分类','原生窗口和面板','数位板与笔触','大画布与像素计算','文档、撤销与保存','色彩与 Photoshop','界面与插件','外部 AI 与 MCP','模块与独立验证','现有代码复用','纯 AI 开发规范'];
+$('aside').innerHTML=titles.map((s,i)=>'<button>'+(i?String(i).padStart(2,'0')+'　':'')+s+'</button>').join('');
+let page=0;
+function clearMarks(){all('article mark').forEach(m=>{const p=m.parentNode;m.replaceWith(document.createTextNode(m.textContent));p.normalize()})}
+function showChapter(n,sub){
+ clearMarks();search.value='';$('#results').hidden=true;page=n;
+ chapters.forEach((el,i)=>el.hidden=i!==n);
+ all('aside button').forEach((b,i)=>{b.hidden=false;b.setAttribute('aria-current',i===n)});
+ if(!reader.open)reader.showModal();
+ const btn=all('aside button')[n],side=$('aside');
+ side.scrollLeft=btn.offsetLeft-side.offsetLeft-8;side.scrollTop=btn.offsetTop-side.offsetTop-120;
+ article.scrollTop=0;
+ if(sub){const h=Array.from(chapters[n].querySelectorAll('h3,h4')).find(el=>el.textContent.startsWith(sub));if(h)article.scrollTop=h.getBoundingClientRect().top-article.getBoundingClientRect().top-18}
+}
+all('aside button').forEach((b,i)=>b.onclick=()=>showChapter(i));
+document.addEventListener('click',e=>{const btn=e.target.closest('[data-doc]');if(btn)showChapter(Number(btn.dataset.doc),btn.dataset.sub)});
+$('.close').onclick=()=>reader.close();
+reader.addEventListener('click',e=>{if(e.target===reader&& (e.clientX<reader.offsetLeft||e.clientX>reader.offsetLeft+reader.offsetWidth||e.clientY<reader.offsetTop||e.clientY>reader.offsetTop+reader.offsetHeight))reader.close()});
+search.oninput=()=>{
+ clearMarks();const q=search.value.trim().toLowerCase();if(!q){showChapter(page);search.focus();return}
+ let hits=0;
+ chapters.forEach((ch,i)=>{
+  const show=ch.textContent.toLowerCase().includes(q);ch.hidden=!show;const btn=all('aside button')[i];btn.hidden=!show;btn.setAttribute('aria-current','false');
+  if(!show)return;
+  const w=document.createTreeWalker(ch,NodeFilter.SHOW_TEXT),textNodes=[];while(w.nextNode())textNodes.push(w.currentNode);
+  textNodes.forEach(t=>{
+   const v=t.data,lower=v.toLowerCase();let k=0,pos=lower.indexOf(q);if(pos<0)return;
+   const f=document.createDocumentFragment();while(pos>=0){hits++;const m=document.createElement('mark');m.textContent=v.slice(pos,pos+q.length);f.append(v.slice(k,pos),m);k=pos+q.length;pos=lower.indexOf(q,k)}
+   f.append(v.slice(k));t.replaceWith(f)
+  })
+ });
+ $('#results').hidden=false;$('#results').textContent=hits?'找到 '+hits+' 处匹配。选择章节可退出搜索。':'没有找到匹配内容，请换个关键词。';
+ article.scrollTop=0;const first=$('article mark');if(first)article.scrollTop=Math.max(0,first.getBoundingClientRect().top-article.getBoundingClientRect().top-90)
+};
+if(window.matchMedia('screen').matches){
+ const links=all('nav a');
+ function updateNav(){let n=0;links.forEach((a,i)=>{if($(a.hash).getBoundingClientRect().top<150)n=i});if(window.scrollY+innerHeight>=document.documentElement.scrollHeight-3)n=links.length-1;links.forEach((a,i)=>a.classList.toggle('active',n===i))}
+ window.addEventListener('scroll',updateNav,{passive:true});updateNav()
+}
+</script></body></html>

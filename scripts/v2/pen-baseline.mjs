@@ -110,7 +110,11 @@ export function summarize(run, runtime) {
 
 export function compare(baseline, candidate) {
   const before = summarize(baseline, 'tauri');
-  const after = summarize(candidate, 'electron');
+  const native = candidate.environment.runtime === 'native-windows';
+  if (native) {
+    requireEvidence(candidate.environment.platform === 'windows', 'Unexpected native platform');
+  }
+  const after = summarize(candidate, native ? 'native-windows' : 'electron');
   for (const key of keys) {
     requireEvidence(
       baseline.environment[key] === candidate.environment[key],
@@ -136,7 +140,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const [base, next] = process.argv.slice(2);
   requireEvidence(
     base && process.argv.length <= 4,
-    'Usage: pnpm v2:pen <tauri.json> [electron.json]'
+    'Usage: pnpm v2:pen <tauri.json> [native-windows.json | electron.json]'
   );
   const baseline = read(base);
   const result = next ? compare(baseline, read(next)) : { baseline: summarize(baseline, 'tauri') };

@@ -334,53 +334,27 @@ async function sampleFlattenedPixels(
 }
 
 async function samplePresentedPixel(page: Page, point: LogicalPoint): Promise<RgbaPixel> {
-  return page.evaluate(async (requestedPoint) => {
-    const gpu = document.querySelector('[data-testid="gpu-canvas"]') as HTMLCanvasElement | null;
-    const main = document.querySelector('[data-testid="main-canvas"]') as HTMLCanvasElement | null;
-    const useGpu = Boolean(gpu && window.getComputedStyle(gpu).display !== 'none');
-    const source = useGpu ? gpu : main;
-    if (!source) throw new Error('Presented canvas is unavailable');
-    const isViewportPresented = useGpu && gpu?.dataset.presentationMode === 'viewport';
-    const image = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const nextImage = new Image();
-      nextImage.onload = () => resolve(nextImage);
-      nextImage.onerror = () => reject(new Error('Failed to decode presented canvas'));
-      nextImage.src = source.toDataURL('image/png');
-    });
+  // Read the presented frame. WebGPU may discard the swap-chain texture after presentation.
+  const metrics = await getMetrics(page);
+  const client = logicalToClient(metrics, { x: point.x + 0.5, y: point.y + 0.5 });
+  const png = await page.screenshot({
+    clip: { x: Math.floor(client.x), y: Math.floor(client.y), width: 1, height: 1 },
+    scale: 'css',
+  });
+  return page.evaluate(async (url) => {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
     const canvas = document.createElement('canvas');
-    canvas.width = image.naturalWidth;
-    canvas.height = image.naturalHeight;
+    canvas.width = canvas.height = 1;
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('2D context is unavailable');
     ctx.drawImage(image, 0, 0);
-    let sampleX = Math.round(requestedPoint.x);
-    let sampleY = Math.round(requestedPoint.y);
-    if (isViewportPresented && gpu) {
-      const offsetX = Number.parseFloat(gpu.dataset.viewportOffsetX ?? '0');
-      const offsetY = Number.parseFloat(gpu.dataset.viewportOffsetY ?? '0');
-      const scale = Number.parseFloat(gpu.dataset.viewportScale ?? '1');
-      const dpr = Number.parseFloat(
-        gpu.dataset.viewportDpr ?? String(window.devicePixelRatio || 1)
-      );
-      const viewportWidth = Number.parseFloat(gpu.dataset.viewportWidth ?? '0');
-      const viewportHeight = Number.parseFloat(gpu.dataset.viewportHeight ?? '0');
-      const cssX = offsetX + (requestedPoint.x + 0.5) * scale;
-      const cssY = offsetY + (requestedPoint.y + 0.5) * scale;
-      sampleX =
-        viewportWidth > 0
-          ? Math.floor((cssX / viewportWidth) * canvas.width)
-          : Math.floor(cssX * dpr);
-      sampleY =
-        viewportHeight > 0
-          ? Math.floor((cssY / viewportHeight) * canvas.height)
-          : Math.floor(cssY * dpr);
-    }
-    const x = Math.max(0, Math.min(canvas.width - 1, sampleX));
-    const y = Math.max(0, Math.min(canvas.height - 1, sampleY));
-    const pixel = ctx.getImageData(x, y, 1, 1).data;
-    return { r: pixel[0] ?? 0, g: pixel[1] ?? 0, b: pixel[2] ?? 0, a: pixel[3] ?? 0 };
-  }, point);
+    const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
+    return { r: r!, g: g!, b: b!, a: a! };
+  }, 'data:image/png;base64,' + png.toString('base64'));
 }
+
 async function getSelectionBounds(
   page: Page
 ): Promise<{ x: number; y: number; width: number; height: number }> {

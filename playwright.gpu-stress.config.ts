@@ -15,7 +15,13 @@ export default defineConfig({
       ...project.use,
       launchOptions: {
         ...project.use?.launchOptions,
-        args: [...(project.use?.launchOptions?.args ?? []), '--enable-unsafe-webgpu'],
+        channel: 'chromium',
+        args: [
+          ...(project.use?.launchOptions?.args ?? []),
+          '--enable-unsafe-webgpu',
+          '--enable-gpu',
+          ...(process.platform === 'win32' ? ['--use-angle=d3d11'] : []),
+        ],
       },
     },
   })),
