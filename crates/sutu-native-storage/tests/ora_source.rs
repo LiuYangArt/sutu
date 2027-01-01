@@ -1,0 +1,99 @@
+#![cfg(feature = "ora-import")]
+use std::{
+    fs,
+    io::Write,
+    path::PathBuf,
+    time::{SystemTime, UNIX_EPOCH},
+};
+use sutu_core_formats::{
+    save_project_core_to_bytes, FileFormat, LayerDataCore, LayerRasterPayloadCore, ProjectDataCore,
+};
+use sutu_native_storage::open_native_raster_ora;
+
+fn fixture() -> Vec<u8> {
+    let layer =
+        |id: &str, name: &str, locked: bool, x: i32, y: i32, color: [u8; 4]| LayerDataCore {
+            id: id.into(),
+            name: name.into(),
+            layer_type: "raster".into(),
+            visible: true,
+            locked,
+            opacity: 1.,
+            blend_mode: "normal".into(),
+            is_background: Some(false),
+            offset_x: x,
+            offset_y: y,
+            raster_payload: Some(LayerRasterPayloadCore {
+                rgba_bytes: lz4_flex::compress_prepend_size(&color.repeat(4)),
+                rgba_width: 2,
+                rgba_height: 2,
+                rgba_codec: "raw_rgba_lz4".into(),
+                offset_x: x,
+                offset_y: y,
+            }),
+            layer_png_bytes: None,
+            legacy_image_data_base64: None,
+        };
+    save_project_core_to_bytes(
+        FileFormat::Ora,
+        &ProjectDataCore {
+            width: 520,
+            height: 260,
+            dpi: 72,
+            layers: vec![
+                layer("base", "Locked base", true, 3, 4, [20, 40, 60, 255]),
+                layer("upper", "Paint", false, 518, 258, [180, 10, 20, 127]),
+            ],
+            flattened_png_bytes: None,
+            flattened_raster_payload: None,
+            thumbnail_png_bytes: None,
+            legacy_flattened_image_base64: None,
+            legacy_thumbnail_base64: None,
+            benchmark: None,
+        },
+    )
+    .unwrap()
+}
+fn new_file(path: &std::path::Path, bytes: &[u8]) {
+    let mut f = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .unwrap();
+    f.write_all(bytes).unwrap();
+    f.sync_all().unwrap();
+}
+#[test]
+fn bounded_ora_source_preserves_sha_and_exact_manifest() {
+    let bytes = fixture();
+    let path = std::env::temp_dir().join(format!(
+        "sutu-ora-{}-{}.ora",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    new_file(&path, &bytes);
+    let opened = open_native_raster_ora(&path, 16 << 20, 16 << 20).unwrap();
+    assert_eq!(opened.size.width(), 520);
+    assert_eq!(opened.dpi, 72);
+    let manifest = opened.native_manifest().unwrap();
+    assert!(manifest.layers[0].locked);
+    assert_eq!(manifest.active, manifest.layers[1].id);
+    assert_eq!(
+        &opened.layers[1].rgba8[(259 * 520 + 519) * 4..],
+        &[180, 10, 20, 127]
+    );
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+    assert!(open_native_raster_ora(&path, 16, 16 << 20).is_err());
+    assert!(open_native_raster_ora(&path, 16 << 20, 16).is_err());
+    fs::write(&path, b"changed").unwrap();
+    assert!(opened.source.revalidate_original(16 << 20).is_err());
+    fs::remove_file(&path).unwrap();
+    if let Some(path) = std::env::var_os("SUTU_ORA_PROBE_FIXTURE") {
+        let path = PathBuf::from(path);
+        assert!(path.is_absolute());
+        new_file(&path, &bytes);
+    }
+}

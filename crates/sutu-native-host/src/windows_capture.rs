@@ -339,6 +339,8 @@ pub use window::run_hidden_native_static_tip_probe;
 
 #[cfg(feature = "gpu-legacy-sutu")]
 pub use window::{run_hidden_native_legacy_sutu_probe, run_native_paint_legacy_sutu};
+#[cfg(feature = "gpu-ora-import")]
+pub use window::{run_hidden_native_ora_probe, run_native_paint_ora};
 
 #[cfg(test)]
 mod tests {

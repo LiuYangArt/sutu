@@ -21,3 +21,8 @@ pub mod recovery;
 
 #[cfg(feature = "legacy-sutu")]
 pub mod legacy_sutu;
+
+#[cfg(feature = "ora-import")]
+mod ora_source;
+#[cfg(feature = "ora-import")]
+pub use ora_source::{open_native_raster_ora, ImportedRasterOra, OraSource};

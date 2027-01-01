@@ -41,6 +41,8 @@ jobs:
       - run: cargo clippy --locked -p sutu-native-storage --no-default-features --features psd --all-targets -- -D warnings
       - run: cargo test --locked -p sutu-native-storage --no-default-features --features legacy-sutu
       - run: cargo clippy --locked -p sutu-native-storage --no-default-features --features legacy-sutu --all-targets -- -D warnings
+      - run: cargo test --locked -p sutu-native-storage --no-default-features --features ora-import
+      - run: cargo clippy --locked -p sutu-native-storage --no-default-features --features ora-import --all-targets -- -D warnings
       - run: cargo test --locked -p sutu-core-formats --features brush-assets
       - run: cargo clippy --locked -p sutu-core-formats --features brush-assets,parallel-import --all-targets -- -D warnings
       - if: runner.os == 'Windows'
@@ -56,10 +58,12 @@ jobs:
       - if: runner.os == 'Windows'
         run: cargo clippy --locked -p sutu-native-host --features gpu-brush-assets,gpu-psd-copy --all-targets -- -D warnings
       - if: runner.os == 'Windows'
-        run: cargo clippy --locked -p sutu-native-host --features gpu-legacy-sutu,gpu-psd-copy,gpu-brush-assets --all-targets -- -D warnings
+        run: cargo clippy --locked -p sutu-native-host --features gpu-legacy-sutu,gpu-psd-copy,gpu-brush-assets,gpu-ora-import --all-targets -- -D warnings
+      - if: runner.os == 'Windows'
+        run: cargo clippy --locked -p sutu-native-host --features gpu-ora-import --all-targets -- -D warnings
       - run: node scripts/v2/native-build-audit.mjs --recovery --legacy-sutu
       - if: runner.os == 'Windows'
-        run: node scripts/v2/native-build-audit.mjs --gpu --gpu-recovery --gpu-psd-copy --gpu-brush-assets --gpu-legacy-sutu
+        run: node scripts/v2/native-build-audit.mjs --gpu --gpu-recovery --gpu-psd-copy --gpu-brush-assets --gpu-legacy-sutu --gpu-ora-import
 
   legacy-writer-proof:
     if: github.ref == 'refs/heads/v2/native-slint' && inputs.legacy_writer_proof

@@ -6,6 +6,20 @@ mod gpu_host_probe;
 mod gpu_recovery_worker_probe;
 mod panel_probe;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(all(windows, feature = "gpu-ora-import"))]
+    if std::env::args().nth(1).as_deref() == Some("--hidden-native-ora-probe") {
+        let mut args = std::env::args_os().skip(2);
+        let source = args.next().ok_or("expected ORA source")?;
+        let target = args.next().ok_or("expected new recovery target")?;
+        if args.next().is_some() {
+            return Err("unexpected ORA probe argument".into());
+        }
+        return sutu_native_host::windows_capture::run_hidden_native_ora_probe(
+            source.into(),
+            target.into(),
+        );
+    }
+
     #[cfg(all(windows, feature = "gpu-legacy-sutu"))]
     if std::env::args().nth(1).as_deref() == Some("--list-legacy-sutu-canvases") {
         let mut args = std::env::args_os().skip(2);
@@ -123,6 +137,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut export = None;
         let mut source = None;
         let mut recovery_source = None;
+        #[cfg(feature = "gpu-ora-import")]
+        let mut ora_source = None;
         #[cfg(feature = "gpu-legacy-sutu")]
         let mut legacy_source = None;
         let mut save_as_target = None;
@@ -140,6 +156,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 Some("--export-copy") if export.is_none() => {
                     export = Some(args.next().ok_or("expected new PSD compatibility target")?)
+                }
+                #[cfg(feature = "gpu-ora-import")]
+                Some("--open-ora") if ora_source.is_none() => {
+                    ora_source = Some(args.next().ok_or("expected absolute ORA source")?);
                 }
                 Some("--open-psd") if source.is_none() => {
                     source = Some(args.next().ok_or("expected PSD source")?)
@@ -192,6 +212,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             input: backend.unwrap_or_default(),
             brush: brush.unwrap_or_default(),
         };
+        #[cfg(feature = "gpu-ora-import")]
+        if let Some(ora_path) = ora_source {
+            #[cfg(feature = "gpu-legacy-sutu")]
+            if legacy_source.is_some() {
+                return Err("ORA and legacy Sutu sources are mutually exclusive".into());
+            }
+            if source.is_some()
+                || recovery_source.is_some()
+                || new_psd8
+                || save_as_target.is_some()
+                || export.is_some()
+            {
+                return Err("ORA import is a distinct unsaved canvas copy; cannot combine with other source or save declarations".into());
+            }
+            return sutu_native_host::windows_capture::run_native_paint_ora(
+                path.into(),
+                panel.map(Into::into),
+                dev,
+                ora_path.into(),
+                mode,
+            );
+        }
         #[cfg(feature = "gpu-legacy-sutu")]
         if let Some((source_path, item)) = legacy_source {
             if source.is_some()

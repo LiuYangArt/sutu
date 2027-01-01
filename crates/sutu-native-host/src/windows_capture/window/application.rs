@@ -20,6 +20,8 @@ mod import;
 #[cfg(feature = "gpu-legacy-sutu")]
 mod legacy_import;
 mod lifetime;
+#[cfg(feature = "gpu-ora-import")]
+mod ora_import;
 #[cfg(feature = "gpu-psd-copy")]
 use import::OpenedMeta;
 mod panel_bridge;

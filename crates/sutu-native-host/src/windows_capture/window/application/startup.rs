@@ -19,6 +19,8 @@ pub(super) enum StartupSource {
     #[cfg(feature = "gpu-psd-copy")]
     Psd(PathBuf),
     Recovery(PathBuf),
+    #[cfg(feature = "gpu-ora-import")]
+    Ora(PathBuf),
     #[cfg(feature = "gpu-legacy-sutu")]
     LegacySutu {
         path: PathBuf,
@@ -37,6 +39,8 @@ pub(super) struct RecoveryOrigin {
 #[derive(Clone)]
 pub(super) enum OriginKind {
     Recovery,
+    #[cfg(feature = "gpu-ora-import")]
+    Ora,
     #[cfg(feature = "gpu-legacy-sutu")]
     LegacySutu {
         item: String,
@@ -47,6 +51,8 @@ impl RecoveryOrigin {
     pub fn label(&self) -> String {
         match &self.kind {
             OriginKind::Recovery => format!("Recovered SUTR rev{}", self.head.revision),
+            #[cfg(feature = "gpu-ora-import")]
+            OriginKind::Ora => "Imported ORA editable copy".into(),
             #[cfg(feature = "gpu-legacy-sutu")]
             OriginKind::LegacySutu { item, commit } => {
                 format!("Imported legacy .sutu canvas {item} · commit {commit}")

@@ -8,6 +8,8 @@ pub mod brush_library_import;
 mod contracts;
 mod error;
 mod ora;
+#[cfg(not(target_arch = "wasm32"))]
+mod ora_native;
 #[cfg(feature = "brush-assets")]
 pub mod pattern;
 mod psd;
@@ -19,6 +21,8 @@ pub use contracts::{
     LayerDataCore, LayerRasterPayloadCore, ProjectDataCore, ProjectFlattenedRasterPayloadCore,
 };
 pub use error::CoreError;
+#[cfg(not(target_arch = "wasm32"))]
+pub use ora_native::{read_native_raster_ora, NativeOraLayer, NativeRasterOra};
 #[cfg(not(target_arch = "wasm32"))]
 pub use psd::{
     native_raster_composite, read_native_raster_psd, read_native_single_layer_psd,

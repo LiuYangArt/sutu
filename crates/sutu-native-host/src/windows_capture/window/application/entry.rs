@@ -318,3 +318,31 @@ pub fn run_hidden_native_legacy_sutu_probe(
 ) -> Result<()> {
     super::legacy_import::probe(source, item, target)
 }
+
+#[cfg(feature = "gpu-ora-import")]
+pub fn run_native_paint_ora(
+    target: PathBuf,
+    panel: Option<PathBuf>,
+    dev_mode: bool,
+    source: PathBuf,
+    mode: NativePaintMode,
+) -> Result<()> {
+    run(
+        target,
+        false,
+        panel.map(|path| PanelLaunch {
+            path,
+            dev_mode,
+            probe: false,
+            layer_probe: false,
+        }),
+        None,
+        Some(StartupSource::Ora(source)),
+        None,
+        mode,
+    )
+}
+#[cfg(feature = "gpu-ora-import")]
+pub fn run_hidden_native_ora_probe(source: PathBuf, target: PathBuf) -> Result<()> {
+    super::ora_import::probe(source, target)
+}

@@ -8,6 +8,7 @@ publish = false
 [features]
 default = ["ora"]
 ora = ["dep:sutu-core-formats"]
+ora-import = ["ora", "dep:sha2"]
 psd = ["dep:sutu-core-formats", "dep:sha2"]
 recovery = ["dep:rusqlite", "dep:sha2"]
 legacy-sutu = ["dep:rusqlite", "rusqlite/limits", "dep:sha2", "dep:serde_json", "dep:image", "dep:zstd"]
