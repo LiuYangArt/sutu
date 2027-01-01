@@ -106,6 +106,7 @@ beforeAll(async () => {
 });
 
 describeDesktopWebParity('abr desktop/web parity', () => {
+  // This integration test can compile a Rust binary. Match scripts/v2/abr-parity.mjs.
   it('matches desktop canonical snapshot for liuyang_paintbrushes.abr', async () => {
     const bytes = new Uint8Array(await readRepoFile(['abr', 'liuyang_paintbrushes.abr']));
     const webResult = import_abr_to_library_from_bytes(
@@ -122,5 +123,5 @@ describeDesktopWebParity('abr desktop/web parity', () => {
     const desktopSnapshot = await loadDesktopParitySnapshot();
 
     expect(toParitySnapshot(webSnapshot)).toEqual(desktopSnapshot);
-  });
+  }, 900_000);
 });
