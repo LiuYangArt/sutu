@@ -14,7 +14,6 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 #[derive(Clone)]
 pub(super) struct OpenedMeta {
     pub source: PsdSource,
-    pub dpi: u32,
 }
 pub(super) struct Loaded {
     pub meta: OpenedMeta,
@@ -62,6 +61,7 @@ pub(super) fn prepare(path: PathBuf, ctx: &Context, events: &Receiver<Event>) ->
                 let image = sutu_native_gpu::import_rgba8_layered(
                     0,
                     opened.size,
+                    sutu_native_engine::DocumentProfile::psd8(opened.dpi)?,
                     manifest,
                     &pixels,
                     RecoveryBudget::default(),
@@ -70,7 +70,6 @@ pub(super) fn prepare(path: PathBuf, ctx: &Context, events: &Receiver<Event>) ->
                 Ok(Loaded {
                     meta: OpenedMeta {
                         source: opened.source,
-                        dpi: opened.dpi,
                     },
                     image,
                 })

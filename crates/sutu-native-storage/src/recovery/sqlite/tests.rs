@@ -40,6 +40,7 @@ fn image(revision: u64, marker: u8, encoding: TileEncoding) -> RecoveryImage {
         revision,
         size: CanvasSize::new(520, 260).unwrap(),
         encoding,
+        profile: DocumentProfile::native(),
     };
     let mut tile = vec![0; encoding.tile_bytes()];
     // Exact bytes in a complete non-edge tile. F16 proof uses an arbitrary
@@ -446,4 +447,81 @@ fn layered_process_exit_preserves_previous_manifest_and_tiles() {
         .unwrap();
     drop(writer);
     assert_eq!(read_recovery(&path, budget).unwrap(), Some(after));
+}
+
+#[test]
+fn document_profile_is_durable_and_cannot_be_redeclared_by_delta() {
+    use sutu_native_engine::{CpuTile, Engine, Limits};
+    let scratch = Scratch::new();
+    let path = scratch.db();
+    let budget = RecoveryBudget::default();
+    let profile = DocumentProfile::psd8(180).unwrap();
+    let e = Engine::<CpuTile>::new_with_profile(
+        7,
+        CanvasSize::new(16, 16).unwrap(),
+        Limits::default(),
+        profile,
+    );
+    let before = RecoveryImage::from_cpu(&e.snapshot(), budget).unwrap();
+    assert_eq!(before.head.profile, profile);
+    let mut writer = RecoveryWriter::create(&path, budget).unwrap();
+    writer.checkpoint(None, &before).unwrap();
+    let mut undeclared = before.clone();
+    undeclared.head.revision = 1;
+    undeclared.head.profile = DocumentProfile::native();
+    assert!(matches!(
+        RecoveryDelta::between(&before, &undeclared, budget),
+        Err(RecoveryError::Conflict)
+    ));
+    assert!(matches!(
+        writer.append(&RecoveryDelta {
+            base_revision: 0,
+            head: undeclared.head,
+            manifest: undeclared.manifest,
+            changes: BTreeMap::new()
+        }),
+        Err(RecoveryError::Conflict)
+    ));
+    assert_eq!(writer.load().unwrap(), Some(before.clone()));
+    drop(writer);
+    let restored = read_recovery(&path, budget)
+        .unwrap()
+        .unwrap()
+        .restore_cpu(8, budget)
+        .unwrap();
+    assert_eq!(restored.profile(), profile);
+    assert_eq!(
+        Engine::from_recovered_root(restored, Limits::default())
+            .unwrap()
+            .snapshot()
+            .profile(),
+        profile
+    );
+    let conn = connection(&path, false).unwrap();
+    conn.execute("UPDATE recovery_head SET dpi=181", [])
+        .unwrap();
+    drop(conn);
+    assert!(matches!(
+        read_recovery(&path, budget),
+        Err(RecoveryError::Corrupt)
+    ));
+}
+#[test]
+fn v2_sutr_original_is_not_rewritten() {
+    let scratch = Scratch::new();
+    let path = scratch.db();
+    let budget = RecoveryBudget::default();
+    let old = Connection::open(&path).unwrap();
+    old.execute_batch("PRAGMA application_id=1398101074; PRAGMA user_version=2; CREATE TABLE recovery_manifest(active INTEGER,next_layer INTEGER); INSERT INTO recovery_manifest VALUES(1,2);").unwrap();
+    drop(old);
+    let bytes = fs::read(&path).unwrap();
+    assert!(matches!(
+        read_recovery(&path, budget),
+        Err(RecoveryError::Unsupported)
+    ));
+    assert!(matches!(
+        RecoveryWriter::open(&path, budget),
+        Err(RecoveryError::Unsupported)
+    ));
+    assert_eq!(fs::read(&path).unwrap(), bytes);
 }

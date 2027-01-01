@@ -5,14 +5,12 @@ use super::{Application, GpuWorker, PathBuf, Result};
 use crate::{CopyToken, SaveToken};
 pub(super) struct SaveAs {
     pub target: PathBuf,
-    dpi: u32,
     pending: Option<(SaveToken, CopyToken)>,
 }
 impl SaveAs {
-    pub fn new(target: PathBuf, opened: Option<&super::OpenedMeta>) -> Self {
+    pub fn new(target: PathBuf) -> Self {
         Self {
             target,
-            dpi: opened.map_or(72, |v| v.dpi),
             pending: None,
         }
     }
@@ -29,7 +27,7 @@ impl Application {
         if save.pending.is_some() {
             return Ok(());
         }
-        let file = match copy.request_save_as(self.live.snapshot(), save.target.clone(), save.dpi) {
+        let file = match copy.request_save_as(self.live.snapshot(), save.target.clone()) {
             Ok(file) => file,
             Err(error) => {
                 self.copy_status = Some(error.to_string());
@@ -86,7 +84,6 @@ impl Application {
                 )?;
                 self.opened = Some(super::OpenedMeta {
                     source: source.clone(),
-                    dpi: save.dpi,
                 });
                 let suffix = if had_target {
                     "; original retained"

@@ -3,6 +3,42 @@ use std::{error::Error, fmt};
 pub type RequestId = u64;
 pub const MAX_AXIS: u32 = 15_000;
 
+/// Declared document semantics, independent of the GPU working representation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(i64)]
+pub enum DocumentFormat {
+    NativeWorking = 0,
+    Psd8 = 1,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DocumentProfile {
+    format: DocumentFormat,
+    dpi: u32,
+}
+impl DocumentProfile {
+    pub const fn native() -> Self {
+        Self {
+            format: DocumentFormat::NativeWorking,
+            dpi: 72,
+        }
+    }
+    pub fn new(format: DocumentFormat, dpi: u32) -> Result<Self, EngineError> {
+        if dpi == 0 || dpi > 65535 {
+            return Err(EngineError::InvalidDocumentProfile);
+        }
+        Ok(Self { format, dpi })
+    }
+    pub fn psd8(dpi: u32) -> Result<Self, EngineError> {
+        Self::new(DocumentFormat::Psd8, dpi)
+    }
+    pub fn format(self) -> DocumentFormat {
+        self.format
+    }
+    pub fn dpi(self) -> u32 {
+        self.dpi
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CanvasSize {
     width: u32,
@@ -98,6 +134,7 @@ impl Default for Limits {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EngineError {
     InvalidCanvas,
+    InvalidDocumentProfile,
     InvalidStroke,
     OutOfBounds,
     BudgetExceeded,

@@ -73,10 +73,16 @@ impl Application {
             }
             Engine::from_recovered_root(root, Limits::default())?
         } else {
-            Engine::<GpuTile>::new_with_tiles(
+            let profile = if save_target.is_some() {
+                sutu_native_engine::DocumentProfile::psd8(72)?
+            } else {
+                sutu_native_engine::DocumentProfile::native()
+            };
+            Engine::<GpuTile>::new_with_profile(
                 7,
                 CanvasSize::new(SIZE[0], SIZE[1])?,
                 Limits::default(),
+                profile,
             )
         };
         let live = if has_source {
@@ -89,9 +95,7 @@ impl Application {
             unsafe { PostMessageW(HWND(hwnd_value), WAKE, WPARAM(0), LPARAM(0)) }.is_ok()
         })?;
         #[cfg(feature = "gpu-psd-copy")]
-        let save = save_target
-            .clone()
-            .map(|target| save_as::SaveAs::new(target, opened.as_ref()));
+        let save = save_target.clone().map(save_as::SaveAs::new);
         let mut app = Self {
             live,
             recovery,
@@ -201,7 +205,7 @@ impl Application {
                     .file_name()
                     .unwrap_or_default()
                     .to_string_lossy(),
-                source.dpi,
+                root.profile().dpi(),
                 name
             ));
         }
@@ -220,7 +224,7 @@ impl Application {
                 }
             } else if let Some(receipt) = copy.last_receipt() {
                 match &receipt.result {
-                    Ok(_) if receipt.token.save_as_dpi.is_some() => {
+                    Ok(_) if receipt.token.save_as_profile.is_some() => {
                         format!("PSD Save As file rev{} written", receipt.token.revision)
                     }
                     Ok(_) => format!("PSD copy rev{} written (not Save)", receipt.token.revision),

@@ -7,17 +7,21 @@ use super::{
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, fs::OpenOptions, path::Path, time::Duration};
-use sutu_native_engine::{CanvasSize, LayerId, LayerInfo, LayerManifest, LayerTileKey, TileCoord};
+use sutu_native_engine::{
+    CanvasSize, DocumentFormat, DocumentProfile, LayerId, LayerInfo, LayerManifest, LayerTileKey,
+    TileCoord,
+};
 
 const APP_ID: i64 = 0x53555452; // SUTR, distinct from legacy .sutu
-const VERSION: i64 = 2;
+const VERSION: i64 = 3;
 const SCHEMA: &str = r#"
 PRAGMA application_id=1398101074;
-PRAGMA user_version=2;
+PRAGMA user_version=3;
 CREATE TABLE recovery_head(
  singleton INTEGER PRIMARY KEY CHECK(singleton=1),
  document INTEGER NOT NULL, revision INTEGER NOT NULL,
- width INTEGER NOT NULL, height INTEGER NOT NULL, encoding INTEGER NOT NULL
+ width INTEGER NOT NULL, height INTEGER NOT NULL, encoding INTEGER NOT NULL,
+ profile INTEGER NOT NULL, dpi INTEGER NOT NULL, digest BLOB NOT NULL CHECK(length(digest)=32)
 ) STRICT;
 CREATE TABLE recovery_manifest(
  singleton INTEGER PRIMARY KEY CHECK(singleton=1),
@@ -68,7 +72,7 @@ fn exclusive(conn: &Connection) -> RecoveryResult<()> {
 fn read_head(conn: &Connection) -> RecoveryResult<Option<RecoveryHead>> {
     let row = conn
         .query_row(
-            "SELECT document,revision,width,height,encoding FROM recovery_head WHERE singleton=1",
+            "SELECT document,revision,width,height,encoding,profile,dpi,digest FROM recovery_head WHERE singleton=1",
             [],
             |r| {
                 Ok((
@@ -77,11 +81,14 @@ fn read_head(conn: &Connection) -> RecoveryResult<Option<RecoveryHead>> {
                     r.get::<_, u32>(2)?,
                     r.get::<_, u32>(3)?,
                     r.get::<_, i64>(4)?,
+                    r.get::<_, i64>(5)?,
+                    r.get::<_, u32>(6)?,
+                    r.get::<_, [u8;32]>(7)?,
                 ))
             },
         )
         .optional()?;
-    let Some((document, revision, width, height, encoding)) = row else {
+    let Some((document, revision, width, height, encoding, format, dpi, digest)) = row else {
         return Ok(None);
     };
     let head = RecoveryHead {
@@ -89,13 +96,37 @@ fn read_head(conn: &Connection) -> RecoveryResult<Option<RecoveryHead>> {
         revision: u64::try_from(revision).map_err(|_| RecoveryError::Corrupt)?,
         size: CanvasSize::new(width, height).map_err(|_| RecoveryError::Corrupt)?,
         encoding: TileEncoding::from_sql(encoding)?,
+        profile: DocumentProfile::new(
+            match format {
+                0 => DocumentFormat::NativeWorking,
+                1 => DocumentFormat::Psd8,
+                _ => return Err(RecoveryError::Corrupt),
+            },
+            dpi,
+        )
+        .map_err(|_| RecoveryError::Corrupt)?,
     };
     head.validate()?;
+    if head_digest(head) != digest {
+        return Err(RecoveryError::Corrupt);
+    }
     Ok(Some(head))
 }
+fn head_digest(head: RecoveryHead) -> [u8; 32] {
+    let mut h = Sha256::new();
+    h.update(head.document.to_le_bytes());
+    h.update(head.revision.to_le_bytes());
+    h.update(head.size.width().to_le_bytes());
+    h.update(head.size.height().to_le_bytes());
+    h.update((head.encoding as i64).to_le_bytes());
+    h.update((head.profile.format() as i64).to_le_bytes());
+    h.update(head.profile.dpi().to_le_bytes());
+    h.finalize().into()
+}
 fn save_head(conn: &Connection, head: RecoveryHead) -> RecoveryResult<()> {
-    conn.execute("INSERT INTO recovery_head VALUES(1,?1,?2,?3,?4,?5) ON CONFLICT(singleton) DO UPDATE SET document=excluded.document,revision=excluded.revision,width=excluded.width,height=excluded.height,encoding=excluded.encoding",
-        params![head.document as i64,head.revision as i64,head.size.width(),head.size.height(),head.encoding as i64])?;
+    let digest = head_digest(head);
+    conn.execute("INSERT INTO recovery_head VALUES(1,?1,?2,?3,?4,?5,?6,?7,?8) ON CONFLICT(singleton) DO UPDATE SET document=excluded.document,revision=excluded.revision,width=excluded.width,height=excluded.height,encoding=excluded.encoding,profile=excluded.profile,dpi=excluded.dpi,digest=excluded.digest",
+        params![head.document as i64,head.revision as i64,head.size.width(),head.size.height(),head.encoding as i64,head.profile.format() as i64,head.profile.dpi(),digest.as_slice()])?;
     Ok(())
 }
 fn tile_digest(key: LayerTileKey, raw: &[u8]) -> [u8; 32] {

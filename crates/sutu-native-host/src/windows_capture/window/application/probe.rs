@@ -274,7 +274,7 @@ impl HiddenProbe {
             } else {
                 if receipt.token.revision != 1
                     || receipt.token.document != 7
-                    || receipt.token.save_as_dpi.is_none()
+                    || receipt.token.save_as_profile.is_none()
                     || receipt.result.is_err()
                     || receipt
                         .written_source
@@ -303,7 +303,7 @@ impl HiddenProbe {
                 )?;
                 if target.layers != expected
                     || target.size != owner.live.snapshot().size()
-                    || Some(target.dpi) != receipt.token.save_as_dpi
+                    || Some(target.dpi) != receipt.token.save_as_profile.map(|p| p.dpi())
                 {
                     return Err("saved target did not match pinned ordered layer oracle".into());
                 }
@@ -512,6 +512,8 @@ fn run_hidden_inner(
         if image.head.document != 7 || image.head.revision != 2 || image.tiles.is_empty() || (layered && image.manifest.layers.len()!=3) {
             return Err("wrong final recovery".into());
         }
+        let expected_profile=if open_enabled {sutu_native_engine::DocumentProfile::psd8(180)?} else if save_enabled {sutu_native_engine::DocumentProfile::psd8(72)?} else {sutu_native_engine::DocumentProfile::native()};
+        if image.head.profile!=expected_profile {return Err("durable declared document profile differs".into());}
         println!(
             "PASS reopened recovery after GPU/SQLite worker shutdown: rev2, tiles={}, raw_bytes={}",
             image.tiles.len(),

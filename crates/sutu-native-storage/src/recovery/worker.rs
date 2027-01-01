@@ -252,6 +252,7 @@ mod tests {
             revision,
             size: CanvasSize::new(256, 256).unwrap(),
             encoding: TileEncoding::GpuRgba16fPremultiplied,
+            profile: sutu_native_engine::DocumentProfile::native(),
         };
         let mut tile = vec![0; head.encoding.tile_bytes()];
         tile[..8].fill(byte);

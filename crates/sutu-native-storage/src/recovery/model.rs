@@ -1,7 +1,9 @@
 //! Exact sparse recovery image contract. Never identifies an old .sutu as this
 //! native recovery database. GPU payloads must remain premultiplied RGBA16F.
 use std::{collections::BTreeMap, error::Error, fmt};
-use sutu_native_engine::{CanvasSize, LayerManifest, LayerTileKey, Snapshot, TileCoord, TILE_EDGE};
+use sutu_native_engine::{
+    CanvasSize, DocumentProfile, LayerManifest, LayerTileKey, Snapshot, TileCoord, TILE_EDGE,
+};
 
 #[derive(Debug)]
 pub enum RecoveryError {
@@ -60,12 +62,14 @@ pub struct RecoveryHead {
     pub revision: u64,
     pub size: CanvasSize,
     pub encoding: TileEncoding,
+    pub profile: DocumentProfile,
 }
 impl RecoveryHead {
     pub(crate) fn same_document(self, other: Self) -> bool {
         self.document == other.document
             && self.size == other.size
             && self.encoding == other.encoding
+            && self.profile == other.profile
     }
     pub(crate) fn validate(self) -> RecoveryResult<()> {
         if self.document > i64::MAX as u64 || self.revision > i64::MAX as u64 {
@@ -133,6 +137,7 @@ impl RecoveryImage {
             revision: snapshot.revision(),
             size: snapshot.size(),
             encoding: TileEncoding::ReferenceRgba8,
+            profile: snapshot.profile(),
         };
         budget.check(head, snapshot.total_tile_count())?;
         let image = Self {
@@ -167,6 +172,7 @@ impl RecoveryImage {
             new_document,
             self.head.revision,
             self.head.size,
+            self.head.profile,
             self.manifest.clone(),
             tiles,
             budget.max_tiles,

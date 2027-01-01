@@ -57,6 +57,7 @@ impl CaptureTask {
             revision: root.revision(),
             size: root.size(),
             encoding: TileEncoding::GpuRgba16fPremultiplied,
+            profile: root.profile(),
         };
         request.budget.check(head, root.total_tile_count())?;
         let mut remaining = VecDeque::new();

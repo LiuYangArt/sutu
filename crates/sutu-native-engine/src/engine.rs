@@ -1,8 +1,8 @@
 use crate::layer::{LayerRoot, RasterLayer, MAX_LAYERS, MAX_LAYER_NAME_BYTES};
 use crate::tile::{CpuTile, TileCoord, TileData};
 use crate::{
-    Candidate, CanvasSize, EngineError, LayerEdit, LayerId, Limits, RequestId, Snapshot, Source,
-    Stroke,
+    Candidate, CanvasSize, DocumentProfile, EngineError, LayerEdit, LayerId, Limits, RequestId,
+    Snapshot, Source, Stroke,
 };
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -228,8 +228,18 @@ impl<T: TileData> Engine<T> {
         Ok(())
     }
     pub fn new_with_tiles(document: u64, size: CanvasSize, limits: Limits) -> Self {
+        Self::new_with_profile(document, size, limits, DocumentProfile::native())
+    }
+    pub fn new_with_profile(
+        document: u64,
+        size: CanvasSize,
+        limits: Limits,
+        profile: DocumentProfile,
+    ) -> Self {
+        let mut current = Snapshot::empty(document, size);
+        current.profile = profile;
         Self {
-            current: Snapshot::empty(document, size),
+            current,
             device: 0,
             requires_recovery: false,
             limits,
@@ -253,7 +263,8 @@ impl<T: TileData> Engine<T> {
         }) {
             return Err(EngineError::InvalidCandidate);
         }
-        let mut engine = Self::new_with_tiles(root.document(), root.size(), limits);
+        let mut engine =
+            Self::new_with_profile(root.document(), root.size(), limits, root.profile());
         root.manifest().validate()?;
         engine.current = root;
         Ok(engine)

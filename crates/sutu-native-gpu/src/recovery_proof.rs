@@ -325,12 +325,12 @@ fn verify_layered_recovery(gpu: &Executor, fresh: &Executor, budget: RecoveryBud
     if new.get() != saved.manifest.next_layer || new.get() <= retired.get() {
         return Err("retired layer identity reused".into());
     }
-    println!("PASS actual layered F16 SQLite v2 recovery: exact {} tiles {} bytes, same-coordinate layer keys distinct, async tile staging exact, metadata-only delta, new GPU device and continuation exact, retired identity protected",saved.tiles.len(),saved.tiles.values().map(Vec::len).sum::<usize>());
+    println!("PASS actual layered F16 SQLite v3 recovery: exact {} tiles {} bytes, same-coordinate layer keys distinct, async tile staging exact, metadata-only delta, new GPU device and continuation exact, retired identity protected",saved.tiles.len(),saved.tiles.values().map(Vec::len).sum::<usize>());
     Ok(())
 }
 
 fn verify_layered_psd8_conversion(gpu: &Executor, budget: RecoveryBudget) -> Result<()> {
-    use sutu_native_engine::{LayerId, LayerInfo, LayerManifest};
+    use sutu_native_engine::{DocumentProfile, LayerId, LayerInfo, LayerManifest};
     let size = CanvasSize::new(17, 9)?;
     let len = 17 * 9 * 4;
     let mut a = vec![0; len];
@@ -360,8 +360,16 @@ fn verify_layered_psd8_conversion(gpu: &Executor, budget: RecoveryBudget) -> Res
         next_layer: 3,
     };
     let rgba = [a.as_slice(), b.as_slice()];
-    let image =
-        crate::recovery::import_rgba8_layered(0, size, manifest.clone(), &rgba, budget, len * 3)?;
+    let profile = DocumentProfile::psd8(180)?;
+    let image = crate::recovery::import_rgba8_layered(
+        0,
+        size,
+        profile,
+        manifest.clone(),
+        &rgba,
+        budget,
+        len * 3,
+    )?;
     let root = restore(gpu, &image, 79, budget)?;
     let capture = capture(gpu, &root, budget)?;
     let roundtrip = crate::recovery::declared_psd8_layers_rgba8(&capture, budget, len * 3)?;
@@ -369,6 +377,8 @@ fn verify_layered_psd8_conversion(gpu: &Executor, budget: RecoveryBudget) -> Res
         || roundtrip[1].0 != manifest.layers[1]
         || roundtrip[0].1 != a
         || roundtrip[1].1 != b
+        || capture.head.profile != profile
+        || root.profile() != profile
         || capture.manifest != manifest
         || capture.tiles != image.tiles
     {
@@ -380,6 +390,7 @@ fn verify_layered_psd8_conversion(gpu: &Executor, budget: RecoveryBudget) -> Res
     if crate::recovery::import_rgba8_layered(
         0,
         size,
+        profile,
         manifest.clone(),
         &rgba,
         RecoveryBudget {
@@ -392,6 +403,7 @@ fn verify_layered_psd8_conversion(gpu: &Executor, budget: RecoveryBudget) -> Res
         || crate::recovery::import_rgba8_layered(
             0,
             size,
+            profile,
             manifest.clone(),
             &rgba,
             budget,
@@ -407,6 +419,7 @@ fn verify_layered_psd8_conversion(gpu: &Executor, budget: RecoveryBudget) -> Res
     if crate::recovery::import_rgba8_layered(
         0,
         size,
+        profile,
         manifest.clone(),
         &[&a, &hidden_rgb],
         budget,
@@ -415,6 +428,11 @@ fn verify_layered_psd8_conversion(gpu: &Executor, budget: RecoveryBudget) -> Res
     .is_ok()
     {
         return Err("hidden RGB on hidden layer silently discarded".into());
+    }
+    let mut undeclared = capture.clone();
+    undeclared.head.profile = DocumentProfile::native();
+    if crate::recovery::declared_psd8_layers_rgba8(&undeclared, budget, len * 3).is_ok() {
+        return Err("undeclared F16 became a PSD Save".into());
     }
     let mut locked = capture.clone();
     locked.manifest.layers[1].locked = true;

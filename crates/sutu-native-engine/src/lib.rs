@@ -12,5 +12,8 @@ mod tile;
 
 pub use engine::{Complete, Engine, Job, RequestState, SaveResult, Ticket};
 pub use paint::{for_each_stamp, for_each_stroke_stamp, rasterize_cpu, Candidate};
-pub use schema::{CanvasSize, EngineError, Limits, Point, RequestId, Source, Stroke};
+pub use schema::{
+    CanvasSize, DocumentFormat, DocumentProfile, EngineError, Limits, Point, RequestId, Source,
+    Stroke,
+};
 pub use tile::{CpuTile, Snapshot, TileCoord, TileData, TILE_EDGE};

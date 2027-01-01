@@ -1,5 +1,7 @@
 use crate::layer::{LayerRoot, RasterLayer};
-use crate::{CanvasSize, EngineError, LayerId, LayerInfo, LayerManifest, LayerTileKey};
+use crate::{
+    CanvasSize, DocumentProfile, EngineError, LayerId, LayerInfo, LayerManifest, LayerTileKey,
+};
 use std::{collections::BTreeMap, sync::Arc};
 
 pub const TILE_EDGE: u32 = 256;
@@ -53,6 +55,7 @@ pub struct Snapshot<T: TileData = CpuTile> {
     pub(crate) document: u64,
     pub(crate) revision: u64,
     pub(crate) size: CanvasSize,
+    pub(crate) profile: DocumentProfile,
     pub(crate) layers: LayerRoot<T>,
     pub(crate) layer: LayerId,
     pub(crate) next_layer: u64,
@@ -64,6 +67,7 @@ impl<T: TileData> Snapshot<T> {
             document,
             revision: 0,
             size,
+            profile: DocumentProfile::native(),
             layers: Arc::new(vec![RasterLayer::empty(LayerId::BASE, "Layer 1".into())]),
             layer: LayerId::BASE,
             next_layer: 2,
@@ -162,6 +166,9 @@ impl<T: TileData> Snapshot<T> {
 
     pub fn document(&self) -> u64 {
         self.document
+    }
+    pub fn profile(&self) -> DocumentProfile {
+        self.profile
     }
     pub fn revision(&self) -> u64 {
         self.revision
@@ -274,6 +281,7 @@ impl Snapshot<CpuTile> {
             document,
             revision: 0,
             size,
+            profile: DocumentProfile::native(),
             layers: Arc::new(vec![RasterLayer {
                 info: LayerInfo::plain(LayerId::BASE, "Layer 1".into()),
                 tiles: Arc::new(tiles),
@@ -409,6 +417,7 @@ impl<T: TileData> Snapshot<T> {
         document: u64,
         revision: u64,
         size: CanvasSize,
+        profile: DocumentProfile,
         manifest: LayerManifest,
         tiles: BTreeMap<LayerTileKey, T>,
         max_tiles: usize,
@@ -453,6 +462,7 @@ impl<T: TileData> Snapshot<T> {
             document,
             revision,
             size,
+            profile,
             layers: Arc::new(layers),
             layer: manifest.active,
             next_layer: manifest.next_layer,

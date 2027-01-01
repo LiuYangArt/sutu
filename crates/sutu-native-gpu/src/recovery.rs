@@ -5,7 +5,9 @@ use crate::{
     executor::{Executor, EDGE},
 };
 use std::collections::BTreeMap;
-use sutu_native_engine::{LayerId, LayerInfo, LayerManifest, LayerTileKey, Snapshot};
+use sutu_native_engine::{
+    DocumentFormat, DocumentProfile, LayerId, LayerInfo, LayerManifest, LayerTileKey, Snapshot,
+};
 use sutu_native_storage::recovery::{RecoveryBudget, RecoveryHead, RecoveryImage, TileEncoding};
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -22,6 +24,7 @@ pub(crate) fn capture(
         revision: root.revision(),
         size: root.size(),
         encoding: TileEncoding::GpuRgba16fPremultiplied,
+        profile: root.profile(),
     };
     budget.check(head, root.total_tile_count())?;
     let mut tiles = BTreeMap::new();
@@ -70,6 +73,7 @@ pub(crate) fn restore(
         new_document,
         image.head.revision,
         image.head.size,
+        image.head.profile,
         image.manifest.clone(),
         tiles,
         budget.max_tiles,
@@ -105,8 +109,12 @@ pub fn declared_psd8_layers_rgba8(
     budget: RecoveryBudget,
     byte_budget: usize,
 ) -> Result<Vec<(LayerInfo, Vec<u8>)>> {
-    if image.head.encoding != TileEncoding::GpuRgba16fPremultiplied {
-        return Err("declared PSD conversion requires captured F16".into());
+    if image.head.encoding != TileEncoding::GpuRgba16fPremultiplied
+        || image.head.profile.format() != DocumentFormat::Psd8
+    {
+        return Err(
+            "declared PSD save requires captured F16 from an explicitly 8-bit PSD document".into(),
+        );
     }
     image.validate(budget)?;
     if image
@@ -205,6 +213,7 @@ pub fn import_rgba8_image(
         revision: 0,
         size,
         encoding: TileEncoding::GpuRgba16fPremultiplied,
+        profile: DocumentProfile::psd8(72)?,
     };
     let mut tiles = BTreeMap::new();
     for ty in 0..size.height().div_ceil(EDGE) {
@@ -272,12 +281,16 @@ pub fn import_rgba8_image(
 pub fn import_rgba8_layered(
     source_document: u64,
     size: sutu_native_engine::CanvasSize,
+    profile: DocumentProfile,
     manifest: LayerManifest,
     layers: &[&[u8]],
     budget: RecoveryBudget,
     byte_budget: usize,
 ) -> Result<RecoveryImage> {
     manifest.validate()?;
+    if profile.format() != DocumentFormat::Psd8 {
+        return Err("layered RGBA8 PSD import requires declared PSD8 profile".into());
+    }
     if manifest.layers.len() != layers.len() {
         return Err("layer manifest and raster count differ".into());
     }
@@ -296,6 +309,7 @@ pub fn import_rgba8_layered(
         revision: 0,
         size,
         encoding: TileEncoding::GpuRgba16fPremultiplied,
+        profile,
     };
     let mut tiles = BTreeMap::new();
     for (info, pixels) in manifest.layers.iter().zip(layers) {
@@ -335,6 +349,7 @@ mod compat_tests {
             revision: 1,
             size: CanvasSize::new(1, 1).unwrap(),
             encoding: TileEncoding::GpuRgba16fPremultiplied,
+            profile: DocumentProfile::native(),
         };
         let mut bytes = vec![0; head.encoding.tile_bytes()];
         for (i, n) in px.into_iter().enumerate() {

@@ -6,7 +6,7 @@ use std::{
     sync::mpsc::{self, Receiver, SyncSender, TryRecvError},
     thread::{self, JoinHandle},
 };
-use sutu_native_engine::{EngineError, Snapshot};
+use sutu_native_engine::{DocumentFormat, DocumentProfile, EngineError, Snapshot};
 use sutu_native_gpu::{
     compatibility_rgba8, declared_psd8_layers_rgba8, GpuTile, GpuWorker, RecoveryCaptureRequest,
 };
@@ -22,7 +22,7 @@ pub struct CopyToken {
     pub document: u64,
     pub revision: u64,
     pub target: PathBuf,
-    pub save_as_dpi: Option<u32>,
+    pub save_as_profile: Option<DocumentProfile>,
 }
 #[derive(Debug)]
 pub struct CopyReceipt {
@@ -80,7 +80,16 @@ impl LivePsdCopy {
                                 return Err("PSD copy image identity mismatch".into());
                             }
                             let size = image.head.size;
-                            if let Some(dpi) = token.save_as_dpi {
+                            if let Some(profile) = token.save_as_profile {
+                                if image.head.profile != profile
+                                    || profile.format() != DocumentFormat::Psd8
+                                {
+                                    return Err(
+                                        "captured document declaration differs from Save As intent"
+                                            .into(),
+                                    );
+                                }
+                                let dpi = profile.dpi();
                                 let layers =
                                     declared_psd8_layers_rgba8(&image, budget, byte_budget)?
                                         .into_iter()
@@ -148,15 +157,18 @@ impl LivePsdCopy {
         &mut self,
         root: Snapshot<GpuTile>,
         target: PathBuf,
-        dpi: u32,
     ) -> Result<CopyToken> {
-        self.request_kind(root, target, Some(dpi))
+        let profile = root.profile();
+        if profile.format() != DocumentFormat::Psd8 {
+            return Err("undeclared native F16 document cannot be marked saved as PSD8".into());
+        }
+        self.request_kind(root, target, Some(profile))
     }
     fn request_kind(
         &mut self,
         root: Snapshot<GpuTile>,
         target: PathBuf,
-        save_as_dpi: Option<u32>,
+        save_as_profile: Option<DocumentProfile>,
     ) -> Result<CopyToken> {
         if self.pending.is_some()
             || self.tx.is_none()
@@ -179,7 +191,7 @@ impl LivePsdCopy {
             document: root.document(),
             revision: root.revision(),
             target,
-            save_as_dpi,
+            save_as_profile,
         };
         self.pending = Some(CopyPending::Queued {
             token: token.clone(),
@@ -307,5 +319,34 @@ impl Drop for LivePsdCopy {
         if let Some(handle) = self.handle.take() {
             let _ = handle.join();
         }
+    }
+}
+
+#[cfg(test)]
+mod declared_save_tests {
+    use super::*;
+    use sutu_native_engine::{CanvasSize, DocumentProfile, Engine, Limits};
+    #[test]
+    fn only_declared_psd8_enters_save_as_queue() {
+        let mut worker = LivePsdCopy::start(RecoveryBudget::default(), 65536, || true).unwrap();
+        let size = CanvasSize::new(16, 16).unwrap();
+        let root = Engine::<GpuTile>::new_with_tiles(7, size, Limits::default()).snapshot();
+        let target = std::env::temp_dir().join(format!(
+            "sutu-undeclared-{}-{}.psd",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        assert!(worker.request_save_as(root, target.clone()).is_err());
+        assert!(!worker.is_pending());
+        let profile = DocumentProfile::psd8(180).unwrap();
+        let declared =
+            Engine::<GpuTile>::new_with_profile(8, size, Limits::default(), profile).snapshot();
+        let token = worker.request_save_as(declared, target.clone()).unwrap();
+        assert_eq!(token.save_as_profile, Some(profile));
+        assert!(worker.cancel_queued(&token));
+        assert!(!target.exists());
     }
 }
