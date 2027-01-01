@@ -813,9 +813,14 @@ describe('useCanvasGpuMovePreviewPipeline', () => {
     const captureLayerTransformSource = vi.fn(() => true);
     const releaseTransformSources = vi.fn();
     const setSelectionMask = vi.fn();
-    const historyStore = createHistoryStore();
+    const tiles = [{ coord: { x: 0, y: 0 }, texture: {} as GPUTexture }];
+    const historyStore = Object.assign(createHistoryStore(), {
+      applyActiveStroke: vi.fn(() => ({ layerId: 'active', tiles })),
+    });
+    const applyHistoryTiles = vi.fn(() => [{ x: 0, y: 0 }]);
     const gpuRenderer = {
       syncLayerTilesFromCanvas,
+      applyHistoryTiles,
       captureLayerTransformSource,
       syncLayerFromCanvas: vi.fn(),
       renderLayerStackFrameWithTransformPreview: vi.fn(() => {
@@ -862,6 +867,8 @@ describe('useCanvasGpuMovePreviewPipeline', () => {
         sourceBounds: { x: 8, y: 8, width: 16, height: 16 },
       })
     ).rejects.toThrow('Failed to prepare GPU move preview failed for layer active');
+    expect(applyHistoryTiles).toHaveBeenCalledWith({ layerId: 'active', tiles });
+    expect(historyStore.applyActiveStroke).toHaveBeenCalledWith(expect.any(String), 'undo');
     expect(syncLayerTilesFromCanvas).not.toHaveBeenCalled();
     expect(releaseTransformSources).toHaveBeenCalledWith(['failed:active']);
     expect(historyStore.discardStroke).toHaveBeenCalledTimes(1);

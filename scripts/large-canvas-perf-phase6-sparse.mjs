@@ -10,13 +10,13 @@ export async function runScenarioS6Giant16kSparse(page) {
   const giantW = 16000;
   const giantH = 16000;
   await ensureDocumentSize(page, giantW, giantH);
-  await page.evaluate(() => {
+  await page.evaluate(async () => {
     const { useSelectionStore, useDocumentStore, useToolStore } = window.__benchModules;
     useSelectionStore.getState().deselectAll();
     const existing = useDocumentStore.getState().layers;
     for (let i = existing.length - 1; i >= 1; i -= 1) {
       const layer = existing[i];
-      if (layer) window.__canvasRemoveLayer?.(layer.id);
+      if (layer) await (await import('/src/document/stackActions.ts')).dispatchStackAction({type:'layer.delete',ids:[layer.id]});
     }
     useDocumentStore.getState().addLayer({ name: 'S6-Giant-Layer-1', type: 'raster', placement: 'top' });
     useDocumentStore.getState().addLayer({ name: 'S6-Giant-Layer-2', type: 'raster', placement: 'top' });

@@ -1,3 +1,4 @@
+import { registerMerge } from '@/document/mergeActions';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { useKeyboardShortcuts } from '../useKeyboardShortcuts';
@@ -795,8 +796,8 @@ describe('useKeyboardShortcuts', () => {
   it('records selection history on Ctrl+A / Ctrl+D when selection changes', () => {
     useHistoryStore.getState().clear();
 
-    const pushSelectionSpy = vi.fn();
     const originalPushSelection = useHistoryStore.getState().pushSelection;
+    const pushSelectionSpy = vi.fn(originalPushSelection);
 
     const originalCreateSnapshot = useSelectionStore.getState().createSnapshot;
     const createSnapshotSpy = vi.fn<[], SelectionSnapshot>();
@@ -972,10 +973,21 @@ describe('useKeyboardShortcuts', () => {
     const isDrawingRef = { current: true };
     renderHook(() =>
       useKeyboardShortcuts({
-        currentTool: 'fan-brush', currentSize: 50, setTool: vi.fn(), setCurrentSize: vi.fn(),
-        handleUndo: vi.fn(), handleRedo: vi.fn(), selectAll: vi.fn(), deselectAll: vi.fn(),
-        cancelSelection, width: 100, height: 100, setIsPanning: vi.fn(), panStartRef: { current: null },
-        abortCurrentStroke, isDrawingRef,
+        currentTool: 'fan-brush',
+        currentSize: 50,
+        setTool: vi.fn(),
+        setCurrentSize: vi.fn(),
+        handleUndo: vi.fn(),
+        handleRedo: vi.fn(),
+        selectAll: vi.fn(),
+        deselectAll: vi.fn(),
+        cancelSelection,
+        width: 100,
+        height: 100,
+        setIsPanning: vi.fn(),
+        panStartRef: { current: null },
+        abortCurrentStroke,
+        isDrawingRef,
       })
     );
 
@@ -1150,11 +1162,6 @@ describe('merge shortcut parity (legacy fallback vs unified runtime)', () => {
 
   const shortcutSnapshot = useShortcutStore.getState();
 
-  type MergeCommandWindow = Window & {
-    __canvasMergeSelectedLayers?: (ids?: string[]) => number;
-    __canvasMergeAllLayers?: () => number;
-  };
-
   function renderMergeHook() {
     const handleMergeSelectedLayers = vi.fn();
     const handleMergeAllLayers = vi.fn();
@@ -1181,9 +1188,6 @@ describe('merge shortcut parity (legacy fallback vs unified runtime)', () => {
   }
 
   afterEach(() => {
-    const win = window as MergeCommandWindow;
-    delete win.__canvasMergeSelectedLayers;
-    delete win.__canvasMergeAllLayers;
     useShortcutStore.setState({
       bindings: shortcutSnapshot.defaultBindings,
       bindingLabels: shortcutSnapshot.bindingLabels,
@@ -1215,9 +1219,11 @@ describe('merge shortcut parity (legacy fallback vs unified runtime)', () => {
       const detachRuntime = attachShortcutRuntime();
       const mergeSelectedSpy = vi.fn();
       const mergeAllSpy = vi.fn();
-      const win = window as MergeCommandWindow;
-      win.__canvasMergeSelectedLayers = mergeSelectedSpy;
-      win.__canvasMergeAllLayers = mergeAllSpy;
+      const detachMerge = registerMerge((ids) => {
+        if (ids) mergeSelectedSpy(ids);
+        else mergeAllSpy();
+        return 1;
+      });
       useShortcutStore.setState({ initialized: true });
 
       try {
@@ -1233,6 +1239,7 @@ describe('merge shortcut parity (legacy fallback vs unified runtime)', () => {
         expect(handlers.handleMergeSelectedLayers).not.toHaveBeenCalled();
         expect(handlers.handleMergeAllLayers).not.toHaveBeenCalled();
       } finally {
+        detachMerge();
         detachRuntime();
       }
     });

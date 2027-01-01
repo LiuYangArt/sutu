@@ -71,7 +71,7 @@ pub fn packbits_decode(input: &[u8], expected_len: usize) -> Result<Vec<u8>, Com
         } else if marker > -128 {
             let count = (1 - marker as i16) as usize;
             let value = cursor.read_u8()?;
-            output.extend(std::iter::repeat(value).take(count));
+            output.resize(output.len() + count, value);
         }
     }
 

@@ -3,6 +3,7 @@ export type DocumentKind = 'canvas' | 'skysphere';
 
 export interface ProjectMetadataV2 {
   documentKind?: DocumentKind;
+  sourceIccHex?: string;
 }
 
 export type BinaryPayload = Uint8Array | number[] | ArrayBuffer;

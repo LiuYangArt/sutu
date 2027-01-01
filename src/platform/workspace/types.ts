@@ -22,6 +22,8 @@ export interface WorkspaceCheckpointSaveResult {
 }
 
 export interface WorkspaceRecoveryPayload {
+  journalDegraded?: boolean;
+  journalRevision?: number;
   checkpointId: string;
   reason: WorkspaceCheckpointReason;
   createdAtMs: number;

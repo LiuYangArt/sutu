@@ -1,3 +1,14 @@
+import { inputBlocked } from '@/document/transactions';
+import { publishSelection } from '@/document/selectionWrite';
+import { cancelSwitch } from '@/document/switchCancellation';
+import { quickColor, lastColor, copyImage, contextMenu } from '@/document/interactionActions';
+import { featherDialog, transformDialog } from '@/document/interactionActions';
+import { guardSelectionMutation } from '@/stores/canvasMutationGuard';
+import { requestMerge } from '@/document/mergeActions';
+import { removeActiveLayerOrClearSelection } from './deleteSelectionOrLayers';
+import { dispatchStackAction } from '@/document/stackActions';
+import { dispatchDocumentAction } from '@/document/actions';
+import { runCanvasHistory } from '@/commands/canvasHistory';
 import { toneCommands } from './toneCommands';
 import { isToneTool } from '@/utils/toneStroke';
 import type { CommandDefinition } from '@/commands/types';
@@ -5,9 +16,9 @@ import { getArtboardWorkspaceAction } from '@/artboard/actionBridge';
 import { useDocumentStore } from '@/stores/document';
 import { useArtboardStore } from '@/stores/artboard';
 import { useFileStore } from '@/stores/file';
-import { useHistoryStore } from '@/stores/history';
+
 import { usePanelStore } from '@/stores/panel';
-import { didSelectionChange, useSelectionStore } from '@/stores/selection';
+import { useSelectionStore } from '@/stores/selection';
 import { hasFloatingSelectionSession } from '@/stores/floatingSelectionSession';
 import { useSettingsStore } from '@/stores/settings';
 import { useToolStore, type ToolType } from '@/stores/tool';
@@ -26,25 +37,9 @@ type CommandWindow = Window & {
   __toggleBrushLibrary?: () => void;
   __openBrushLibrary?: () => void;
   __toggleDebugPanel?: () => void;
-  __canvasOpenContextMenu?: (x: number, y: number) => void;
-  __canvasOpenColorQuickPanel?: (x: number, y: number) => void;
-  __canvasOpenColorQuickPanelAtLastPointer?: () => void;
-  __canvasFillLayer?: (color: string) => void;
-  __canvasClearSelection?: () => void;
-  __canvasRemoveLayer?: (id: string) => void;
-  __canvasRemoveLayers?: (ids: string[]) => void;
-  __canvasDuplicateLayer?: (from: string, to: string) => void;
-  __canvasDuplicateActiveLayer?: () => void;
-  __canvasMergeSelectedLayers?: (ids?: string[]) => number;
-  __canvasMergeAllLayers?: () => number;
-  __canvasUndo?: () => void;
-  __canvasRedo?: () => void;
+
   __curvesShortcutSessionActive?: boolean;
-  __canvasOpenFreeTransform?: () => boolean;
-  __canvasOpenSelectionFeatherDialog?: () => void;
   __layerPanelStartRename?: () => void;
-  __canvasCopyImage?: () => void | Promise<void>;
-  __canvasBeforeSelectionMutation?: (reason?: string) => void;
 };
 
 function getCommandWindow(): CommandWindow {
@@ -56,38 +51,14 @@ function isCurvesShortcutSessionActive(): boolean {
 }
 
 function notifyBeforeSelectionMutation(reason?: string): void {
-  getCommandWindow().__canvasBeforeSelectionMutation?.(reason);
+  guardSelectionMutation(reason);
 }
 
 function runSelectionMutation(action: () => void, reason = 'selection-mutation'): void {
+  if (inputBlocked()) return;
   const skipSelectionHistory = hasFloatingSelectionSession();
   notifyBeforeSelectionMutation(reason);
-  const afterAnchor = useSelectionStore.getState().createSnapshot();
-  action();
-  const after = useSelectionStore.getState().createSnapshot();
-  if (!skipSelectionHistory && didSelectionChange(afterAnchor, after)) {
-    useHistoryStore.getState().pushSelection(afterAnchor);
-  }
-}
-
-function removeActiveLayerOrClearSelection(): void {
-  const win = getCommandWindow();
-  const { hasSelection, selectionMaskPending } = useSelectionStore.getState();
-  if (selectionMaskPending || hasSelection) {
-    win.__canvasClearSelection?.();
-    return;
-  }
-
-  const { activeLayerId, layers, selectedLayerIds } = useDocumentStore.getState();
-  if (selectedLayerIds.length > 1) {
-    win.__canvasRemoveLayers?.(selectedLayerIds);
-    return;
-  }
-  if (!activeLayerId) return;
-  const activeLayer = layers.find((layer) => layer.id === activeLayerId);
-  if (activeLayer && !activeLayer.isBackground) {
-    win.__canvasRemoveLayer?.(activeLayerId);
-  }
+  publishSelection(action, !skipSelectionHistory);
 }
 
 function setCurrentTool(tool: ToolType): void {
@@ -113,7 +84,7 @@ const commandDefinitions = [
     run: (ctx) => {
       const event = ctx.event;
       if (event && 'clientX' in event && 'clientY' in event) {
-        getCommandWindow().__canvasOpenContextMenu?.(event.clientX, event.clientY);
+        contextMenu.get()?.(event.clientX, event.clientY);
       }
     },
   },
@@ -507,7 +478,7 @@ const commandDefinitions = [
     when: () => !isCurvesShortcutSessionActive(),
     defaultBindings: { windows: ['Ctrl+Z'], mac: ['Meta+Z'] },
     run: () => {
-      getCommandWindow().__canvasUndo?.();
+      runCanvasHistory('undo');
     },
   },
   {
@@ -522,7 +493,7 @@ const commandDefinitions = [
       mac: ['Meta+Shift+Z', 'Meta+Y'],
     },
     run: () => {
-      getCommandWindow().__canvasRedo?.();
+      runCanvasHistory('redo');
     },
   },
   {
@@ -533,7 +504,7 @@ const commandDefinitions = [
     visibility: 'user',
     defaultBindings: { windows: ['Ctrl+C'], mac: ['Meta+C'] },
     run: () => {
-      void getCommandWindow().__canvasCopyImage?.();
+      void copyImage.get()?.();
     },
   },
   {
@@ -544,7 +515,7 @@ const commandDefinitions = [
     visibility: 'user',
     defaultBindings: { windows: [], mac: [] },
     run: () => {
-      getCommandWindow().__canvasOpenSelectionFeatherDialog?.();
+      featherDialog.get()?.();
     },
   },
   {
@@ -596,6 +567,7 @@ const commandDefinitions = [
     visibility: 'user',
     defaultBindings: { windows: ['Escape'], mac: ['Escape'] },
     run: () => {
+      if (cancelSwitch()) return;
       const transform = useTransformToolbarStore.getState();
       if (transform.isActive) {
         transform.onCancel();
@@ -621,9 +593,9 @@ const commandDefinitions = [
     defaultBindings: { windows: ['N'], mac: ['N'] },
     run: () => {
       const documentStore = useDocumentStore.getState();
-      documentStore.addLayer({
+      void dispatchStackAction({
         name: getNextAutoLayerName(documentStore.layers, t('layerPanel.defaultLayerName')),
-        type: 'raster',
+        type: 'layer.create',
       });
     },
   },
@@ -646,7 +618,13 @@ const commandDefinitions = [
     visibility: 'user',
     defaultBindings: { windows: ['Ctrl+J', 'Ctrl+Alt+D'], mac: ['Meta+J'] },
     run: () => {
-      getCommandWindow().__canvasDuplicateActiveLayer?.();
+      const id = useDocumentStore.getState().activeLayerId;
+      if (id)
+        void dispatchStackAction({
+          type: 'layer.duplicate',
+          id,
+          selectionOnly: useSelectionStore.getState().hasSelection,
+        });
     },
   },
   {
@@ -658,7 +636,7 @@ const commandDefinitions = [
     defaultBindings: { windows: ['Ctrl+E'], mac: ['Meta+E'] },
     run: () => {
       const selectedIds = useDocumentStore.getState().selectedLayerIds;
-      getCommandWindow().__canvasMergeSelectedLayers?.(selectedIds);
+      requestMerge(selectedIds);
     },
   },
   {
@@ -674,7 +652,7 @@ const commandDefinitions = [
       mac: ['Meta+Alt+E'],
     },
     run: () => {
-      getCommandWindow().__canvasMergeAllLayers?.();
+      requestMerge();
     },
   },
   {
@@ -697,7 +675,7 @@ const commandDefinitions = [
     defaultBindings: { windows: ['Alt+Backspace'], mac: ['Alt+Backspace'] },
     run: () => {
       const brushColor = useToolStore.getState().brushColor;
-      getCommandWindow().__canvasFillLayer?.(brushColor);
+      void dispatchDocumentAction({ type: 'layer.fill', color: brushColor });
     },
   },
   {
@@ -708,7 +686,7 @@ const commandDefinitions = [
     visibility: 'user',
     defaultBindings: { windows: ['Ctrl+T', 'Ctrl+Alt+T'], mac: ['Meta+T'] },
     run: () => {
-      getCommandWindow().__canvasOpenFreeTransform?.();
+      transformDialog.get()?.();
     },
   },
   {
@@ -723,12 +701,11 @@ const commandDefinitions = [
     },
     run: (ctx) => {
       const event = ctx.event;
-      const win = getCommandWindow();
       if (event && 'clientX' in event && 'clientY' in event) {
-        win.__canvasOpenColorQuickPanel?.(event.clientX, event.clientY);
+        quickColor.get()?.(event.clientX, event.clientY);
         return;
       }
-      win.__canvasOpenColorQuickPanelAtLastPointer?.();
+      lastColor.get()?.();
     },
   },
   {

@@ -72,6 +72,7 @@ export function toDesktopDocumentFingerprintInput(
     height: docStore.height,
     dpi: docStore.dpi,
     documentKind: docStore.metadata.documentKind,
+    sourceIccHex: docStore.metadata.sourceIccHex,
     filePath: docStore.filePath,
     fileFormat: docStore.fileFormat,
     layers: docStore.layers,
@@ -84,6 +85,7 @@ export function computeDesktopMetadataKey(doc: DesktopDocumentFingerprintInput):
     height: doc.height,
     dpi: doc.dpi,
     documentKind: doc.documentKind ?? 'canvas',
+    sourceIccHex: doc.sourceIccHex,
     filePath: doc.filePath,
     fileFormat: doc.fileFormat,
     layers: doc.layers.map((layer) => [

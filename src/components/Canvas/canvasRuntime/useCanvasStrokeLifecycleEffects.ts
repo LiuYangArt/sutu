@@ -1,3 +1,4 @@
+import { guardSelectionMutation } from '@/stores/canvasMutationGuard';
 import { useEffect, type MutableRefObject } from 'react';
 import { isStrokeTool, type ToolType } from '@/stores/tool';
 import { isLineTool } from './shared';
@@ -37,7 +38,7 @@ export function useCanvasStrokeLifecycleEffects({
       __prepareCanvasSnapshot?: () => Promise<void>;
     };
     win.__prepareCanvasSnapshot = async () => {
-      window.__canvasBeforeSelectionMutation?.('prepare-canvas-snapshot');
+      guardSelectionMutation('prepare-canvas-snapshot');
       finalizeFloatingSelectionSession?.('prepare-canvas-snapshot');
       await finishCurrentStroke();
       for (let frame = 0; frame < 60; frame += 1) {

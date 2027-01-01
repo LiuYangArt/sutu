@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 type MockLinkedSession = {
@@ -415,6 +415,34 @@ describe('App startup restore fallback', () => {
 
     expect(screen.getByTestId('toolbar')).toBeInTheDocument();
     expect(screen.queryByTestId('artboard-workspace')).not.toBeInTheDocument();
+  });
+
+  it('keeps failed exit open through cancelled and successful Save As', async () => {
+    adapterMocks.isTauriRuntime.mockReturnValue(true);
+    artboardState.appMode = 'canvas-edit';
+    artboardState.currentBoard = null;
+    artboardState.linkedSession = null;
+    const destroy = vi.fn(async () => undefined);
+    adapterMocks.getCurrentWindow.mockReturnValue({
+      hide: vi.fn(),
+      show: vi.fn(),
+      destroy,
+      onCloseRequested: vi.fn(
+        async (_handler: (event: { preventDefault: () => void }) => Promise<void> | void) => () =>
+          undefined
+      ),
+    });
+    vi.mocked(flushArtboardForExit).mockRejectedValueOnce(Error('disk full'));
+    fileState.save.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    render(<App />);
+    await screen.findByTestId('toolbar');
+    window.__requestAppExit?.();
+    fireEvent.click(await screen.findByTestId('exit-save-as'));
+    await waitFor(() => expect(useAppExitStore.getState().phase).toBe('error'));
+    expect(fileState.save).toHaveBeenCalledWith(true);
+    fireEvent.click(await screen.findByTestId('exit-save-as'));
+    await waitFor(() => expect(useAppExitStore.getState().phase).toBe('idle'));
+    expect(destroy).not.toHaveBeenCalled();
   });
 
   it('uses canvas autosave on exit when canvas-edit still has a stale artboard loaded', async () => {

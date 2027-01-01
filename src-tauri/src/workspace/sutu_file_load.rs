@@ -111,6 +111,7 @@ pub(super) fn load_canvas_snapshot(
     };
 
     Ok(Some(ProjectDataCore {
+        metadata: None,
         width: width as u32,
         height: height as u32,
         dpi: dpi as u32,
@@ -153,6 +154,7 @@ pub(super) fn load_canvas_snapshot_transport(
 
     Ok(Some(SutuCanvasLoadPayloadV2 {
         project_shell: ProjectDataCore {
+            metadata: None,
             width: width as u32,
             height: height as u32,
             dpi: dpi as u32,

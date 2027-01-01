@@ -1,3 +1,4 @@
+import { documentTarget, sameDocument } from '@/document/transactions';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
 import { useCanvasSelectionRuntime } from '../canvasRuntime/useCanvasSelectionRuntime';
@@ -9,8 +10,6 @@ describe('useCanvasSelectionRuntime floating session guards', () => {
       configurable: true,
       value: 'visible',
     });
-    delete window.__canvasBeforeLayerMutation;
-    delete window.__canvasBeforeSelectionMutation;
   });
 
   it('anchors floating selection before blur, hidden visibility, and GPU device loss', () => {
@@ -24,6 +23,7 @@ describe('useCanvasSelectionRuntime floating session guards', () => {
       })
     );
 
+    const device = documentTarget();
     act(() => {
       window.dispatchEvent(new Event('blur'));
       window.dispatchEvent(new Event('sutu:gpu-device-lost'));
@@ -34,6 +34,8 @@ describe('useCanvasSelectionRuntime floating session guards', () => {
       document.dispatchEvent(new Event('visibilitychange'));
     });
 
+    expect(sameDocument(device)).toBe(false);
+    expect(documentTarget().deviceEpoch).toBe(device.deviceEpoch + 1);
     expect(finalizeFloatingSelectionSession).toHaveBeenCalledWith('window-blur');
     expect(finalizeFloatingSelectionSession).toHaveBeenCalledWith('gpu-device-lost');
     expect(finalizeFloatingSelectionSession).toHaveBeenCalledWith('visibility-hidden');

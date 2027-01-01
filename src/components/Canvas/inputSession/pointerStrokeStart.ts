@@ -1,3 +1,4 @@
+import { documentTarget, sameDocument, inputBlocked } from '@/document/transactions';
 import type { MutableRefObject } from 'react';
 import { useFileStore } from '@/stores/file';
 import { useTabletStore } from '@/stores/tablet';
@@ -102,6 +103,8 @@ interface PointerStrokeStartParams {
 export async function processPointerStrokeStart(
   params: PointerStrokeStartParams
 ): Promise<boolean> {
+  if (inputBlocked('stroke-end')) return false;
+  const strokeOrigin = documentTarget();
   const {
     pe,
     canvas,
@@ -554,7 +557,9 @@ export async function processPointerStrokeStart(
     if (strokeStateRef.current !== 'starting' || !isDrawingRef.current) {
       return;
     }
+    if (!sameDocument(strokeOrigin) || inputBlocked('stroke-end')) return;
     await captureBeforeImage();
+    if (!sameDocument(strokeOrigin) || inputBlocked('stroke-end')) return;
     await initializeBrushStroke();
   });
   return true;

@@ -1,3 +1,14 @@
+import { documentTarget, sameDocument } from '@/document/transactions';
+import { alphaSelection, beforeSwitch, blendPreview } from '@/document/interactionActions';
+import { surfaceActions } from '@/document/surfaceActions';
+import { guardCanvasMutation } from '@/stores/canvasMutationGuard';
+import { requestMerge } from '@/document/mergeActions';
+import { dispatchStackAction } from '@/document/stackActions';
+import { PatchButton } from './PatchDialog';
+import { BlendModeOptions } from '@/components/BlendModeOptions';
+import { OpacityRange } from '@/components/OpacityRange';
+import { dispatchLayerAction } from '@/document/actions';
+import { commitLayerProperties } from '@/document/layerProperties';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { Plus, Trash2, Lock, Unlock, Eraser } from 'lucide-react';
 import { useDocumentStore, type BlendMode } from '@/stores/document';
@@ -5,10 +16,10 @@ import { useToastStore } from '@/stores/toast';
 import { useI18n } from '@/i18n';
 import { executeCommandById, isShortcutEventConsumed } from '@/commands/runtime';
 import { useShortcutLabel, useShortcutStore } from '@/shortcuts/store';
-import { BLEND_MODE_MENU_ITEMS, getBlendModeLabelKey } from '@/utils/blendModeMenu';
+import { getBlendModeLabelKey } from '@/utils/blendModeMenu';
 import { getNextAutoLayerName } from '@/utils/layerName';
 import { useStableScrollbarDrag } from '@/hooks/useStableScrollbarDrag';
-import { useStableRangeInput } from '@/hooks/useStableRangeInput';
+
 import {
   dispatchGlobalContextMenuOpened,
   subscribeGlobalContextMenuOpened,
@@ -29,7 +40,7 @@ function resolveContextMenuLayerId(
   return selectedActiveLayerId ?? selectedLayerIds[0] ?? activeLayerId ?? null;
 }
 function notifyBeforeLayerMutation(reason: string): void {
-  window.__canvasBeforeLayerMutation?.(reason);
+  guardCanvasMutation(reason);
 }
 
 export function LayerPanel(): JSX.Element {
@@ -64,16 +75,9 @@ export function LayerPanel(): JSX.Element {
     layerSelectionAnchorId,
     setActiveLayer,
     setLayerSelection,
-    addLayer,
-    removeLayer,
-    duplicateLayer,
     toggleLayerVisibility,
-    setLayerOpacity,
-    setLayerBlendMode,
     toggleLayerLock,
     renameLayer,
-    moveLayer,
-    moveLayers,
     width,
     height,
   } = useDocumentStore((s) => ({
@@ -83,16 +87,9 @@ export function LayerPanel(): JSX.Element {
     layerSelectionAnchorId: s.layerSelectionAnchorId,
     setActiveLayer: s.setActiveLayer,
     setLayerSelection: s.setLayerSelection,
-    addLayer: s.addLayer,
-    removeLayer: s.removeLayer,
-    duplicateLayer: s.duplicateLayer,
     toggleLayerVisibility: s.toggleLayerVisibility,
-    setLayerOpacity: s.setLayerOpacity,
-    setLayerBlendMode: s.setLayerBlendMode,
     toggleLayerLock: s.toggleLayerLock,
     renameLayer: s.renameLayer,
-    moveLayer: s.moveLayer,
-    moveLayers: s.moveLayers,
     width: s.width,
     height: s.height,
   }));
@@ -101,13 +98,7 @@ export function LayerPanel(): JSX.Element {
   const layerListScroll = useStableScrollbarDrag<HTMLDivElement>();
   const blendDropdownScroll = useStableScrollbarDrag<HTMLDivElement>();
   const activeLayer = layers.find((l) => l.id === activeLayerId);
-  const opacityRangeInput = useStableRangeInput({
-    min: 0,
-    max: 100,
-    step: 1,
-    disabled: !activeLayer,
-    onValueChange: (nextValue) => applyBatchLayerOpacity(Math.round(nextValue)),
-  });
+
   const activeBlendMode = activeLayer?.blendMode ?? 'normal';
   const activeBlendModeLabel = t(getBlendModeLabelKey(activeBlendMode));
   const displayLayers = [...layers].reverse();
@@ -125,10 +116,7 @@ export function LayerPanel(): JSX.Element {
     setContextMenu((prev) => ({ ...prev, visible: false }));
   }, []);
   const clearBlendModePreview = useCallback(() => {
-    const win = window as Window & {
-      __canvasClearLayerBlendModePreview?: () => number;
-    };
-    win.__canvasClearLayerBlendModePreview?.();
+    blendPreview.get()?.clear?.();
   }, []);
   const closeBlendModeMenu = useCallback(() => {
     clearBlendModePreview();
@@ -275,125 +263,70 @@ export function LayerPanel(): JSX.Element {
   );
 
   const handleDuplicateLayer = useCallback(() => {
-    if (contextMenu.layerId) {
-      const newLayerId = duplicateLayer(contextMenu.layerId);
-      // Trigger canvas to copy layer content
-      if (newLayerId) {
-        const win = window as Window & {
-          __canvasDuplicateLayer?: (from: string, to: string) => void;
-        };
-        if (win.__canvasDuplicateLayer) {
-          win.__canvasDuplicateLayer(contextMenu.layerId, newLayerId);
-        }
-      }
-    }
+    if (contextMenu.layerId)
+      void dispatchStackAction({
+        type: 'layer.duplicate',
+        id: contextMenu.layerId,
+        selectionOnly: false,
+      });
     closeContextMenu();
-  }, [contextMenu.layerId, duplicateLayer, closeContextMenu]);
-
-  // Helper to remove layer via Canvas interface (saves history)
-  const safeRemoveLayer = useCallback(
-    (id: string) => {
-      const win = window as Window & { __canvasRemoveLayer?: (id: string) => void };
-      if (win.__canvasRemoveLayer) {
-        win.__canvasRemoveLayer(id);
-      } else {
-        removeLayer(id);
-      }
-    },
-    [removeLayer]
-  );
-
-  const getUniqueLayerIds = useCallback((ids: string[]): string[] => {
-    return Array.from(new Set(ids));
+  }, [contextMenu.layerId, closeContextMenu]);
+  const getUniqueLayerIds = useCallback((ids: string[]) => Array.from(new Set(ids)), []);
+  const safeRemoveLayers = useCallback((ids: string[]) => {
+    void dispatchStackAction({ type: 'layer.delete', ids });
   }, []);
-
-  const safeRemoveLayers = useCallback(
-    (ids: string[]) => {
-      const uniqueIds = getUniqueLayerIds(ids);
-      if (uniqueIds.length === 0) return;
-      const win = window as Window & {
-        __canvasRemoveLayers?: (layerIds: string[]) => number;
-      };
-      if (win.__canvasRemoveLayers) {
-        win.__canvasRemoveLayers(uniqueIds);
-        return;
-      }
-      for (const id of uniqueIds) {
-        safeRemoveLayer(id);
-      }
-    },
-    [getUniqueLayerIds, safeRemoveLayer]
-  );
-
+  const safeRemoveLayer = useCallback((id: string) => safeRemoveLayers([id]), [safeRemoveLayers]);
   const safeMergeSelectedLayers = useCallback(
     (ids: string[]) => {
       const uniqueIds = getUniqueLayerIds(ids);
       if (uniqueIds.length < 2) return;
-      const win = window as Window & {
-        __canvasMergeSelectedLayers?: (layerIds?: string[]) => number;
-      };
-      win.__canvasMergeSelectedLayers?.(uniqueIds);
+      requestMerge(uniqueIds);
     },
     [getUniqueLayerIds]
   );
-
-  const safeMergeAllLayers = useCallback(() => {
-    const win = window as Window & {
-      __canvasMergeAllLayers?: () => number;
-    };
-    if (win.__canvasMergeAllLayers) {
-      win.__canvasMergeAllLayers();
-      return;
-    }
-    safeMergeSelectedLayers(layers.map((layer) => layer.id));
-  }, [layers, safeMergeSelectedLayers]);
-
+  const safeMergeAllLayers = useCallback(() => requestMerge(), []);
   const safeSetLayerOpacity = useCallback(
     (ids: string[], opacity: number) => {
-      const uniqueIds = getUniqueLayerIds(ids);
-      if (uniqueIds.length === 0) return;
-      const win = window as Window & {
-        __canvasSetLayerOpacity?: (layerIds: string[], value: number) => number;
-      };
-      if (win.__canvasSetLayerOpacity) {
-        win.__canvasSetLayerOpacity(uniqueIds, opacity);
-        return;
-      }
-      notifyBeforeLayerMutation('layer-opacity');
-      for (const layerId of uniqueIds) {
-        setLayerOpacity(layerId, opacity);
-      }
+      const unique = getUniqueLayerIds(ids);
+      if (dispatchLayerAction({ type: 'layer.opacity', ids: unique, value: opacity }) === undefined)
+        commitLayerProperties(
+          unique,
+          { opacity },
+          {
+            renderer: null,
+            before: () => notifyBeforeLayerMutation('layer-opacity'),
+            refresh: () => {},
+          }
+        );
     },
-    [getUniqueLayerIds, setLayerOpacity]
+    [getUniqueLayerIds]
   );
-
   const safeSetLayerBlendMode = useCallback(
     (ids: string[], blendMode: BlendMode) => {
-      const uniqueIds = getUniqueLayerIds(ids);
-      if (uniqueIds.length === 0) return;
-      const win = window as Window & {
-        __canvasSetLayerBlendMode?: (layerIds: string[], value: BlendMode) => number;
-      };
-      if (win.__canvasSetLayerBlendMode) {
-        win.__canvasSetLayerBlendMode(uniqueIds, blendMode);
-        return;
-      }
-      notifyBeforeLayerMutation('layer-blend-mode');
-      for (const layerId of uniqueIds) {
-        setLayerBlendMode(layerId, blendMode);
-      }
+      const unique = getUniqueLayerIds(ids);
+      if (
+        dispatchLayerAction({ type: 'layer.blendMode', ids: unique, value: blendMode }) ===
+        undefined
+      )
+        commitLayerProperties(
+          unique,
+          { blendMode },
+          {
+            renderer: null,
+            before: () => notifyBeforeLayerMutation('layer-blend-mode'),
+            refresh: () => {},
+          }
+        );
     },
-    [getUniqueLayerIds, setLayerBlendMode]
+    [getUniqueLayerIds]
   );
 
   const safePreviewLayerBlendMode = useCallback(
     (ids: string[], blendMode: BlendMode) => {
       const uniqueIds = getUniqueLayerIds(ids);
       if (uniqueIds.length === 0) return;
-      const win = window as Window & {
-        __canvasPreviewLayerBlendMode?: (layerIds: string[], value: BlendMode) => number;
-      };
-      win.__canvasPreviewLayerBlendMode?.(uniqueIds, blendMode);
+
+      blendPreview.get()?.preview?.(uniqueIds, blendMode);
     },
     [getUniqueLayerIds]
   );
@@ -416,12 +349,12 @@ export function LayerPanel(): JSX.Element {
   }, [closeContextMenu, getContextSelectionIds, openRenameDialog]);
 
   const handleCreateLayerFromContextMenu = useCallback(() => {
-    addLayer({
+    void dispatchStackAction({
       name: getNextAutoLayerName(layers, t('layerPanel.defaultLayerName')),
-      type: 'raster',
+      type: 'layer.create',
     });
     closeContextMenu();
-  }, [addLayer, closeContextMenu, layers, t]);
+  }, [closeContextMenu, layers, t]);
 
   const handleDeleteLayer = useCallback(() => {
     const targetIds = getContextSelectionIds();
@@ -569,11 +502,7 @@ export function LayerPanel(): JSX.Element {
 
     if (fromIndex !== -1 && toIndex !== -1) {
       notifyBeforeLayerMutation('layer-reorder');
-      if (draggedIdsSnapshot.length > 1) {
-        moveLayers(draggedIdsSnapshot, toIndex);
-      } else {
-        moveLayer(primaryDraggedId, toIndex);
-      }
+      void dispatchStackAction({ type: 'layer.reorder', ids: draggedIdsSnapshot, to: toIndex });
     }
   }
 
@@ -585,7 +514,7 @@ export function LayerPanel(): JSX.Element {
 
   const handleLoadAlphaSelection = useCallback(
     (layerId: string) => {
-      const loadAlphaSelection = window.__canvasLoadLayerAlphaSelection;
+      const loadAlphaSelection = alphaSelection.get();
       if (!loadAlphaSelection) {
         pushToast(t('selection.layerAlpha.error'), { variant: 'error' });
         return;
@@ -640,17 +569,16 @@ export function LayerPanel(): JSX.Element {
         return;
       }
 
-      const win = window as Window & {
-        __canvasCommitTransformBeforeLayerSwitch?: (nextLayerId: string) => Promise<boolean>;
-      };
-      const commitBeforeLayerSwitch = win.__canvasCommitTransformBeforeLayerSwitch;
+      const commitBeforeLayerSwitch = beforeSwitch.get();
       if (!commitBeforeLayerSwitch) {
         setActiveLayer(layerId);
         return;
       }
 
+      const origin = documentTarget();
       void commitBeforeLayerSwitch(layerId)
         .then((canSwitch) => {
+          if (!sameDocument(origin)) return;
           if (!canSwitch) {
             pushToast(t('transform.toast.commitFailed'), { variant: 'error' });
             return;
@@ -704,16 +632,13 @@ export function LayerPanel(): JSX.Element {
   );
 
   function handleClearLayer(): void {
-    const win = window as Window & { __canvasClearLayer?: () => void };
-    if (win.__canvasClearLayer) {
-      win.__canvasClearLayer();
-    }
+    void surfaceActions.get()?.clear();
   }
 
   function handleAddLayer(): void {
-    addLayer({
+    void dispatchStackAction({
       name: getNextAutoLayerName(layers, t('layerPanel.defaultLayerName')),
-      type: 'raster',
+      type: 'layer.create',
     });
   }
 
@@ -990,47 +915,29 @@ export function LayerPanel(): JSX.Element {
               ref={blendDropdownScroll.containerRef}
               {...blendDropdownScroll.events}
             >
-              {BLEND_MODE_MENU_ITEMS.map((item) => {
-                if (item.kind === 'separator') {
-                  return <div key={item.key} className="blend-mode-divider" aria-hidden />;
-                }
-                const isActive = item.value === activeBlendMode;
-                return (
-                  <button
-                    key={item.value}
-                    type="button"
-                    role="option"
-                    aria-selected={isActive}
-                    className={`blend-mode-option ${isActive ? 'active' : ''}`}
-                    onMouseEnter={() => previewBatchLayerBlendMode(item.value)}
-                    onFocus={() => previewBatchLayerBlendMode(item.value)}
-                    onClick={() => {
-                      clearBlendModePreview();
-                      applyBatchLayerBlendMode(item.value);
-                      setBlendMenuOpen(false);
-                    }}
-                  >
-                    {t(item.labelKey)}
-                  </button>
-                );
-              })}
+              <BlendModeOptions
+                active={activeBlendMode}
+                preview={previewBatchLayerBlendMode}
+                choose={(mode) => {
+                  clearBlendModePreview();
+                  applyBatchLayerBlendMode(mode);
+                  setBlendMenuOpen(false);
+                }}
+              />
             </div>
           )}
         </div>
 
         <label className="opacity-control">
           <span>{t('layerPanel.opacity')}</span>
-          <input
-            ref={opacityRangeInput.inputRef}
-            type="range"
-            min="0"
-            max="100"
-            value={activeLayer?.opacity ?? 100}
-            onChange={(e) => {
-              applyBatchLayerOpacity(Number(e.target.value));
-            }}
+          <OpacityRange
+            label={t('layerPanel.opacity')}
+            min={0}
+            max={100}
+            step={1}
             disabled={!activeLayer}
-            {...opacityRangeInput.events}
+            value={activeLayer?.opacity ?? 100}
+            onValueChange={(n) => applyBatchLayerOpacity(Math.round(n))}
           />
           <span>{activeLayer?.opacity ?? 100}%</span>
         </label>
@@ -1038,6 +945,7 @@ export function LayerPanel(): JSX.Element {
         <div className="layer-toolbar">
           <button
             className="toolbar-btn"
+            data-testid="stack-add"
             onClick={handleAddLayer}
             title={t('layerPanel.toolbar.newLayer')}
           >
@@ -1045,6 +953,7 @@ export function LayerPanel(): JSX.Element {
           </button>
           <button
             className="toolbar-btn"
+            data-testid="layer-clear"
             onClick={handleClearLayer}
             title={t('layerPanel.toolbar.clearLayer')}
             disabled={!activeLayerId}
@@ -1063,8 +972,14 @@ export function LayerPanel(): JSX.Element {
           >
             {activeLayer?.locked ? <Lock size={16} /> : <Unlock size={16} />}
           </button>
+          <PatchButton
+            editable={
+              activeLayer?.type === 'raster' && !activeLayer.locked && !activeLayer.isBackground
+            }
+          />
           <button
             className="toolbar-btn danger"
+            data-testid="stack-delete"
             onClick={handleDeleteActiveLayer}
             title={t('layerPanel.toolbar.deleteLayer')}
             disabled={!activeLayerId || layers.length <= 1}

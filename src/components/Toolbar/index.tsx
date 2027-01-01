@@ -1,3 +1,5 @@
+import { ToolbarGroup, IconButton } from '../../../packages/ui-kit';
+import { runCanvasHistory } from '@/commands/canvasHistory';
 import {
   Undo2,
   Redo2,
@@ -79,13 +81,11 @@ export function Toolbar(): JSX.Element {
   const zoomPercent = Math.round(scale * 100);
 
   const handleUndo = () => {
-    const win = window as Window & { __canvasUndo?: () => void };
-    win.__canvasUndo?.();
+    runCanvasHistory('undo');
   };
 
   const handleRedo = () => {
-    const win = window as Window & { __canvasRedo?: () => void };
-    win.__canvasRedo?.();
+    runCanvasHistory('redo');
   };
 
   const handleOpenCanvasSizePanel = () => {
@@ -139,7 +139,7 @@ export function Toolbar(): JSX.Element {
 
       <div className="toolbar-divider" />
 
-      <div className="toolbar-section tool-options">
+      <ToolbarGroup name="tool-options">
         {(currentTool === 'brush' || currentTool === 'eraser' || isToneTool(currentTool)) && (
           <BrushToolbar />
         )}
@@ -150,11 +150,11 @@ export function Toolbar(): JSX.Element {
         {currentTool === 'texture-lasso' && <TextureLassoToolbar />}
         {(currentTool === 'zoom' || currentTool === 'move') && <ZoomToolOptions />}
         {currentTool === 'transform' && <TransformToolbar />}
-      </div>
+      </ToolbarGroup>
 
       <div className="toolbar-spacer" />
 
-      <div className="toolbar-section canvas-actions">
+      <ToolbarGroup name="canvas-actions">
         {linkedSession ? (
           <button onClick={() => void returnToBoard()} title={t('artboard.returnToBoard')}>
             <CornerUpLeft {...ICON_PROPS} />
@@ -195,25 +195,25 @@ export function Toolbar(): JSX.Element {
         <button onClick={handleOpenAiGeneratorPanel} title={t('toolbar.aiGenerator')}>
           <Sparkles {...ICON_PROPS} />
         </button>
-      </div>
+      </ToolbarGroup>
 
       <div className="toolbar-divider" />
 
-      <div className="toolbar-section zoom-controls">
-        <button onClick={() => zoomOut()} title={t('toolbar.zoomOut')}>
+      <ToolbarGroup name="zoom-controls">
+        <IconButton onClick={() => zoomOut()} title={t('toolbar.zoomOut')}>
           <ZoomOut {...ICON_PROPS} />
-        </button>
+        </IconButton>
         <button className="zoom-level" onClick={resetZoom} title={t('toolbar.resetZoom')}>
           {zoomPercent}%
         </button>
-        <button onClick={() => zoomIn()} title={t('toolbar.zoomIn')}>
+        <IconButton onClick={() => zoomIn()} title={t('toolbar.zoomIn')}>
           <ZoomIn {...ICON_PROPS} />
-        </button>
-      </div>
+        </IconButton>
+      </ToolbarGroup>
 
       <div className="toolbar-divider" />
 
-      <div className="toolbar-section history-actions">
+      <ToolbarGroup name="history-actions">
         <button
           data-testid="undo-btn"
           disabled={!canUndo()}
@@ -232,7 +232,7 @@ export function Toolbar(): JSX.Element {
         >
           <Redo2 {...ICON_PROPS} />
         </button>
-      </div>
+      </ToolbarGroup>
     </header>
   );
 }

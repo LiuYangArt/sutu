@@ -44,6 +44,21 @@ describe('QuickExportPanel', () => {
     }));
   });
 
+  it('opts into P3 for one desktop PNG export dialog only', () => {
+    const renderPanel = (isOpen: boolean) => <QuickExportPanel isOpen={isOpen} onClose={vi.fn()} />;
+    const { rerender } = render(renderPanel(true));
+    const option = () => screen.getByLabelText(/Display P3/);
+    expect(option()).not.toBeChecked();
+    fireEvent.click(option());
+    expect(option()).toBeChecked();
+    rerender(renderPanel(false));
+    rerender(renderPanel(true));
+    expect(option()).not.toBeChecked();
+    mocks.getRuntimeAdapterKind.mockReturnValue('web');
+    rerender(renderPanel(true));
+    expect(screen.queryByLabelText(/Display P3/)).toBeNull();
+  });
+
   it('prefills export path from current document path when quick export path is empty', () => {
     render(<QuickExportPanel isOpen onClose={vi.fn()} />);
     expect(screen.getByLabelText('Export Path')).toHaveValue('D:\\Artwork\\sample.png');

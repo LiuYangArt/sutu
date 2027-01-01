@@ -1,5 +1,6 @@
 import type { MutableRefObject } from 'react';
-import { getCurrentWindow, isTauriRuntime } from '@/platform/adapter';
+import { getRuntimeCapabilities } from '@/platform/runtime';
+import { getCurrentWindow } from '@/platform/adapter';
 import { logTabletTrace } from '@/utils/tabletTrace';
 
 interface DiscardedNativePointsSnapshot {
@@ -123,7 +124,8 @@ export function createFocusIsolationController({
   };
 
   const enterFocusIsolation = (reason: string): void => {
-    focusIsolationRef.current = true;
+    // Ordered desktop resets have already discarded all earlier generations.
+    focusIsolationRef.current = reason !== 'desktop_mapping_fence' || !document.hasFocus();
     resetGestureOwnership();
     usingRawInput.current = false;
     resetNativeWaitRecoveryState();
@@ -176,7 +178,7 @@ export function subscribeWindowMoveIsolation(
   isFocusIsolationActive: () => boolean,
   enterFocusIsolation: (reason: string) => void
 ): (() => void) | void {
-  if (!isTauriRuntime()) {
+  if (!getRuntimeCapabilities().windowMovement) {
     return;
   }
 

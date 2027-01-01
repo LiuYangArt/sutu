@@ -592,6 +592,51 @@ pub fn set_wintab_trace_enabled(enabled: bool) -> Result<bool, String> {
     Ok(crate::input::wintab_backend::is_wintab_trace_enabled())
 }
 
+// Dedicated, bundled fixture only. The parent owns stdin and applies the tool allowlist.
+#[tauri::command]
+pub async fn fixture_exchange(app: tauri::AppHandle, response: String) -> Result<String, String> {
+    use std::io::{BufRead, Read, Write};
+    const LIMIT: usize = 2 * 1024 * 1024;
+    if !cfg!(all(feature = "phase0-probe", feature = "custom-protocol"))
+        || !app
+            .config()
+            .identifier
+            .starts_with("com.sutu.phase0.patch.")
+        || std::env::var_os("SUTU_TEST_DATA_DIR").is_none()
+        || response.len() > LIMIT
+        || response.contains(['\n', '\r'])
+    {
+        return Err("Fixture transport unavailable".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut output = std::io::stdout().lock();
+        writeln!(output, "\nSUTU_PATCH {response}").map_err(|e| e.to_string())?;
+        output.flush().map_err(|e| e.to_string())?;
+        drop(output);
+        let mut line = String::new();
+        std::io::stdin()
+            .lock()
+            .take(LIMIT as u64 + 1)
+            .read_line(&mut line)
+            .map_err(|e| e.to_string())?;
+        if line.len() > LIMIT || !line.ends_with('\n') {
+            app.exit(0);
+            return Err("Fixture closed".into());
+        }
+        Ok(line)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub fn v2_monotonic_us(app: tauri::AppHandle) -> Result<[u64; 3], String> {
+    if !cfg!(feature = "phase0-probe") || !app.config().identifier.starts_with("com.sutu.phase0") {
+        return Err("Phase 0 probe unavailable".into());
+    }
+    Ok(sutu_input::clock::calibration_sample())
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
@@ -758,6 +803,7 @@ mod tests {
             .expect("decode should succeed");
 
         crate::core::contracts::ProjectDataCore {
+            metadata: None,
             width: 1,
             height: 1,
             dpi: 72,

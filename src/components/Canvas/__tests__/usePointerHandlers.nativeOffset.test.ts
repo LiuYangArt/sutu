@@ -27,6 +27,14 @@ vi.mock('@/stores/tablet', () => ({
   },
 }));
 
+vi.mock('@/platform/runtime', async (importOriginal) => {
+  const runtime = await importOriginal<typeof import('@/platform/runtime')>();
+  return {
+    ...runtime,
+    getRuntimeCapabilities: () => runtime.getRuntimeCapabilities('tauri'),
+  };
+});
+
 vi.mock('@/platform/adapter', async () => {
   const actual = await vi.importActual<typeof import('@/platform/adapter')>('@/platform/adapter');
   return {
@@ -524,7 +532,7 @@ describe('usePointerHandlers native geometry path', () => {
     expect(params.lockShiftLine).toHaveBeenCalledWith({ x: 40, y: 50 });
   });
 
-  it('drops near-by stale native seed after window move isolation before next trusted pointerdown', async () => {
+  it('drops near-by stale native seed after window move isolation on Tauri', async () => {
     const ctx = createHookContext();
     const params = createHookParams(ctx, 'brush');
     const { result } = renderHook(() => usePointerHandlers(params as any));

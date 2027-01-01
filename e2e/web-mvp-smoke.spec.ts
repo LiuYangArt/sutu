@@ -255,6 +255,135 @@ test.describe('Web MVP smoke baseline', () => {
     );
   });
 
+  test('one stroke creates one history entry and undo/redo restores pixels', async ({ page }) => {
+    await waitForWebAppReady(page);
+    const metrics = await getCanvasMetrics(page);
+    const depth = () =>
+      page.evaluate(async () => {
+        const path = '/src/stores/history.ts';
+        const { useHistoryStore } = await import(path);
+        const state = useHistoryStore.getState();
+        return [state.undoStack.length, state.redoStack.length];
+      });
+    const [initial] = await depth();
+    const before = await getFlattenedImage(page);
+    await page.keyboard.press('B');
+    await drawStroke(page, metrics, { x: 0.3, y: 0.3 }, { x: 0.7, y: 0.7 }, 28);
+    await expect.poll(depth).toEqual([initial + 1, 0]);
+    const after = await getFlattenedImage(page);
+    expect(after === before).toBe(false);
+    const label = await page.getByTestId('undo-btn').getAttribute('title');
+    const mod = label?.includes('Cmd+') ? 'Meta' : 'Control';
+    await page.getByTestId('undo-btn').click();
+    await expect.poll(depth).toEqual([initial, 1]);
+    await expect.poll(async () => (await getFlattenedImage(page)) === before).toBe(true);
+    await page.getByTestId('redo-btn').click();
+    await expect.poll(depth).toEqual([initial + 1, 0]);
+    await expect.poll(async () => (await getFlattenedImage(page)) === after).toBe(true);
+    await page.locator('.canvas-container').focus();
+    await page.keyboard.press(mod + '+z');
+    await expect.poll(depth).toEqual([initial, 1]);
+    await page.keyboard.press(mod + '+Shift+z');
+    await expect.poll(depth).toEqual([initial + 1, 0]);
+    await expect.poll(async () => (await getFlattenedImage(page)) === after).toBe(true);
+  });
+
+  test('select all and Delete publish one reversible pixel edit', async ({ page }) => {
+    await waitForWebAppReady(page);
+    const metrics = await getCanvasMetrics(page);
+    const before = await getFlattenedImage(page);
+    await page.keyboard.press('B');
+    await drawStroke(page, metrics, { x: 0.3, y: 0.3 }, { x: 0.7, y: 0.7 }, 28);
+    await expect.poll(async () => (await getFlattenedImage(page)) !== before).toBe(true);
+    const painted = await getFlattenedImage(page);
+    const depth = () =>
+      page.evaluate(async () => {
+        const path = '/src/stores/history.ts';
+        const { useHistoryStore } = await import(path);
+        return useHistoryStore.getState().undoStack.length;
+      });
+    const label = await page.getByTestId('undo-btn').getAttribute('title');
+    await page.locator('.canvas-container').focus();
+    await page.keyboard.press((label?.includes('Cmd+') ? 'Meta' : 'Control') + '+a');
+    await expect
+      .poll(() =>
+        page.evaluate(async () => {
+          const path = '/src/stores/selection.ts';
+          return (await import(path)).useSelectionStore.getState().hasSelection;
+        })
+      )
+      .toBe(true);
+    const initial = await depth();
+    await page.keyboard.press('Delete');
+    await expect.poll(depth).toBe(initial + 1);
+    const isClear = () =>
+      page.evaluate(async () => {
+        const doc = '/src/stores/document.ts',
+          history = '/src/stores/history.ts';
+        const id = (await import(doc)).useDocumentStore.getState().activeLayerId;
+        const entry = (await import(history)).useHistoryStore.getState().undoStack.at(-1);
+        if (!entry?.entryId?.startsWith('clear-selection-') || entry.layerId !== id) return false;
+        const image = new Image();
+        image.src = await (
+          window as Window & { __getLayerImageData: (id: string) => Promise<string> }
+        ).__getLayerImageData(id);
+        await image.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = image.width;
+        canvas.height = image.height;
+        const ctx = canvas.getContext('2d')!;
+        ctx.drawImage(image, 0, 0);
+        return ctx
+          .getImageData(0, 0, image.width, image.height)
+          .data.every((v, i) => i % 4 !== 3 || v === 0);
+      });
+    await expect.poll(isClear).toBe(true);
+    const cleared = await getFlattenedImage(page);
+    expect(cleared === painted).toBe(false);
+    await page.getByTestId('undo-btn').click();
+    await expect.poll(async () => (await getFlattenedImage(page)) === painted).toBe(true);
+    await page.getByTestId('redo-btn').click();
+    await expect.poll(isClear).toBe(true);
+    await expect.poll(async () => (await getFlattenedImage(page)) === cleared).toBe(true);
+  });
+
+  test('natural idle autosave waits for pen up and writes a recoverable draft', async ({
+    page,
+  }) => {
+    await waitForWebAppReady(page);
+    const metrics = await getCanvasMetrics(page);
+    await page.evaluate(async () => {
+      const path = '/src/stores/settings.ts';
+      const { useSettingsStore } = await import(path);
+      useSettingsStore.setState({
+        general: {
+          ...useSettingsStore.getState().general,
+          enableContinuousWebDraftAutosave: true,
+          webDraftAutosaveIntervalSeconds: 1,
+        },
+      });
+    });
+    const read = () =>
+      page.evaluate(async () => {
+        const path = '/src/stores/webCanvasDraftPersistence.ts';
+        const result = await (await import(path)).loadPersistedWebCanvasDraft();
+        return (
+          result.kind === 'success' &&
+          result.draft.width > 0 &&
+          result.draft.snapshot.layers.length > 0
+        );
+      });
+    await page.keyboard.press('B');
+    await drawStroke(page, metrics, { x: 0.3, y: 0.3 }, { x: 0.5, y: 0.5 }, 12);
+    await page.mouse.down();
+    const point = getCanvasClientPoint(metrics, { x: 0.7, y: 0.7 });
+    await page.mouse.move(point.x, point.y, { steps: 10 });
+    await page.waitForTimeout(1900);
+    expect(await read()).toBe(false);
+    await page.mouse.up();
+    await expect.poll(read, { timeout: 10000 }).toBe(true);
+  });
+
   test('supports zoom and pan viewport interaction', async ({ page }) => {
     await waitForWebAppReady(page);
     const metrics = await getCanvasMetrics(page);
@@ -317,4 +446,47 @@ test.describe('Web MVP smoke baseline', () => {
     expect(download.suggestedFilename()).toBe('web-mvp-smoke.png');
     expect(filterCriticalErrors(errors)).toEqual([]);
   });
+});
+
+test('layer panel commits opacity and blend mode through toolbar history', async ({ page }) => {
+  await waitForWebAppReady(page);
+  await page.locator('.layer-toolbar button').first().click();
+  const slider = page.locator('.opacity-control input');
+  const blend = page.locator('.blend-mode-trigger');
+  await slider.press('ArrowLeft');
+  await expect(slider).toHaveValue('99');
+  await blend.click();
+  await page.getByRole('option', { name: /multiply/i }).click();
+  await expect(blend).toHaveText(/multiply/i);
+  await page.getByTestId('undo-btn').click();
+  await expect(blend).toHaveText(/normal/i);
+  await expect(slider).toHaveValue('99');
+  await page.getByTestId('undo-btn').click();
+  await expect(slider).toHaveValue('100');
+  await page.getByTestId('redo-btn').click();
+  await expect(slider).toHaveValue('99');
+  await page.getByTestId('redo-btn').click();
+  await expect(blend).toHaveText(/multiply/i);
+});
+
+test('Alt+Backspace publishes one fill and toolbar undo restores pixels', async ({ page }) => {
+  await waitForWebAppReady(page);
+  const before = await getFlattenedImage(page);
+  const state = () =>
+    page.evaluate(async () => {
+      const path = '/src/stores/history.ts';
+      const stack = (await import(path)).useHistoryStore.getState().undoStack;
+      return {
+        depth: stack.length,
+        fill: stack.at(-1)?.entryId?.startsWith('fill-layer-') === true,
+      };
+    });
+  const initial = await state();
+  await page.locator('.canvas-container').focus();
+  await page.keyboard.press('Alt+Backspace');
+  await expect.poll(state).toEqual({ depth: initial.depth + 1, fill: true });
+  await expect.poll(async () => (await getFlattenedImage(page)) !== before).toBe(true);
+  await page.getByTestId('undo-btn').click();
+  await expect.poll(async () => (await getFlattenedImage(page)) === before).toBe(true);
+  await expect.poll(state).toEqual(initial);
 });

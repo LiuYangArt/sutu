@@ -1,3 +1,4 @@
+import { requirePhysical } from './evidence.mjs';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
@@ -5,6 +6,12 @@ const phases = ['down', 'move', 'up'];
 const keys = [
   'platform',
   'machine',
+  'build',
+  'osVersion',
+  'displayScale',
+  'powerMode',
+  'pixelFormat',
+  'resourceHash',
   'tablet',
   'driver',
   'gpu',
@@ -33,7 +40,7 @@ export function summarize(run, runtime) {
     env.requestedBackend === backend && env.activeBackend === backend,
     'Native backend mismatch: expected ' + backend
   );
-  for (const key of [...keys, 'build']) {
+  for (const key of keys) {
     if (key === 'refreshHz') continue;
     requireEvidence(typeof env[key] === 'string' && env[key].trim(), 'Missing ' + key);
   }
@@ -132,16 +139,40 @@ export function compare(baseline, candidate) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const read = (file) => JSON.parse(readFileSync(file, 'utf8'));
+  const read = (file) => {
+    const run = JSON.parse(readFileSync(file, 'utf8'));
+    requirePhysical(run);
+    return run;
+  };
   const [base, next] = process.argv.slice(2);
   requireEvidence(
     base && process.argv.length <= 4,
     'Usage: pnpm v2:pen <tauri.json> [electron.json]'
   );
   const baseline = read(base);
-  const result = next ? compare(baseline, read(next)) : { baseline: summarize(baseline, 'tauri') };
+  const candidate = next ? read(next) : null;
+  if (candidate)
+    requireEvidence(
+      candidate.calibration.traceId !== baseline.calibration.traceId &&
+        candidate.calibration.ingressHash !== baseline.calibration.ingressHash &&
+        candidate.calibration.osTraceSha256 !== baseline.calibration.osTraceSha256,
+      'Reused capture'
+    );
+  const result = next ? compare(baseline, candidate) : { baseline: summarize(baseline, 'tauri') };
   console.log(
-    JSON.stringify({ platform: baseline.environment.platform, unit: 'ms', ...result }, null, 2)
+    JSON.stringify(
+      {
+        platform: baseline.environment.platform,
+        unit: 'ms',
+        uncertaintyMs: [baseline, candidate]
+          .filter(Boolean)
+          .map((r) => r.calibration.maxErrorUs / 1000),
+        hardwareApproval: false,
+        ...result,
+      },
+      null,
+      2
+    )
   );
   if (result.regressions?.length) process.exitCode = 1;
 }

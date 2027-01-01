@@ -67,6 +67,7 @@ pub(crate) fn load_psd_project_from_bytes(
     let layer_count = layers.len();
 
     Ok(ProjectDataCore {
+        metadata: crate::icc::psd(bytes)?,
         width,
         height,
         dpi: 72,
@@ -177,8 +178,7 @@ fn process_layer(
         psd_layer.layer_top(),
         (psd_layer.layer_right() - psd_layer.layer_left()).max(0) as u32,
         (psd_layer.layer_bottom() - psd_layer.layer_top()).max(0) as u32,
-        doc_width,
-        doc_height,
+        (doc_width, doc_height),
     )?;
 
     let rgba_width = layer_image.width();
@@ -224,8 +224,7 @@ fn build_layer_image(
     layer_top: i32,
     layer_width: u32,
     layer_height: u32,
-    doc_width: u32,
-    doc_height: u32,
+    (doc_width, doc_height): (u32, u32),
 ) -> Result<(RgbaImage, i32, i32), CoreError> {
     let full_canvas_size = (doc_width * doc_height * 4) as usize;
     let layer_size = (layer_width * layer_height * 4) as usize;

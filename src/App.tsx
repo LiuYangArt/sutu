@@ -1,9 +1,12 @@
+import { DeviceRecovery } from './components/DeviceRecovery';
+import { removeActiveLayerOrClearSelection } from './commands/deleteSelectionOrLayers';
+import { dispatchDocumentAction } from '@/document/actions';
 import { Suspense, useEffect, useState, useRef, useCallback } from 'react';
 import { getCurrentWindow, isTauriRuntime } from '@/platform/adapter';
 import { ArtboardWorkspace } from './components/Artboard/ArtboardWorkspace';
 import type { NewFileCreateValues } from './components/NewFilePanel';
 import type { CanvasSizePrefill } from './components/CanvasSizePanel/CanvasSizePanel';
-import { useDocumentStore, type ResizeCanvasOptions } from './stores/document';
+import { useDocumentStore } from './stores/document';
 import type { DocumentKind } from '@/platform/formats/types';
 import { useSelectionStore } from './stores/selection';
 import { useTabletStore } from './stores/tablet';
@@ -64,12 +67,7 @@ declare global {
     __openQuickExportPanel?: () => void;
     __requestNewFile?: (mode?: DocumentKind) => void;
     __requestAppExit?: () => void;
-    __canvasFillLayer?: (color: string) => void;
-    __canvasClearSelection?: () => void;
-    __canvasRemoveLayer?: (id: string) => void;
-    __canvasRemoveLayers?: (ids: string[]) => void;
-    __canvasBeforeSelectionMutation?: (reason?: string) => void;
-    __canvasResize?: (options: ResizeCanvasOptions) => void;
+
     __prepareCanvasSnapshot?: () => Promise<void>;
     __loadLayerImages?: (
       layersData: Array<{
@@ -102,6 +100,7 @@ type ExitWindowHandle = {
 };
 function App() {
   const { t, currentLocale } = useI18n();
+  const [canvasGeneration, rebuildCanvas] = useState(0);
   const [isReady, setIsReady] = useState(false);
   const [showDebugPanel, setShowDebugPanel] = useState(false);
   const [showPatternLibrary, setShowPatternLibrary] = useState(false);
@@ -281,32 +280,14 @@ function App() {
       if (e.key === 'Backspace' && e.altKey && !e.ctrlKey && !e.shiftKey) {
         e.preventDefault();
         const brushColor = useToolStore.getState().brushColor;
-        window.__canvasFillLayer?.(brushColor);
+        void dispatchDocumentAction({ type: 'layer.fill', color: brushColor });
         return;
       }
 
       if (e.key === 'Delete' && !e.ctrlKey && !e.altKey && !e.shiftKey) {
         e.preventDefault();
 
-        const { hasSelection, selectionMaskPending } = useSelectionStore.getState();
-        if (selectionMaskPending || hasSelection) {
-          window.__canvasClearSelection?.();
-          return;
-        }
-
-        const { activeLayerId, layers, selectedLayerIds } = useDocumentStore.getState();
-        if (selectedLayerIds.length > 1) {
-          window.__canvasRemoveLayers?.(selectedLayerIds);
-          return;
-        }
-        if (!activeLayerId) return;
-
-        const activeLayer = layers.find((l) => l.id === activeLayerId);
-
-        // Prevent deleting background layer
-        if (activeLayer && !activeLayer.isBackground) {
-          window.__canvasRemoveLayer?.(activeLayerId);
-        }
+        removeActiveLayerOrClearSelection();
         return;
       }
     },
@@ -703,6 +684,26 @@ function App() {
     runAutoSaveTick,
   ]);
 
+  async function saveAsAndStay() {
+    const state = useAppExitStore.getState();
+    if (
+      appExitInProgressRef.current ||
+      state.phase !== 'error' ||
+      useArtboardStore.getState().appMode !== 'canvas-edit'
+    )
+      return;
+    appExitInProgressRef.current = true;
+    state.setSaving();
+    try {
+      if (await fileSave(true)) state.reset();
+      else state.setError(useFileStore.getState().error || state.errorMessage);
+    } catch (error) {
+      state.setError(error instanceof Error ? error.message : String(error));
+    } finally {
+      appExitInProgressRef.current = false;
+    }
+  }
+
   const requestAppExit = useCallback(async (): Promise<boolean> => {
     if (appExitInProgressRef.current) {
       return false;
@@ -996,6 +997,7 @@ function App() {
 
   return (
     <div className="app">
+      <DeviceRecovery remount={() => rebuildCanvas((n) => n + 1)} />
       {shouldRenderCanvasChrome ? (
         <Suspense fallback={null}>
           <LazyToolbar />
@@ -1007,6 +1009,7 @@ function App() {
         ) : null}
         {shouldRenderCanvasWorkspace ? (
           <AppCanvasWorkspace
+            key={canvasGeneration}
             isBackground={isBackgroundCanvasWorkspace}
             isOverlay={isInlineCanvasWorkspace}
             linkedSession={linkedSession}
@@ -1049,10 +1052,11 @@ function App() {
         setShowArtboardNewCanvasPanel={setShowArtboardNewCanvasPanel}
         showDebugPanel={showDebugPanel}
         setShowDebugPanel={setShowDebugPanel}
-        resizeCanvas={withAppResizeCanvasAnchor((options) => {
+        resizeCanvas={withAppResizeCanvasAnchor(async (options) => {
           const docState = useDocumentStore.getState();
+          if (!(await docState.resizeCanvas(options))) return false;
           useArtboardStore.getState().recordResizeSync(options, docState.width, docState.height);
-          docState.resizeCanvas(options);
+          return true;
         })}
         saveCurrentDocument={() => useFileStore.getState().save(false)}
         docDefaults={docDefaults}
@@ -1062,6 +1066,7 @@ function App() {
         canvas={getCanvasElement()}
       />
       <AppExitOverlay
+        onSaveAs={appMode === 'canvas-edit' ? saveAsAndStay : undefined}
         onRetry={() => {
           void requestAppExit();
         }}

@@ -1,3 +1,7 @@
+#[path = "checkpoint_metadata.rs"]
+mod checkpoint_metadata;
+#[path = "layer_recovery.rs"]
+mod layer_recovery;
 use super::schema::{
     WorkspaceCheckpointReason, WorkspaceCheckpointSaveRequest, WorkspaceCheckpointSaveResult,
     WorkspaceCheckpointSummary, WorkspaceRecoveryPayload, HEAD_ACTIVE, HEAD_LAST_MANUAL_SYNC,
@@ -6,6 +10,7 @@ use super::schema::{
 use crate::app_meta::{APP_CONFIG_DIR_NAME, APP_DISPLAY_NAME, APP_IDENTIFIER, APP_LOG_TARGET};
 use crate::file::FileFormat;
 use hex::encode as hex_encode;
+pub use layer_recovery::{append_layer_revision, load_clear_undo, LayerRevision};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
@@ -187,6 +192,7 @@ fn save_workspace_checkpoint_to_path_with_metrics(
     )
     .map_err(|err| err.to_string())?;
 
+    checkpoint_metadata::save(&tx, &checkpoint_id, &request.project)?;
     for (layer_order, layer) in request.project.layers.iter().enumerate() {
         let layer_blob_id = upsert_optional_blob_timed(
             &tx,
@@ -231,6 +237,10 @@ fn save_workspace_checkpoint_to_path_with_metrics(
         .map_err(|err| err.to_string())?;
     }
 
+    tx.execute("DELETE FROM recovery_tiles", [])
+        .map_err(|e| e.to_string())?;
+    tx.execute("DELETE FROM layer_recovery", [])
+        .map_err(|e| e.to_string())?;
     upsert_head(&tx, HEAD_ACTIVE, &checkpoint_id, now_ms)?;
     if request.clear_recoverable {
         delete_head(&tx, HEAD_RECOVERABLE)?;
@@ -303,18 +313,32 @@ fn load_workspace_recovery_from_path(
         return Ok(None);
     }
 
-    let connection = open_workspace_connection(db_path)?;
+    let db = open_workspace_connection(db_path)?;
+    let connection = db.unchecked_transaction().map_err(|e| e.to_string())?;
     let recoverable_checkpoint_id =
         get_head_checkpoint_id_from_connection(&connection, HEAD_RECOVERABLE)?;
     let Some(checkpoint_id) = recoverable_checkpoint_id else {
         return Ok(None);
     };
 
-    let (reason, created_at_ms, source_file_path, source_format_hint, project) =
+    let (reason, created_at_ms, source_file_path, source_format_hint, mut project) =
         load_checkpoint_project(&connection, &checkpoint_id)?;
     let (meta_source_file_path, meta_source_format_hint) = load_workspace_meta(&connection)?;
 
+    let (journal_degraded, journal_revision) = match layer_recovery::replay(
+        &connection,
+        &checkpoint_id,
+        &mut project,
+    ) {
+        Ok(revision) => (false, revision),
+        Err(error) => {
+            tracing::warn!(target: APP_LOG_TARGET,"Layer journal unavailable, recovering base checkpoint: {}",error);
+            (true, 0)
+        }
+    };
     Ok(Some(WorkspaceRecoveryPayload {
+        journal_revision,
+        journal_degraded,
         checkpoint_id,
         reason,
         created_at_ms,
@@ -362,6 +386,18 @@ fn open_workspace_connection(db_path: &Path) -> Result<Connection, String> {
                 source_format_hint TEXT,
                 thumbnail_blob_id TEXT,
                 flattened_blob_id TEXT
+            );
+            CREATE TABLE IF NOT EXISTS checkpoint_document_metadata (
+                checkpoint_id TEXT PRIMARY KEY, metadata TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS recovery_tiles (
+                checkpoint_id TEXT NOT NULL, layer_id TEXT NOT NULL,
+                tile_x INTEGER NOT NULL, tile_y INTEGER NOT NULL, ordinal INTEGER NOT NULL,
+                rgba BLOB NOT NULL,
+                PRIMARY KEY(checkpoint_id,layer_id,tile_x,tile_y,ordinal)
+            ) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS layer_recovery (
+                checkpoint_id TEXT PRIMARY KEY, payload TEXT NOT NULL, digest TEXT NOT NULL
             );
             CREATE TABLE IF NOT EXISTS checkpoint_layers (
                 checkpoint_id TEXT NOT NULL,
@@ -693,6 +729,8 @@ fn load_workspace_checkpoint_from_path(
 
     Ok(Some(WorkspaceRecoveryPayload {
         checkpoint_id: checkpoint_id.to_string(),
+        journal_degraded: false,
+        journal_revision: 0,
         reason,
         created_at_ms,
         source_file_path: source_file_path.or(meta_source_file_path),
@@ -821,6 +859,7 @@ fn load_checkpoint_project(
         source_file_path,
         source_format_hint_raw.and_then(|value| FileFormat::from_extension(&value)),
         ProjectDataCore {
+            metadata: checkpoint_metadata::load(connection, checkpoint_id)?,
             width: width as u32,
             height: height as u32,
             dpi: dpi as u32,
@@ -889,6 +928,11 @@ fn prune_old_autosave_checkpoints(tx: &Transaction<'_>, keep_count: usize) -> Re
 
     for checkpoint_id in delete_ids {
         tx.execute(
+            "DELETE FROM checkpoint_document_metadata WHERE checkpoint_id=?1",
+            params![checkpoint_id],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.execute(
             "DELETE FROM checkpoint_layers WHERE checkpoint_id = ?1",
             params![checkpoint_id],
         )
@@ -936,229 +980,5 @@ fn unix_timestamp_ms() -> i64 {
 
 #[cfg(test)]
 #[allow(clippy::expect_used)]
-mod tests {
-    use super::*;
-    use crate::file::FileFormat;
-    use image::{ImageBuffer, ImageFormat, Rgba};
-    use std::io::Cursor;
-
-    fn make_png_bytes(r: u8, g: u8, b: u8, a: u8) -> Vec<u8> {
-        let image = ImageBuffer::from_pixel(2, 2, Rgba([r, g, b, a]));
-        let mut cursor = Cursor::new(Vec::new());
-        image::DynamicImage::ImageRgba8(image)
-            .write_to(&mut cursor, ImageFormat::Png)
-            .expect("png encoding should succeed");
-        cursor.into_inner()
-    }
-
-    fn sample_project(red: u8) -> ProjectDataCore {
-        ProjectDataCore {
-            width: 16,
-            height: 12,
-            dpi: 72,
-            layers: vec![LayerDataCore {
-                id: "layer_1".to_string(),
-                name: "Layer 1".to_string(),
-                layer_type: "raster".to_string(),
-                visible: true,
-                locked: false,
-                opacity: 1.0,
-                blend_mode: "normal".to_string(),
-                is_background: Some(false),
-                offset_x: 3,
-                offset_y: 4,
-                raster_payload: None,
-                layer_png_bytes: Some(make_png_bytes(red, 2, 3, 255)),
-                legacy_image_data_base64: None,
-            }],
-            flattened_raster_payload: None,
-            flattened_png_bytes: Some(make_png_bytes(red, 9, 9, 255)),
-            thumbnail_png_bytes: Some(make_png_bytes(red, 4, 4, 255)),
-            legacy_flattened_image_base64: None,
-            legacy_thumbnail_base64: None,
-            benchmark: None,
-        }
-    }
-
-    fn temp_workspace_db_path(test_name: &str) -> PathBuf {
-        let path = std::env::temp_dir().join(format!(
-            "sutu_workspace_{}_{}_{}.db",
-            test_name,
-            generate_session_id(),
-            unix_timestamp_ms()
-        ));
-        if let Some(parent) = path.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        path
-    }
-
-    #[test]
-    fn saves_and_loads_recoverable_checkpoint_roundtrip() {
-        let db_path = temp_workspace_db_path("roundtrip");
-        let result = save_workspace_checkpoint_to_path(
-            &db_path,
-            &WorkspaceCheckpointSaveRequest {
-                project: sample_project(32),
-                reason: WorkspaceCheckpointReason::Autosave,
-                source_file_path: Some("C:/work/recovery.ora".to_string()),
-                source_format_hint: Some(FileFormat::Ora),
-                clear_recoverable: false,
-                keep_autosave_count: Some(3),
-            },
-        )
-        .expect("workspace save should succeed");
-
-        assert!(result.recoverable);
-        let recovery = load_workspace_recovery_from_path(&db_path)
-            .expect("workspace load should succeed")
-            .expect("recoverable checkpoint should exist");
-        assert_eq!(recovery.reason, WorkspaceCheckpointReason::Autosave);
-        assert_eq!(
-            recovery.source_file_path.as_deref(),
-            Some("C:/work/recovery.ora")
-        );
-        assert_eq!(recovery.source_format_hint, Some(FileFormat::Ora));
-        assert_eq!(recovery.project.width, 16);
-        assert_eq!(recovery.project.layers.len(), 1);
-        assert_eq!(recovery.project.layers[0].offset_x, 3);
-        assert!(recovery.project.layers[0]
-            .layer_png_bytes
-            .as_ref()
-            .is_some_and(|bytes| !bytes.is_empty()));
-
-        let _ = fs::remove_file(db_path);
-    }
-
-    #[test]
-    fn deduplicates_identical_blob_payloads_across_checkpoints() {
-        let db_path = temp_workspace_db_path("dedupe");
-        let request = WorkspaceCheckpointSaveRequest {
-            project: sample_project(48),
-            reason: WorkspaceCheckpointReason::Autosave,
-            source_file_path: Some("C:/work/dedupe.psd".to_string()),
-            source_format_hint: Some(FileFormat::Psd),
-            clear_recoverable: false,
-            keep_autosave_count: Some(3),
-        };
-
-        save_workspace_checkpoint_to_path(&db_path, &request).expect("first save should succeed");
-        save_workspace_checkpoint_to_path(&db_path, &request).expect("second save should succeed");
-
-        let connection = open_workspace_connection(&db_path).expect("db should open");
-        let blob_count: i64 = connection
-            .query_row("SELECT COUNT(*) FROM binary_blobs", [], |row| row.get(0))
-            .expect("blob count query should succeed");
-        assert_eq!(blob_count, 3);
-
-        let _ = fs::remove_file(db_path);
-    }
-
-    #[test]
-    fn dismisses_only_the_observed_recovery_head_and_keeps_history() {
-        let db_path = temp_workspace_db_path("dismiss");
-        let result = save_workspace_checkpoint_to_path(
-            &db_path,
-            &WorkspaceCheckpointSaveRequest {
-                project: sample_project(32),
-                reason: WorkspaceCheckpointReason::Autosave,
-                source_file_path: None,
-                source_format_hint: None,
-                clear_recoverable: false,
-                keep_autosave_count: Some(3),
-            },
-        )
-        .unwrap();
-        dismiss_workspace_recovery_from_path(&db_path, "older").unwrap();
-        assert!(load_workspace_recovery_from_path(&db_path)
-            .unwrap()
-            .is_some());
-        dismiss_workspace_recovery_from_path(&db_path, &result.checkpoint_id).unwrap();
-        assert!(load_workspace_recovery_from_path(&db_path)
-            .unwrap()
-            .is_none());
-        assert!(
-            load_workspace_checkpoint_from_path(&db_path, &result.checkpoint_id)
-                .unwrap()
-                .is_some()
-        );
-    }
-
-    #[test]
-    fn manual_save_sync_clears_recoverable_head() {
-        let db_path = temp_workspace_db_path("manual_sync");
-        save_workspace_checkpoint_to_path(
-            &db_path,
-            &WorkspaceCheckpointSaveRequest {
-                project: sample_project(64),
-                reason: WorkspaceCheckpointReason::Autosave,
-                source_file_path: Some("C:/work/manual-sync.ora".to_string()),
-                source_format_hint: Some(FileFormat::Ora),
-                clear_recoverable: false,
-                keep_autosave_count: Some(3),
-            },
-        )
-        .expect("autosave should succeed");
-
-        save_workspace_checkpoint_to_path(
-            &db_path,
-            &WorkspaceCheckpointSaveRequest {
-                project: sample_project(64),
-                reason: WorkspaceCheckpointReason::ManualSaveSync,
-                source_file_path: Some("C:/work/manual-sync.ora".to_string()),
-                source_format_hint: Some(FileFormat::Ora),
-                clear_recoverable: true,
-                keep_autosave_count: Some(3),
-            },
-        )
-        .expect("manual sync should succeed");
-
-        let recovery =
-            load_workspace_recovery_from_path(&db_path).expect("recovery query should succeed");
-        assert!(recovery.is_none());
-
-        let connection = open_workspace_connection(&db_path).expect("db should open");
-        let manual_head: Option<String> =
-            get_head_checkpoint_id_from_connection(&connection, HEAD_LAST_MANUAL_SYNC)
-                .expect("manual head query should succeed");
-        assert!(manual_head.is_some());
-
-        let _ = fs::remove_file(db_path);
-    }
-
-    #[test]
-    fn lists_recent_checkpoints_and_prunes_to_requested_limit() {
-        let db_path = temp_workspace_db_path("list_and_prune");
-        for red in [10_u8, 20, 30, 40] {
-            save_workspace_checkpoint_to_path(
-                &db_path,
-                &WorkspaceCheckpointSaveRequest {
-                    project: sample_project(red),
-                    reason: WorkspaceCheckpointReason::Autosave,
-                    source_file_path: Some("C:/work/list.ora".to_string()),
-                    source_format_hint: Some(FileFormat::Ora),
-                    clear_recoverable: false,
-                    keep_autosave_count: Some(3),
-                },
-            )
-            .expect("autosave should succeed");
-        }
-
-        let checkpoints =
-            list_workspace_checkpoints_from_path(&db_path).expect("checkpoint list should succeed");
-        assert_eq!(checkpoints.len(), 3);
-        assert!(checkpoints[0].is_recoverable_head);
-        assert_eq!(
-            checkpoints[0].source_file_path.as_deref(),
-            Some("C:/work/list.ora")
-        );
-
-        let restored = load_workspace_checkpoint_from_path(&db_path, &checkpoints[0].checkpoint_id)
-            .expect("checkpoint load should succeed")
-            .expect("checkpoint should exist");
-        assert_eq!(restored.project.layers.len(), 1);
-        assert_eq!(restored.source_format_hint, Some(FileFormat::Ora));
-
-        let _ = fs::remove_file(db_path);
-    }
-}
+#[path = "sqlite_adapter_tests.rs"]
+mod tests;

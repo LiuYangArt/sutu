@@ -19,6 +19,7 @@ import {
 } from './inputSession/nativeTailController';
 import {
   createEyedropperSessionController,
+  guardEyedropperRelease,
   type EyedropperSessionState,
 } from './inputSession/eyedropperSession';
 import { useClassicShiftSession } from './inputSession/classicShiftSession';
@@ -397,6 +398,7 @@ export function usePointerHandlers({
       lastDabEmitTracePerfMs: latestDabEmit.tracePerfMs,
     };
   }, [getIngressCursorSnapshot, resolveLatestDabEmitTrace]);
+  const invalidateEyedropperSessionRef = useRef<() => void>(() => {});
   const pointerSessionLifecycle = useMemo(
     () =>
       createPointerSessionLifecycle({
@@ -420,20 +422,7 @@ export function usePointerHandlers({
           activeSessionBackendRef.current = null;
           sessionStartedWithoutTrustedDownRef.current = false;
           clearSessionLaneMeta();
-          const session = eyedropperSessionRef.current;
-          eyedropperSessionRef.current = {
-            active: false,
-            pointerId: null,
-            token: session.token + 1,
-          };
-          if (eyedropperRafRef.current !== null) {
-            cancelAnimationFrame(eyedropperRafRef.current);
-            eyedropperRafRef.current = null;
-          }
-          eyedropperLatestPointRef.current = null;
-          eyedropperSamplingInFlightRef.current = false;
-          eyedropperLastPixelRef.current = null;
-          eyedropperSnapshotRef.current = null;
+          invalidateEyedropperSessionRef.current();
         },
         resetNativeWaitRecoveryState,
         resetNativeTailEvidence,
@@ -644,13 +633,13 @@ export function usePointerHandlers({
         return sourceCanvas && ctx ? { canvas: sourceCanvas, ctx } : null;
       };
 
-      const sessionActive = eyedropperSessionRef.current.active;
-      if (sessionActive) {
+      const sampling = eyedropperSessionRef.current;
+      if (sampling.active) {
         let snapshot = eyedropperSnapshotRef.current;
         if (!snapshot) {
           snapshot = await createSnapshot();
           if (!snapshot) return null;
-          eyedropperSnapshotRef.current = snapshot;
+          if (sampling === eyedropperSessionRef.current) eyedropperSnapshotRef.current = snapshot;
         }
         return readFromSnapshot(snapshot);
       }
@@ -671,6 +660,7 @@ export function usePointerHandlers({
     () =>
       createEyedropperSessionController({
         sessionRef: eyedropperSessionRef,
+        guardRelease: guardEyedropperRelease,
         latestPointRef: eyedropperLatestPointRef,
         rafRef: eyedropperRafRef,
         samplingInFlightRef: eyedropperSamplingInFlightRef,
@@ -721,7 +711,6 @@ export function usePointerHandlers({
     }
     invalidateEyedropperSession(activeEyedropperSession.pointerId ?? undefined);
   }, [currentTool, invalidateEyedropperSession]);
-  const invalidateEyedropperSessionRef = useRef(invalidateEyedropperSession);
   invalidateEyedropperSessionRef.current = invalidateEyedropperSession;
   useEffect(() => () => invalidateEyedropperSessionRef.current(), []);
   const processPointerMoveNative = useCallback(
@@ -1073,6 +1062,17 @@ export function usePointerHandlers({
     (nativeEvent: PointerEvent) => {
       if (isLastStrokeSplineEditing() || isLastStrokeHoldTransitioning()) {
         return;
+      }
+      const pick = eyedropperSessionRef.current;
+      if (
+        nativeEvent.type === 'pointerup' &&
+        pick.active &&
+        pick.pointerId === nativeEvent.pointerId &&
+        !focusIsolationRef.current &&
+        !eyedropperLatestPointRef.current &&
+        eyedropperSamplingInFlightRef.current
+      ) {
+        pick.released = true;
       }
       processPointerUpNativeEntry({
         nativeEvent,

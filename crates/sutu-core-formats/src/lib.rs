@@ -1,6 +1,12 @@
+pub mod abr;
+#[cfg(not(target_arch = "wasm32"))]
+mod atomic;
 mod benchmark;
+pub mod brush_library_contract;
+pub mod brush_library_import;
 mod contracts;
 mod error;
+mod icc;
 mod ora;
 mod psd;
 mod raster_payload;
@@ -9,6 +15,7 @@ mod timing;
 pub use benchmark::{generate_session_id, BackendBenchmark};
 pub use contracts::{
     LayerDataCore, LayerRasterPayloadCore, ProjectDataCore, ProjectFlattenedRasterPayloadCore,
+    ProjectMetadataCore,
 };
 pub use error::CoreError;
 use serde::{Deserialize, Serialize};
@@ -121,7 +128,7 @@ pub fn save_project_core_to_path(
     project: &ProjectDataCore,
 ) -> Result<(), CoreError> {
     let bytes = save_project_core_to_bytes(format, project)?;
-    std::fs::write(path, bytes)
+    atomic::save(path, &bytes)
         .map_err(|err| CoreError::encode_failed(format!("Failed to write project file: {err}")))
 }
 
@@ -144,6 +151,7 @@ mod tests {
 
     fn sample_project() -> ProjectDataCore {
         ProjectDataCore {
+            metadata: None,
             width: 2,
             height: 2,
             dpi: 72,

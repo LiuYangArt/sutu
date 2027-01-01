@@ -1,3 +1,11 @@
+import { transformWriter } from './transformWriter';
+import {
+  observeInteraction,
+  inputBlocked,
+  documentTarget,
+  sameDocument,
+  requireDocumentRecovery,
+} from '@/document/transactions';
 import { StaleTransformSource } from './transformSourceLease';
 import { createTransformSources } from './gpuTransformSessionSource';
 import {
@@ -5,7 +13,7 @@ import {
   publishTransformSelection,
   summarizeAlphaSource,
 } from './transformSelection';
-import { useCallback, useRef } from 'react';
+import { useEffect, useCallback, useRef } from 'react';
 import type { MutableRefObject, RefObject } from 'react';
 import { useHistoryStore, createHistoryEntryId } from '@/stores/history';
 import type { Layer } from '@/stores/document';
@@ -156,6 +164,7 @@ export function useFreeTransformSessionController({
   const pushTransform = useHistoryStore((state) => state.pushTransform);
   const finalizePromiseRef = useRef<Promise<boolean> | null>(null);
 
+  useEffect(() => observeInteraction('transform', () => !!sessionRef.current), [sessionRef]);
   const openSession = useCallback(
     (options?: OpenSessionOptions): boolean => {
       logGpuTransformDiag('FreeTransform', 'openSession:start', {
@@ -174,6 +183,7 @@ export function useFreeTransformSessionController({
         return false;
       }
       if (sessionRef.current) return true;
+      if (inputBlocked()) return false;
 
       const selectionState = useSelectionStore.getState();
       const targets = resolveTargets(
@@ -363,6 +373,8 @@ export function useFreeTransformSessionController({
     (options?: { restorePreviousTool?: boolean }): Promise<boolean> => {
       if (finalizePromiseRef.current) return finalizePromiseRef.current;
       const operation = (async (): Promise<boolean> => {
+        const origin = documentTarget();
+        let writer: ReturnType<typeof transformWriter> = null;
         let reachedCommitPoint = false;
         let transaction: TransformCommitTransaction | undefined;
         let cpuWrite = false;
@@ -492,8 +504,15 @@ export function useFreeTransformSessionController({
               notifyGpuFallback
             );
           const singleId = current.targetLayerIds[0];
+          writer = transformWriter(
+            origin,
+            singleId ?? '',
+            () => layerRendererRef.current === renderer && sessionRef.current === current
+          );
+          if (!writer) return false;
           const entries = new Map(sourceMapRef.current);
           const valid = () =>
+            sameDocument(origin) &&
             sessionRef.current === current &&
             layerRendererRef.current === renderer &&
             current.targetLayerIds.every((id) => {
@@ -598,6 +617,7 @@ export function useFreeTransformSessionController({
                   selectionMask: current.selectionBefore?.selectionMask ?? null,
                   finalizeHistoryEntry: !!handoffEntry?.historyEntryId,
                 }));
+              assertCurrent();
               if (committed && payload) {
                 committedGpuTransform = payload.transform;
               }
@@ -667,6 +687,7 @@ export function useFreeTransformSessionController({
               selectionBefore: current.originalSelection ?? current.selectionBefore ?? undefined,
               selectionAfter,
             });
+            writer.finish();
             reachedCommitPoint = true;
             result.track();
             markDocumentDirty();
@@ -789,6 +810,7 @@ export function useFreeTransformSessionController({
             selectionBefore: historySelectionBefore ?? undefined,
             selectionAfter,
           });
+          writer.finish();
           reachedCommitPoint = true;
           checkpoint.publish?.();
           checkpoint.release?.();
@@ -812,6 +834,10 @@ export function useFreeTransformSessionController({
           });
           return true;
         } catch (error) {
+          if (!sameDocument(origin)) {
+            if (origin.docId === documentTarget().docId) requireDocumentRecovery(documentTarget());
+            return false;
+          }
           if (error instanceof StaleTransformSource && !reachedCommitPoint) {
             await transaction?.result?.rollback();
             if (cpuWrite && commitRenderer && layerRendererRef.current === commitRenderer) {
@@ -874,6 +900,8 @@ export function useFreeTransformSessionController({
             return true;
           }
           return false;
+        } finally {
+          writer?.abort();
         }
       })();
       finalizePromiseRef.current = operation;

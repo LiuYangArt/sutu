@@ -1,3 +1,4 @@
+import { surfaceActions } from '@/document/surfaceActions';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useStableScrollbarDrag } from '@/hooks/useStableScrollbarDrag';
 import { type BenchmarkReport } from '@/benchmark';
@@ -191,13 +192,12 @@ export function useDebugPanelController({ canvas }: Pick<DebugPanelProps, 'canva
 
     try {
       const replay = window.__strokeCaptureReplay;
-      const clearLayer = window.__canvasClearLayer;
+      const clearLayer = surfaceActions.get()?.clear;
       const getDiag = window.__gpuBrushDiagnostics;
       const reset = window.__gpuBrushDiagnosticsReset;
       if (typeof replay !== 'function')
         throw new Error('Missing API: window.__strokeCaptureReplay');
-      if (typeof clearLayer !== 'function')
-        throw new Error('Missing API: window.__canvasClearLayer');
+      if (typeof clearLayer !== 'function') throw new Error('Missing layer clear action');
       if (typeof getDiag !== 'function')
         throw new Error('Missing API: window.__gpuBrushDiagnostics');
       if (typeof reset !== 'function')
@@ -216,7 +216,7 @@ export function useDebugPanelController({ canvas }: Pick<DebugPanelProps, 'canva
       let clearPerRound = true;
       for (let i = 1; i <= 3; i += 1) {
         try {
-          clearLayer();
+          await clearLayer();
         } catch {
           clearPerRound = false;
         }
@@ -389,15 +389,14 @@ export function useDebugPanelController({ canvas }: Pick<DebugPanelProps, 'canva
     let stopFrameSampler: (() => Promise<RAfFrameSamplingSummary>) | null = null;
     try {
       const replay = window.__strokeCaptureReplay;
-      const clearLayer = window.__canvasClearLayer;
+      const clearLayer = surfaceActions.get()?.clear;
       const getDiag = window.__gpuBrushDiagnostics;
       const resetDiag = window.__gpuBrushDiagnosticsReset;
       const getCommitMetrics = window.__gpuBrushCommitMetrics;
       const resetCommitMetrics = window.__gpuBrushCommitMetricsReset;
       if (typeof replay !== 'function')
         throw new Error('Missing API: window.__strokeCaptureReplay');
-      if (typeof clearLayer !== 'function')
-        throw new Error('Missing API: window.__canvasClearLayer');
+      if (typeof clearLayer !== 'function') throw new Error('Missing layer clear action');
       if (typeof getDiag !== 'function')
         throw new Error('Missing API: window.__gpuBrushDiagnostics');
       if (typeof resetDiag !== 'function')
@@ -419,7 +418,7 @@ export function useDebugPanelController({ canvas }: Pick<DebugPanelProps, 'canva
       const didResetCommitMetrics = resetCommitMetrics();
       const resetDiagSnapshot = asGpuDiagnosticsSnapshot(getDiag());
       try {
-        clearLayer();
+        await clearLayer();
       } catch {
         // Best-effort cleanup only.
       }
@@ -487,7 +486,7 @@ export function useDebugPanelController({ canvas }: Pick<DebugPanelProps, 'canva
     let originalReadbackMode: 'enabled' | 'disabled' | null = null;
     try {
       const replay = window.__strokeCaptureReplay;
-      const clearLayer = window.__canvasClearLayer;
+      const clearLayer = surfaceActions.get()?.clear;
       const getDiag = window.__gpuBrushDiagnostics;
       const resetDiag = window.__gpuBrushDiagnosticsReset;
       const getCommitMetrics = window.__gpuBrushCommitMetrics;
@@ -496,8 +495,7 @@ export function useDebugPanelController({ canvas }: Pick<DebugPanelProps, 'canva
       const setReadbackMode = window.__gpuBrushCommitReadbackModeSet;
       if (typeof replay !== 'function')
         throw new Error('Missing API: window.__strokeCaptureReplay');
-      if (typeof clearLayer !== 'function')
-        throw new Error('Missing API: window.__canvasClearLayer');
+      if (typeof clearLayer !== 'function') throw new Error('Missing layer clear action');
       if (typeof getDiag !== 'function')
         throw new Error('Missing API: window.__gpuBrushDiagnostics');
       if (typeof resetDiag !== 'function')
@@ -545,7 +543,7 @@ export function useDebugPanelController({ canvas }: Pick<DebugPanelProps, 'canva
         while (replayElapsedMs < PHASE6B_TARGET_DURATION_MS) {
           const clearStart = performance.now();
           try {
-            clearLayer();
+            await clearLayer();
           } catch {
             clearPerRound = false;
           }
@@ -663,7 +661,7 @@ export function useDebugPanelController({ canvas }: Pick<DebugPanelProps, 'canva
     let originalPilotEnabled: boolean | null = null;
     try {
       const replay = window.__strokeCaptureReplay;
-      const clearLayer = window.__canvasClearLayer;
+      const clearLayer = surfaceActions.get()?.clear;
       const getDiag = window.__gpuBrushDiagnostics;
       const resetDiag = window.__gpuBrushDiagnosticsReset;
       const getCommitMetrics = window.__gpuBrushCommitMetrics;
@@ -672,8 +670,7 @@ export function useDebugPanelController({ canvas }: Pick<DebugPanelProps, 'canva
       const setPilot = window.__gpuBrushNoReadbackPilotSet;
       if (typeof replay !== 'function')
         throw new Error('Missing API: window.__strokeCaptureReplay');
-      if (typeof clearLayer !== 'function')
-        throw new Error('Missing API: window.__canvasClearLayer');
+      if (typeof clearLayer !== 'function') throw new Error('Missing layer clear action');
       if (typeof getDiag !== 'function')
         throw new Error('Missing API: window.__gpuBrushDiagnostics');
       if (typeof resetDiag !== 'function')
@@ -713,7 +710,7 @@ export function useDebugPanelController({ canvas }: Pick<DebugPanelProps, 'canva
       while (replayElapsedMs < PHASE6B_TARGET_DURATION_MS) {
         const clearStart = performance.now();
         try {
-          clearLayer();
+          await clearLayer();
         } catch {
           clearPerRound = false;
         }

@@ -100,6 +100,7 @@ impl PointerEventBackend {
             rotation_deg: rotation.rem_euclid(360.0),
             host_time_us,
             device_time_us: Some(device_time_us.unwrap_or(host_time_us)),
+            driver_time_us: None,
             debug_coords: None,
         };
 

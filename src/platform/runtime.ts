@@ -1,6 +1,9 @@
 export type RuntimeKind = 'web' | 'tauri';
 
 export interface RuntimeCapabilityMap {
+  windowMovement: boolean;
+  tablet: boolean;
+  sessionHeartbeat: boolean;
   command: boolean;
   event: boolean;
   window: boolean;
@@ -21,6 +24,9 @@ export function getRuntimeCapabilities(
 ): RuntimeCapabilityMap {
   if (runtime === 'tauri') {
     return {
+      windowMovement: true,
+      tablet: true,
+      sessionHeartbeat: true,
       command: true,
       event: true,
       window: true,
@@ -30,6 +36,9 @@ export function getRuntimeCapabilities(
   }
 
   return {
+    windowMovement: false,
+    tablet: false,
+    sessionHeartbeat: false,
     command: false,
     event: false,
     window: false,

@@ -865,6 +865,7 @@ fn make_project_for_item(spec: &ProjectSpec, seed: u8, fill_entire_grid: bool) -
         subset_tiles(spec.width, spec.height, spec.filled_tiles_per_layer)
     };
     ProjectDataCore {
+        metadata: None,
         width: spec.width,
         height: spec.height,
         dpi: 72,
@@ -906,6 +907,7 @@ fn make_project_for_item(spec: &ProjectSpec, seed: u8, fill_entire_grid: bool) -
 }
 fn make_project_shell_for_item(spec: &ProjectSpec, seed: u8) -> ProjectDataCore {
     ProjectDataCore {
+        metadata: None,
         width: spec.width,
         height: spec.height,
         dpi: 72,

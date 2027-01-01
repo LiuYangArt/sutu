@@ -1,12 +1,13 @@
+import { guardSelectionMutation } from '@/stores/canvasMutationGuard';
 import type { NewFileCreateValues } from '@/components/NewFilePanel';
 import type { ResizeCanvasOptions } from '@/stores/document';
 
 export function notifyBeforeAppNewDocument(): void {
-  window.__canvasBeforeSelectionMutation?.('app-new-document');
+  guardSelectionMutation('app-new-document');
 }
 
 export function notifyBeforeAppResizeCanvas(): void {
-  window.__canvasBeforeSelectionMutation?.('app-resize-canvas');
+  guardSelectionMutation('app-resize-canvas');
 }
 
 export function withAppNewDocumentAnchor(
@@ -18,11 +19,11 @@ export function withAppNewDocumentAnchor(
   };
 }
 
-export function withAppResizeCanvasAnchor(
-  resizeCanvas: (options: ResizeCanvasOptions) => void
-): (options: ResizeCanvasOptions) => void {
+export function withAppResizeCanvasAnchor<T>(
+  resizeCanvas: (options: ResizeCanvasOptions) => T
+): (options: ResizeCanvasOptions) => T {
   return (options) => {
     notifyBeforeAppResizeCanvas();
-    resizeCanvas(options);
+    return resizeCanvas(options);
   };
 }

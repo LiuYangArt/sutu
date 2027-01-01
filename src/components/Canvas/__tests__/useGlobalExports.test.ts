@@ -1,3 +1,6 @@
+import { dispatchLayerAction } from '@/document/actions';
+import { dispatchDocumentAction } from '@/document/actions';
+import { runCanvasHistory, jumpCanvasHistory } from '@/commands/canvasHistory';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { useGlobalExports } from '../useGlobalExports';
@@ -31,8 +34,6 @@ function cleanupGlobals(): void {
   delete win.__getThumbnail;
   delete win.__getThumbnailBytes;
   delete win.__loadLayerImages;
-  delete win.__canvasUndo;
-  delete win.__canvasRedo;
   delete win.__canvasHistoryJumpTo;
   delete win.__canvasClearLayer;
   delete win.__canvasDuplicateLayer;
@@ -43,9 +44,7 @@ function cleanupGlobals(): void {
   delete win.__canvasSetLayerBlendMode;
   delete win.__canvasRemoveLayer;
   delete win.__canvasRemoveLayers;
-  delete win.__canvasBeforeSelectionMutation;
-  delete win.__canvasMergeSelectedLayers;
-  delete win.__canvasMergeAllLayers;
+
   delete win.__canvasResize;
   delete win.__gpuM0Baseline;
   delete win.__gpuFormatCompare;
@@ -69,7 +68,6 @@ function cleanupGlobals(): void {
   delete win.__splineLabSaveCase;
   delete win.__splineLabLoadLatest;
   delete win.__gpuM4ParityGate;
-  delete win.__canvasBeforeSelectionMutation;
 }
 
 describe('useGlobalExports', () => {
@@ -210,8 +208,6 @@ describe('useGlobalExports', () => {
     const handleSetLayerBlendMode = vi.fn(() => 1);
     const handleRemoveLayer = vi.fn();
     const handleRemoveLayers = vi.fn(() => 2);
-    const handleMergeSelectedLayers = vi.fn(() => 2);
-    const handleMergeAllLayers = vi.fn(() => 1);
     const handleResizeCanvas = vi.fn();
     const capture = {
       version: 1 as const,
@@ -308,8 +304,6 @@ describe('useGlobalExports', () => {
         handleSetLayerBlendMode,
         handleRemoveLayer,
         handleRemoveLayers,
-        handleMergeSelectedLayers,
-        handleMergeAllLayers,
         handleResizeCanvas,
         getGpuDiagnosticsSnapshot,
         resetGpuDiagnostics,
@@ -331,21 +325,20 @@ describe('useGlobalExports', () => {
     const win = window as any;
 
     expect(typeof win.__canvasFillLayer).toBe('function');
-    expect(typeof win.__canvasClearSelection).toBe('function');
-    expect(typeof win.__canvasUndo).toBe('function');
-    expect(typeof win.__canvasRedo).toBe('function');
-    expect(typeof win.__canvasHistoryJumpTo).toBe('function');
+    expect(win.__canvasClearSelection).toBeUndefined();
+    expect(win.__canvasHistoryJumpTo).toBeUndefined();
+    for (const name of [
+      '__canvasRemoveLayer',
+      '__canvasRemoveLayers',
+      '__canvasDuplicateLayer',
+      '__canvasDuplicateActiveLayer',
+    ])
+      expect(Reflect.has(win, name)).toBe(false);
     expect(typeof win.__canvasClearLayer).toBe('function');
-    expect(typeof win.__canvasDuplicateLayer).toBe('function');
-    expect(typeof win.__canvasDuplicateActiveLayer).toBe('function');
     expect(typeof win.__canvasPreviewLayerBlendMode).toBe('function');
     expect(typeof win.__canvasClearLayerBlendModePreview).toBe('function');
-    expect(typeof win.__canvasSetLayerOpacity).toBe('function');
-    expect(typeof win.__canvasSetLayerBlendMode).toBe('function');
-    expect(typeof win.__canvasRemoveLayer).toBe('function');
-    expect(typeof win.__canvasRemoveLayers).toBe('function');
-    expect(typeof win.__canvasMergeSelectedLayers).toBe('function');
-    expect(typeof win.__canvasMergeAllLayers).toBe('function');
+    expect(win.__canvasSetLayerOpacity).toBeUndefined();
+    expect(win.__canvasSetLayerBlendMode).toBeUndefined();
     expect(typeof win.__canvasResize).toBe('function');
     expect(typeof win.__getLayerImageData).toBe('function');
     expect(typeof win.__getLayerImageBytes).toBe('function');
@@ -378,21 +371,15 @@ describe('useGlobalExports', () => {
     expect(typeof win.__gpuM4ParityGate).toBe('function');
 
     act(() => {
-      win.__canvasFillLayer('#ffffff');
-      win.__canvasClearSelection();
-      win.__canvasUndo();
-      win.__canvasRedo();
+      void dispatchDocumentAction({ type: 'layer.fill', color: '#ffffff' });
+      void dispatchDocumentAction({ type: 'selection.clear' });
+      runCanvasHistory('undo');
+      runCanvasHistory('redo');
       win.__canvasClearLayer();
-      win.__canvasDuplicateLayer('from', 'to');
-      win.__canvasDuplicateActiveLayer();
       win.__canvasPreviewLayerBlendMode(['id'], 'screen');
       win.__canvasClearLayerBlendModePreview();
-      win.__canvasSetLayerOpacity(['id'], 66);
-      win.__canvasSetLayerBlendMode(['id'], 'multiply');
-      win.__canvasRemoveLayer('id');
-      win.__canvasRemoveLayers(['a', 'b']);
-      win.__canvasMergeSelectedLayers(['a', 'b']);
-      win.__canvasMergeAllLayers();
+      dispatchLayerAction({ type: 'layer.opacity', ids: ['id'], value: 66 });
+      dispatchLayerAction({ type: 'layer.blendMode', ids: ['id'], value: 'multiply' });
       win.__canvasResize({
         width: 100,
         height: 80,
@@ -415,7 +402,7 @@ describe('useGlobalExports', () => {
       win.__gpuBrushNoReadbackPilot();
       win.__gpuBrushNoReadbackPilotSet(true);
     });
-    await win.__canvasHistoryJumpTo(2);
+    await jumpCanvasHistory(2);
     await win.__strokeCaptureReplay(capture);
     const fixedSave = await win.__strokeCaptureSaveFixed(capture);
     const fixedLoad = await win.__strokeCaptureLoadFixed();
@@ -428,16 +415,10 @@ describe('useGlobalExports', () => {
     expect(handleRedo).toHaveBeenCalledTimes(1);
     expect(jumpToHistoryIndex).toHaveBeenCalledWith(2);
     expect(handleClearLayer).toHaveBeenCalledTimes(1);
-    expect(handleDuplicateLayer).toHaveBeenCalledWith('from', 'to');
-    expect(handleDuplicateActiveLayer).toHaveBeenCalledTimes(1);
     expect(handlePreviewLayerBlendMode).toHaveBeenCalledWith(['id'], 'screen');
     expect(handleClearLayerBlendModePreview).toHaveBeenCalledTimes(1);
     expect(handleSetLayerOpacity).toHaveBeenCalledWith(['id'], 66);
     expect(handleSetLayerBlendMode).toHaveBeenCalledWith(['id'], 'multiply');
-    expect(handleRemoveLayer).toHaveBeenCalledWith('id');
-    expect(handleRemoveLayers).toHaveBeenCalledWith(['a', 'b']);
-    expect(handleMergeSelectedLayers).toHaveBeenCalledWith(['a', 'b']);
-    expect(handleMergeAllLayers).toHaveBeenCalledTimes(1);
     expect(handleResizeCanvas).toHaveBeenCalledTimes(1);
     expect(startStrokeCapture).toHaveBeenCalledTimes(1);
     expect(stopStrokeCapture).toHaveBeenCalledTimes(1);
@@ -488,6 +469,8 @@ describe('useGlobalExports', () => {
 
     unmount();
 
+    await expect(dispatchDocumentAction({ type: 'selection.clear' })).resolves.toBe(false);
+    expect(handleClearSelection).toHaveBeenCalledTimes(1);
     expect(win.__canvasFillLayer).toBeUndefined();
     expect(win.__canvasClearSelection).toBeUndefined();
     expect(win.__getLayerImageData).toBeUndefined();
@@ -501,20 +484,17 @@ describe('useGlobalExports', () => {
     expect(win.__getThumbnail).toBeUndefined();
     expect(win.__getThumbnailBytes).toBeUndefined();
     expect(win.__loadLayerImages).toBeUndefined();
-    expect(win.__canvasUndo).toBeUndefined();
-    expect(win.__canvasRedo).toBeUndefined();
     expect(win.__canvasHistoryJumpTo).toBeUndefined();
     expect(win.__canvasClearLayer).toBeUndefined();
     expect(win.__canvasDuplicateLayer).toBeUndefined();
     expect(win.__canvasDuplicateActiveLayer).toBeUndefined();
     expect(win.__canvasPreviewLayerBlendMode).toBeUndefined();
     expect(win.__canvasClearLayerBlendModePreview).toBeUndefined();
+    expect(dispatchLayerAction({ type: 'layer.opacity', ids: ['id'], value: 66 })).toBeUndefined();
     expect(win.__canvasSetLayerOpacity).toBeUndefined();
     expect(win.__canvasSetLayerBlendMode).toBeUndefined();
     expect(win.__canvasRemoveLayer).toBeUndefined();
     expect(win.__canvasRemoveLayers).toBeUndefined();
-    expect(win.__canvasMergeSelectedLayers).toBeUndefined();
-    expect(win.__canvasMergeAllLayers).toBeUndefined();
     expect(win.__canvasResize).toBeUndefined();
     expect(win.__gpuBrushDiagnostics).toBeUndefined();
     expect(win.__gpuBrushDiagnosticsReset).toBeUndefined();

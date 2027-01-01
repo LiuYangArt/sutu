@@ -7,20 +7,12 @@ import type {
   FixedStrokeCaptureSaveResult,
 } from '@/test/strokeCaptureFixedFile';
 import type { GpuBrushCommitMetricsSnapshot, GpuBrushCommitReadbackMode } from '@/gpu';
-import type {
-  CurvesCommitRequest,
-  CurvesCommitResult,
-  CurvesPreviewPayload,
-  CurvesPreviewResult,
-  CurvesSessionInfo,
-} from '@/types/curves';
 import type { GpuTransformDiagEvent, GpuTransformDiagSnapshot } from '../transformGpuDiag';
 import type {
   MoveSelectionPerfDiagSnapshot,
   MoveSelectionPerfEvent,
 } from '../moveSelectionPerfDiag';
 import type { GradientPreviewPayload } from '../useGradientTool';
-import type { LayerAlphaSelectionStatus } from './useLayerAlphaSelection';
 import { collectTileCoordsForRect } from '../movePreviewGpuSync';
 
 export const MIN_GRADIENT_GUIDE_SCALE = 0.0001;
@@ -103,13 +95,6 @@ export function drawGradientGuideOverlay(
 
 declare global {
   interface Window {
-    __canvasFillLayer?: (color: string) => void;
-    __canvasClearSelection?: () => void;
-    __canvasCopyImage?: () => void | Promise<void>;
-    __canvasOpenColorQuickPanel?: (x: number, y: number) => void;
-    __canvasOpenColorQuickPanelAtLastPointer?: () => void;
-    __canvasBeforeSelectionMutation?: (reason?: string) => void;
-    __canvasBeforeLayerMutation?: (reason?: string) => void;
     __canvasClearLayer?: () => void;
     __getLayerImageData?: (layerId: string) => Promise<string | undefined>;
     __getLayerImageBytes?: (layerId: string) => Promise<number[] | undefined>;
@@ -239,21 +224,7 @@ declare global {
     }>;
     __brushTailTaperDebug?: () => StrokeFinalizeDebugSnapshot | null;
     __brushStrokeFinalizeDebug?: () => StrokeFinalizeDebugSnapshot | null;
-    __canvasCurvesBeginSession?: () => CurvesSessionInfo | null;
-    __canvasCurvesPreview?: (
-      sessionId: string,
-      payload: CurvesPreviewPayload
-    ) => CurvesPreviewResult;
-    __canvasCurvesCommit?: (
-      sessionId: string,
-      payload: CurvesPreviewPayload,
-      request?: CurvesCommitRequest
-    ) => Promise<CurvesCommitResult>;
-    __canvasCurvesCancel?: (sessionId: string) => void;
     __canvasOpenFreeTransform?: () => boolean | Promise<boolean>;
-    __canvasOpenSelectionFeatherDialog?: () => void;
-    __canvasCommitTransformBeforeLayerSwitch?: (nextLayerId: string) => Promise<boolean>;
-    __canvasLoadLayerAlphaSelection?: (layerId: string) => Promise<LayerAlphaSelectionStatus>;
     __strokeDiagnostics?: {
       onPointBuffered: () => void;
       onStrokeStart: () => void;

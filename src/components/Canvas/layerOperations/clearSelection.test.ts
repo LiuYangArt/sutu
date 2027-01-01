@@ -1,3 +1,16 @@
+import { registerStackActions } from '@/document/stackActions';
+import { requestFill } from './fillLayer';
+import {
+  documentTarget,
+  documentWriteActive,
+  committedSnapshotCurrent,
+  invalidateDocumentDevice,
+  prepareWrite,
+} from '@/document/transactions';
+import { markLayerContentChanged, notePaintStrokeActive } from '@/stores/canvasContentActivity';
+import { stageBinaryTiles } from './clearSelectionCpu';
+import { registerDocumentActions } from '@/document/actions';
+let detach: (() => void) | undefined;
 import { renderHook } from '@testing-library/react';
 import { useLayerHistoryNavigation } from './useLayerHistoryNavigation';
 import { bumpDocumentSessionEpoch } from '@/stores/desktopWorkspaceState';
@@ -62,6 +75,7 @@ describe('Delete selection', () => {
     useHistoryStore.getState().clear();
     return () => {
       resetHistoryThumbnailSchedulerForTest();
+      detach?.();
       vi.unstubAllGlobals();
     };
   });
@@ -75,10 +89,218 @@ describe('Delete selection', () => {
       updateThumbnail: vi.fn(),
     };
     const remove = vi.fn();
-    vi.stubGlobal('__canvasClearSelection', () => requestClear(runtime));
-    vi.stubGlobal('__canvasRemoveLayer', remove);
+    const detachDocument = registerDocumentActions((action) =>
+      action.type === 'selection.clear' ? requestClear(runtime, action.target) : undefined
+    );
+    const detachStack = registerStackActions(async (action) => {
+      remove(action);
+      return true;
+    });
+    detach = () => {
+      detachDocument();
+      detachStack();
+    };
     return { runtime, layer, remove };
   }
+  it.each(['layer', 'mask', 'readback'])(
+    'rejects a fill after a change to %s during readback',
+    async (reason) => {
+      const { runtime } = setup();
+      const revision = documentTarget().expectedRevision;
+      const getPixels = vi.spyOn(runtime.layerRendererRef.current, 'getLayerImageData');
+      const result = await requestFill(
+        {
+          ...runtime,
+          syncGpuLayerForHistory: async () => {
+            if (reason === 'layer') useDocumentStore.setState({ activeLayerId: 'other' });
+            if (reason === 'mask') useSelectionStore.getState().deselectAll();
+            return true;
+          },
+          hasPendingGpuCpuSyncTiles: () => reason === 'readback',
+        },
+        '#112233'
+      );
+      expect(result).toBe(false);
+      expect(documentTarget().expectedRevision).toBe(revision);
+      expect(documentWriteActive()).toBe(false);
+      expect(getPixels).not.toHaveBeenCalled();
+      expect(useHistoryStore.getState().undoStack).toHaveLength(0);
+    }
+  );
+  it('restores fill pixels on failed history publication', async () => {
+    const { runtime, layer } = setup();
+    const fillRect = vi.fn();
+    Object.defineProperty(layer, 'ctx', { value: { fillRect } });
+    useSelectionStore.getState().deselectAll();
+    const renderer = runtime.layerRendererRef.current;
+    const before = new ImageData(4, 4);
+    vi.spyOn(renderer, 'getLayerImageData').mockReturnValue(before);
+    const restore = vi.spyOn(renderer, 'setLayerImageData').mockImplementation(() => {});
+    const fail = vi.spyOn(useHistoryStore.getState(), 'pushStroke').mockImplementation(() => {
+      throw Error('injected');
+    });
+    try {
+      await expect(requestFill(runtime, '#112233')).rejects.toThrow('injected');
+      expect(fillRect).toHaveBeenCalledWith(0, 0, 4, 4);
+      expect(restore).toHaveBeenCalledWith('a', before);
+      expect(documentWriteActive()).toBe(false);
+    } finally {
+      fail.mockRestore();
+    }
+  });
+  it('stages only intersecting changed tiles across two rows without mutating the snapshot', () => {
+    const source = new ImageData(1026, 2);
+    source.data.fill(255);
+    const tiles = stageBinaryTiles(
+      source,
+      { x: 511, y: 511, width: 1026, height: 2 },
+      512,
+      (x, y) => (x === 511 && y === 511) || (x === 1536 && y === 512)
+    );
+    expect(tiles.map((t) => [t.x, t.y])).toEqual([
+      [511, 511],
+      [1536, 512],
+    ]);
+    expect(tiles.every((t) => t.image.data.every((v) => v === 0))).toBe(true);
+    expect(source.data.every((v) => v === 255)).toBe(true);
+  });
+  it('holds one writer across readback, then invalidates a save prepared against the prior commit', async () => {
+    const { runtime } = setup();
+    const snapshot = documentTarget();
+    const target = {
+      ...snapshot,
+      layerId: 'a',
+      selectionGeneration: 1,
+      expectedSelectionRevision: null,
+    };
+    const syncGpuLayerForHistory = async () => {
+      expect(documentWriteActive()).toBe(true);
+      expect(prepareWrite(target, () => true)).toBeNull();
+      expect(committedSnapshotCurrent(snapshot)).toBe(false);
+      expect(useHistoryStore.getState().undoStack).toHaveLength(0);
+      return true;
+    };
+    expect(await requestClear({ ...runtime, syncGpuLayerForHistory })).toBe(true);
+    expect(documentWriteActive()).toBe(false);
+    expect(committedSnapshotCurrent(snapshot)).toBe(false);
+    expect(documentTarget().expectedRevision).toBe(snapshot.expectedRevision + 1);
+    expect(prepareWrite(target, () => true)).toBeNull();
+  });
+  it.each(['device', 'other layer', 'selection generation'])(
+    'aborts stale %s at CPU readback and allows a fresh CPU transaction',
+    async (kind) => {
+      const { runtime } = setup();
+      const snapshot = documentTarget();
+      const syncGpuLayerForHistory = async () => {
+        if (kind === 'device') invalidateDocumentDevice();
+        if (kind === 'other layer') markLayerContentChanged('b');
+        if (kind === 'selection generation')
+          useSelectionStore.setState({ selectionMaskBuildId: 2 });
+        return true;
+      };
+      expect(await requestClear({ ...runtime, syncGpuLayerForHistory })).toBe(false);
+      expect(documentTarget().expectedRevision).toBe(snapshot.expectedRevision);
+      expect(documentWriteActive()).toBe(false);
+      expect(useHistoryStore.getState().undoStack).toHaveLength(0);
+      expect(await requestClear(runtime)).toBe(true);
+    }
+  );
+  it('rejects a clear during a stroke without settling the stroke', async () => {
+    const { runtime } = setup();
+    const finish = vi.fn();
+    notePaintStrokeActive(true);
+    try {
+      expect(
+        await requestClear({
+          ...runtime,
+          clearRuntime: { finish, busy: () => true, upload: vi.fn() },
+        })
+      ).toBe(false);
+      expect(finish).not.toHaveBeenCalled();
+    } finally {
+      notePaintStrokeActive(false);
+    }
+  });
+  it('restores the original region on history publication failure and preserves redo', async () => {
+    const { runtime, layer } = setup();
+    const renderer = runtime.layerRendererRef.current;
+    const history = useHistoryStore.getState();
+    expect(await requestClear(runtime)).toBe(true);
+    history.undo();
+    const redo = useHistoryStore.getState().redoStack;
+    const before = new ImageData(4, 4);
+    before.data.fill(170);
+    const clearRect = vi.fn();
+    Object.defineProperty(layer, 'ctx', { value: { clearRect } });
+    const changed = vi.spyOn(layer, 'hasAllocatedCanvas').mockReturnValue(true);
+    vi.spyOn(renderer, 'getLayerImageData').mockReturnValue(before);
+    const restore = vi.spyOn(renderer, 'setLayerImageData').mockImplementation(() => {});
+    const fail = vi.spyOn(useHistoryStore.getState(), 'pushStroke').mockImplementation(() => {
+      throw Error('history budget');
+    });
+    const revision = documentTarget().expectedRevision;
+    try {
+      await expect(requestClear(runtime)).rejects.toThrow('history budget');
+      expect(clearRect).toHaveBeenCalledWith(0, 0, 4, 4);
+      expect(restore).toHaveBeenCalledWith('a', before, 0, 0);
+      expect(useHistoryStore.getState().redoStack).toBe(redo);
+      expect(useHistoryStore.getState().undoStack).toHaveLength(0);
+      expect(documentTarget().expectedRevision).toBe(revision);
+      expect(documentWriteActive()).toBe(false);
+    } finally {
+      fail.mockRestore();
+      changed.mockRestore();
+    }
+  });
+  it('never retargets an explicit request across an earlier queued clear or a replaced document', async () => {
+    const { runtime } = setup();
+    const selection = useSelectionStore.getState();
+    const target = {
+      ...documentTarget(),
+      layerId: 'a',
+      selectionGeneration: selection.selectionMaskBuildId,
+      expectedSelectionRevision: selection.selectionMaskRevision,
+    };
+    const finish = vi.fn();
+    const explicit = { ...runtime, clearRuntime: { finish, busy: () => false, upload: vi.fn() } };
+    const first = requestClear(runtime);
+    const stale = requestClear(explicit, target);
+    expect(await Promise.all([first, stale])).toEqual([true, false]);
+    expect(useHistoryStore.getState().undoStack).toHaveLength(1);
+    const previous = { ...target, ...documentTarget() };
+    bumpDocumentSessionEpoch();
+    expect(await requestClear(explicit, previous)).toBe(false);
+    expect(finish).not.toHaveBeenCalled();
+  });
+  it('rolls back all written tiles when a later tile fails before history publication', async () => {
+    const { runtime } = setup();
+    const width = 1025;
+    const renderer = new LayerRenderer(width, 1);
+    const layer = renderer.createLayer('a');
+    useDocumentStore.setState({ width, height: 1 });
+    const selectionMask = new ImageData(width, 1);
+    selectionMask.data[3] = selectionMask.data[width * 4 - 1] = 255;
+    useSelectionStore.setState({ selectionMask });
+    const before = new ImageData(width, 1);
+    before.data.fill(255);
+    vi.spyOn(layer, 'hasAllocatedCanvas').mockReturnValue(true);
+    vi.spyOn(renderer, 'getLayerImageData').mockReturnValue(before);
+    const write = vi
+      .spyOn(renderer, 'setLayerImageData')
+      .mockImplementationOnce(() => {})
+      .mockImplementationOnce(() => {
+        throw Error('tile write');
+      })
+      .mockImplementation(() => {});
+    await expect(
+      requestClear({ ...runtime, layerRendererRef: { current: renderer } })
+    ).rejects.toThrow('tile write');
+    expect(write).toHaveBeenCalledTimes(3);
+    expect(write).toHaveBeenLastCalledWith('a', before, 0, 0);
+    expect(before.data.every((v) => v === 255)).toBe(true);
+    expect(useHistoryStore.getState().undoStack).toHaveLength(0);
+    expect(documentWriteActive()).toBe(false);
+  });
   it('does not delete a layer or use a stale mask during a failed build', async () => {
     const { runtime, remove } = setup();
     useSelectionStore.setState({ hasSelection: false, selectionMaskPending: true });
@@ -89,7 +311,7 @@ describe('Delete selection', () => {
     expect(useHistoryStore.getState().undoStack).toHaveLength(0);
     useSelectionStore.setState({ hasSelection: false, selectionMask: null });
     dispatch();
-    expect(remove).toHaveBeenCalledWith('a');
+    expect(remove).toHaveBeenCalledWith({ type: 'layer.delete', ids: ['a'] });
   });
   it('queues both clears on an unallocated layer and keeps the top entry on failed replay', async () => {
     const { runtime, layer } = setup();

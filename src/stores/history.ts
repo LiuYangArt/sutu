@@ -1,3 +1,4 @@
+import { getHistoryOwner } from './desktopWorkspaceState';
 import { create } from 'zustand';
 import { Layer } from './document';
 import type { SelectionSnapshot } from './selection';
@@ -5,12 +6,24 @@ import type { SelectionSnapshot } from './selection';
 /**
  * History entry types for unified timeline
  */
+export type StackState = LayerSelectionStateSnapshot & { order: string[] };
+export type StackEntry = {
+  type: 'layerStack';
+  operation: import('@/document/stackActions').StackAction['type'] | 'layer.import';
+  before: StackState;
+  after: StackState;
+  changed: { meta: Layer; pixels?: ImageData; x?: number; y?: number }[];
+  timestamp: number;
+  epoch: number;
+};
 export type HistoryEntry =
+  | StackEntry
   | StrokeEntry
   | AddLayerEntry
   | RemoveLayerEntry
   | RemoveLayersEntry
   | MergeLayersEntry
+  | BandMergeEntry
   | LayerPropsEntry
   | ResizeCanvasEntry
   | TransformEntry
@@ -54,6 +67,7 @@ export type TransformLayerSnapshot =
 
 export interface TransformEntry {
   type: 'transform';
+  epoch?: number;
   entryId: string;
   snapshotMode?: StrokeSnapshotMode;
   layers: TransformLayerSnapshot[];
@@ -62,7 +76,18 @@ export interface TransformEntry {
   timestamp: number;
 }
 
+interface LayerPlacement {
+  x: number;
+  y: number;
+  pixels: ImageData;
+  previous: {
+    activeLayerId: string;
+    selectedLayerIds: string[];
+    layerSelectionAnchorId: string | null;
+  };
+}
 interface AddLayerEntry {
+  placement?: LayerPlacement;
   type: 'addLayer';
   layerId: string;
   layerMeta: Layer;
@@ -101,7 +126,18 @@ interface RemoveLayersEntry {
   timestamp: number;
 }
 
+type BandImage = import('@/components/Canvas/layerOperations/mergeBands').BandImage;
+type BandMergeEntry = Omit<
+  MergeLayersEntry,
+  'type' | 'targetBeforeImage' | 'targetAfterImage' | 'removedLayers'
+> & {
+  type: 'mergeBands';
+  targetBeforeImage: BandImage;
+  targetAfterImage: BandImage;
+  removedLayers: (Omit<RemovedLayerSnapshot, 'imageData'> & { imageData: BandImage })[];
+};
 interface MergeLayersEntry {
+  epoch?: number;
   type: 'mergeLayers';
   targetLayerId: string;
   targetBeforeMeta: Layer;
@@ -125,6 +161,7 @@ export interface LayerPropsChange {
 }
 
 interface LayerPropsEntry {
+  atomic?: boolean;
   type: 'layerProps';
   changes: LayerPropsChange[];
   timestamp: number;
@@ -132,10 +169,11 @@ interface LayerPropsEntry {
 
 interface ResizeCanvasLayerSnapshot {
   layerId: string;
-  imageData: ImageData;
+  imageData: ImageData | BandImage;
 }
 
 interface ResizeCanvasEntry {
+  owner: number;
   type: 'resizeCanvas';
   beforeWidth: number;
   beforeHeight: number;
@@ -145,6 +183,7 @@ interface ResizeCanvasEntry {
 }
 
 interface SelectionEntry {
+  owner?: number;
   type: 'selection';
   before: SelectionSnapshot;
   after?: SelectionSnapshot; // Filled during undo, used for redo
@@ -160,7 +199,13 @@ interface HistoryState {
   pushStroke: (params: PushStrokeParams) => void;
 
   // Push layer add operation
-  pushAddLayer: (layerId: string, layerMeta: Layer, layerIndex: number) => void;
+  pushStack: (entry: StackEntry) => void;
+  pushAddLayer: (
+    layerId: string,
+    layerMeta: Layer,
+    layerIndex: number,
+    placement?: LayerPlacement
+  ) => void;
   patchAddLayerImage: (layerId: string, imageData: ImageData) => void;
 
   // Push layer remove operation
@@ -176,7 +221,10 @@ interface HistoryState {
     afterSelection: LayerSelectionStateSnapshot
   ) => void;
 
+  // Only for detached snapshots created by the merge transaction.
+  pushPreparedMerge: (entry: MergeLayersEntry | BandMergeEntry) => void;
   pushMergeLayers: (params: {
+    epoch?: number;
     targetLayerId: string;
     targetBeforeMeta: Layer;
     targetAfterMeta: Layer;
@@ -188,13 +236,14 @@ interface HistoryState {
     beforeSelection: LayerSelectionStateSnapshot;
     afterSelection: LayerSelectionStateSnapshot;
   }) => void;
-  pushLayerProps: (changes: LayerPropsChange[]) => void;
+  pushLayerProps: (changes: LayerPropsChange[], atomic?: boolean) => void;
 
   // Push canvas resize operation (with full layer snapshots)
   pushResizeCanvas: (
     beforeWidth: number,
     beforeHeight: number,
-    beforeLayers: ResizeCanvasLayerSnapshot[]
+    beforeLayers: ResizeCanvasLayerSnapshot[],
+    transfer?: boolean
   ) => void;
 
   // Push selection change operation (stores immutable snapshot references)
@@ -224,7 +273,10 @@ function cloneImageData(imageData: ImageData): ImageData {
 }
 
 function cloneLayerSnapshots(layers: ResizeCanvasLayerSnapshot[]): ResizeCanvasLayerSnapshot[] {
-  return layers.map((l) => ({ layerId: l.layerId, imageData: cloneImageData(l.imageData) }));
+  return layers.map((l) => ({
+    layerId: l.layerId,
+    imageData: 'strips' in l.imageData ? structuredClone(l.imageData) : cloneImageData(l.imageData),
+  }));
 }
 
 function cloneRemovedLayerSnapshot(layer: RemovedLayerSnapshot): RemovedLayerSnapshot {
@@ -368,8 +420,10 @@ export const useHistoryStore = create<HistoryState>((set, get) => {
       });
     },
 
-    pushAddLayer: (layerId, layerMeta, layerIndex) => {
+    pushStack: pushEntry,
+    pushAddLayer: (layerId, layerMeta, layerIndex, placement) => {
       pushEntry({
+        ...(placement ? { placement } : {}),
         type: 'addLayer',
         layerId,
         layerMeta: { ...layerMeta },
@@ -418,7 +472,9 @@ export const useHistoryStore = create<HistoryState>((set, get) => {
       });
     },
 
+    pushPreparedMerge: pushEntry,
     pushMergeLayers: ({
+      epoch,
       targetLayerId,
       targetBeforeMeta,
       targetAfterMeta,
@@ -432,6 +488,7 @@ export const useHistoryStore = create<HistoryState>((set, get) => {
     }) => {
       pushEntry({
         type: 'mergeLayers',
+        epoch,
         targetLayerId,
         targetBeforeMeta: { ...targetBeforeMeta },
         targetAfterMeta: { ...targetAfterMeta },
@@ -446,13 +503,18 @@ export const useHistoryStore = create<HistoryState>((set, get) => {
       });
     },
 
-    pushLayerProps: (changes) => {
+    pushLayerProps: (changes, atomic = false) => {
       if (changes.length === 0) return;
       const nextChanges = changes.map(cloneLayerPropsChange);
       const now = Date.now();
       set((state) => {
         const lastEntry = state.undoStack[state.undoStack.length - 1];
-        if (lastEntry?.type === 'layerProps' && canMergeLayerPropsEntry(lastEntry, nextChanges)) {
+        if (
+          !atomic &&
+          lastEntry?.type === 'layerProps' &&
+          !lastEntry.atomic &&
+          canMergeLayerPropsEntry(lastEntry, nextChanges)
+        ) {
           const mergedEntry = createLayerPropsEntry(
             mergeOpacityOnlyLayerPropsChanges(lastEntry.changes, nextChanges),
             now
@@ -465,7 +527,10 @@ export const useHistoryStore = create<HistoryState>((set, get) => {
           };
         }
 
-        const newUndoStack = [...state.undoStack, createLayerPropsEntry(nextChanges, now)];
+        const newUndoStack = [
+          ...state.undoStack,
+          { ...createLayerPropsEntry(nextChanges, now), ...(atomic ? { atomic } : {}) },
+        ];
         if (newUndoStack.length > state.maxHistorySize) {
           newUndoStack.shift();
         }
@@ -476,12 +541,13 @@ export const useHistoryStore = create<HistoryState>((set, get) => {
       });
     },
 
-    pushResizeCanvas: (beforeWidth, beforeHeight, beforeLayers) => {
+    pushResizeCanvas: (beforeWidth, beforeHeight, beforeLayers, transfer) => {
       pushEntry({
         type: 'resizeCanvas',
         beforeWidth,
         beforeHeight,
-        beforeLayers: cloneLayerSnapshots(beforeLayers),
+        owner: getHistoryOwner(),
+        beforeLayers: transfer ? beforeLayers : cloneLayerSnapshots(beforeLayers),
         timestamp: Date.now(),
       });
     },
@@ -489,6 +555,7 @@ export const useHistoryStore = create<HistoryState>((set, get) => {
     pushSelection: (before) => {
       pushEntry({
         type: 'selection',
+        owner: getHistoryOwner(),
         before,
         timestamp: Date.now(),
       });
@@ -504,6 +571,7 @@ export const useHistoryStore = create<HistoryState>((set, get) => {
         throw new Error('Invalid GPU transform history');
       pushEntry({
         type: 'transform',
+        epoch: getHistoryOwner(),
         entryId,
         snapshotMode,
         layers: layers.map(cloneTransformLayerSnapshot),

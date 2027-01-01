@@ -6,7 +6,7 @@
 
 import type { Rect } from '@/utils/strokeBuffer';
 import type { BrushTexture } from '@/stores/tool';
-import type { TextureSettings, TextureBlendMode } from '@/components/BrushPanel/types';
+import type { TextureSettings, TextureBlendMode } from '@/engine/brushPreset';
 import type { TileCoord } from './layers/GpuLayerStore';
 import type { BlendMode } from '@/stores/document';
 import type { ColorStop, GradientShape, OpacityStop } from '@/stores/gradient';

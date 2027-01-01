@@ -233,7 +233,8 @@ async function runScenarioS1(page) {
 
 async function runScenarioS2(page) {
   await ensureDocumentSize(page, 6000, 6000);
-  await page.evaluate(() => {
+  await page.evaluate(async () => {
+    const {dispatchLayerAction}=await import('/src/document/actions.ts');
     const { useSelectionStore, useDocumentStore } = window.__benchModules;
     useSelectionStore.getState().deselectAll();
     const doc = useDocumentStore.getState();
@@ -241,7 +242,7 @@ async function runScenarioS2(page) {
     const existing = useDocumentStore.getState().layers;
     for (let i = existing.length - 1; i >= 1; i -= 1) {
       const layer = existing[i];
-      if (layer) window.__canvasRemoveLayer?.(layer.id);
+      if (layer) await (await import('/src/document/stackActions.ts')).dispatchStackAction({type:'layer.delete',ids:[layer.id]});
     }
     for (let i = 1; i < 5; i += 1) {
       useDocumentStore.getState().addLayer({
@@ -256,8 +257,8 @@ async function runScenarioS2(page) {
       const target = layers[i];
       if (!target) continue;
       doc.setActiveLayer(target.id);
-      window.__canvasFillLayer?.(i % 2 === 0 ? '#113355' : '#335511');
-      window.__canvasSetLayerOpacity?.([target.id], 20);
+      if(!await (await import('/src/document/actions.ts')).dispatchDocumentAction({type:'layer.fill',color:i % 2 === 0 ? '#113355' : '#335511'}))throw Error('Benchmark fill rejected');
+      if(!dispatchLayerAction({type:'layer.opacity',ids:[target.id],value:20}))throw Error('Benchmark opacity rejected');
     }
     if (activeLayer) doc.setActiveLayer(activeLayer.id);
   });
@@ -379,13 +380,13 @@ async function runScenarioS2(page) {
 
 async function runScenarioS3(page) {
   await ensureDocumentSize(page, 6000, 6000);
-  await page.evaluate(() => {
+  await page.evaluate(async () => {
     const { useToolStore, useSelectionStore, useDocumentStore } = window.__benchModules;
     useSelectionStore.getState().deselectAll();
     const existing = useDocumentStore.getState().layers;
     for (let i = existing.length - 1; i >= 1; i -= 1) {
       const layer = existing[i];
-      if (layer) window.__canvasRemoveLayer?.(layer.id);
+      if (layer) await (await import('/src/document/stackActions.ts')).dispatchStackAction({type:'layer.delete',ids:[layer.id]});
     }
     useDocumentStore.getState().addLayer({ name: 'S3-RapidLayer', type: 'raster', placement: 'top' });
     useToolStore.setState({
@@ -438,13 +439,13 @@ async function runScenarioS3(page) {
 
 async function runScenarioS5(page) {
   await ensureDocumentSize(page, 6000, 6000);
-  await page.evaluate(() => {
+  await page.evaluate(async () => {
     const { useSelectionStore, useToolStore, useDocumentStore } = window.__benchModules;
     useSelectionStore.getState().deselectAll();
     const existing = useDocumentStore.getState().layers;
     for (let i = existing.length - 1; i >= 1; i -= 1) {
       const layer = existing[i];
-      if (layer) window.__canvasRemoveLayer?.(layer.id);
+      if (layer) await (await import('/src/document/stackActions.ts')).dispatchStackAction({type:'layer.delete',ids:[layer.id]});
     }
     useDocumentStore.getState().addLayer({ name: 'S5-HistoryLayer', type: 'raster', placement: 'top' });
     useToolStore.setState({

@@ -1,3 +1,4 @@
+import { useDisplayProof } from './useDisplayProof';
 import { isToneTool } from '@/utils/toneStroke';
 import { useCanvasGpuSelectionClear } from './canvasRuntime/useCanvasGpuSelectionClear';
 import React, { useEffect, useRef, useCallback, useMemo, useState } from 'react';
@@ -490,6 +491,11 @@ export function Canvas() {
     getGpuRenderScale,
     clearPendingGpuHistoryEntry,
   });
+  useDisplayProof(
+    gpuDisplayActive && documentKind === 'canvas',
+    gpuRendererRef,
+    compositeAndRender
+  );
   const resizeGpuCanvasAndUploadLayers = useCallback(
     (nextWidth: number, nextHeight: number, layerIds: string[]) => {
       resizeGpuCanvasFromCpuLayers({
@@ -885,7 +891,7 @@ export function Canvas() {
     t,
   });
   // prettier-ignore
-  useGlobalExports({ layerRendererRef, compositeAndRender, fillActiveLayer, handleClearSelection, handleUndo: handleUndoWithTransform, handleRedo: handleRedoWithTransform, jumpToHistoryIndex, handleClearLayer, handleDuplicateLayer, handleDuplicateActiveLayer, handleCopyImage: handleCopyActiveLayerImage, handlePreviewLayerBlendMode, handleClearLayerBlendModePreview, handleSetLayerOpacity, handleSetLayerBlendMode, handleRemoveLayer, handleRemoveLayers, handleMergeSelectedLayers: (ids?: string[]) => { const selectedIds = ids && ids.length > 0 ? ids : useDocumentStore.getState().selectedLayerIds; return handleMergeSelectedLayers(selectedIds); }, handleMergeAllLayers, handleResizeCanvas, getGpuDiagnosticsSnapshot, resetGpuDiagnostics, getGpuStrokeHistoryStats, getGpuLayerStackCacheStats, getGpuBrushCommitMetricsSnapshot, resetGpuBrushCommitMetrics, getGpuBrushCommitReadbackMode, setGpuBrushCommitReadbackMode, getGpuBrushNoReadbackPilot, setGpuBrushNoReadbackPilot, getStrokeFinalizeDebugSnapshot, markGpuLayerDirty: markLayerDirty, getLayerRevision, exportGpuLayerImageData, exportGpuFlattenedImageData, syncGpuLayerToCpu, syncAllGpuLayersToCpu: syncAllPendingGpuLayersToCpu, finalizeFloatingSelectionSession: (reason?: string) => finalizeFloatingSelectionSessionRef.current(reason), startStrokeCapture, stopStrokeCapture, getLastStrokeCapture, replayStrokeCapture, downloadStrokeCapture });
+  useGlobalExports({ layerRendererRef, compositeAndRender, fillActiveLayer, handleClearSelection, handleUndo: handleUndoWithTransform, handleRedo: handleRedoWithTransform, jumpToHistoryIndex, handleClearLayer, handleDuplicateLayer, handleDuplicateActiveLayer, handleCopyImage: handleCopyActiveLayerImage, handlePreviewLayerBlendMode, handleClearLayerBlendModePreview, handleSetLayerOpacity, handleSetLayerBlendMode, handleRemoveLayer, handleRemoveLayers, handleResizeCanvas, getGpuDiagnosticsSnapshot, resetGpuDiagnostics, getGpuStrokeHistoryStats, getGpuLayerStackCacheStats, getGpuBrushCommitMetricsSnapshot, resetGpuBrushCommitMetrics, getGpuBrushCommitReadbackMode, setGpuBrushCommitReadbackMode, getGpuBrushNoReadbackPilot, setGpuBrushNoReadbackPilot, getStrokeFinalizeDebugSnapshot, markGpuLayerDirty: markLayerDirty, getLayerRevision, exportGpuLayerImageData, exportGpuFlattenedImageData, syncGpuLayerToCpu, syncAllGpuLayersToCpu: syncAllPendingGpuLayersToCpu, finalizeFloatingSelectionSession: (reason?: string) => finalizeFloatingSelectionSessionRef.current(reason), startStrokeCapture, stopStrokeCapture, getLastStrokeCapture, replayStrokeCapture, downloadStrokeCapture });
   // prettier-ignore
   useCanvasLayerLifecycle({ layers, width, height, activeLayerId, gpuDisplayActive, backgroundFillColor, initDocument, consumePendingHistoryLayerAdd, pushAddLayer, canvasRef, layerRendererRef, historyInitializedRef, compositeAndRender, updateThumbnail });
   useCanvasWheelZoom({

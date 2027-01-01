@@ -2,8 +2,8 @@
 
 pub mod cache;
 pub mod library;
-pub mod library_contract;
-pub mod library_import;
+pub use sutu_core_formats::brush_library_contract as library_contract;
+pub use sutu_core_formats::brush_library_import as library_import;
 pub mod pattern_cache;
 
 pub use cache::{

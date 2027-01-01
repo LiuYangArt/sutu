@@ -1,13 +1,8 @@
 #![allow(clippy::expect_used)]
 
-#[path = "../../../src-tauri/src/abr/mod.rs"]
-mod abr;
-#[path = "../../../src-tauri/src/abr/import_shared.rs"]
-mod abr_import_shared;
-#[path = "../../../src-tauri/src/brush/library_contract.rs"]
-mod brush_library_contract;
-#[path = "../../../src-tauri/src/brush/library_import.rs"]
-mod brush_library_import;
+use sutu_core_formats::{
+    abr::import_shared as abr_import_shared, brush_library_contract, brush_library_import,
+};
 
 use abr_import_shared::{
     import_abr_from_bytes_with_assets, AbrBenchmark, AbrImportWarning, ImportAbrOptions,
@@ -35,7 +30,9 @@ struct ImportAbrToLibraryWebResult {
 
 fn serialize_to_js_value<T: serde::Serialize>(value: &T, label: &str) -> Result<JsValue, JsValue> {
     serde_wasm_bindgen::to_value(value).map_err(|err| {
-        JsValue::from_str(&format!("Failed to serialize {label} for Web ABR import: {err}"))
+        JsValue::from_str(&format!(
+            "Failed to serialize {label} for Web ABR import: {err}"
+        ))
     })
 }
 
@@ -81,14 +78,22 @@ fn brush_library_preset_to_js_value(value: BrushLibraryPreset) -> Result<JsValue
     set_object_property(&target, "tipId", option_string_to_js_value(value.tip_id))?;
     set_object_property(&target, "group", option_string_to_js_value(value.group))?;
     set_object_property(&target, "source", JsValue::from_str(&value.source))?;
-    set_object_property(&target, "contentHash", JsValue::from_str(&value.content_hash))?;
+    set_object_property(
+        &target,
+        "contentHash",
+        JsValue::from_str(&value.content_hash),
+    )?;
     Ok(target.into())
 }
 
 fn brush_tip_resource_to_js_value(value: BrushTipResource) -> Result<JsValue, JsValue> {
     let target = serialize_json_object_to_js(&value.tip, "brush tip resource")?;
     set_object_property(&target, "source", JsValue::from_str(&value.source))?;
-    set_object_property(&target, "contentHash", JsValue::from_str(&value.content_hash))?;
+    set_object_property(
+        &target,
+        "contentHash",
+        JsValue::from_str(&value.content_hash),
+    )?;
     Ok(target.into())
 }
 
@@ -114,7 +119,9 @@ fn brush_library_snapshot_to_js_value(value: BrushLibrarySnapshot) -> Result<JsV
     Ok(target.into())
 }
 
-fn library_import_result_to_js_value(value: ImportAbrToLibraryWebResult) -> Result<JsValue, JsValue> {
+fn library_import_result_to_js_value(
+    value: ImportAbrToLibraryWebResult,
+) -> Result<JsValue, JsValue> {
     let target = Object::new();
     set_object_property(
         &target,

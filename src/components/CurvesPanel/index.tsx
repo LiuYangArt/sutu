@@ -1,14 +1,12 @@
+import { curvesActions } from '@/document/surfaceActions';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Redo2, Undo2 } from 'lucide-react';
 import { usePanelStore } from '@/stores/panel';
 import { useShortcutLabel } from '@/shortcuts/store';
 import type {
   CurvePoint,
-  CurvesCommitRequest,
-  CurvesCommitResult,
   CurvesChannel,
   CurvesPointsByChannel,
-  CurvesPreviewResult,
   CurvesPreviewPayload,
   CurvesRuntimeError,
   CurvesSessionInfo,
@@ -35,14 +33,6 @@ const DRAG_DELETE_OVERSHOOT_THRESHOLD_PX = 36;
 
 type CurvesBridgeWindow = Window & {
   __curvesShortcutSessionActive?: boolean;
-  __canvasCurvesBeginSession?: () => CurvesSessionInfo | null;
-  __canvasCurvesPreview?: (sessionId: string, payload: CurvesPreviewPayload) => CurvesPreviewResult;
-  __canvasCurvesCommit?: (
-    sessionId: string,
-    payload: CurvesPreviewPayload,
-    request?: CurvesCommitRequest
-  ) => Promise<CurvesCommitResult>;
-  __canvasCurvesCancel?: (sessionId: string) => void;
 };
 
 interface CurvesPanelSnapshot {
@@ -296,18 +286,17 @@ export function CurvesPanel(): JSX.Element {
       previewRafRef.current = null;
       const latestPayload = latestPayloadRef.current;
       if (!latestPayload) return;
-      const win = window as CurvesBridgeWindow;
-      const result = win.__canvasCurvesPreview?.(sessionId, latestPayload);
+      const result = curvesActions.get()?.preview(sessionId, latestPayload);
       if (!result) return;
       if (!result.ok && result.error?.code === 'SESSION_INVALID') {
-        const info = win.__canvasCurvesBeginSession?.() ?? null;
+        const info = curvesActions.get()?.begin() ?? null;
         if (info) {
           sessionIdRef.current = info.sessionId;
           setSessionInfo(info);
           setErrorText(null);
           const retryPayload = latestPayloadRef.current;
           if (!retryPayload) return;
-          const retryResult = win.__canvasCurvesPreview?.(info.sessionId, retryPayload);
+          const retryResult = curvesActions.get()?.preview(info.sessionId, retryPayload);
           if (!retryResult) return;
           if (!retryResult.ok && retryResult.error?.stage === 'preview') {
             setErrorText(
@@ -338,10 +327,9 @@ export function CurvesPanel(): JSX.Element {
   const endSession = useCallback(
     (shouldCancel: boolean) => {
       stopPreviewFrame();
-      const win = window as CurvesBridgeWindow;
       const sessionId = sessionIdRef.current;
       if (shouldCancel && sessionId) {
-        win.__canvasCurvesCancel?.(sessionId);
+        curvesActions.get()?.cancel(sessionId);
       }
       sessionIdRef.current = null;
       latestPayloadRef.current = null;
@@ -356,7 +344,7 @@ export function CurvesPanel(): JSX.Element {
   useEffect(() => {
     const win = window as CurvesBridgeWindow;
     win.__curvesShortcutSessionActive = true;
-    const info = win.__canvasCurvesBeginSession?.() ?? null;
+    const info = curvesActions.get()?.begin() ?? null;
     if (!info) {
       setErrorText('当前图层不可调整（图层锁定、不可见或选区尚未就绪）。');
       win.__curvesShortcutSessionActive = false;
@@ -519,10 +507,9 @@ export function CurvesPanel(): JSX.Element {
   const handleCommit = useCallback(async () => {
     const sessionId = sessionIdRef.current;
     if (!sessionId || isCommitting) return;
-    const win = window as CurvesBridgeWindow;
     setIsCommitting(true);
     try {
-      const result = await win.__canvasCurvesCommit?.(sessionId, curvesPayload);
+      const result = await curvesActions.get()?.commit(sessionId, curvesPayload);
       if (!result?.ok) {
         setAllowForceCpuCommit(Boolean(result?.canForceCpuCommit));
         setConfirmForceCpuCommit(false);
@@ -546,10 +533,11 @@ export function CurvesPanel(): JSX.Element {
       return;
     }
 
-    const win = window as CurvesBridgeWindow;
     setIsCommitting(true);
     try {
-      const result = await win.__canvasCurvesCommit?.(sessionId, curvesPayload, { forceCpu: true });
+      const result = await curvesActions
+        .get()
+        ?.commit(sessionId, curvesPayload, { forceCpu: true });
       if (!result?.ok) {
         setAllowForceCpuCommit(Boolean(result?.canForceCpuCommit));
         setConfirmForceCpuCommit(false);

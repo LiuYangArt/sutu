@@ -1,0 +1,35 @@
+[workspace]
+resolver = "2"
+members = ["src-tauri", "crates/sutu-core-formats", "crates/sutu-abr-wasm", "crates/sutu-formats-wasm", "crates/sutu-input"]
+default-members = ["src-tauri"]
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true
+
+[profile.dev]
+# Keep fast incremental rebuilds while avoiding full Windows debug symbols.
+incremental = true
+debug = "line-tables-only"
+
+# Dependencies dominate debug artifact size and rarely need local symbols.
+[profile.dev.package."*"]
+opt-level = 2
+debug = 0
+
+[profile.dev.package.sutu-core-formats]
+opt-level = 2
+debug = 0
+
+[workspace.dependencies]
+wasm-bindgen = "=0.2.114"
+
+# wasm-bindgen reads target_features (including reference-types) before stripping.
+[profile.release.package.sutu-abr-wasm]
+strip = false
+
+[profile.release.package.sutu-formats-wasm]
+strip = false

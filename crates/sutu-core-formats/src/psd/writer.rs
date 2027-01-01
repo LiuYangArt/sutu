@@ -22,7 +22,7 @@ pub(crate) fn save_psd_project_to_bytes(project: &ProjectDataCore) -> Result<Vec
     writer.write_u32::<BigEndian>(0).map_err(|err| {
         CoreError::encode_failed(format!("Failed to write PSD color mode length: {err}"))
     })?;
-    write_image_resources(&mut writer, project.dpi)?;
+    write_image_resources(&mut writer, project.dpi, crate::icc::profile(project)?)?;
     write_layer_section(&mut writer, &prepared_layers)?;
     write_composite_image_core(&mut writer, project)?;
     Ok(writer)
@@ -148,7 +148,11 @@ fn prepare_channels(
     Ok(channels)
 }
 
-fn write_image_resources<W: Write>(writer: &mut W, dpi: u32) -> Result<(), CoreError> {
+fn write_image_resources<W: Write>(
+    writer: &mut W,
+    dpi: u32,
+    icc: Option<Vec<u8>>,
+) -> Result<(), CoreError> {
     let mut buffer = Vec::new();
     write_image_resource(
         &mut buffer,
@@ -161,6 +165,12 @@ fn write_image_resources<W: Write>(writer: &mut W, dpi: u32) -> Result<(), CoreE
         },
     )?;
 
+    if let Some(data) = icc {
+        write_image_resource(&mut buffer, 1039, |dest| {
+            *dest = data;
+            Ok(())
+        })?;
+    }
     writer
         .write_u32::<BigEndian>(buffer.len() as u32)
         .map_err(|err| {

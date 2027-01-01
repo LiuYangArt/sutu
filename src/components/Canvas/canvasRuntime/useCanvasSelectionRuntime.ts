@@ -1,3 +1,4 @@
+import { invalidateDocumentDevice } from '@/document/transactions';
 import { useCallback, useEffect, useState, type MutableRefObject } from 'react';
 import { registerCanvasMutationGuard } from '@/stores/canvasMutationGuard';
 import { useSelectionStore, type SelectionPoint } from '@/stores/selection';
@@ -50,15 +51,6 @@ export function useCanvasSelectionRuntime({
   );
 
   useEffect(() => {
-    window.__canvasBeforeSelectionMutation = onBeforeSelectionMutation;
-    window.__canvasBeforeLayerMutation = onBeforeLayerMutation;
-    return () => {
-      delete window.__canvasBeforeSelectionMutation;
-      delete window.__canvasBeforeLayerMutation;
-    };
-  }, [onBeforeLayerMutation, onBeforeSelectionMutation]);
-
-  useEffect(() => {
     return registerCanvasMutationGuard((_kind, reason) => {
       finalizeFloatingSessionIfNeeded(reason);
     });
@@ -71,7 +63,10 @@ export function useCanvasSelectionRuntime({
         onBeforeCanvasMutation('visibility-hidden');
       }
     };
-    const handleGpuDeviceLost = () => onBeforeCanvasMutation('gpu-device-lost');
+    const handleGpuDeviceLost = () => {
+      invalidateDocumentDevice();
+      onBeforeCanvasMutation('gpu-device-lost');
+    };
 
     window.addEventListener('blur', handleWindowBlur);
     document.addEventListener('visibilitychange', handleVisibilityChange);

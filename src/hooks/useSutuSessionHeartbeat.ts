@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { closeSutuBoardSession, touchSutuBoardSession } from '@/artboard/persistence';
 import type { ArtboardSutuSessionState } from '@/artboard/types';
-import { isTauriRuntime } from '@/platform/adapter';
+import { getRuntimeCapabilities } from '@/platform/runtime';
 
 interface ActiveSutuSessionHandle {
   boardPath: string;
@@ -65,7 +65,7 @@ export function useSutuSessionHeartbeat(
   const heartbeatMs = Math.max(1000, sutuSession?.heartbeatIntervalMs ?? 5000);
 
   useEffect(() => {
-    if (!isTauriRuntime()) {
+    if (!getRuntimeCapabilities().sessionHeartbeat) {
       activeSessionRef.current = null;
       return;
     }
@@ -78,7 +78,7 @@ export function useSutuSessionHeartbeat(
   }, [boardPath, sessionId]);
 
   useEffect(() => {
-    if (!isTauriRuntime()) {
+    if (!getRuntimeCapabilities().sessionHeartbeat) {
       return;
     }
     const activeSession = resolveActiveSutuSession(boardPath, sessionId);
@@ -95,7 +95,7 @@ export function useSutuSessionHeartbeat(
 
   useEffect(() => {
     return () => {
-      if (!isTauriRuntime()) {
+      if (!getRuntimeCapabilities().sessionHeartbeat) {
         activeSessionRef.current = null;
         return;
       }

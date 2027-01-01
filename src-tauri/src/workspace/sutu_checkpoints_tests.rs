@@ -20,6 +20,7 @@ fn make_png_bytes(r: u8, g: u8, b: u8, a: u8) -> Vec<u8> {
 
 fn sample_project(seed: u8) -> ProjectDataCore {
     ProjectDataCore {
+        metadata: None,
         width: 32,
         height: 24,
         dpi: 72,

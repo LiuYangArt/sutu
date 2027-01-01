@@ -3,7 +3,7 @@ import { getDocumentSessionEpoch } from '@/stores/desktopWorkspaceState';
 import { useSelectionStore } from '@/stores/selection';
 
 type Surface = { current: object | null };
-const queues = new WeakMap<object, Promise<void>>();
+const queues = new WeakMap<object, { epoch: number; settled: Promise<void> }>();
 const finalizers = new Map<number, Promise<boolean>>();
 
 export function trackSelectionCommit(id: number, work: Promise<void>) {
@@ -21,14 +21,15 @@ export function trackSelectionCommit(id: number, work: Promise<void>) {
 }
 
 export function waitForCanvasEdits(surface: Surface) {
-  return surface.current ? queues.get(surface.current) : undefined;
+  const item = surface.current ? queues.get(surface.current) : undefined;
+  return item?.epoch === getDocumentSessionEpoch() ? item.settled : undefined;
 }
 
 export function orderCanvasEdit<T>(surface: Surface, work: () => Promise<T>, cancelled: T) {
   const owner = surface.current;
   if (!owner) return Promise.resolve(cancelled);
   const epoch = getDocumentSessionEpoch();
-  const previous = queues.get(owner);
+  const previous = waitForCanvasEdits(surface);
   const result = Promise.resolve(previous).then(() =>
     surface.current === owner && getDocumentSessionEpoch() === epoch ? work() : cancelled
   );
@@ -38,9 +39,9 @@ export function orderCanvasEdit<T>(surface: Surface, work: () => Promise<T>, can
       console.error('[Canvas] Ordered edit failed', error);
     }
   );
-  queues.set(owner, settled);
+  queues.set(owner, { epoch, settled });
   void settled.then(() => {
-    if (queues.get(owner) === settled) queues.delete(owner);
+    if (queues.get(owner)?.settled === settled) queues.delete(owner);
   });
   return result;
 }

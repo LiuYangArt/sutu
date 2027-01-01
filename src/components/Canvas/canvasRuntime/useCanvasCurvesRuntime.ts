@@ -1,3 +1,4 @@
+import { documentTarget, requireDocumentRecovery } from '@/document/transactions';
 import { useCallback, type RefObject } from 'react';
 import { useDocumentStore, type Layer } from '@/stores/document';
 import { useHistoryStore } from '@/stores/history';
@@ -233,6 +234,7 @@ export function useCanvasCurvesRuntime({
         };
       }
       onBeforeCanvasMutation?.();
+      let attempted = false;
       const readbackMode = gpuCommitCoordinatorRef.current?.getReadbackMode() ?? 'enabled';
       try {
         const visibleGpuLayers = getVisibleGpuRenderableLayers();
@@ -250,6 +252,8 @@ export function useCanvasCurvesRuntime({
           blueLut: luts.blue,
           dirtyRect,
         };
+        if (!session.owns()) throw Error('STALE_CURVES');
+        attempted = true;
         const committedTiles = gpuRenderer.commitCurves({
           layerId: session.layerId,
           curves: curvesParams,
@@ -269,14 +273,18 @@ export function useCanvasCurvesRuntime({
         }
         trackCanvasDirtyTiles(session.layerId, committedTiles, GPU_TILE_SIZE);
         if (readbackMode === 'enabled') {
+          const missing = new Set(committedTiles.map((t) => t.x + ',' + t.y));
           await gpuRenderer.readbackTilesToLayer({
+            shouldAbort: () => !session.owns(),
+            requireResident: () => true,
+            onTileWritten: (t) => {
+              missing.delete(t.x + ',' + t.y);
+            },
             layerId: session.layerId,
             tiles: committedTiles,
             targetCtx: layer.ctx,
           });
-        } else {
-          trackPendingGpuCpuSyncTiles(session.layerId, committedTiles);
-          schedulePendingGpuCpuSync(session.layerId);
+          if (!session.owns() || missing.size) throw Error('INCOMPLETE_CURVES_READBACK');
         }
         useHistoryStore.getState().pushStroke({
           layerId: session.layerId,
@@ -287,12 +295,30 @@ export function useCanvasCurvesRuntime({
         useDocumentStore.getState().markDirty();
         updateThumbnail(session.layerId);
         compositeAndRender();
+        if (readbackMode !== 'enabled') {
+          trackPendingGpuCpuSyncTiles(session.layerId, committedTiles);
+          schedulePendingGpuCpuSync(session.layerId);
+        }
         return {
           ok: true,
           appliedMode: 'gpu',
           canForceCpuCommit: false,
         };
       } catch (error) {
+        if (attempted && session.origin.docId === documentTarget().docId) {
+          if (!session.owns()) requireDocumentRecovery(documentTarget());
+          else
+            try {
+              gpuRenderer.removeLayer(session.layerId);
+              renderer.setLayerImageData(session.layerId, session.baseImageData);
+              markLayerDirty(session.layerId);
+              compositeAndRender();
+            } catch (rollback) {
+              requireDocumentRecovery(session.origin);
+              throw rollback;
+            }
+        }
+
         console.error('[CurvesGpuFailFast]', {
           sessionId: session.sessionId,
           layerId: session.layerId,
@@ -311,14 +337,17 @@ export function useCanvasCurvesRuntime({
           }),
         };
       } finally {
-        clearPendingGpuHistoryEntry();
-        restoreGpuSelectionMaskFromStore();
+        if (session.owns()) {
+          clearPendingGpuHistoryEntry();
+          restoreGpuSelectionMaskFromStore();
+        }
       }
     },
     [
       clearPendingGpuHistoryEntry,
       compositeAndRender,
       discardCapturedStrokeHistory,
+      markLayerDirty,
       getVisibleGpuRenderableLayers,
       gpuCommitCoordinatorRef,
       gpuRendererRef,
@@ -383,6 +412,19 @@ export function useCanvasCurvesRuntime({
         updateThumbnail(session.layerId);
         compositeAndRender();
       } catch (error) {
+        if (session.origin.docId === documentTarget().docId) {
+          if (!session.owns()) requireDocumentRecovery(documentTarget());
+          else
+            try {
+              renderer.setLayerImageData(session.layerId, session.baseImageData);
+              markLayerDirty(session.layerId);
+              compositeAndRender();
+            } catch (rollback) {
+              requireDocumentRecovery(session.origin);
+              throw rollback;
+            }
+        }
+
         console.error('[CurvesGpuFailFast]', {
           sessionId: session.sessionId,
           layerId: session.layerId,

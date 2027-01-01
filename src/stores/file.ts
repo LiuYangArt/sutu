@@ -1,3 +1,28 @@
+import { createDeviceRecovery, prepareRecoveryHistory } from './deviceRecovery';
+import { createDesktopSwitch } from './desktopSwitch';
+import { readDraft } from './switchDrafts';
+import { createProjectLoader } from './projectActivation';
+import { prepareClearUndo } from '@/document/clearHistoryRecovery';
+import { parkedDocument } from './parkedDocument';
+import {
+  notifyWebDraftSaveIssue,
+  notifyWebDraftRestoreFailure,
+  notifyWebDraftRestored,
+  resetDraftNotifications,
+} from './webDraftNotifications';
+import {
+  registerRecoveryCheckpoint,
+  retryBackgroundCheckpoint,
+  bindLayerCheckpoint,
+  layerPreviewActive,
+} from '@/document/layerRecovery';
+import {
+  documentTarget,
+  sameDocument,
+  documentNeedsRecovery,
+  committedSnapshotCurrent,
+  documentReadBlocked,
+} from '@/document/transactions';
 import { notePaintStrokeActive } from '@/stores/canvasContentActivity';
 import { create } from 'zustand';
 import { exists, getRuntimeAdapterKind, invoke, save, open, writeFile } from '@/platform/adapter';
@@ -19,7 +44,6 @@ import {
   getCanvasLayerBitmapRevision,
   getCanvasLayerImageBytes,
   getCanvasThumbnailBytes,
-  loadCanvasLayerImagesWhenReady,
   prepareCanvasSnapshot,
 } from './fileCanvasExport';
 import {
@@ -34,7 +58,6 @@ import {
   type DesktopWorkspaceSaveMetrics,
 } from './desktopWorkspaceMetrics';
 import {
-  bumpDocumentSessionEpoch,
   captureRasterLayerContentVersions,
   computeDesktopDocumentFingerprint,
   getDocumentSessionEpoch,
@@ -44,26 +67,16 @@ import {
   setLastCleanFileFingerprint,
   setLastRecoverableCheckpointFingerprint,
 } from './desktopWorkspaceState';
-import {
-  loadPersistedWebCanvasDraft,
-  persistWebCanvasDraft,
-  type WebCanvasDraftRepositoryErrorCode,
-} from './webCanvasDraftPersistence';
+import { loadPersistedWebCanvasDraft, persistWebCanvasDraft } from './webCanvasDraftPersistence';
 import { enqueueWebDraftSave, resetWebDraftSaveQueue } from './webDraftSaveQueue';
-import { useViewportStore } from './viewport';
 import { useArtboardStore } from './artboard';
 import {
-  detectFileFormatFromPath,
+  type OpenPathOptions,
   ensureRequiredBytes,
   getDisplayNameFromPath,
   getReusableWebDraftRasterBytes,
-  getWebDraftRestoreIssueMessageKey,
-  getWebDraftSaveIssueMessageKey,
-  hasLayerImagePayload,
   hasSamePathOrder,
-  layerDataV2ToLayer,
   layerToLayerDataV2,
-  layerV2ToLoadImagePayload,
   normalizeOpenPathOptions,
   resolveSaveTarget,
   resolveWebDraftFormatHint,
@@ -99,17 +112,6 @@ interface SaveTargetResult {
   error?: string;
 }
 
-interface OpenPathOptions {
-  asUntitled?: boolean;
-  rememberAsLastSaved?: boolean;
-  clearUnsavedTemp?: boolean;
-  suppressErrorLog?: boolean;
-  trackRecent?: boolean;
-  markDocumentDirty?: boolean;
-  filePathOverride?: string | null;
-  fileFormatOverride?: FileFormat | null;
-}
-
 interface SaveTargetOptions {
   documentEpoch: number;
   updateDocumentPath?: boolean;
@@ -137,14 +139,17 @@ interface WebDraftSnapshotBuildMetrics {
   reusedRasterLayerCount: number;
 }
 
-export const WEB_DRAFT_IDLE_DELAY_MS = 1_500;
-export const WEB_DRAFT_MAX_DIRTY_WINDOW_MS = 20_000;
+export {
+  WEB_DRAFT_IDLE_DELAY_MS,
+  WEB_DRAFT_MAX_DIRTY_WINDOW_MS,
+  resolveWebDraftAutosaveDelayMs,
+} from './webDraftSchedule';
 export const AUTOSAVE_INPUT_IDLE_MS = 2_000;
-const WEB_DRAFT_TOAST_COOLDOWN_MS = 60_000;
 
 let lastWebDraftSaveAt = 0;
-let lastWebDraftToast: { code: string; at: number } | null = null;
 let webDraftStrokeActive = false;
+let paintGeneration = 0;
+class SnapshotSuperseded extends Error {}
 let lastPaintInputAtMs = 0;
 // The recovery head belongs to the workspace, so it survives document switches.
 let observedRecoveryId: string | null = null;
@@ -152,7 +157,18 @@ const webDraftLayerExportCache = new Map<string, WebDraftLayerExportCacheEntry>(
 
 export type FileLoadingPhase = 'opening' | 'decoding' | 'preparing' | 'rendering';
 
-interface FileState {
+// Per invocation only. A recoverable SQLite snapshot need not protect the live head.
+// The boolean return remains the conservative current-version contract for exit.
+export interface AutosaveAudit {
+  receipt?: {
+    checkpointId: string;
+    target: ReturnType<typeof documentTarget>;
+    persistedAt: number;
+    binding: 'unconfirmed' | 'current' | 'superseded';
+  };
+}
+
+export interface FileState {
   isSaving: boolean;
   isLoading: boolean;
   loadingPhase: FileLoadingPhase | null;
@@ -160,12 +176,16 @@ interface FileState {
   webDraftStrokeActive: boolean;
   save: (saveAs?: boolean) => Promise<boolean>;
   open: () => Promise<boolean>;
+  openSwitchDraft: (id: string) => Promise<boolean>;
+  openPreviousCopy: () => Promise<boolean>;
   openPath: (path: string, options?: OpenPathOptions) => Promise<boolean>;
   pruneMissingRecentFiles: () => Promise<void>;
   runAutoSaveTick: (
     trigger?: WebDraftSaveTrigger,
     force?: boolean,
-    requestedAt?: number
+    requestedAt?: number,
+    recoveryEpoch?: number,
+    audit?: AutosaveAudit
   ) => Promise<boolean>;
   flushWebDraftNow: (trigger?: WebDraftSaveTrigger) => Promise<boolean>;
   restoreOnStartup: () => Promise<boolean>;
@@ -178,29 +198,6 @@ interface FileState {
 
 function clearWebDraftLayerExportCache(): void {
   webDraftLayerExportCache.clear();
-}
-
-function resolveLoadedDocumentFilePath(filePath: string, options: OpenPathOptions): string | null {
-  if (options.filePathOverride !== undefined) {
-    return options.filePathOverride;
-  }
-  if (options.asUntitled) {
-    return null;
-  }
-  return filePath;
-}
-
-function resolveLoadedDocumentFileFormat(
-  filePath: string,
-  options: OpenPathOptions
-): FileFormat | null {
-  if (options.fileFormatOverride !== undefined) {
-    return options.fileFormatOverride;
-  }
-  if (options.asUntitled) {
-    return null;
-  }
-  return detectFileFormatFromPath(filePath) ?? 'ora';
 }
 
 function toWebDraftLayerIdList(layerIds?: string | string[]): string[] | null {
@@ -241,74 +238,8 @@ export function getWebDraftAutosaveMinIntervalMs(): number {
   return Math.max(1, useSettingsStore.getState().general.webDraftAutosaveIntervalSeconds) * 1000;
 }
 
-export function resolveWebDraftAutosaveDelayMs(args: {
-  now: number;
-  lastSaveAt: number;
-  dirtySinceAt: number | null;
-  minIntervalMs: number;
-  idleDelayMs?: number;
-  maxDirtyWindowMs?: number;
-}): number {
-  const idleDelayMs = args.idleDelayMs ?? WEB_DRAFT_IDLE_DELAY_MS;
-  const maxDirtyWindowMs = args.maxDirtyWindowMs ?? WEB_DRAFT_MAX_DIRTY_WINDOW_MS;
-  const remainingIntervalMs = Math.max(0, args.lastSaveAt + args.minIntervalMs - args.now);
-  const idleEligibleDelayMs = Math.max(idleDelayMs, remainingIntervalMs);
-  if (args.dirtySinceAt === null) {
-    return idleEligibleDelayMs;
-  }
-  const dirtyAgeMs = Math.max(0, args.now - args.dirtySinceAt);
-  if (dirtyAgeMs >= maxDirtyWindowMs) {
-    return 0;
-  }
-  const remainingDirtyWindowMs = Math.max(0, maxDirtyWindowMs - dirtyAgeMs);
-  return Math.min(idleEligibleDelayMs, remainingDirtyWindowMs);
-}
-
-function shouldShowWebDraftToast(code: string): boolean {
-  const now = Date.now();
-  if (
-    lastWebDraftToast &&
-    lastWebDraftToast.code === code &&
-    now - lastWebDraftToast.at < WEB_DRAFT_TOAST_COOLDOWN_MS
-  ) {
-    return false;
-  }
-  lastWebDraftToast = { code, at: now };
-  return true;
-}
-
-function notifyWebDraftSaveIssue(code: WebCanvasDraftRepositoryErrorCode): void {
-  if (!shouldShowWebDraftToast(`save:${code}`)) {
-    return;
-  }
-
-  useToastStore.getState().pushToast(t(getWebDraftSaveIssueMessageKey(code)), {
-    variant: 'error',
-  });
-}
-
-function notifyWebDraftRestoreFailure(code: WebCanvasDraftRepositoryErrorCode): void {
-  if (!shouldShowWebDraftToast(`restore:${code}`)) {
-    return;
-  }
-
-  useToastStore.getState().pushToast(t(getWebDraftRestoreIssueMessageKey(code)), {
-    variant: 'error',
-  });
-}
-
-function notifyWebDraftRestored(sourceName: string | null): void {
-  if (!shouldShowWebDraftToast(`restored:${sourceName ?? 'untitled'}`)) {
-    return;
-  }
-
-  const message = sourceName
-    ? t('fileStore.webDraft.toast.restoredNamed', { name: sourceName })
-    : t('fileStore.webDraft.toast.restoredUntitled');
-  useToastStore.getState().pushToast(message, { variant: 'info' });
-}
-
 interface ProjectSnapshotOptions {
+  backgroundRead?: () => boolean;
   includeThumbnail: boolean;
   includeFlattenedImage: boolean;
   forceRasterLayerExport?: boolean;
@@ -337,7 +268,15 @@ async function buildLayerSnapshotData(
     return layerToLayerDataV2(layer, reusablePngBytes);
   }
 
-  const layerPngBytes = await getCanvasLayerImageBytes(layer.id);
+  const layerPngBytes = await getCanvasLayerImageBytes(
+    layer.id,
+    options.backgroundRead ? 'recovery' : undefined
+  );
+  if (
+    options.backgroundRead &&
+    (!options.backgroundRead() || getCanvasLayerBitmapRevision(layer.id) !== bitmapRevision)
+  )
+    throw new SnapshotSuperseded();
   ensureRequiredBytes(layerPngBytes, `[file] Missing layer bytes for raster layer: ${layer.id}`);
 
   if (bitmapRevision === null) {
@@ -354,8 +293,10 @@ async function buildLayerSnapshotData(
   return layerToLayerDataV2(layer, layerPngBytes);
 }
 
-function isBackgroundDesktopAutosaveBlockedByEdit(): boolean {
+function isBackgroundAutosaveBlockedByEdit(): boolean {
   return (
+    documentReadBlocked() ||
+    layerPreviewActive() ||
     webDraftStrokeActive ||
     hasFloatingSelectionSession() ||
     useTransformToolbarStore.getState().isActive
@@ -365,7 +306,7 @@ function isBackgroundDesktopAutosaveBlockedByEdit(): boolean {
 async function buildProjectDataSnapshotV2(
   options: ProjectSnapshotOptions
 ): Promise<{ snapshot: ProjectDataV2; metrics: WebDraftSnapshotBuildMetrics }> {
-  await prepareCanvasSnapshot();
+  if (!options.backgroundRead) await prepareCanvasSnapshot();
   const docStore = useDocumentStore.getState();
   reconcileWebDraftLayerExportCache(docStore.layers);
   const metrics: WebDraftSnapshotBuildMetrics = {
@@ -402,109 +343,19 @@ async function buildProjectDataSnapshotV2(
   };
 }
 
-async function loadProjectDataIntoDocument(
-  filePath: string,
-  projectData: ProjectDataV2,
-  options: OpenPathOptions,
-  runtime: 'web' | 'tauri',
-  set: (partial: Partial<FileState>) => void
-): Promise<boolean> {
-  clearWebDraftLayerExportCache();
-  const loadEpoch = bumpDocumentSessionEpoch();
-  const loadedLayers = projectData.layers.map(layerDataV2ToLayer);
-  const activeLayerId = loadedLayers[loadedLayers.length - 1]?.id ?? null;
-  const resolvedFilePath = resolveLoadedDocumentFilePath(filePath, options);
-  const resolvedFileFormat = resolveLoadedDocumentFileFormat(filePath, options);
-
-  const recordCleanFileBaselineIfEligible = (): void => {
-    if (
-      runtime !== 'tauri' ||
-      options.asUntitled ||
-      options.markDocumentDirty ||
-      resolvedFilePath === null
-    ) {
-      return;
-    }
-    const currentDoc = useDocumentStore.getState();
-    if (
-      getDocumentSessionEpoch() !== loadEpoch ||
-      currentDoc.isDirty ||
-      currentDoc.filePath !== resolvedFilePath
-    ) {
-      return;
-    }
-    const cleanFingerprint = computeDesktopDocumentFingerprint(
-      toDesktopDocumentFingerprintInput(currentDoc),
-      loadEpoch
-    );
-    setLastCleanFileFingerprint(cleanFingerprint);
-  };
-
-  useDocumentStore.setState({
-    width: projectData.width,
-    height: projectData.height,
-    dpi: projectData.dpi,
-    metadata: { documentKind: projectData.metadata?.documentKind ?? 'canvas' },
-    layers: loadedLayers,
-    activeLayerId,
-    selectedLayerIds: activeLayerId ? [activeLayerId] : [],
-    layerSelectionAnchorId: activeLayerId,
-    filePath: resolvedFilePath,
-    fileFormat: resolvedFileFormat,
-    isDirty: options.markDocumentDirty,
-  });
-
-  set({ loadingPhase: 'preparing' });
-
-  useViewportStore.getState().requestFitOnNextLayoutIfNeeded(projectData.width, projectData.height);
-
-  await new Promise<void>((resolve) =>
-    requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
-  );
-  await new Promise<void>((resolve) => setTimeout(resolve, 100));
-
-  let hydrationStatus: 'loaded' | 'deferred' | 'none' = 'none';
-  if (hasLayerImagePayload(projectData.layers)) {
-    set({ loadingPhase: 'rendering' });
-    hydrationStatus = await loadCanvasLayerImagesWhenReady(
-      projectData.layers.map(layerV2ToLoadImagePayload),
-      runtime === 'tauri' ? projectData.benchmark?.sessionId : undefined,
-      {
-        onDeferredHydrated: recordCleanFileBaselineIfEligible,
-        isCurrentDocument: () => getDocumentSessionEpoch() === loadEpoch,
-        // Startup must return before React can mount the canvas. Keep the deferred
-        // pixel upload in the queue so an immediate close cannot capture blank layers.
-        scheduleHydration:
-          runtime === 'tauri' ? (hydrate) => enqueueDesktopPersistTask('load', hydrate) : undefined,
-      }
-    );
-  }
-
-  set({ isLoading: false, loadingPhase: null });
-
-  if (runtime === 'tauri') {
-    if (hydrationStatus !== 'deferred') {
-      recordCleanFileBaselineIfEligible();
-    }
-
-    if (options.rememberAsLastSaved) {
-      await updateAutosaveSessionData((prev) => ({
-        ...prev,
-        lastSavedPath: filePath,
-        hasUnsavedTemp: options.clearUnsavedTemp ? false : prev.hasUnsavedTemp,
-      }));
-    } else if (options.clearUnsavedTemp) {
-      await updateAutosaveSessionData((prev) => ({ ...prev, hasUnsavedTemp: false }));
-    }
-
-    if (!options.asUntitled && options.trackRecent) {
-      useSettingsStore.getState().addRecentFile(filePath);
-    }
-  }
-
-  return true;
+// Fences file picker/decode work against edits, device loss and newer open requests.
+let openSerial = 0;
+function reserveOpen() {
+  const ticket = ++openSerial,
+    origin = documentTarget(),
+    layers = useDocumentStore.getState().layers;
+  return () =>
+    ticket === openSerial &&
+    committedSnapshotCurrent(origin) &&
+    layers === useDocumentStore.getState().layers &&
+    !isBackgroundAutosaveBlockedByEdit();
 }
-
+const loadProjectDataIntoDocument = createProjectLoader(clearWebDraftLayerExportCache);
 async function persistCurrentWebDraft(
   set: (partial: Partial<FileState>) => void,
   options?: { force?: boolean; trigger?: WebDraftSaveTrigger }
@@ -517,7 +368,22 @@ async function persistCurrentWebDraft(
   if (fileState.isSaving || fileState.isLoading) return false;
 
   const docStore = useDocumentStore.getState();
-  if (!docStore.isDirty) return false;
+  if (
+    !docStore.isDirty ||
+    documentReadBlocked() ||
+    layerPreviewActive() ||
+    (!options?.force && isBackgroundAutosaveBlockedByEdit())
+  )
+    return false;
+  const target = documentTarget();
+  const paint = paintGeneration;
+  const backgroundRead = options?.force
+    ? undefined
+    : () =>
+        paint === paintGeneration &&
+        committedSnapshotCurrent(target) &&
+        !isBackgroundAutosaveBlockedByEdit() &&
+        useDocumentStore.getState().layers === docStore.layers;
   if (!options?.force && !useSettingsStore.getState().general.enableContinuousWebDraftAutosave) {
     return false;
   }
@@ -533,9 +399,11 @@ async function persistCurrentWebDraft(
     const { snapshot, metrics } = await buildProjectDataSnapshotV2({
       includeThumbnail: false,
       includeFlattenedImage: false,
+      backgroundRead,
       forceRasterLayerExport: options?.force === true,
     });
 
+    if (backgroundRead && !backgroundRead()) return false;
     const persistResult = await persistWebCanvasDraft({
       snapshot,
       sourceName: getDisplayNameFromPath(docStore.filePath),
@@ -560,6 +428,7 @@ async function persistCurrentWebDraft(
     }
     return true;
   } catch (error) {
+    if (error instanceof SnapshotSuperseded || (backgroundRead && !backgroundRead())) return false;
     const errorMessage = error instanceof Error ? error.message : String(error);
     set({ error: errorMessage });
     notifyWebDraftSaveIssue('corrupt-data');
@@ -568,67 +437,15 @@ async function persistCurrentWebDraft(
   }
 }
 
-async function loadProjectIntoDocument(
-  filePath: string,
-  options: OpenPathOptions,
-  set: (partial: Partial<FileState>) => void
-): Promise<boolean> {
-  const runtime = getRuntimeAdapterKind();
-  if (runtime !== 'tauri') {
-    const message = '[file] openPath is unavailable in web runtime';
-    set({ error: message });
-    return false;
-  }
-
-  return await enqueueDesktopPersistTask('load', async ({ markLoadFailure }) => {
-    set({ isLoading: true, loadingPhase: 'opening', error: null });
-
-    try {
-      set({ loadingPhase: 'decoding' });
-      const ipcStart = performance.now();
-      const projectData = await invoke<ProjectDataV2>('load_project_v2', { path: filePath });
-      const ipcTransferMs = performance.now() - ipcStart;
-      useDocumentStore.getState().reset();
-
-      if (projectData.benchmark?.sessionId) {
-        invoke('report_benchmark', {
-          sessionId: projectData.benchmark.sessionId,
-          phase: 'ipc_transfer',
-          durationMs: ipcTransferMs,
-        });
-      }
-      return await loadProjectDataIntoDocument(filePath, projectData, options, 'tauri', set);
-    } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
-      markLoadFailure(errorMessage);
-      set({ isLoading: false, loadingPhase: null, error: errorMessage });
-      if (!options.suppressErrorLog) {
-        console.error('Open failed:', error);
-      }
-
-      if (options.trackRecent) {
-        try {
-          const stillExists = await exists(filePath);
-          if (!stillExists) {
-            useSettingsStore.getState().removeRecentFile(filePath);
-          }
-        } catch {
-          // Keep recent entry when file existence cannot be verified.
-        }
-      }
-
-      return false;
-    }
-  });
-}
-
+const loadProjectIntoDocument = createDesktopSwitch(reserveOpen, loadProjectDataIntoDocument);
 async function loadWorkspacePayloadIntoDocument(
   payload: {
     sourceFilePath: string | null;
     sourceFormatHint: ProjectFormat | null;
     project: ProjectDataV2;
   },
-  set: (partial: Partial<FileState>) => void
+  set: (partial: Partial<FileState>) => void,
+  restoreUndo?: Awaited<ReturnType<typeof prepareClearUndo>>
 ): Promise<boolean> {
   const descriptor = createWorkspaceDocumentDescriptor(payload);
   return await loadProjectDataIntoDocument(
@@ -645,10 +462,15 @@ async function loadWorkspacePayloadIntoDocument(
       fileFormatOverride: descriptor.fileFormat,
     },
     'tauri',
-    set
+    set,
+    undefined,
+    restoreUndo
   );
 }
 
+export const rebuildFromCheckpoint = createDeviceRecovery((payload, undo) =>
+  loadWorkspacePayloadIntoDocument(payload, useFileStore.setState, undo)
+);
 async function saveProjectToTarget(
   targetPath: string,
   targetFormat: FileFormat,
@@ -667,8 +489,14 @@ async function saveProjectToTarget(
     try {
       const includeThumbnail = options.includeThumbnail ?? targetFormat === 'ora';
       const includeFlattenedImage = options.includeFlattenedImage ?? targetFormat === 'psd';
+      const preparingEpoch = getDocumentSessionEpoch();
       await prepareCanvasSnapshot();
+      if (preparingEpoch !== getDocumentSessionEpoch())
+        throw Error('[file] Document changed during preparation');
+      if (documentReadBlocked() || layerPreviewActive())
+        throw Error('[file] Layer edit in progress');
       const preSaveEpoch = getDocumentSessionEpoch();
+      const saveOrigin = documentTarget();
       const preSaveDoc = useDocumentStore.getState();
       const preSaveVersions = captureRasterLayerContentVersions(preSaveDoc.layers);
       const capturedMetadataKey = computeDesktopMetadataKey(
@@ -694,6 +522,11 @@ async function saveProjectToTarget(
         forceRasterLayerExport: runtime === 'tauri',
       });
 
+      const verifySnapshot = () => {
+        if (!committedSnapshotCurrent(saveOrigin) || layerPreviewActive())
+          throw Error('[file] Snapshot changed during encoding');
+      };
+      verifySnapshot();
       let workspaceSynced: boolean | undefined;
       if (runtime === 'tauri') {
         const v2Result = await saveDesktopProjectWithRawFallback({
@@ -704,14 +537,18 @@ async function saveProjectToTarget(
             workspaceCheckpoint: createManualSaveWorkspaceCheckpoint(targetPath, targetFormat),
           },
           useRaw: wantsRawSave,
-          buildJsonFallbackProject: async () =>
-            (
+          buildJsonFallbackProject: async () => {
+            verifySnapshot();
+            const fallback = (
               await buildProjectDataSnapshotV2({
                 includeThumbnail,
                 includeFlattenedImage,
                 forceRasterLayerExport: true,
               })
-            ).snapshot,
+            ).snapshot;
+            verifySnapshot();
+            return fallback;
+          },
         });
         if (!v2Result.success) {
           const message = v2Result.error || t('fileStore.error.unknownSaveError');
@@ -721,17 +558,22 @@ async function saveProjectToTarget(
         workspaceSynced = v2Result.workspaceSynced;
       } else {
         const bytes = await saveProjectToBytes(targetFormat as ProjectFormat, projectDataV2);
+        verifySnapshot();
         await writeFile(targetPath, bytes);
       }
 
+      if (preSaveEpoch !== getDocumentSessionEpoch()) {
+        set({ isSaving: false });
+        return { success: true };
+      }
       if (runtime === 'tauri') {
         setLastRecoverableCheckpointFingerprint(null);
         setLastCleanFileFingerprint(null);
-        if (workspaceSynced !== false) observedRecoveryId = null;
-        if (getDocumentSessionEpoch() !== preSaveEpoch) {
-          set({ isSaving: false });
-          return { success: true };
+        if (workspaceSynced !== false) {
+          observedRecoveryId = null;
+          bindLayerCheckpoint(null);
         }
+
         const changed = hasDesktopDocumentDrifted({
           capturedEpoch: preSaveEpoch,
           capturedMetadataKey,
@@ -754,6 +596,12 @@ async function saveProjectToTarget(
         }));
         if (getDocumentSessionEpoch() === preSaveEpoch) {
           setLastCleanFileFingerprint(cleanFingerprint);
+          if (workspaceSynced === false) {
+            const message = t('fileStore.error.recoveryPending');
+            set({ error: message });
+            useToastStore.getState().pushToast(message, { variant: 'error' });
+            retryBackgroundCheckpoint();
+          }
         }
         if (!preSaveDoc.filePath) {
           const tempAutosavePath = await getLegacyTempAutosavePath();
@@ -835,6 +683,8 @@ export const useFileStore = create<FileState>((set, get) => ({
       const files = await pickWebProjectFiles('.ora,.psd');
       const file = files[0];
       if (!file) return false;
+      const owns = reserveOpen(),
+        serial = openSerial;
 
       const openOptions = normalizeOpenPathOptions({
         asUntitled: false,
@@ -845,8 +695,11 @@ export const useFileStore = create<FileState>((set, get) => ({
       set({ isLoading: true, loadingPhase: 'opening', error: null });
 
       try {
-        useDocumentStore.getState().reset();
         const projectData = await loadProjectFromFile(file);
+        if (!owns()) {
+          if (serial === openSerial) set({ isLoading: false, loadingPhase: null });
+          return false;
+        }
         return await loadProjectDataIntoDocument(file.name, projectData, openOptions, 'web', set);
       } catch (error) {
         const errorMessage = error instanceof Error ? error.message : String(error);
@@ -881,6 +734,39 @@ export const useFileStore = create<FileState>((set, get) => ({
       rememberAsLastSaved: true,
       clearUnsavedTemp: true,
     });
+  },
+  openSwitchDraft: async (id) => {
+    const origin = documentTarget();
+    const item = await readDraft(id);
+    if (!item || !committedSnapshotCurrent(origin)) return false;
+    return loadProjectIntoDocument(
+      'draft.ora',
+      normalizeOpenPathOptions({
+        asUntitled: true,
+        markDocumentDirty: true,
+        trackRecent: false,
+        rememberAsLastSaved: false,
+        clearUnsavedTemp: false,
+      }),
+      set,
+      item
+    );
+  },
+  openPreviousCopy: async () => {
+    const previous = parkedDocument();
+    if (!previous?.path || useDocumentStore.getState().isDirty) return false;
+    return loadProjectIntoDocument(
+      previous.path,
+      normalizeOpenPathOptions({
+        asUntitled: true,
+        markDocumentDirty: true,
+        trackRecent: false,
+        rememberAsLastSaved: false,
+        clearUnsavedTemp: false,
+      }),
+      set,
+      previous
+    );
   },
   openPath: async (path: string, options?: OpenPathOptions) => {
     const openOptions = normalizeOpenPathOptions(options);
@@ -919,7 +805,14 @@ export const useFileStore = create<FileState>((set, get) => ({
     useSettingsStore.getState().setRecentFiles(nextRecentFiles);
   },
 
-  runAutoSaveTick: async (trigger = 'unknown', force = false, requestedAt = performance.now()) => {
+  runAutoSaveTick: async (
+    trigger = 'unknown',
+    force = false,
+    requestedAt = performance.now(),
+    recoveryEpoch?: number,
+    audit?: AutosaveAudit
+  ) => {
+    if (audit) delete audit.receipt;
     if (getRuntimeAdapterKind() === 'web') {
       return await enqueueWebDraftSave(
         {
@@ -936,7 +829,7 @@ export const useFileStore = create<FileState>((set, get) => ({
       if (useAppExitStore.getState().phase === 'saving') return false;
       if (isDesktopPersistBusy() || fileState.isSaving || fileState.isLoading) return false;
       if (
-        isBackgroundDesktopAutosaveBlockedByEdit() ||
+        isBackgroundAutosaveBlockedByEdit() ||
         (lastPaintInputAtMs > 0 && Date.now() - lastPaintInputAtMs < AUTOSAVE_INPUT_IDLE_MS)
       ) {
         return false;
@@ -948,12 +841,20 @@ export const useFileStore = create<FileState>((set, get) => ({
     return await enqueueDesktopPersistTask(
       taskKind,
       async () => {
+        if (documentReadBlocked() || layerPreviewActive()) return false;
+        if (
+          recoveryEpoch !== undefined &&
+          (recoveryEpoch !== getDocumentSessionEpoch() ||
+            get().isLoading ||
+            isBackgroundAutosaveBlockedByEdit())
+        )
+          return false;
         const currentFileState = get();
         if (!force) {
           if (useAppExitStore.getState().phase === 'saving') return false;
           if (currentFileState.isSaving || currentFileState.isLoading) return false;
           if (
-            isBackgroundDesktopAutosaveBlockedByEdit() ||
+            isBackgroundAutosaveBlockedByEdit() ||
             (lastPaintInputAtMs > 0 && Date.now() - lastPaintInputAtMs < AUTOSAVE_INPUT_IDLE_MS)
           ) {
             return false;
@@ -961,6 +862,7 @@ export const useFileStore = create<FileState>((set, get) => ({
           if (!useDocumentStore.getState().isDirty) return false;
         }
 
+        const captureEpoch = getDocumentSessionEpoch();
         const totalStart = requestedAt;
         const waitQueueMs = Math.max(0, performance.now() - totalStart);
         const requestId = nextDesktopWorkspaceRequestId();
@@ -973,6 +875,13 @@ export const useFileStore = create<FileState>((set, get) => ({
             prepareSnapshotMs = Math.max(0, performance.now() - prepareStart);
           }
 
+          if (
+            recoveryEpoch !== undefined &&
+            (recoveryEpoch !== getDocumentSessionEpoch() || isBackgroundAutosaveBlockedByEdit())
+          )
+            return false;
+          if (captureEpoch !== getDocumentSessionEpoch() || documentReadBlocked()) return false;
+          const checkpointTarget = documentTarget();
           const docStore = useDocumentStore.getState();
           const currentFingerprint = computeDesktopDocumentFingerprint(
             toDesktopDocumentFingerprintInput(docStore)
@@ -992,6 +901,7 @@ export const useFileStore = create<FileState>((set, get) => ({
               const start = performance.now();
               await invoke('dismiss_workspace_recovery', { checkpointId: observedRecoveryId });
               observedRecoveryId = null;
+              bindLayerCheckpoint(null);
               setLastRecoverableCheckpointFingerprint(null);
               ipcMs = performance.now() - start;
             }
@@ -1032,7 +942,7 @@ export const useFileStore = create<FileState>((set, get) => ({
 
           const captureResult = await buildDesktopWorkspaceSnapshot({
             force,
-            isBackgroundEditActive: isBackgroundDesktopAutosaveBlockedByEdit,
+            isBackgroundEditActive: isBackgroundAutosaveBlockedByEdit,
           });
           if (captureResult.status === 'aborted-by-edit') {
             return false;
@@ -1040,6 +950,7 @@ export const useFileStore = create<FileState>((set, get) => ({
 
           const { snapshot, captureMetrics, capturedFingerprint } = captureResult;
 
+          if (!committedSnapshotCurrent(checkpointTarget)) return false;
           const currentDocAfterCapture = useDocumentStore.getState();
           const outcome = await persistDesktopWorkspaceSnapshotWithMetrics(snapshot, 'autosave', {
             sourceFilePath: currentDocAfterCapture.filePath,
@@ -1054,6 +965,14 @@ export const useFileStore = create<FileState>((set, get) => ({
           if (outcome?.result?.recoverable !== true || !outcome.result.checkpointId) {
             throw new Error('[file] Workspace did not confirm a recoverable checkpoint');
           }
+          const receipt: NonNullable<AutosaveAudit['receipt']> = {
+            checkpointId: outcome.result.checkpointId,
+            target: checkpointTarget,
+            persistedAt: Math.round(performance.now() * 1000),
+            binding: 'unconfirmed',
+          };
+          if (audit) audit.receipt = receipt;
+          if (captureEpoch !== getDocumentSessionEpoch()) return false;
           observedRecoveryId = outcome.result.checkpointId;
           setLastRecoverableCheckpointFingerprint(null);
 
@@ -1087,16 +1006,28 @@ export const useFileStore = create<FileState>((set, get) => ({
             totalMs: Math.max(0, performance.now() - totalStart),
           };
           await recordDesktopWorkspaceSaveMetrics(metrics);
-          if (!hasDesktopDocumentDrifted(captureResult)) {
+          if (captureEpoch !== getDocumentSessionEpoch()) return false;
+          if (
+            committedSnapshotCurrent(checkpointTarget) &&
+            !hasDesktopDocumentDrifted(captureResult)
+          ) {
             setLastRecoverableCheckpointFingerprint(capturedFingerprint);
+            bindLayerCheckpoint(outcome.result.checkpointId);
+            receipt.binding = 'current';
           } else if (force) {
             throw new Error('[file] Document changed while committing workspace recovery');
+          } else {
+            if (sameDocument(checkpointTarget) && !documentNeedsRecovery())
+              receipt.binding = 'superseded';
+            return false;
           }
           set({ error: null });
           return true;
         } catch (error) {
+          if (captureEpoch !== getDocumentSessionEpoch()) return false;
           const errorMessage = error instanceof Error ? error.message : String(error);
           set({ error: errorMessage });
+          if (!force && captureEpoch === getDocumentSessionEpoch()) retryBackgroundCheckpoint();
           console.error('[file] Desktop workspace autosave failed:', error);
           return false;
         }
@@ -1169,8 +1100,9 @@ export const useFileStore = create<FileState>((set, get) => ({
       const workspaceRecovery = await loadDesktopWorkspaceRecovery();
       if (workspaceRecovery) {
         observedRecoveryId = workspaceRecovery.checkpointId;
+        const restoreUndo = await prepareRecoveryHistory(workspaceRecovery);
         return await enqueueDesktopPersistTask('load', async () =>
-          loadWorkspacePayloadIntoDocument(workspaceRecovery, set)
+          loadWorkspacePayloadIntoDocument(workspaceRecovery, set, restoreUndo)
         );
       }
     } catch (error) {
@@ -1249,6 +1181,7 @@ export const useFileStore = create<FileState>((set, get) => ({
         return await loadWorkspacePayloadIntoDocument(payload, set);
       } catch (error) {
         const errorMessage = error instanceof Error ? error.message : String(error);
+        useToastStore.getState().pushToast(errorMessage, { variant: 'error' });
         markLoadFailure(errorMessage);
         set({ isLoading: false, loadingPhase: null, error: errorMessage });
         console.error('[file] Failed to open workspace checkpoint', error);
@@ -1259,6 +1192,7 @@ export const useFileStore = create<FileState>((set, get) => ({
 
   setWebDraftStrokeActive: (active) => {
     const shouldMarkPaintInput = active || webDraftStrokeActive;
+    if (active) paintGeneration++;
     webDraftStrokeActive = active;
     notePaintStrokeActive(active);
     if (shouldMarkPaintInput) lastPaintInputAtMs = Date.now();
@@ -1272,12 +1206,13 @@ export const useFileStore = create<FileState>((set, get) => ({
   reset: () => {
     lastWebDraftSaveAt = 0;
     lastPaintInputAtMs = 0;
-    lastWebDraftToast = null;
+    resetDraftNotifications();
     webDraftStrokeActive = false;
     clearWebDraftLayerExportCache();
     resetWebDraftSaveQueue();
     resetDesktopWorkspaceStateForTests();
     observedRecoveryId = null;
+    bindLayerCheckpoint(null);
     resetDesktopWorkspaceMetricsForTests();
     resetDesktopPersistenceQueueForTests();
     resetDesktopWorkspaceCheckpointTransportForTests();
@@ -1290,3 +1225,18 @@ export const useFileStore = create<FileState>((set, get) => ({
     });
   },
 }));
+
+registerRecoveryCheckpoint(
+  async () => {
+    if (getRuntimeAdapterKind() !== 'tauri') return true;
+    return useFileStore
+      .getState()
+      .runAutoSaveTick('idle', true, performance.now(), getDocumentSessionEpoch());
+  },
+  () => {
+    if (useDocumentStore.getState().isDirty)
+      useToastStore
+        .getState()
+        .pushToast(t('appExit.checkpointFailed'), { variant: 'error', durationMs: 0 });
+  }
+);

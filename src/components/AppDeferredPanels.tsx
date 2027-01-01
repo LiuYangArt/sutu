@@ -49,7 +49,7 @@ interface AppDeferredPanelsProps {
   setShowArtboardNewCanvasPanel: (value: boolean | ((previous: boolean) => boolean)) => void;
   showDebugPanel: boolean;
   setShowDebugPanel: (value: boolean | ((previous: boolean) => boolean)) => void;
-  resizeCanvas: (options: ResizeCanvasOptions) => void;
+  resizeCanvas: (options: ResizeCanvasOptions) => void | Promise<boolean>;
   saveCurrentDocument: () => Promise<boolean>;
   docDefaults: { width: number; height: number };
   artboardCanvasDefaults: { width: number; height: number };
@@ -107,9 +107,12 @@ export function AppDeferredPanels({
             isOpen={showCanvasSizePanel}
             prefill={canvasSizePrefill}
             onClose={() => setShowCanvasSizePanel(false)}
-            onApply={(options) => {
-              resizeCanvas(options);
-              setShowCanvasSizePanel(false);
+            onApply={async (options) => {
+              try {
+                if ((await resizeCanvas(options)) !== false) setShowCanvasSizePanel(false);
+              } catch (error) {
+                console.error('[CanvasSize] Resize failed', error);
+              }
             }}
           />
         </Suspense>

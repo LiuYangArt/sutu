@@ -62,77 +62,99 @@ describe('useLayerOperations handleMergeSelectedLayers', () => {
     vi.restoreAllMocks();
   });
 
-  it('merges selected layers into top target and records mergeLayers history', () => {
-    const layerBottom = createLayer('layer_bottom', 'Bottom');
-    const layerTop = createLayer('layer_top', 'Top');
+  it.each([false, true])(
+    'publishes the merged top target atomically (history failure=%s)',
+    (failure) => {
+      const layerBottom = createLayer('layer_bottom', 'Bottom');
+      const layerTop = createLayer('layer_top', 'Top');
 
-    useDocumentStore.setState({
-      layers: [layerBottom, layerTop],
-      activeLayerId: layerTop.id,
-      selectedLayerIds: [layerBottom.id, layerTop.id],
-      layerSelectionAnchorId: layerBottom.id,
-    });
-
-    const targetCtx = {
-      clearRect: vi.fn(),
-      drawImage: vi.fn(),
-    } as unknown as CanvasRenderingContext2D;
-
-    const mockRenderer = {
-      getLayerImageData: vi.fn((id: string) => {
-        if (id === layerBottom.id) return new ImageData(64, 64);
-        if (id === layerTop.id) return new ImageData(64, 64);
-        return null;
-      }),
-      getLayer: vi.fn((id: string) => {
-        if (id === layerTop.id) {
-          return { id, canvas: document.createElement('canvas'), ctx: targetCtx };
-        }
-        if (id === layerBottom.id) {
-          return { id, canvas: document.createElement('canvas'), ctx: targetCtx };
-        }
-        return null;
-      }),
-      updateLayer: vi.fn(),
-      removeLayer: vi.fn(),
-      setLayerOrder: vi.fn(),
-      setLayerImageData: vi.fn(),
-      createLayer: vi.fn(),
-    } as unknown as LayerRenderer;
-
-    const compositeAndRender = vi.fn();
-    const markLayerDirty = vi.fn();
-    const onBeforeCanvasMutation = vi.fn();
-
-    const { result } = renderHook(() =>
-      useLayerOperations({
-        layerRendererRef: { current: mockRenderer },
-        activeLayerId: layerTop.id,
+      useDocumentStore.setState({
         layers: [layerBottom, layerTop],
-        width: 64,
-        height: 64,
-        compositeAndRender,
-        markLayerDirty,
-        onBeforeCanvasMutation,
-      })
-    );
+        activeLayerId: layerTop.id,
+        selectedLayerIds: [layerBottom.id, layerTop.id],
+        layerSelectionAnchorId: layerBottom.id,
+      });
 
-    act(() => {
-      result.current.handleMergeSelectedLayers([layerBottom.id, layerTop.id]);
-    });
+      const targetCtx = {
+        clearRect: vi.fn(),
+        drawImage: vi.fn(),
+      } as unknown as CanvasRenderingContext2D;
 
-    expect(mockRenderer.removeLayer).toHaveBeenCalledWith(layerBottom.id);
-    expect(mockRenderer.updateLayer).toHaveBeenCalledWith(layerTop.id, {
-      blendMode: 'normal',
-      opacity: 100,
-    });
-    expect(useDocumentStore.getState().layers.map((layer) => layer.id)).toEqual([layerTop.id]);
-    expect(useDocumentStore.getState().selectedLayerIds).toEqual([layerTop.id]);
-    const undoStack = useHistoryStore.getState().undoStack;
-    expect(undoStack[undoStack.length - 1]?.type).toBe('mergeLayers');
-    expect(compositeAndRender).toHaveBeenCalledTimes(1);
-    expect(onBeforeCanvasMutation).toHaveBeenCalledTimes(1);
-  });
+      const mockRenderer = {
+        getLayerImageData: vi.fn((id: string) => {
+          if (id === layerBottom.id) return new ImageData(64, 64);
+          if (id === layerTop.id) return new ImageData(64, 64);
+          return null;
+        }),
+        getLayer: vi.fn((id: string) => {
+          if (id === layerTop.id) {
+            return { id, canvas: document.createElement('canvas'), ctx: targetCtx };
+          }
+          if (id === layerBottom.id) {
+            return { id, canvas: document.createElement('canvas'), ctx: targetCtx };
+          }
+          return null;
+        }),
+        updateLayer: vi.fn(),
+        removeLayer: vi.fn(),
+        setLayerOrder: vi.fn(),
+        setLayerImageData: vi.fn(),
+        createLayer: vi.fn(),
+      } as unknown as LayerRenderer;
+
+      const compositeAndRender = vi.fn();
+      const markLayerDirty = vi.fn();
+      const onBeforeCanvasMutation = vi.fn();
+
+      const { result } = renderHook(() =>
+        useLayerOperations({
+          layerRendererRef: { current: mockRenderer },
+          activeLayerId: layerTop.id,
+          layers: [layerBottom, layerTop],
+          width: 64,
+          height: 64,
+          compositeAndRender,
+          markLayerDirty,
+          onBeforeCanvasMutation,
+        })
+      );
+
+      if (failure) {
+        vi.spyOn(useHistoryStore.getState(), 'pushPreparedMerge').mockImplementation(() => {
+          throw Error('INJECTED_HISTORY');
+        });
+        expect(() =>
+          act(() => {
+            result.current.handleMergeSelectedLayers([layerBottom.id, layerTop.id]);
+          })
+        ).toThrow('INJECTED_HISTORY');
+        expect(useDocumentStore.getState().layers).toEqual([layerBottom, layerTop]);
+        expect(useHistoryStore.getState().undoStack).toHaveLength(0);
+        expect(mockRenderer.setLayerOrder).toHaveBeenLastCalledWith([layerBottom.id, layerTop.id]);
+        expect(mockRenderer.setLayerImageData).toHaveBeenCalledWith(
+          layerBottom.id,
+          expect.any(ImageData)
+        );
+        expect(useDocumentStore.getState().isDirty).toBe(false);
+        return;
+      }
+      act(() => {
+        result.current.handleMergeSelectedLayers([layerBottom.id, layerTop.id]);
+      });
+
+      expect(mockRenderer.removeLayer).toHaveBeenCalledWith(layerBottom.id);
+      expect(mockRenderer.updateLayer).toHaveBeenCalledWith(layerTop.id, {
+        blendMode: 'normal',
+        opacity: 100,
+      });
+      expect(useDocumentStore.getState().layers.map((layer) => layer.id)).toEqual([layerTop.id]);
+      expect(useDocumentStore.getState().selectedLayerIds).toEqual([layerTop.id]);
+      const undoStack = useHistoryStore.getState().undoStack;
+      expect(undoStack[undoStack.length - 1]?.type).toBe('mergeLayers');
+      expect(compositeAndRender).toHaveBeenCalledTimes(1);
+      expect(onBeforeCanvasMutation).toHaveBeenCalledTimes(1);
+    }
+  );
 
   it('merges a single selected layer down into the adjacent lower layer', () => {
     const layerBottom = createLayer('layer_bottom', 'Bottom');

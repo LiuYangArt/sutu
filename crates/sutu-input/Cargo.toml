@@ -1,0 +1,21 @@
+[package]
+name = "sutu-input"
+version = "0.1.0"
+edition = "2021"
+publish = false
+rust-version = "1.75"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+serde_json = "1"
+
+[target.'cfg(windows)'.dependencies]
+tracing = "0.1"
+windows = { version = "0.56", features = ["Win32_System_SystemInformation","Win32_System_Performance","Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging"] }
+wintab_lite = { version = "1.0.1", features = ["libloading"] }
+libloading = "0.8"
+
+[target.'cfg(target_os="macos")'.dependencies]
+libc = "0.2"

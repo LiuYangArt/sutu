@@ -1,7 +1,9 @@
+import { inputBlocked } from '@/document/transactions';
+import { publishSelection } from '@/document/selectionWrite';
 import { useEffect, useRef, useState, useCallback, type MutableRefObject } from 'react';
 import { isShortcutEventConsumed } from '@/commands/runtime';
-import { useSelectionStore, didSelectionChange } from '@/stores/selection';
-import { useHistoryStore } from '@/stores/history';
+import { useSelectionStore } from '@/stores/selection';
+
 import { floatingEditSessionStore } from './floatingEdit/public';
 import { useShortcutStore } from '@/shortcuts/store';
 import { ToolType } from '@/stores/tool';
@@ -99,20 +101,15 @@ export function useKeyboardShortcuts({
 } {
   const [spacePressed, setSpacePressed] = useState(false);
   const spacePressedRef = useRef(false);
-  const pushSelection = useHistoryStore((s) => s.pushSelection);
+
   const recordSelectionChange = useCallback(
     (action: () => void, reason = 'selection-mutation'): void => {
-      const selStore = useSelectionStore.getState();
+      if (inputBlocked()) return;
       const skipSelectionHistory = floatingEditSessionStore.hasActive();
       onBeforeSelectionMutation?.(reason);
-      const before = selStore.createSnapshot();
-      action();
-      const after = selStore.createSnapshot();
-      if (!skipSelectionHistory && didSelectionChange(before, after)) {
-        pushSelection(before);
-      }
+      publishSelection(action, !skipSelectionHistory);
     },
-    [onBeforeSelectionMutation, pushSelection]
+    [onBeforeSelectionMutation]
   );
 
   const toggleSelectionShape = useCallback((): void => {

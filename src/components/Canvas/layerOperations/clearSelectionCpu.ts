@@ -119,5 +119,44 @@ export function prepareClear(mask: ImageData, width: number, height: number) {
       ctx.restore();
     }
   }
-  return { region, draw, binary, full: false };
+  return {
+    region,
+    draw,
+    binary,
+    full: false,
+    selected: (x: number, y: number) => data[offset(x, y)] === 255,
+  };
+}
+
+// Prepare changed binary tiles without touching the authoritative canvas.
+// For a solid selection a clear command needs no replacement buffer.
+export function stageBinaryTiles(
+  before: ImageData,
+  region: ClearRegion,
+  size: number,
+  selected: (x: number, y: number) => boolean
+) {
+  const tiles: { x: number; y: number; image: ImageData }[] = [];
+  for (const coord of clearTiles(region, size)) {
+    const x = Math.max(region.x, coord.x * size),
+      y = Math.max(region.y, coord.y * size);
+    const w = Math.min(region.x + region.width, (coord.x + 1) * size) - x;
+    const h = Math.min(region.y + region.height, (coord.y + 1) * size) - y;
+    let image: ImageData | undefined;
+    for (let j = 0; j < h; j++)
+      for (let i = 0; i < w; i++) {
+        if (!selected(x + i, y + j)) continue;
+        if (!image) {
+          image = new ImageData(w, h);
+          for (let row = 0; row < h; row++) {
+            const start = ((y - region.y + row) * region.width + x - region.x) * 4;
+            image.data.set(before.data.subarray(start, start + w * 4), row * w * 4);
+          }
+        }
+        const offset = (j * w + i) * 4;
+        image.data.fill(0, offset, offset + 4);
+      }
+    if (image) tiles.push({ x, y, image });
+  }
+  return tiles;
 }

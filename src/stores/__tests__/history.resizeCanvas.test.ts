@@ -47,7 +47,9 @@ describe('HistoryStore - resizeCanvas', () => {
     const entry = state.undoStack[0];
     expect(entry && entry.type).toBe('resizeCanvas');
     if (entry && entry.type === 'resizeCanvas') {
-      expect(entry.beforeLayers[0]?.imageData.data[0]).toBe(1);
+      const image = entry.beforeLayers[0]!.imageData;
+      if ('strips' in image) throw Error('Unexpected strip conversion');
+      expect(image.data[0]).toBe(1);
     }
   });
 });

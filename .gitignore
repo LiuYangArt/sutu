@@ -113,3 +113,5 @@ temp/
 .playwright-cli/
 .alma-snapshots
 .agent
+
+/apps/desktop/native/target/

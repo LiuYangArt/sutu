@@ -1,3 +1,4 @@
+import { BlendModeOptions } from '@/components/BlendModeOptions';
 import { useEffect, useRef, useState } from 'react';
 import { useStableScrollbarDrag } from '@/hooks/useStableScrollbarDrag';
 import {
@@ -9,7 +10,7 @@ import {
 import { usePanelStore } from '@/stores/panel';
 import { useToolStore } from '@/stores/tool';
 import { buildGradientPreviewCss } from '@/components/GradientEditor/utils';
-import { BLEND_MODE_MENU_ITEMS, getBlendModeLabelKey } from '@/utils/blendModeMenu';
+import { getBlendModeLabelKey } from '@/utils/blendModeMenu';
 import { useI18n } from '@/i18n';
 import { getGradientPresetDisplayName } from '@/components/GradientEditor/presetI18n';
 import { useStableRangeInput } from '@/hooks/useStableRangeInput';
@@ -194,28 +195,13 @@ export function GradientToolbar(): JSX.Element {
               ref={blendDropdownScroll.containerRef}
               {...blendDropdownScroll.events}
             >
-              {BLEND_MODE_MENU_ITEMS.map((item) => {
-                if (item.kind === 'separator') {
-                  return <div key={item.key} className="blend-mode-divider" aria-hidden />;
-                }
-
-                const isActive = item.value === settings.blendMode;
-                return (
-                  <button
-                    key={item.value}
-                    type="button"
-                    role="option"
-                    aria-selected={isActive}
-                    className={`blend-mode-option ${isActive ? 'active' : ''}`}
-                    onClick={() => {
-                      setBlendMode(item.value);
-                      setBlendMenuOpen(false);
-                    }}
-                  >
-                    {t(item.labelKey)}
-                  </button>
-                );
-              })}
+              <BlendModeOptions
+                active={settings.blendMode}
+                choose={(mode) => {
+                  setBlendMode(mode);
+                  setBlendMenuOpen(false);
+                }}
+              />
             </div>
           )}
         </div>

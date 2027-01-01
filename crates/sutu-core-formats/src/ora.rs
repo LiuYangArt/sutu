@@ -344,13 +344,10 @@ pub(crate) fn looks_like_ora(bytes: &[u8]) -> bool {
     };
 
     let mut mimetype = String::new();
-    match archive.by_name("mimetype") {
-        Ok(mut entry) => {
-            if entry.read_to_string(&mut mimetype).is_ok() && mimetype.trim() == ORA_MIMETYPE {
-                return true;
-            }
+    if let Ok(mut entry) = archive.by_name("mimetype") {
+        if entry.read_to_string(&mut mimetype).is_ok() && mimetype.trim() == ORA_MIMETYPE {
+            return true;
         }
-        Err(_) => {}
     }
 
     let has_stack_xml = archive.by_name("stack.xml").is_ok();
@@ -374,6 +371,12 @@ pub(crate) fn save_ora_project_to_bytes(project: &ProjectDataCore) -> Result<Vec
     zip.write_all(ORA_MIMETYPE.as_bytes())
         .map_err(|err| CoreError::encode_failed(format!("Failed to write ORA mimetype: {err}")))?;
 
+    if let Some(icc) = crate::icc::profile(project)? {
+        zip.start_file("sutu/source.icc", options_stored)
+            .map_err(|e| CoreError::encode_failed(e.to_string()))?;
+        zip.write_all(&icc)
+            .map_err(|e| CoreError::encode_failed(e.to_string()))?;
+    }
     let stack_xml = generate_stack_xml(project)?;
     zip.start_file("stack.xml", options_deflate)
         .map_err(|err| {
@@ -439,6 +442,17 @@ pub(crate) fn load_ora_project_from_bytes(
         )));
     }
 
+    let metadata = match archive.by_name("sutu/source.icc") {
+        Ok(file) => {
+            let mut icc = Vec::new();
+            file.take(crate::icc::LIMIT as u64 + 1)
+                .read_to_end(&mut icc)
+                .map_err(|e| CoreError::invalid_file(e.to_string()))?;
+            Some(crate::icc::metadata(&icc)?)
+        }
+        Err(zip::result::ZipError::FileNotFound) => None,
+        Err(e) => return Err(CoreError::invalid_file(e.to_string())),
+    };
     let mut stack_xml = Vec::new();
     archive
         .by_name("stack.xml")
@@ -529,6 +543,7 @@ pub(crate) fn load_ora_project_from_bytes(
     let layer_count = layers.len();
 
     Ok(ProjectDataCore {
+        metadata,
         width,
         height,
         dpi: 72,

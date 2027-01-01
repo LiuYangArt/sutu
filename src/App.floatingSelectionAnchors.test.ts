@@ -1,3 +1,9 @@
+import { afterEach } from 'vitest';
+afterEach(resetCanvasMutationGuardForTests);
+import {
+  registerCanvasMutationGuard,
+  resetCanvasMutationGuardForTests,
+} from '@/stores/canvasMutationGuard';
 import { describe, expect, it, vi } from 'vitest';
 import { withAppNewDocumentAnchor, withAppResizeCanvasAnchor } from './appFloatingSelectionAnchors';
 import type { ResizeCanvasOptions } from './stores/document';
@@ -23,24 +29,26 @@ const resizeOptions: ResizeCanvasOptions = {
 describe('app floating selection anchors', () => {
   it('anchors floating move before creating a new document', () => {
     const calls: string[] = [];
-    window.__canvasBeforeSelectionMutation = vi.fn(() => calls.push('anchor'));
+    const anchor = vi.fn((_reason: string) => calls.push('anchor'));
+    registerCanvasMutationGuard((_, reason) => anchor(reason));
     const create = vi.fn(() => calls.push('create'));
 
     withAppNewDocumentAnchor(create)(newDocument);
 
-    expect(window.__canvasBeforeSelectionMutation).toHaveBeenCalledWith('app-new-document');
+    expect(anchor).toHaveBeenCalledWith('app-new-document');
     expect(create).toHaveBeenCalledWith(newDocument);
     expect(calls).toEqual(['anchor', 'create']);
   });
 
   it('anchors floating move before app-level canvas resize', () => {
     const calls: string[] = [];
-    window.__canvasBeforeSelectionMutation = vi.fn(() => calls.push('anchor'));
+    const anchor = vi.fn((_reason: string) => calls.push('anchor'));
+    registerCanvasMutationGuard((_, reason) => anchor(reason));
     const resize = vi.fn(() => calls.push('resize'));
 
     withAppResizeCanvasAnchor(resize)(resizeOptions);
 
-    expect(window.__canvasBeforeSelectionMutation).toHaveBeenCalledWith('app-resize-canvas');
+    expect(anchor).toHaveBeenCalledWith('app-resize-canvas');
     expect(resize).toHaveBeenCalledWith(resizeOptions);
     expect(calls).toEqual(['anchor', 'resize']);
   });

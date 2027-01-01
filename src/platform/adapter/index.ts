@@ -20,14 +20,15 @@ export { BaseDirectory, type UnlistenFn };
 let cachedAdapter: typeof tauriPlatformAdapter | typeof webPlatformAdapter | null = null;
 
 export function getPlatformAdapter() {
-  const runtime = getRuntimeKind();
+  // The PoC only replaces native input and movement. Storage and dialogs stay web-managed.
+  const runtime = getRuntimeKind() === 'tauri' ? 'tauri' : 'web';
   if (cachedAdapter?.runtime === runtime) return cachedAdapter;
   cachedAdapter = runtime === 'tauri' ? tauriPlatformAdapter : webPlatformAdapter;
   return cachedAdapter;
 }
 
 export function getRuntimeAdapterKind(): 'web' | 'tauri' {
-  return getPlatformAdapter().runtime;
+  return getPlatformAdapter().runtime === 'tauri' ? 'tauri' : 'web';
 }
 
 export async function invoke<T>(

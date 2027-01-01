@@ -1,3 +1,10 @@
+import { publishSelection } from '@/document/selectionWrite';
+import {
+  observeInteraction,
+  inputBlocked,
+  documentTarget,
+  sameDocument,
+} from '@/document/transactions';
 import { trackSelectionCommit } from './layerOperations/canvasEditOrder';
 import { useCallback, useRef, useEffect, useState } from 'react';
 import {
@@ -103,6 +110,16 @@ export function useSelectionHandler({
   const hasDraggedRef = useRef(false);
   const startedOnSelectionRef = useRef(false);
 
+  const pointerOwner = useRef<number | null>(null);
+  useEffect(
+    () =>
+      observeInteraction('selection', () => {
+        const s = useSelectionStore.getState();
+        return pointerOwner.current !== null || s.isCreating || s.selectionMaskPending;
+      }),
+    []
+  );
+  const gestureOwner = useRef(documentTarget());
   const selectionHistoryBeforeRef = useRef<SelectionSnapshot | null>(null);
   const polygonalDragStartRef = useRef<SelectionPoint | null>(null);
   const isAltDragFreehandRef = useRef(false);
@@ -154,6 +171,7 @@ export function useSelectionHandler({
 
   const resetGestureRefs = useCallback(
     function resetGestureRefs(): void {
+      pointerOwner.current = null;
       resetLassoHoldTracking();
       selectionHistoryBeforeRef.current = null;
       isSelectingRef.current = false;
@@ -169,34 +187,37 @@ export function useSelectionHandler({
     [resetLassoHoldTracking]
   );
 
+  const cancelGesture = useCallback(() => {
+    const before = selectionHistoryBeforeRef.current;
+    const restore = before && sameDocument(gestureOwner.current);
+    resetGestureRefs();
+    if (restore) useSelectionStore.getState().applySnapshot(before);
+  }, [resetGestureRefs]);
   const captureBeforeIfNeeded = useCallback(
     function captureBeforeIfNeeded(): void {
       if (selectionHistoryBeforeRef.current) return;
       onBeforeSelectionMutation?.();
+      gestureOwner.current = documentTarget();
       selectionHistoryBeforeRef.current = useSelectionStore.getState().createSnapshot();
     },
     [onBeforeSelectionMutation]
   );
 
-  const finalizeHistoryIfChanged = useCallback(function finalizeHistoryIfChanged(): void {
+  const finishSelectionGesture = useCallback((action: () => void) => {
     const before = selectionHistoryBeforeRef.current;
-    if (!before) return;
-
-    const after = useSelectionStore.getState().createSnapshot();
-    if (didSelectionChange(before, after)) {
-      useHistoryStore.getState().pushSelection(before);
-    }
-
     selectionHistoryBeforeRef.current = null;
+    if (before && sameDocument(gestureOwner.current))
+      publishSelection(action, true, documentTarget(), undefined, before);
   }, []);
-
   const finalizeCommittedCreationMutation = useCallback(
     async (
       before: SelectionSnapshot,
       mode: SelectionMode,
       selectionMaskBuildId: number
     ): Promise<void> => {
+      const owner = gestureOwner.current;
       await waitForSelectionMaskBuild(selectionMaskBuildId);
+      if (!sameDocument(owner)) return;
 
       const settledState = useSelectionStore.getState();
       if (settledState.selectionMaskBuildId !== selectionMaskBuildId) {
@@ -221,7 +242,11 @@ export function useSelectionHandler({
         }
       }
 
-      useHistoryStore.getState().pushSelection(before);
+      if (
+        sameDocument(owner) &&
+        useSelectionStore.getState().selectionMaskBuildId === selectionMaskBuildId
+      )
+        useHistoryStore.getState().pushSelection(before);
     },
     [onSelectionCommitted]
   );
@@ -236,6 +261,10 @@ export function useSelectionHandler({
       const isCreatingSelection = isSelectingRef.current || state.isCreating;
       if (!isCreatingSelection) return false;
 
+      if (selectionHistoryBeforeRef.current && !sameDocument(gestureOwner.current)) {
+        resetGestureRefs();
+        return false;
+      }
       const pathSnapshot = path.map((point) => ({ ...point }));
       useSelectionStore.setState((selectionState) => ({
         ...selectionState,
@@ -254,19 +283,21 @@ export function useSelectionHandler({
       }
       setLassoMode(isPurePolygonalRef.current ? 'polygonal' : 'freehand');
       let commitPromise: Promise<void> | null = null;
+      const directHistory = before && !onSelectionCommitted ? before : undefined;
       const selectionMaskBuildId = skysphereSelectionContext?.enabled
         ? commitSkysphereCreationPath({
             path: pathSnapshot,
             mode,
             context: skysphereSelectionContext,
+            historyBefore: directHistory,
           })
         : (() => {
             const featherRadiusPx = useSettingsStore.getState().general.selectionFeatherRadiusPx;
-            commitPromise = commitSelection(width, height, featherRadiusPx);
+            commitPromise = commitSelection(width, height, featherRadiusPx, directHistory);
             return useSelectionStore.getState().selectionMaskBuildId;
           })();
       selectionHistoryBeforeRef.current = null;
-      if (before) {
+      if (before && !directHistory) {
         trackSelectionCommit(
           selectionMaskBuildId,
           finalizeCommittedCreationMutation(before, mode, selectionMaskBuildId)
@@ -288,6 +319,7 @@ export function useSelectionHandler({
     [
       commitSelection,
       finalizeCommittedCreationMutation,
+      onSelectionCommitted,
       isLassoSplineEditing,
       onSelectionCommitStart,
       resetGestureRefs,
@@ -550,7 +582,7 @@ export function useSelectionHandler({
         return;
       }
       if (e.code === 'Escape') {
-        resetGestureRefs();
+        cancelGesture();
         return;
       }
 
@@ -626,6 +658,7 @@ export function useSelectionHandler({
     };
 
     const handleBlur = () => {
+      if (pointerOwner.current !== null) cancelGesture();
       // Reset modifiers when native menu focus consumes the matching keyup.
       resetModifierState();
     };
@@ -644,7 +677,7 @@ export function useSelectionHandler({
     commitCreationIfNeeded,
     isLassoCreationActive,
     isLassoSplineEditing,
-    resetGestureRefs,
+    cancelGesture,
     resetModifierState,
   ]);
 
@@ -670,6 +703,12 @@ export function useSelectionHandler({
       if (!isSelectionToolActive) return false;
       if (isLassoSplineEditing()) return true;
 
+      if (
+        inputBlocked('selection') ||
+        (pointerOwner.current !== null && pointerOwner.current !== e.pointerId)
+      )
+        return true;
+      pointerOwner.current = e.pointerId;
       isMouseDownRef.current = true;
       const isAltPressed = e.altKey;
       const isShiftPressed = e.shiftKey;
@@ -753,9 +792,11 @@ export function useSelectionHandler({
 
   const handleSelectionPointerMove = useCallback(
     (canvasX: number, canvasY: number, e: PointerEvent | React.PointerEvent): void => {
-      if (isLassoSplineEditing()) {
+      if (
+        isLassoSplineEditing() ||
+        (pointerOwner.current !== null && pointerOwner.current !== e.pointerId)
+      )
         return;
-      }
       const point = createSelectionPoint(canvasX, canvasY);
       if (isMoving) {
         hasDraggedRef.current = true; // Mark that actual drag happened
@@ -853,6 +894,12 @@ export function useSelectionHandler({
         pointerId: number;
       }
     ): void => {
+      if (_completion && pointerOwner.current !== _completion.pointerId) return;
+      pointerOwner.current = null;
+      if (_completion && _completion.reason !== 'pointerup') {
+        cancelGesture();
+        return;
+      }
       isMouseDownRef.current = false;
       isAltDragFreehandRef.current = false;
       if (isLassoSplineEditing()) {
@@ -862,11 +909,9 @@ export function useSelectionHandler({
         const { width, height } = useDocumentStore.getState();
         if (!hasDraggedRef.current) {
           captureBeforeIfNeeded();
-          deselectAll();
-          finalizeHistoryIfChanged();
+          finishSelectionGesture(deselectAll);
         } else {
-          commitMove(width, height);
-          finalizeHistoryIfChanged();
+          finishSelectionGesture(() => commitMove(width, height));
         }
         hasDraggedRef.current = false;
         startedOnSelectionRef.current = false;
@@ -874,8 +919,7 @@ export function useSelectionHandler({
       }
       if (startedOnSelectionRef.current && !hasDraggedRef.current) {
         captureBeforeIfNeeded();
-        deselectAll();
-        finalizeHistoryIfChanged();
+        finishSelectionGesture(deselectAll);
         hasDraggedRef.current = false;
         startedOnSelectionRef.current = false;
         return;
@@ -903,10 +947,11 @@ export function useSelectionHandler({
       isLassoSplineEditing,
       isMoving,
       addCreationPoint,
+      cancelGesture,
       commitMove,
       deselectAll,
       captureBeforeIfNeeded,
-      finalizeHistoryIfChanged,
+      finishSelectionGesture,
       commitCreationIfNeeded,
       trackLassoHoldPoint,
     ]

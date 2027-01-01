@@ -4,7 +4,7 @@
 //!
 //! This is the main library crate that exposes all modules for the Tauri backend.
 
-pub mod abr;
+pub use sutu_core_formats::abr;
 pub mod app_meta;
 pub mod bench;
 pub mod benchmark;
@@ -13,6 +13,7 @@ pub mod brush;
 pub mod commands;
 pub mod core;
 pub mod file;
+mod icc_export;
 pub mod input;
 pub mod pattern;
 pub mod workspace;
@@ -224,6 +225,9 @@ pub fn run() {
             build_not_found()
         })
         .invoke_handler(tauri::generate_handler![
+            icc_export::encode_display_p3,
+            commands::fixture_exchange,
+            commands::v2_monotonic_us,
             commands::init_tablet,
             commands::switch_tablet_backend,
             commands::start_tablet,
@@ -250,6 +254,8 @@ pub fn run() {
             commands::save_workspace_checkpoint,
             commands::save_workspace_checkpoint_raw,
             commands::load_workspace_recovery,
+            commands::append_layer_revision,
+            commands::load_clear_undo,
             commands::dismiss_workspace_recovery,
             commands::list_workspace_checkpoints,
             commands::load_workspace_checkpoint,
@@ -354,4 +360,15 @@ pub fn run() {
             );
         }
     });
+}
+
+pub(crate) fn data_root() -> Option<std::path::PathBuf> {
+    #[cfg(feature = "phase0-probe")]
+    {
+        std::env::var_os("SUTU_TEST_DATA_DIR").map(std::path::PathBuf::from)
+    }
+    #[cfg(not(feature = "phase0-probe"))]
+    {
+        dirs::data_dir()
+    }
 }

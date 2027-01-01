@@ -1,3 +1,5 @@
+let releaseSurface: (() => void) | undefined;
+import { surfaceActions } from '@/document/surfaceActions';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { AIGeneratorPanel } from './AIGeneratorPanel';
@@ -15,7 +17,6 @@ import {
 type TestWindow = Window & {
   __loadLayerImages?: (layersData: unknown[]) => Promise<void>;
   __getFlattenedImage?: unknown;
-  __canvasResize?: unknown;
 };
 
 const aiClientMocks = vi.hoisted(() => ({
@@ -224,12 +225,12 @@ describe('AIGeneratorPanel', () => {
     }));
     testWindow.__loadLayerImages = undefined;
     testWindow.__getFlattenedImage = undefined;
-    testWindow.__canvasResize = undefined;
+    releaseSurface?.();
   });
 
   it('calls canvas resize when Smart Ratio is clicked', () => {
     const resizeSpy = vi.fn();
-    (window as Window & { __canvasResize?: typeof resizeSpy }).__canvasResize = resizeSpy;
+    releaseSurface = surfaceActions.register({ resize: resizeSpy, clear: vi.fn() });
 
     render(<AIGeneratorPanel />);
 

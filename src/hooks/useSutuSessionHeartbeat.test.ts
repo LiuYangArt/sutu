@@ -12,8 +12,8 @@ vi.mock('@/artboard/persistence', () => ({
   touchSutuBoardSession,
 }));
 
-vi.mock('@/platform/adapter', () => ({
-  isTauriRuntime: vi.fn(() => true),
+vi.mock('@/platform/runtime', () => ({
+  getRuntimeCapabilities: () => ({ sessionHeartbeat: true }),
 }));
 
 import { useSutuSessionHeartbeat } from './useSutuSessionHeartbeat';

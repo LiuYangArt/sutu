@@ -45,6 +45,8 @@ export interface GpuStrokeCommitCoordinatorOptions {
 }
 
 export interface GpuStrokeCommitOptions {
+  isCurrent?: () => boolean;
+  onRecoveryRequired?: () => void;
   historyEntryId?: string | null;
   historyStore?: GpuStrokeHistoryStore | null;
   onHistoryEntriesEvicted?: (entryIds: readonly string[]) => void;
@@ -169,9 +171,30 @@ export class GpuStrokeCommitCoordinator {
   ): Promise<GpuStrokeCommitResult> {
     const historyEntryId = options.historyEntryId ?? null;
     const historyStore = options.historyStore ?? null;
-    let shouldFinalizeHistory = false;
+    let attempted = false;
+    const current = () => options.isCurrent?.() ?? true;
+    const check = () => {
+      if (!current()) throw Error('STALE_GPU_STROKE');
+    };
+    let dirty: GpuStrokeCommitResult['dirtyTiles'] = [];
+    let readback: CanvasRenderingContext2D | undefined;
+    const readDirty = async (id: string, targetCtx: CanvasRenderingContext2D) => {
+      const missing = new Set(dirty.map(({ x, y }) => x + ',' + y));
+      await this.gpuRenderer.readbackTilesToLayer({
+        layerId: id,
+        tiles: dirty,
+        targetCtx,
+        shouldAbort: () => !current(),
+        requireResident: () => true,
+        onTileWritten: ({ x, y }) => {
+          missing.delete(x + ',' + y);
+        },
+      });
+      check();
+      if (missing.size) throw Error('INCOMPLETE_STROKE_READBACK');
+    };
     let activeGpuHistory = Boolean(historyStore && historyEntryId);
-    let historyDiscarded = false;
+    let historyClosed = false;
     let scratchPrepared = false;
     let scratchCleared = false;
 
@@ -183,8 +206,8 @@ export class GpuStrokeCommitCoordinator {
     };
 
     const discardHistoryIfNeeded = () => {
-      if (!historyDiscarded && historyStore && historyEntryId) {
-        historyDiscarded = true;
+      if (!historyClosed && historyStore && historyEntryId) {
+        historyClosed = true;
         historyStore.discardStroke?.(historyEntryId);
       }
     };
@@ -193,6 +216,7 @@ export class GpuStrokeCommitCoordinator {
       const prepareStart = performance.now();
       const prepareResult = await this.prepareStrokeEndGpu();
       scratchPrepared = true;
+      check();
       const prepareMs = performance.now() - prepareStart;
 
       if (!layerId || !prepareResult.scratch || !hasDrawableDirtyRect(prepareResult.dirtyRect)) {
@@ -239,7 +263,14 @@ export class GpuStrokeCommitCoordinator {
           discardHistoryIfNeeded();
           historyStore.recordFallback?.();
           if (options.onHistoryFallbackToCpu) {
-            await options.onHistoryFallbackToCpu(layerId, historyEntryId, prepareResult.dirtyRect);
+            if (
+              (await options.onHistoryFallbackToCpu(
+                layerId,
+                historyEntryId,
+                prepareResult.dirtyRect
+              )) === false
+            )
+              throw Error('MISSING_STROKE_BACKUP');
           } else {
             console.warn(
               '[GpuStrokeCommitCoordinator] GPU history budget exceeded; committing stroke without GPU history capture',
@@ -257,6 +288,8 @@ export class GpuStrokeCommitCoordinator {
 
       const commitStart = performance.now();
       const compositeMode = normalizeCompositeMode(prepareResult.compositeMode);
+      check();
+      attempted = true;
       const dirtyTiles = this.gpuRenderer.commitStroke({
         layerId,
         scratchTexture: prepareResult.scratch.texture ?? null,
@@ -277,17 +310,15 @@ export class GpuStrokeCommitCoordinator {
             : undefined,
       });
       const commitMs = performance.now() - commitStart;
-      shouldFinalizeHistory = activeGpuHistory && dirtyTiles.length > 0;
+      dirty = dirtyTiles;
+      check();
 
       let readbackMs = 0;
       if (dirtyTiles.length > 0 && this.readbackMode === 'enabled') {
         const readbackStart = performance.now();
         const targetCtx = 'getReadbackCtx' in layer ? layer.getReadbackCtx() : layer.ctx;
-        await this.gpuRenderer.readbackTilesToLayer({
-          layerId,
-          tiles: dirtyTiles,
-          targetCtx,
-        });
+        readback = targetCtx;
+        await readDirty(layerId, targetCtx);
         readbackMs = performance.now() - readbackStart;
       } else if (dirtyTiles.length > 0) {
         this.metrics.readbackBypassedCount += 1;
@@ -306,13 +337,47 @@ export class GpuStrokeCommitCoordinator {
         },
       };
 
+      check();
+      if (activeGpuHistory && dirty.length && historyStore && historyEntryId) {
+        historyStore.finalizeStroke(historyEntryId);
+        historyClosed = true;
+      }
       this.recordCommitSample(result);
       return result;
+    } catch (error) {
+      if (attempted) {
+        let restored = false;
+        try {
+          if (
+            current() &&
+            layerId &&
+            activeGpuHistory &&
+            historyStore &&
+            historyEntryId &&
+            dirty.length
+          ) {
+            const backup = historyStore.applyActiveStroke(historyEntryId, 'undo');
+            if (backup?.layerId === layerId) {
+              const applied = this.gpuRenderer.applyHistoryTiles({ layerId, tiles: backup.tiles });
+              const coords = new Set(applied.map(({ x, y }) => x + ',' + y));
+              if (
+                applied.length === dirty.length &&
+                dirty.every(({ x, y }) => coords.has(x + ',' + y))
+              ) {
+                if (readback) await readDirty(layerId, readback);
+                restored = current();
+              }
+            }
+          }
+        } finally {
+          if (!restored) options.onRecoveryRequired?.();
+        }
+      }
+      throw error;
     } finally {
-      ensureScratchCleared();
-      if (shouldFinalizeHistory && historyStore && historyEntryId) {
-        historyStore.finalizeStroke(historyEntryId);
-      } else {
+      try {
+        ensureScratchCleared();
+      } finally {
         discardHistoryIfNeeded();
       }
     }

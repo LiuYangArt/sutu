@@ -1,0 +1,3 @@
+[build]
+# Preserve existing desktop and packaging paths after workspace consolidation.
+target-dir = "src-tauri/target"

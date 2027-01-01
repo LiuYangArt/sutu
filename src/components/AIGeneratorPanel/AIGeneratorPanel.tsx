@@ -464,7 +464,7 @@ export function AIGeneratorPanel(): JSX.Element {
     });
   };
 
-  const handleSmartRatio = () => {
+  const handleSmartRatio = async () => {
     if (!smartRatioPlan.changed) {
       pushToast(
         t('aiGenerator.toast.smartRatioAlreadyMatched', {
@@ -475,7 +475,7 @@ export function AIGeneratorPanel(): JSX.Element {
       return;
     }
     try {
-      useDocumentStore.getState().resizeCanvas({
+      const resized = await useDocumentStore.getState().resizeCanvas({
         width: smartRatioPlan.targetWidth,
         height: smartRatioPlan.targetHeight,
         anchor: 'center',
@@ -483,6 +483,7 @@ export function AIGeneratorPanel(): JSX.Element {
         extensionColor: docBackgroundFillColor,
         resampleMode: 'bilinear',
       });
+      if (!resized) throw Error('Resize rejected');
       pushToast(
         t('aiGenerator.toast.smartRatioResized', {
           from: `${docWidth}×${docHeight}`,

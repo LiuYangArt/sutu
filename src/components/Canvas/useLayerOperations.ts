@@ -1,14 +1,30 @@
+import { registerRescueSurface } from '@/document/cpuRescue';
+import { resizeSurface } from './layerOperations/surfaceTransaction';
+import { captureStrokeOwner } from './layerOperations/strokeWrite';
+import { registerStackActions } from '@/document/stackActions';
+import { editStack } from './layerOperations/stackTransaction';
+import { registerPlacement } from '@/document/patch';
+import { requestPlacement } from './layerOperations/placeImage';
+import { requestFill } from './layerOperations/fillLayer';
+import {
+  applyLayerBatch,
+  registerLayerBatch,
+  commitLayerProperties,
+} from '@/document/layerProperties';
+import { beginLayerEdit, setLayerPreview } from '@/document/layerRecovery';
+import { documentWriteActive, documentTarget, sameDocument } from '@/document/transactions';
+import { waitForCanvasEdits } from './layerOperations/canvasEditOrder';
+import type { WriteTarget } from '@/document/transactions';
 import { updateWhenLayerReady } from './canvasRuntime/gpuBackgroundSyncScheduler';
-import { useCallback, useRef } from 'react';
+import { useCallback, useRef, useEffect } from 'react';
 import { useSelectionStore } from '@/stores/selection';
 import { requestClear } from './layerOperations/clearSelectionRuntime';
 import { useDocumentStore, type Layer, type ResizeCanvasOptions } from '@/stores/document';
-import { createHistoryEntryId, type LayerPropsChange, useHistoryStore } from '@/stores/history';
+import { createHistoryEntryId, useHistoryStore } from '@/stores/history';
 import { isZeroLengthGradient, renderGradientToImageData } from '@/utils/gradientRenderer';
 import { useToastStore } from '@/stores/toast';
 import type {
   ApplyGradientToActiveLayerParams,
-  ApplyLayerPropsOptions,
   ApplySelectionAutoFillToActiveLayerParams,
   CapturedStrokeHistoryMeta,
   PendingStrokeHistory,
@@ -16,10 +32,7 @@ import type {
   UseLayerOperationsParams,
 } from './layerOperations/types';
 import {
-  clampNumber,
-  fillWithMask,
   resolveSelectionFillDirtyRect,
-  snapshotLayers,
   toPushStrokeParams,
   updateLayerThumbnailWithRenderer,
 } from './layerOperations/shared';
@@ -75,17 +88,17 @@ export function useLayerOperations({
     pushStroke,
     pushRemoveLayer,
     pushRemoveLayers,
-    pushMergeLayers,
-    pushLayerProps,
-    pushResizeCanvas,
+
     patchAddLayerImage,
     undo,
     redo,
   } = useHistoryStore();
 
   // Store beforeImage when stroke starts
+  const captureOwner = useRef<ReturnType<typeof captureStrokeOwner> | null>(null);
   const beforeImageRef = useRef<PendingStrokeHistory | null>(null);
   const copiedImageBlobRef = useRef<Blob | null>(null);
+  const previewTarget = useRef<ReturnType<typeof documentTarget> | null>(null);
   const blendModePreviewBaselineRef = useRef<Map<string, Layer['blendMode']> | null>(null);
 
   const pushCpuStrokeHistory = useCallback(
@@ -131,6 +144,10 @@ export function useLayerOperations({
       const renderer = layerRendererRef.current;
       if (!renderer || !activeLayerId) return;
 
+      const owner = captureStrokeOwner(layerRendererRef, activeLayerId);
+      captureOwner.current = owner;
+      beforeImageRef.current = null;
+      const valid = () => captureOwner.current === owner && owner.current();
       const expectedBytes = dirtyRect
         ? resolveGpuHistoryExpectedBytes(dirtyRect, width, height)
         : 0;
@@ -140,9 +157,11 @@ export function useLayerOperations({
               expectedBytes,
             })
           : null;
+      if (!valid()) return;
       if (gpuEntry?.snapshotMode === 'gpu') {
         if (captureCpuBackupForGpu) {
           await syncGpuLayerForHistory?.(activeLayerId);
+          if (!valid()) return;
           const imageData = renderer.getLayerImageData(activeLayerId);
           beforeImageRef.current = imageData
             ? {
@@ -167,6 +186,7 @@ export function useLayerOperations({
       }
 
       await syncGpuLayerForHistory?.(activeLayerId);
+      if (!valid()) return;
 
       const imageData = renderer.getLayerImageData(activeLayerId);
       if (imageData) {
@@ -195,18 +215,24 @@ export function useLayerOperations({
       const pending = beforeImageRef.current;
       if (!pending) return;
 
-      pushStroke({
-        ...toPushStrokeParams(pending),
-        selectionBefore: options?.selectionBefore,
-        selectionAfter: options?.selectionAfter,
-      });
+      const owner = captureOwner.current;
+      captureOwner.current = null;
       beforeImageRef.current = null;
-      setDocumentDirty(true);
+      owner?.publish(() => {
+        pushStroke({
+          ...toPushStrokeParams(pending),
+          selectionBefore: options?.selectionBefore,
+          selectionAfter: options?.selectionAfter,
+        });
+
+        setDocumentDirty(true);
+      });
     },
     [pushStroke, setDocumentDirty]
   );
 
   const discardCapturedStrokeHistory = useCallback(() => {
+    captureOwner.current = null;
     beforeImageRef.current = null;
   }, []);
 
@@ -231,6 +257,7 @@ export function useLayerOperations({
         return true;
       }
       await syncGpuLayerForHistory?.(layerId);
+      if (beforeImageRef.current !== pending || !captureOwner.current?.current()) return false;
       // Match the exact integer clip used by commitStroke, including canvas edges.
       const snapshotRegion = dirtyRect
         ? (computeTileDrawRegion({ originX: 0, originY: 0, width, height }, dirtyRect) ?? undefined)
@@ -254,7 +281,7 @@ export function useLayerOperations({
 
   const getCapturedStrokeHistoryMeta = useCallback((): CapturedStrokeHistoryMeta | null => {
     const pending = beforeImageRef.current;
-    if (!pending) return null;
+    if (!pending || !captureOwner.current?.current()) return null;
     return {
       layerId: pending.layerId,
       entryId: pending.entryId,
@@ -264,116 +291,111 @@ export function useLayerOperations({
 
   // Resize canvas with history support
   const handleResizeCanvas = useCallback(
-    (options: ResizeCanvasOptions) => {
-      void (async () => {
-        const renderer = layerRendererRef.current;
-        if (!renderer) return;
-
-        const docState = useDocumentStore.getState();
-        const beforeWidth = docState.width;
-        const beforeHeight = docState.height;
-
-        if (options.width === beforeWidth && options.height === beforeHeight) return;
-
-        await Promise.all(docState.layers.map((layer) => syncGpuLayerForHistory?.(layer.id)));
-
-        const beforeLayers = snapshotLayers(renderer, docState.layers);
-        if (!beforeLayers) return;
-
-        onBeforeCanvasMutation?.('resize-canvas');
-        pushResizeCanvas(beforeWidth, beforeHeight, beforeLayers);
-        useSelectionStore.getState().deselectAll();
-
-        renderer.resizeWithOptions(options);
-        const layerIds = docState.layers.map((layer) => layer.id);
-        useDocumentStore.setState({ width: options.width, height: options.height });
-        setDocumentDirty(true);
-        markLayerDirty(layerIds);
-        resizeGpuCanvasAndUploadLayers?.(options.width, options.height, layerIds);
-
-        for (const layer of docState.layers) {
-          updateThumbnailWithSize(layer.id, options.width, options.height);
-        }
-
-        compositeAndRender();
-      })();
-    },
+    (options: ResizeCanvasOptions) =>
+      resizeSurface(
+        {
+          layerRendererRef,
+          compositeAndRender,
+          markLayerDirty,
+          updateThumbnailWithSize,
+          onBeforeCanvasMutation,
+          syncGpuLayerForHistory,
+          hasPendingGpuCpuSyncTiles,
+          resizeGpuCanvasAndUploadLayers,
+        },
+        options
+      ),
     [
+      layerRendererRef,
       compositeAndRender,
       markLayerDirty,
-      layerRendererRef,
-      pushResizeCanvas,
       updateThumbnailWithSize,
       onBeforeCanvasMutation,
-      setDocumentDirty,
       syncGpuLayerForHistory,
+      hasPendingGpuCpuSyncTiles,
       resizeGpuCanvasAndUploadLayers,
     ]
   );
 
-  // Fill active layer with a color (Alt+Backspace shortcut)
-  const fillActiveLayer = useCallback(
-    (color: string) => {
-      if (!activeLayerId) return;
-      void (async () => {
-        await syncGpuLayerForHistory?.(activeLayerId);
-
-        const renderer = layerRendererRef.current;
-        if (!renderer) return;
-
-        // Check if layer is locked
-        const layerState = layers.find((l) => l.id === activeLayerId);
-        if (!layerState || layerState.locked) return;
-
-        const layer = renderer.getLayer(activeLayerId);
-        if (!layer) return;
-
-        onBeforeCanvasMutation?.();
-
-        // Capture before image for undo
-        const beforeImage = renderer.getLayerImageData(activeLayerId);
-        if (!beforeImage) return;
-
-        // Check for active selection
-        const { hasSelection, selectionMask } = useSelectionStore.getState();
-
-        const isSelectionFill = hasSelection && !!selectionMask;
-        if (isSelectionFill && selectionMask) {
-          fillWithMask(layer.ctx, selectionMask, color, width, height);
-        } else if (!hasSelection) {
-          // Only fill if NO selection. If hasSelection is true but no mask (shouldn't happen), do nothing safely
-          // Fill the entire layer
-          layer.ctx.fillStyle = color;
-          layer.ctx.fillRect(0, 0, width, height);
-        }
-
-        // Save to history
-        pushCpuStrokeHistory(
-          activeLayerId,
-          beforeImage,
-          createHistoryEntryId(isSelectionFill ? 'fill-selection' : 'fill-layer')
-        );
-        setDocumentDirty(true);
-
-        // Update thumbnail and re-render
-        markLayerDirty(activeLayerId);
-        updateThumbnail(activeLayerId);
-        compositeAndRender();
-      })();
-    },
+  useEffect(
+    () =>
+      registerStackActions((action) =>
+        editStack(
+          {
+            layerRendererRef,
+            clearRuntime,
+            hasPendingGpuCpuSyncTiles,
+            syncGpuLayerForHistory,
+            markLayerDirty,
+            compositeAndRender,
+            updateThumbnail,
+            onBeforeCanvasMutation,
+          },
+          action
+        )
+      ),
     [
-      activeLayerId,
-      layers,
-      width,
-      height,
-      pushCpuStrokeHistory,
+      layerRendererRef,
+      clearRuntime,
+      hasPendingGpuCpuSyncTiles,
+      syncGpuLayerForHistory,
       markLayerDirty,
+      compositeAndRender,
       updateThumbnail,
+      onBeforeCanvasMutation,
+    ]
+  );
+  // Fill active layer with a color (Alt+Backspace shortcut)
+  useEffect(
+    () =>
+      registerPlacement((p) =>
+        requestPlacement(
+          {
+            layerRendererRef,
+            clearRuntime,
+            hasPendingGpuCpuSyncTiles,
+            syncGpuLayerForHistory,
+            markLayerDirty,
+            compositeAndRender,
+            updateThumbnail,
+          },
+          p
+        )
+      ),
+    [
+      layerRendererRef,
+      clearRuntime,
+      hasPendingGpuCpuSyncTiles,
+      syncGpuLayerForHistory,
+      markLayerDirty,
+      compositeAndRender,
+      updateThumbnail,
+    ]
+  );
+  const fillActiveLayer = useCallback(
+    (color: string) =>
+      requestFill(
+        {
+          clearRuntime,
+          layerRendererRef,
+          markLayerDirty,
+          compositeAndRender,
+          syncGpuLayerForHistory,
+          hasPendingGpuCpuSyncTiles,
+          onBeforeCanvasMutation,
+          updateThumbnail,
+        },
+        color
+      ),
+    [
+      clearRuntime,
+      layerRendererRef,
+      markLayerDirty,
       compositeAndRender,
       syncGpuLayerForHistory,
-      layerRendererRef,
+      hasPendingGpuCpuSyncTiles,
       onBeforeCanvasMutation,
-      setDocumentDirty,
+      updateThumbnail,
     ]
   );
 
@@ -540,17 +562,20 @@ export function useLayerOperations({
     [layerRendererRef, hasPendingGpuCpuSyncTiles, updateThumbnail]
   );
   const handleClearSelection = useCallback(
-    () =>
-      requestClear({
-        layerRendererRef,
-        clearRuntime,
-        markLayerDirty,
-        compositeAndRender,
-        onBeforeCanvasMutation,
-        syncGpuLayerForHistory,
-        hasPendingGpuCpuSyncTiles,
-        updateThumbnail: updateHistoryThumbnail,
-      }),
+    (target?: Readonly<WriteTarget>) =>
+      requestClear(
+        {
+          layerRendererRef,
+          clearRuntime,
+          markLayerDirty,
+          compositeAndRender,
+          onBeforeCanvasMutation,
+          syncGpuLayerForHistory,
+          hasPendingGpuCpuSyncTiles,
+          updateThumbnail: updateHistoryThumbnail,
+        },
+        target
+      ),
     [
       layerRendererRef,
       clearRuntime,
@@ -563,6 +588,7 @@ export function useLayerOperations({
     ]
   );
   const { handleUndo, handleRedo, jumpToHistoryIndex } = useLayerHistoryNavigation({
+    resizeGpuCanvasAndUploadLayers,
     clearRuntime,
     hasPendingGpuCpuSyncTiles,
     undo,
@@ -586,6 +612,7 @@ export function useLayerOperations({
     handleImportImageFiles,
     handleDuplicateActiveLayer,
   } = useLayerAssetOperations({
+    hasPendingGpuCpuSyncTiles,
     activeLayerId,
     width,
     height,
@@ -615,195 +642,112 @@ export function useLayerOperations({
       setDocumentDirty,
       pushRemoveLayer,
       pushRemoveLayers,
-      pushMergeLayers,
+      syncGpuLayerForHistory,
+      hasPendingGpuCpuSyncTiles,
       pushToast,
     });
 
-  const applyLayerProps = useCallback(
-    (
-      layerIds: string[],
-      next: { opacity?: number; blendMode?: Layer['blendMode'] },
-      options: ApplyLayerPropsOptions = {}
-    ): LayerPropsChange[] => {
-      const {
-        pushHistory = true,
-        markDirty = true,
-        notifyBeforeCanvasMutation = pushHistory || markDirty,
-        render = true,
-        markLayerDirty: shouldMarkLayerDirty = true,
-      } = options;
-      const uniqueIds = Array.from(new Set(layerIds));
-      if (uniqueIds.length === 0) return [];
-
-      const changes: LayerPropsChange[] = [];
-      const currentLayers = useDocumentStore.getState().layers;
-      const currentLayerMap = new Map(currentLayers.map((layer) => [layer.id, layer] as const));
-
-      for (const layerId of uniqueIds) {
-        const layer = currentLayerMap.get(layerId);
-        if (!layer) continue;
-        const nextOpacity =
-          next.opacity === undefined ? layer.opacity : clampNumber(next.opacity, 0, 100);
-        const nextBlendMode = next.blendMode ?? layer.blendMode;
-
-        if (nextOpacity === layer.opacity && nextBlendMode === layer.blendMode) continue;
-
-        changes.push({
-          layerId,
-          beforeOpacity: layer.opacity,
-          beforeBlendMode: layer.blendMode,
-          afterOpacity: nextOpacity,
-          afterBlendMode: nextBlendMode,
-        });
-      }
-
-      if (changes.length === 0) return [];
-
-      if (notifyBeforeCanvasMutation) {
-        onBeforeCanvasMutation?.();
-      }
-
-      const changeMap = new Map(changes.map((change) => [change.layerId, change]));
-      useDocumentStore.setState((state) => ({
-        layers: state.layers.map((layer) => {
-          const change = changeMap.get(layer.id);
-          if (!change) return layer;
-          return {
-            ...layer,
-            opacity: change.afterOpacity,
-            blendMode: change.afterBlendMode,
-          };
-        }),
-        isDirty: markDirty ? true : state.isDirty,
-      }));
-
-      const renderer = layerRendererRef.current;
-      if (renderer) {
-        for (const change of changes) {
-          renderer.updateLayer(change.layerId, {
-            opacity: change.afterOpacity,
-            blendMode: change.afterBlendMode,
-          });
-        }
-      }
-
-      if (pushHistory) {
-        pushLayerProps(changes);
-      }
-      if (render) {
-        compositeAndRender();
-      }
-      if (shouldMarkLayerDirty) {
-        markLayerDirty(changes.map((change) => change.layerId));
-      }
-      return changes;
+  const previewModes = useCallback(
+    (modes: Map<string, Layer['blendMode']>, render = true) => {
+      const finish = beginLayerEdit();
+      const ids: string[] = [];
+      const layers = useDocumentStore.getState().layers.map((layer) => {
+        const blendMode = modes.get(layer.id);
+        if (!blendMode || layer.blendMode === blendMode) return layer;
+        ids.push(layer.id);
+        layerRendererRef.current?.updateLayer(layer.id, { blendMode });
+        return { ...layer, blendMode };
+      });
+      if (!ids.length) return 0;
+      useDocumentStore.setState({ layers });
+      if (render) compositeAndRender();
+      markLayerDirty(ids);
+      finish?.();
+      return ids.length;
     },
-    [compositeAndRender, layerRendererRef, markLayerDirty, onBeforeCanvasMutation, pushLayerProps]
+    [layerRendererRef, compositeAndRender, markLayerDirty]
   );
 
   const handleClearLayerBlendModePreview = useCallback(
-    (render = true): number => {
-      const baselineMap = blendModePreviewBaselineRef.current;
-      if (!baselineMap || baselineMap.size === 0) {
-        blendModePreviewBaselineRef.current = null;
-        return 0;
-      }
-
-      const currentLayers = useDocumentStore.getState().layers;
-      const currentLayerMap = new Map(currentLayers.map((layer) => [layer.id, layer] as const));
-      const changes: LayerPropsChange[] = [];
-      for (const [layerId, baselineBlendMode] of baselineMap.entries()) {
-        const layer = currentLayerMap.get(layerId);
-        if (!layer) continue;
-        if (layer.blendMode === baselineBlendMode) continue;
-        changes.push({
-          layerId,
-          beforeOpacity: layer.opacity,
-          beforeBlendMode: layer.blendMode,
-          afterOpacity: layer.opacity,
-          afterBlendMode: baselineBlendMode,
-        });
-      }
-
+    (render = true) => {
+      const baseline = blendModePreviewBaselineRef.current;
+      const owner = previewTarget.current;
+      previewTarget.current = null;
       blendModePreviewBaselineRef.current = null;
-      if (changes.length === 0) return 0;
-
-      const changeMap = new Map(changes.map((change) => [change.layerId, change]));
-      useDocumentStore.setState((state) => ({
-        layers: state.layers.map((layer) => {
-          const change = changeMap.get(layer.id);
-          if (!change) return layer;
-          return {
-            ...layer,
-            blendMode: change.afterBlendMode,
-          };
-        }),
-        isDirty: state.isDirty,
-      }));
-
-      const renderer = layerRendererRef.current;
-      if (renderer) {
-        for (const change of changes) {
-          renderer.updateLayer(change.layerId, {
-            blendMode: change.afterBlendMode,
-          });
-        }
+      if (!owner || !sameDocument(owner) || !baseline) return 0;
+      try {
+        return previewModes(baseline, render);
+      } finally {
+        setLayerPreview(false);
       }
-
-      if (render) {
-        compositeAndRender();
-      }
-      markLayerDirty(changes.map((change) => change.layerId));
-      return changes.length;
     },
-    [compositeAndRender, layerRendererRef, markLayerDirty]
+    [previewModes]
   );
 
   const handlePreviewLayerBlendMode = useCallback(
-    (layerIds: string[], blendMode: Layer['blendMode']): number => {
-      const uniqueIds = Array.from(new Set(layerIds));
-      if (uniqueIds.length === 0) return 0;
-
-      const baselineMap =
-        blendModePreviewBaselineRef.current ?? new Map<string, Layer['blendMode']>();
-      const currentLayers = useDocumentStore.getState().layers;
-      const currentLayerMap = new Map(currentLayers.map((layer) => [layer.id, layer] as const));
-      for (const layerId of uniqueIds) {
-        const layer = currentLayerMap.get(layerId);
-        if (!layer) continue;
-        if (!baselineMap.has(layerId)) {
-          baselineMap.set(layerId, layer.blendMode);
-        }
+    (ids: string[], mode: Layer['blendMode']) => {
+      if (documentWriteActive() || waitForCanvasEdits(layerRendererRef)) return 0;
+      if (!previewTarget.current || !sameDocument(previewTarget.current)) {
+        previewTarget.current = documentTarget();
+        blendModePreviewBaselineRef.current = new Map();
       }
-      blendModePreviewBaselineRef.current = baselineMap;
-
-      return applyLayerProps(
-        uniqueIds,
-        { blendMode },
-        {
-          pushHistory: false,
-          markDirty: false,
-          notifyBeforeCanvasMutation: false,
-        }
-      ).length;
+      const baseline = blendModePreviewBaselineRef.current!;
+      const modes = new Map<string, Layer['blendMode']>();
+      for (const layer of useDocumentStore.getState().layers) {
+        if (!ids.includes(layer.id) || layer.locked) continue;
+        if (!baseline.has(layer.id)) baseline.set(layer.id, layer.blendMode);
+        modes.set(layer.id, mode);
+      }
+      if (!modes.size) return 0;
+      setLayerPreview(true);
+      return previewModes(modes);
     },
-    [applyLayerProps]
+    [previewModes, layerRendererRef]
   );
 
+  const edit = useCallback(
+    (ids: string[], patch: { opacity: number } | { blendMode: Layer['blendMode'] }) => {
+      handleClearLayerBlendModePreview(false);
+      return commitLayerProperties(ids, patch, {
+        renderer: layerRendererRef.current,
+        busy: () => !!waitForCanvasEdits(layerRendererRef),
+        before: onBeforeCanvasMutation,
+        refresh: (changed) => {
+          compositeAndRender();
+          markLayerDirty(changed);
+        },
+      });
+    },
+    [
+      layerRendererRef,
+      onBeforeCanvasMutation,
+      compositeAndRender,
+      markLayerDirty,
+      handleClearLayerBlendModePreview,
+    ]
+  );
+  useEffect(
+    () =>
+      registerLayerBatch((actions, target) =>
+        applyLayerBatch(actions, target, {
+          renderer: layerRendererRef.current,
+          busy: () => !!waitForCanvasEdits(layerRendererRef),
+          refresh: (ids) => {
+            compositeAndRender();
+            markLayerDirty(ids);
+          },
+        })
+      ),
+    [layerRendererRef, compositeAndRender, markLayerDirty]
+  );
+  useEffect(() => registerRescueSurface(layerRendererRef), [layerRendererRef]);
   const handleSetLayerOpacity = useCallback(
-    (layerIds: string[], opacity: number): number => {
-      handleClearLayerBlendModePreview(false);
-      return applyLayerProps(layerIds, { opacity }).length;
-    },
-    [applyLayerProps, handleClearLayerBlendModePreview]
+    (ids: string[], opacity: number) => edit(ids, { opacity }),
+    [edit]
   );
-
   const handleSetLayerBlendMode = useCallback(
-    (layerIds: string[], blendMode: Layer['blendMode']): number => {
-      handleClearLayerBlendModePreview(false);
-      return applyLayerProps(layerIds, { blendMode }).length;
-    },
-    [applyLayerProps, handleClearLayerBlendModePreview]
+    (ids: string[], blendMode: Layer['blendMode']) => edit(ids, { blendMode }),
+    [edit]
   );
 
   return {

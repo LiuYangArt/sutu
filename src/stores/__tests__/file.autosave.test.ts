@@ -1,3 +1,5 @@
+import * as switchDrafts from '../switchDrafts';
+import { documentTarget, prepareWrite } from '@/document/transactions';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 const coreMocks = vi.hoisted(() => ({
@@ -364,23 +366,72 @@ describe('file store autosave and startup restore', () => {
     }));
   });
 
-  it('persists dirty web drafts into IndexedDB on autosave tick', async () => {
+  it('defers background web drafts until pen up before persisting to IndexedDB', async () => {
     setWebRuntime();
-    useDocumentStore.setState({
-      width: 900,
-      height: 700,
-      dpi: 72,
-      layers: [],
-      filePath: null,
-      fileFormat: null,
-      isDirty: true,
-    });
-
-    await useFileStore.getState().runAutoSaveTick();
+    seedSingleRasterDocument();
+    useDocumentStore.setState({ layers: [] });
+    const file = useFileStore.getState();
+    file.setWebDraftStrokeActive(true);
+    await expect(file.runAutoSaveTick('idle')).resolves.toBe(false);
+    file.setWebDraftStrokeActive(false);
+    await expect(file.runAutoSaveTick('idle')).resolves.toBe(true);
 
     const restoredDraft = await loadPersistedWebDraftOrThrow();
     expect(restoredDraft.width).toBe(900);
     expect(useDocumentStore.getState().isDirty).toBe(true);
+  });
+
+  it('never persists mixed layer revisions if a document commit wins the draft read', async () => {
+    setWebRuntime();
+    seedSingleRasterDocument();
+    const api = window as ExportWindow;
+    const file = useFileStore.getState();
+    api.__getLayerBitmapRevision = () => 3;
+    const read = vi
+      .fn()
+      .mockImplementationOnce(async () => {
+        const write = prepareWrite(
+          {
+            ...documentTarget(),
+            layerId: 'a',
+            selectionGeneration: 1,
+            expectedSelectionRevision: null,
+          },
+          () => true
+        );
+        expect(write?.commit(() => true)).toBe(true);
+        return [1];
+      })
+      .mockResolvedValue([2]);
+    api.__getLayerImageBytes = read;
+    await expect(file.runAutoSaveTick('idle')).resolves.toBe(false);
+    expect((await loadPersistedWebCanvasDraft()).kind).not.toBe('success');
+    await expect(file.runAutoSaveTick('idle')).resolves.toBe(true);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect((await loadPersistedWebCanvasDraft()).kind).toBe('success');
+  });
+
+  it('discards an idle draft if a complete stroke overlaps PNG encoding without finishing the stroke', async () => {
+    setWebRuntime();
+    seedSingleRasterDocument();
+    const api = window as ExportWindow;
+    const file = useFileStore.getState();
+    api.__getLayerBitmapRevision = () => 7;
+    const read = vi
+      .fn()
+      .mockImplementationOnce(async () => {
+        file.setWebDraftStrokeActive(true);
+        file.setWebDraftStrokeActive(false);
+        return [1];
+      })
+      .mockResolvedValue([2]);
+    api.__getLayerImageBytes = read;
+    await expect(file.runAutoSaveTick('idle')).resolves.toBe(false);
+    expect(api.__prepareCanvasSnapshot).not.toHaveBeenCalled();
+    await expect(file.runAutoSaveTick('idle')).resolves.toBe(true);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(read).toHaveBeenCalledWith(expect.any(String), 'recovery');
+    expect(api.__prepareCanvasSnapshot).not.toHaveBeenCalled();
   });
 
   it('reuses cached raster PNG bytes when bitmap revision is unchanged', async () => {
@@ -882,6 +933,31 @@ describe('file store autosave and startup restore', () => {
     expect(read).toHaveBeenCalledTimes(2);
   });
 
+  it('audits a durable older snapshot without acknowledging the next edit on exit', async () => {
+    seedSingleRasterDocument();
+    markLayerContentChanged('layer_1');
+    (window as ExportWindow).__getLayerImagePng = vi
+      .fn()
+      .mockResolvedValue({ bytes: makeFakePngBytes(1), source: 'gpu' });
+    const audit: import('../file').AutosaveAudit = {};
+    coreMocks.invoke.mockImplementationOnce(async () => {
+      markLayerContentChanged('layer_1');
+      return { recoverable: true, checkpointId: 'older' };
+    });
+    const tick = useFileStore.getState().runAutoSaveTick;
+    expect(await tick('idle', false, undefined, undefined, audit)).toBe(false);
+    expect(audit.receipt).toMatchObject({ binding: 'superseded', checkpointId: 'older' });
+    const old = audit.receipt?.target.contentVersion;
+    expect(await tick('beforeunload', true, undefined, undefined, audit)).toBe(true);
+    expect(audit.receipt?.binding).toBe('current');
+    expect(audit.receipt?.target.contentVersion).not.toBe(old);
+    expect(getInvokeCalls('save_workspace_checkpoint_raw')).toHaveLength(2);
+    markLayerContentChanged('layer_1');
+    coreMocks.invoke.mockResolvedValueOnce({ recoverable: false });
+    expect(await tick('beforeunload', true, undefined, undefined, audit)).toBe(false);
+    expect(audit.receipt).toBeUndefined();
+  });
+
   it('retries the session update if writing it failed after the checkpoint committed', async () => {
     seedSingleRasterDocument();
     markLayerContentChanged('layer_1');
@@ -891,7 +967,13 @@ describe('file store autosave and startup restore', () => {
       source: 'gpu',
     });
     fsMocks.writeTextFile.mockRejectedValueOnce(new Error('Session write denied'));
-    expect(await useFileStore.getState().runAutoSaveTick('beforeunload', true)).toBe(false);
+    const audit: import('../file').AutosaveAudit = {};
+    expect(
+      await useFileStore
+        .getState()
+        .runAutoSaveTick('beforeunload', true, undefined, undefined, audit)
+    ).toBe(false);
+    expect(audit.receipt?.binding).toBe('unconfirmed');
     expect(useFileStore.getState().error).toContain('Session write denied');
     expect(await useFileStore.getState().runAutoSaveTick('beforeunload', true)).toBe(true);
     expect(fsMocks.writeTextFile).toHaveBeenCalledTimes(2);
@@ -954,7 +1036,70 @@ describe('file store autosave and startup restore', () => {
     expect(decodeWorkspaceRawFrame(frame).header.project.layers[0]?.visible).toBe(false);
   });
 
+  function mockDraftStore() {
+    mockRecoveryLoader();
+    (window as ExportWindow).__getLayerImagePng = vi
+      .fn()
+      .mockResolvedValue({ bytes: makeFakePngBytes(1), source: 'gpu' });
+    const store = vi.spyOn(switchDrafts, 'storeDraft').mockResolvedValue(undefined);
+    onTestFinished(() => {
+      store.mockRestore();
+    });
+    return store;
+  }
+  it('keeps the dirty document mounted when draft storage refuses the write', async () => {
+    seedSingleRasterDocument();
+    const initial = useDocumentStore.getState();
+    const store = mockDraftStore().mockRejectedValueOnce(Error('quota'));
+    expect(
+      await useFileStore.getState().openPath('C:/work/B.ora', { suppressErrorLog: true })
+    ).toBe(false);
+    expect(store).toHaveBeenCalledOnce();
+    expect(useDocumentStore.getState().layers).toBe(initial.layers);
+    expect(useDocumentStore.getState().isDirty).toBe(true);
+    expect(useFileStore.getState().error).toBeTruthy();
+  });
+  it.each(['edit', 'supersede', 'failed'])(
+    'preserves the live document on %s during decode',
+    async (mode) => {
+      seedSingleRasterDocument();
+      const initial = useDocumentStore.getState().layers;
+      const store = mockDraftStore();
+      let release!: () => void;
+      const gate = new Promise<void>((r) => {
+        release = r;
+      });
+      coreMocks.invoke.mockImplementationOnce(async () => {
+        await gate;
+        if (mode === 'failed') throw Error('decode failed');
+        return createLoadedProject();
+      });
+      const options = {
+        suppressErrorLog: true,
+        trackRecent: false,
+        rememberAsLastSaved: false,
+        clearUnsavedTemp: false,
+      };
+      const first = useFileStore.getState().openPath('C:/work/A.ora', options);
+      await vi.waitFor(() => expect(getInvokeCalls('load_project_v2')).toHaveLength(1));
+      if (mode === 'edit') markLayerContentChanged('layer_1');
+      const second =
+        mode === 'supersede'
+          ? useFileStore.getState().openPath('C:/work/B.ora', options)
+          : undefined;
+      release();
+      expect(await first).toBe(false);
+      if (second) {
+        expect(await second).toBe(true);
+        expect(store).toHaveBeenCalledOnce();
+        expect(useDocumentStore.getState().filePath).toBe('C:/work/B.ora');
+      } else expect(useDocumentStore.getState().layers).toBe(initial);
+      expect(useFileStore.getState().isLoading).toBe(false);
+    }
+  );
+
   it('dismisses the previous canvas recovery head only on clean exit after switching files', async () => {
+    const draft = mockDraftStore();
     seedSingleRasterDocument();
     markLayerContentChanged('layer_1');
     (window as ExportWindow).__getLayerImagePng = vi.fn().mockResolvedValue({
@@ -963,6 +1108,7 @@ describe('file store autosave and startup restore', () => {
     });
     expect(await useFileStore.getState().runAutoSaveTick('idle')).toBe(true);
     expect(await useFileStore.getState().openPath('C:/work/other.ora')).toBe(true);
+    expect(draft).toHaveBeenCalledOnce();
     expect(getInvokeCalls('dismiss_workspace_recovery')).toHaveLength(0);
     expect(await useFileStore.getState().runAutoSaveTick('beforeunload', true)).toBe(true);
     expect(getInvokeCalls('dismiss_workspace_recovery')[0]?.[1]).toEqual({
@@ -1264,6 +1410,7 @@ describe('file store autosave and startup restore', () => {
     await expect(useFileStore.getState().save(false)).resolves.toBe(true);
     expect(useDocumentStore.getState().isDirty).toBe(false);
 
+    expect(useFileStore.getState().error).toBeTruthy();
     // Exit must NOT short-circuit because workspace.db sync failed during Ctrl+S.
     await expect(useFileStore.getState().runAutoSaveTick('beforeunload', true)).resolves.toBe(true);
     expect(getInvokeCalls('save_workspace_checkpoint_raw').length).toBe(1);

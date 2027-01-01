@@ -1,5 +1,6 @@
 import { create } from 'zustand';
-import { invoke, isTauriRuntime, listen, type UnlistenFn } from '@/platform/adapter';
+import { getRuntimeCapabilities } from '@/platform/runtime';
+import { invoke, listen, type UnlistenFn } from '@/platform/adapter';
 import { detectPlatformKind } from '@/utils/platform';
 import {
   getMostRecentTabletTrace,
@@ -8,7 +9,7 @@ import {
 } from '@/utils/tabletTrace';
 
 function resolveDefaultRequestedBackend(): BackendType {
-  if (!isTauriRuntime()) return 'pointerevent';
+  if (!getRuntimeCapabilities().tablet) return 'pointerevent';
   const platformKind = detectPlatformKind();
   if (platformKind === 'windows') return 'wintab';
   if (platformKind === 'macos') return 'macnative';
@@ -111,6 +112,7 @@ export interface NativeTabletEventV3 {
   tilt_y_deg: number;
   rotation_deg: number;
   host_time_us: number;
+  driver_time_us?: number | null;
   device_time_us?: number | null;
   debug_coords?: NativeTabletDebugCoordsV3 | null;
 }
@@ -283,6 +285,7 @@ function createSyntheticNativeUpPoint(point: TabletInputPoint): TabletInputPoint
     raw_pressure_max: null,
     pressure: 0,
     host_time_us: nextHostTimeUs,
+    driver_time_us: null,
     device_time_us: nextDeviceTimeUs,
     timestamp_ms: nextTimestampMs,
   };

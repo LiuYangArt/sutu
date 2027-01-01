@@ -1,7 +1,11 @@
+import { clearWholeLayer } from './surfaceTransaction';
+import { editStack } from './stackTransaction';
+import { documentTarget, sameDocument } from '@/document/transactions';
+import { getCanvasEditCount } from '@/stores/canvasContentActivity';
 import { useCallback } from 'react';
 import { useSelectionStore } from '@/stores/selection';
 import { toNativeImageData } from '@/stores/compactSelectionMask';
-import { useDocumentStore } from '@/stores/document';
+import { generateLayerId, useDocumentStore } from '@/stores/document';
 import type { ToastVariant } from '@/stores/toast';
 import { useToolStore } from '@/stores/tool';
 import type { LayerRenderer } from '@/utils/layerRenderer';
@@ -17,7 +21,6 @@ import {
   getNextPastedLayerName,
   getUniqueLayerName,
   isImageFile,
-  nextAnimationFrame,
   readImageBlobFromClipboard,
   readImageBlobFromDataTransfer,
   writeImageBlobToClipboard,
@@ -25,6 +28,7 @@ import {
 import type { DecodedImageSource, ImportImageOptions, PasteImageOptions } from './types';
 
 interface UseLayerAssetOperationsParams {
+  hasPendingGpuCpuSyncTiles?: (id: string) => boolean;
   activeLayerId: string | null;
   width: number;
   height: number;
@@ -57,40 +61,39 @@ export function useLayerAssetOperations({
   onBeforeCanvasMutation,
   syncGpuLayerForHistory,
   setDocumentDirty,
-  captureBeforeImage,
-  saveStrokeToHistory,
+  hasPendingGpuCpuSyncTiles,
   patchAddLayerImage,
   pushToast,
   copiedImageBlobRef,
 }: UseLayerAssetOperationsParams) {
-  const handleClearLayer = useCallback(() => {
-    if (!activeLayerId) return;
-    void (async () => {
-      const renderer = layerRendererRef.current;
-      if (!renderer) return;
-
-      onBeforeCanvasMutation?.();
-      await captureBeforeImage(false, false, 'clear-layer');
-
-      const backgroundColor = useToolStore.getState().backgroundColor;
-      renderer.clearLayer(activeLayerId, backgroundColor);
-      setDocumentDirty(true);
-      compositeAndRender();
-      saveStrokeToHistory();
-      markLayerDirty(activeLayerId);
-      updateThumbnail(activeLayerId);
-    })();
-  }, [
-    activeLayerId,
-    captureBeforeImage,
-    saveStrokeToHistory,
-    compositeAndRender,
-    markLayerDirty,
-    updateThumbnail,
-    layerRendererRef,
-    onBeforeCanvasMutation,
-    setDocumentDirty,
-  ]);
+  const handleClearLayer = useCallback(
+    () =>
+      activeLayerId
+        ? clearWholeLayer(
+            {
+              layerRendererRef,
+              compositeAndRender,
+              markLayerDirty,
+              updateThumbnail,
+              onBeforeCanvasMutation,
+              syncGpuLayerForHistory,
+              hasPendingGpuCpuSyncTiles,
+            },
+            activeLayerId,
+            useToolStore.getState().backgroundColor
+          )
+        : Promise.resolve(false),
+    [
+      activeLayerId,
+      layerRendererRef,
+      compositeAndRender,
+      markLayerDirty,
+      updateThumbnail,
+      onBeforeCanvasMutation,
+      syncGpuLayerForHistory,
+      hasPendingGpuCpuSyncTiles,
+    ]
+  );
 
   const handleDuplicateLayer = useCallback(
     (fromId: string, toId: string, options?: { selectionOnly?: boolean }) => {
@@ -141,23 +144,35 @@ export function useLayerAssetOperations({
     ]
   );
 
+  const startImport = useCallback(() => {
+    const renderer = layerRendererRef.current,
+      doc = useDocumentStore.getState(),
+      origin = documentTarget(),
+      edits = getCanvasEditCount(),
+      selection = useSelectionStore.getState();
+    return () => {
+      const next = useDocumentStore.getState();
+      return (
+        renderer &&
+        renderer === layerRendererRef.current &&
+        sameDocument(origin) &&
+        edits === getCanvasEditCount() &&
+        origin.expectedRevision === documentTarget().expectedRevision &&
+        next.activeLayerId === doc.activeLayerId &&
+        next.width === width &&
+        next.height === height &&
+        useSelectionStore.getState().selectionMaskBuildId === selection.selectionMaskBuildId
+      );
+    };
+  }, [layerRendererRef, width, height]);
   const insertImageAsNewLayer = useCallback(
     async (
       source: CanvasImageSource,
       sourceWidth: number,
       sourceHeight: number,
-      requestedName: string,
+      name: string,
       options?: ImportImageOptions
-    ): Promise<string | null> => {
-      const docState = useDocumentStore.getState();
-      const layerName = getUniqueLayerName(requestedName, docState.layers);
-
-      onBeforeCanvasMutation?.();
-      docState.addLayer({ name: layerName, type: 'raster', placement: 'top' });
-
-      const newLayerId = useDocumentStore.getState().activeLayerId;
-      if (!newLayerId) return null;
-
+    ) => {
       const placement = getImportedPlacement(
         width,
         height,
@@ -165,50 +180,28 @@ export function useLayerAssetOperations({
         sourceHeight,
         options?.anchorPoint ?? null
       );
-
-      for (let attempt = 0; attempt < 4; attempt += 1) {
-        const renderer = layerRendererRef.current;
-        const targetLayer = renderer?.getLayer(newLayerId);
-        if (!renderer || !targetLayer) {
-          await nextAnimationFrame();
-          continue;
+      const canvas = document.createElement('canvas');
+      canvas.width = placement.width;
+      canvas.height = placement.height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw Error('MISSING_IMPORT_CONTEXT');
+      ctx.drawImage(source, 0, 0, placement.width, placement.height);
+      const pixels = ctx.getImageData(0, 0, placement.width, placement.height);
+      const id = generateLayerId();
+      const ok = await editStack(
+        { layerRendererRef, compositeAndRender, markLayerDirty, updateThumbnail },
+        {
+          type: 'layer.import',
+          id,
+          name: getUniqueLayerName(name, useDocumentStore.getState().layers),
+          pixels,
+          x: placement.x,
+          y: placement.y,
         }
-
-        targetLayer.ctx.clearRect(0, 0, width, height);
-        targetLayer.ctx.drawImage(
-          source,
-          placement.x,
-          placement.y,
-          placement.width,
-          placement.height
-        );
-
-        setDocumentDirty(true);
-        compositeAndRender();
-        markLayerDirty(newLayerId);
-        updateThumbnail(newLayerId);
-
-        const imageData = renderer.getLayerImageData(newLayerId);
-        if (imageData) {
-          patchAddLayerImage(newLayerId, imageData);
-        }
-
-        return newLayerId;
-      }
-
-      return null;
+      );
+      return ok ? id : null;
     },
-    [
-      compositeAndRender,
-      height,
-      markLayerDirty,
-      onBeforeCanvasMutation,
-      patchAddLayerImage,
-      setDocumentDirty,
-      updateThumbnail,
-      width,
-      layerRendererRef,
-    ]
+    [width, height, layerRendererRef, compositeAndRender, markLayerDirty, updateThumbnail]
   );
 
   const handleCopyActiveLayerImage = useCallback(async (): Promise<void> => {
@@ -324,6 +317,8 @@ export function useLayerAssetOperations({
 
   const handlePasteImageAsNewLayer = useCallback(
     async (options?: PasteImageOptions): Promise<void> => {
+      onBeforeCanvasMutation?.('paste-image');
+      const current = startImport();
       const fromPasteEvent = readImageBlobFromDataTransfer(options?.clipboardData);
       const allowSystemClipboardRead = options?.allowSystemClipboardRead ?? !fromPasteEvent;
       const fromSystemClipboard = allowSystemClipboardRead
@@ -339,6 +334,7 @@ export function useLayerAssetOperations({
       let decoded: DecodedImageSource | null = null;
       try {
         decoded = await decodeImageBlob(imageBlob);
+        if (!current()) return;
         const layerName = getNextPastedLayerName(useDocumentStore.getState().layers);
         const inserted = await insertImageAsNewLayer(
           decoded.source,
@@ -356,7 +352,7 @@ export function useLayerAssetOperations({
         decoded?.cleanup();
       }
     },
-    [insertImageAsNewLayer, pushToast, copiedImageBlobRef]
+    [startImport, onBeforeCanvasMutation, insertImageAsNewLayer, pushToast, copiedImageBlobRef]
   );
 
   const handleImportImageFiles = useCallback(
@@ -364,6 +360,9 @@ export function useLayerAssetOperations({
       if (files.length === 0) return;
 
       const anchorPoint = options?.anchorPoint ?? null;
+      onBeforeCanvasMutation?.('import-image');
+      const batch = documentTarget();
+      let current = startImport();
       let imported = 0;
       let skipped = 0;
 
@@ -376,6 +375,7 @@ export function useLayerAssetOperations({
         let decoded: DecodedImageSource | null = null;
         try {
           decoded = await decodeImageBlob(file);
+          if (!current()) return;
           const layerName = getUniqueLayerName(
             getFileLayerBaseName(file.name),
             useDocumentStore.getState().layers
@@ -388,6 +388,8 @@ export function useLayerAssetOperations({
             { anchorPoint }
           );
           if (inserted) {
+            if (!sameDocument(batch)) return;
+            current = startImport();
             imported += 1;
           } else {
             skipped += 1;
@@ -407,7 +409,7 @@ export function useLayerAssetOperations({
         pushToast(`Imported ${imported} image layer(s), skipped ${skipped}.`, { variant: 'info' });
       }
     },
-    [insertImageAsNewLayer, pushToast]
+    [startImport, onBeforeCanvasMutation, insertImageAsNewLayer, pushToast]
   );
 
   const handleDuplicateActiveLayer = useCallback(() => {

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   readbackLayerExport,
+  readbackFlattenedExport,
   type GpuCanvasRendererReadbackContext,
 } from './gpuCanvasRendererReadback';
 import type { TileCoord, TileRect } from './GpuLayerStore';
@@ -64,7 +65,7 @@ function createFakeContext(args: { width: number; height: number; allocated: All
     createCommandEncoder: vi.fn(() => ({
       copyTextureToBuffer: vi.fn(
         (
-          source: { texture: FakeTexture },
+          source: { texture: FakeTexture; origin: { x: number; y: number } },
           destination: { buffer: FakeBuffer; bytesPerRow: number },
           size: [number, number]
         ) => {
@@ -72,8 +73,8 @@ function createFakeContext(args: { width: number; height: number; allocated: All
           const { bytesPerRow } = destination;
           for (let y = 0; y < copyHeight; y += 1) {
             const srcRow = source.texture.__pixels.subarray(
-              y * copyWidth * 4,
-              (y + 1) * copyWidth * 4
+              ((source.origin.y + y) * TILE_SIZE + source.origin.x) * 4,
+              ((source.origin.y + y) * TILE_SIZE + source.origin.x + copyWidth) * 4
             );
             destination.buffer.__backing.set(srcRow, y * bytesPerRow);
           }
@@ -207,4 +208,97 @@ describe('readbackLayerExport sparse tile readback', () => {
     expect(putImageData).toHaveBeenCalledTimes(1);
     expect(putImageData).toHaveBeenCalledWith(image, 0, 0);
   });
+});
+
+it('reads only the requested 4x2 span across tile boundaries of an 8192 canvas', async () => {
+  const first = tileAt({ x: 0, y: 0 }, 7);
+  first.texture.__pixels[(127 * TILE_SIZE + 126) * 4] = 51;
+  const { ctx, createBuffer } = createFakeContext({
+    width: 8192,
+    height: 8192,
+    allocated: [first, tileAt({ x: 1, y: 0 }, 9), tileAt({ x: 50, y: 50 }, 33)],
+  });
+  const coords = [
+    { x: 0, y: 0 },
+    { x: 1, y: 0 },
+    { x: 0, y: 1 },
+    { x: 1, y: 1 },
+  ];
+  ctx.getTilesForRect = vi.fn(() => coords);
+  ctx.ensureEvictedTilesResident = vi.fn(() => 0);
+  const result = await readbackLayerExport(ctx, {
+    layerId: 'layer_a',
+    region: { x: 126, y: 127, width: 4, height: 2 },
+  });
+  expect(ctx.getTilesForRect).toHaveBeenCalledWith({
+    left: 126,
+    top: 127,
+    right: 130,
+    bottom: 129,
+  });
+  expect(ctx.ensureEvictedTilesResident).toHaveBeenCalledWith('layer_a', coords);
+  expect(ctx.layerStore.listTiles).not.toHaveBeenCalled();
+  expect(createBuffer).toHaveBeenCalledTimes(2);
+  expect(result.data.length).toBe(32);
+  expect([...result.data.slice(0, 16)]).toEqual([
+    51, 0, 0, 255, 7, 0, 0, 255, 9, 1, 0, 255, 9, 1, 0, 255,
+  ]);
+  expect(result.data.slice(16).every((v) => v === 0)).toBe(true);
+  await expect(
+    readbackLayerExport(ctx, { layerId: 'layer_a', region: { x: 8191, y: 0, width: 2, height: 1 } })
+  ).rejects.toThrow('INVALID_REGION');
+});
+
+it('clips four composite tiles at an 8K seam and cancels before another tile is scheduled', async () => {
+  const { ctx, createBuffer } = createFakeContext({ width: 8192, height: 8192, allocated: [] });
+  const coords = [
+    { x: 0, y: 0 },
+    { x: 1, y: 0 },
+    { x: 0, y: 1 },
+    { x: 1, y: 1 },
+  ];
+  const destroyed = vi.fn();
+  const make = ctx.device.createCommandEncoder;
+  Object.assign(ctx.device, {
+    createCommandEncoder: () =>
+      Object.assign(make(), {
+        copyTextureToTexture: (from: { texture: FakeTexture }, to: { texture: FakeTexture }) =>
+          to.texture.__pixels.set(from.texture.__pixels),
+      }),
+  });
+  Object.assign(ctx, {
+    getTilesForRect: vi.fn(() => coords),
+    resolveLayerTileRef: (_id: string, coord: TileCoord) => ({
+      texture: makeTexture(makeTilePixels(coord, 12)),
+    }),
+    blendLayerIntoCurrent: ({ source }: { source: unknown }) => source,
+    createTempTileTexture: () =>
+      Object.assign(makeTexture(makeTilePixels(coords[0]!, 0)), { destroy: destroyed }),
+  });
+  const params = {
+    layers: [{ visible: true, id: 'test' }] as Parameters<
+      typeof readbackFlattenedExport
+    >[1]['layers'],
+    region: { x: 127, y: 127, width: 2, height: 2 },
+  };
+  const out = await readbackFlattenedExport(ctx, params);
+  expect([...out.data]).toEqual(coords.flatMap(({ x, y }) => [12, x, y, 255]));
+  expect(ctx.getTilesForRect).toHaveBeenCalledWith({
+    left: 127,
+    top: 127,
+    right: 129,
+    bottom: 129,
+  });
+  expect(createBuffer).toHaveBeenCalledTimes(4);
+  let count = 0;
+  await expect(
+    readbackFlattenedExport(ctx, {
+      ...params,
+      checkpoint: () => {
+        if (++count === 2) throw Error('REVOKED');
+      },
+    })
+  ).rejects.toThrow('REVOKED');
+  expect(destroyed).toHaveBeenCalledTimes(5);
+  expect(createBuffer).toHaveBeenCalledTimes(5);
 });

@@ -1,3 +1,4 @@
+import { documentTarget, sameDocument } from '@/document/transactions';
 import { getLayerContentVersion } from '@/stores/canvasContentActivity';
 import { logGpuTransformDiag } from '../transformGpuDiag';
 import type { MutableRefObject, RefObject } from 'react';
@@ -97,6 +98,7 @@ export class GpuBackgroundSyncController {
     if (!layer) return false;
 
     const cooperative = options.cooperative === true;
+    const owner = documentTarget();
     const pendingMap = this.deps.pendingGpuCpuSyncTilesRef.current;
     const epoch = layerEpochs.get(pendingMap)?.get(layerId);
     const tracked = pendingMap.get(layerId);
@@ -104,6 +106,7 @@ export class GpuBackgroundSyncController {
     const stale = () => {
       const active = this.deps.pendingGpuCpuSyncTilesRef.current.get(layerId);
       return (
+        !sameDocument(owner) ||
         this.disposed ||
         this.deps.pendingGpuCpuSyncTilesRef.current !== pendingMap ||
         layerEpochs.get(pendingMap)?.get(layerId) !== epoch ||
@@ -143,20 +146,8 @@ export class GpuBackgroundSyncController {
         onTileWritten,
       });
       if (stale()) return false;
-      if (!cooperative && !wroteAny) {
-        // Handle mock readbackTilesToLayer implementations in tests that don't invoke onTileWritten.
-        const trackedTileKeys = this.deps.pendingGpuCpuSyncTilesRef.current.get(layerId);
-        if (trackedTileKeys) {
-          for (const tile of tiles) {
-            trackedTileKeys.delete(tileCoordKey(tile.x, tile.y));
-          }
-          if (trackedTileKeys.size === 0) {
-            this.deps.pendingGpuCpuSyncTilesRef.current.delete(layerId);
-          }
-        }
-        gpuRenderer.setLayerTilesPinned?.(layerId, tiles, false);
-      }
-      return true;
+      // Only an explicit tile acknowledgement releases the pending CPU copy.
+      return wroteAny;
     } catch (error) {
       console.warn('[NoReadback] Failed to sync GPU tiles to CPU layer', { layerId, error });
       return false;
@@ -182,7 +173,9 @@ export class GpuBackgroundSyncController {
   }
 
   private async flushLayer(layerId: string): Promise<boolean> {
+    const origin = documentTarget();
     await this.waitForInFlightSlice();
+    if (!sameDocument(origin) || this.disposed) return false;
 
     const floatingSession = floatingEditSessionStore.peek();
     if (floatingSession?.ownerTool === 'move' && floatingSession.layerId === layerId) {

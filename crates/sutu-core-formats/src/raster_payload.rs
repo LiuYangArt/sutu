@@ -1,6 +1,4 @@
-use crate::{
-    CoreError, LayerDataCore, LayerRasterPayloadCore, ProjectFlattenedRasterPayloadCore,
-};
+use crate::{CoreError, LayerDataCore, LayerRasterPayloadCore, ProjectFlattenedRasterPayloadCore};
 use image::{ImageFormat, RgbaImage};
 
 pub(crate) const RASTER_CODEC_RAW_RGBA: &str = "raw_rgba";
@@ -87,7 +85,9 @@ fn decode_raster_payload_bytes(
     let rgba = match codec {
         RASTER_CODEC_RAW_RGBA => bytes.to_vec(),
         RASTER_CODEC_RAW_RGBA_LZ4 => lz4_flex::decompress_size_prepended(bytes).map_err(|err| {
-            CoreError::decode_failed(format!("Failed to decompress raster payload for {label}: {err}"))
+            CoreError::decode_failed(format!(
+                "Failed to decompress raster payload for {label}: {err}"
+            ))
         })?,
         _ => {
             return Err(CoreError::invalid_file(format!(

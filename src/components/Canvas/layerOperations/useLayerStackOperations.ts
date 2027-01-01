@@ -1,4 +1,6 @@
-import { useCallback } from 'react';
+import { mergeTransaction } from './mergeTransaction';
+import { registerMerge } from '@/document/mergeActions';
+import { useCallback, useEffect } from 'react';
 import { useDocumentStore, type Layer } from '@/stores/document';
 import type { ToastVariant } from '@/stores/toast';
 import { LayerRenderer } from '@/utils/layerRenderer';
@@ -25,31 +27,14 @@ interface UseLayerStackOperationsParams {
     beforeSelection: LayerSelectionStateSnapshot,
     afterSelection: LayerSelectionStateSnapshot
   ) => void;
-  pushMergeLayers: (params: {
-    targetLayerId: string;
-    targetBeforeMeta: Layer;
-    targetAfterMeta: Layer;
-    targetBeforeImage: ImageData;
-    targetAfterImage: ImageData;
-    removedLayers: RemovedLayerSnapshot[];
-    beforeOrder: string[];
-    afterOrder: string[];
-    beforeSelection: LayerSelectionStateSnapshot;
-    afterSelection: LayerSelectionStateSnapshot;
-  }) => void;
+  syncGpuLayerForHistory?: (id: string) => Promise<boolean>;
+  hasPendingGpuCpuSyncTiles?: (id: string) => boolean;
   pushToast: (message: string, options?: { variant?: ToastVariant; durationMs?: number }) => string;
 }
 
-interface MergeCandidateSnapshot {
-  id: string;
-  index: number;
-  meta: Layer;
-  imageData: ImageData;
-}
-
 export function useLayerStackOperations({
-  width,
-  height,
+  syncGpuLayerForHistory,
+  hasPendingGpuCpuSyncTiles,
   layerRendererRef,
   compositeAndRender,
   markLayerDirty,
@@ -58,7 +43,7 @@ export function useLayerStackOperations({
   setDocumentDirty,
   pushRemoveLayer,
   pushRemoveLayers,
-  pushMergeLayers,
+
   pushToast,
 }: UseLayerStackOperationsParams) {
   const showProtectedLayerSkipToast = useCallback(
@@ -184,235 +169,44 @@ export function useLayerStackOperations({
     ]
   );
 
-  const commitMergedLayers = useCallback(
-    (mergeCandidates: MergeCandidateSnapshot[], targetLayerId: string): number => {
-      const renderer = layerRendererRef.current;
-      if (!renderer || mergeCandidates.length < 2) return 0;
-
-      const docState = useDocumentStore.getState();
-      const sortedCandidates = [...mergeCandidates].sort((left, right) => left.index - right.index);
-      const target = sortedCandidates.find((candidate) => candidate.id === targetLayerId);
-      if (!target) return 0;
-
-      const tempRenderer = new LayerRenderer(width, height);
-      const mergeOrder: string[] = [];
-      for (const candidate of sortedCandidates) {
-        mergeOrder.push(candidate.id);
-        tempRenderer.createLayer(candidate.id, {
-          visible: true,
-          opacity: candidate.meta.opacity,
-          blendMode: candidate.meta.blendMode,
-          isBackground: false,
-        });
-        tempRenderer.setLayerImageData(candidate.id, candidate.imageData);
-      }
-      tempRenderer.setLayerOrder(mergeOrder);
-      const mergedCanvas = tempRenderer.composite();
-
-      const targetLayer = renderer.getLayer(target.id);
-      if (!targetLayer) return 0;
-
-      const targetBeforeImage = renderer.getLayerImageData(target.id);
-      if (!targetBeforeImage) return 0;
-
-      const removedLayers: RemovedLayerSnapshot[] = sortedCandidates
-        .filter((candidate) => candidate.id !== target.id)
-        .map((candidate) => ({
-          layerId: candidate.id,
-          layerMeta: { ...candidate.meta },
-          layerIndex: candidate.index,
-          imageData: candidate.imageData,
-        }));
-      const removedIdSet = new Set(removedLayers.map((item) => item.layerId));
-      const beforeOrder = docState.layers.map((layer) => layer.id);
-      const beforeSelection = cloneLayerSelectionState(getDocumentLayerSelectionSnapshot());
-
-      onBeforeCanvasMutation?.('merge-layers');
-
-      targetLayer.ctx.clearRect(0, 0, width, height);
-      targetLayer.ctx.drawImage(mergedCanvas, 0, 0);
-      renderer.updateLayer(target.id, { blendMode: 'normal', opacity: 100 });
-
-      for (const removed of removedLayers) {
-        renderer.removeLayer(removed.layerId);
-      }
-
-      useDocumentStore.setState((state) => {
-        const newLayers = state.layers
-          .filter((layer) => !removedIdSet.has(layer.id))
-          .map((layer) =>
-            layer.id === target.id ? { ...layer, blendMode: 'normal', opacity: 100 } : layer
-          );
-        return {
-          layers: newLayers,
-          activeLayerId: target.id,
-          selectedLayerIds: [target.id],
-          layerSelectionAnchorId: target.id,
-        };
-      });
-
-      const targetAfterMeta = useDocumentStore
-        .getState()
-        .layers.find((layer) => layer.id === target.id);
-      const targetAfterImage = renderer.getLayerImageData(target.id);
-      if (!targetAfterMeta || !targetAfterImage) return 0;
-
-      const afterOrder = useDocumentStore.getState().layers.map((layer) => layer.id);
-      const afterSelection = cloneLayerSelectionState(getDocumentLayerSelectionSnapshot());
-      pushMergeLayers({
-        targetLayerId: target.id,
-        targetBeforeMeta: target.meta,
-        targetAfterMeta: { ...targetAfterMeta },
-        targetBeforeImage,
-        targetAfterImage,
-        removedLayers,
-        beforeOrder,
-        afterOrder,
-        beforeSelection,
-        afterSelection,
-      });
-
-      renderer.setLayerOrder(afterOrder);
-      setDocumentDirty(true);
-      compositeAndRender();
-      markLayerDirty([target.id, ...removedLayers.map((item) => item.layerId)]);
-      updateThumbnail(target.id);
-
-      return sortedCandidates.length;
-    },
+  const handleMergeSelectedLayers = useCallback(
+    (ids: string[], all = false) =>
+      mergeTransaction(
+        {
+          layerRendererRef,
+          syncGpuLayerForHistory,
+          hasPendingGpuCpuSyncTiles,
+          onBeforeCanvasMutation,
+          markLayerDirty,
+          compositeAndRender,
+          updateThumbnail,
+        },
+        ids,
+        all,
+        showProtectedLayerSkipToast
+      ),
     [
-      compositeAndRender,
-      height,
       layerRendererRef,
-      markLayerDirty,
+      syncGpuLayerForHistory,
+      hasPendingGpuCpuSyncTiles,
       onBeforeCanvasMutation,
-      pushMergeLayers,
-      setDocumentDirty,
+      markLayerDirty,
+      compositeAndRender,
       updateThumbnail,
-      width,
+      showProtectedLayerSkipToast,
     ]
   );
-
-  const handleMergeDownLayer = useCallback(
-    (layerId: string): number => {
-      const renderer = layerRendererRef.current;
-      if (!renderer) return 0;
-
-      const docState = useDocumentStore.getState();
-      const upperIndex = docState.layers.findIndex((layer) => layer.id === layerId);
-      if (upperIndex <= 0) return 0;
-
-      const upperLayer = docState.layers[upperIndex];
-      const lowerLayer = docState.layers[upperIndex - 1];
-      if (!upperLayer || !lowerLayer) return 0;
-      if (upperLayer.locked || lowerLayer.locked) return 0;
-      if (!upperLayer.visible || !lowerLayer.visible) return 0;
-      if (lowerLayer.type !== 'raster') return 0;
-
-      const lowerImageData = renderer.getLayerImageData(lowerLayer.id);
-      const upperImageData = renderer.getLayerImageData(upperLayer.id);
-      if (!lowerImageData || !upperImageData) return 0;
-
-      return commitMergedLayers(
-        [
-          {
-            id: lowerLayer.id,
-            index: upperIndex - 1,
-            meta: { ...lowerLayer },
-            imageData: lowerImageData,
-          },
-          {
-            id: upperLayer.id,
-            index: upperIndex,
-            meta: { ...upperLayer },
-            imageData: upperImageData,
-          },
-        ],
-        lowerLayer.id
-      );
-    },
-    [commitMergedLayers, layerRendererRef]
+  const handleMergeAllLayers = useCallback(
+    () =>
+      handleMergeSelectedLayers(
+        useDocumentStore.getState().layers.map((l) => l.id),
+        true
+      ),
+    [handleMergeSelectedLayers]
   );
-
-  const handleMergeSelectedLayers = useCallback(
-    (
-      layerIds: string[],
-      options?: {
-        allowBackground?: boolean;
-      }
-    ): number => {
-      const renderer = layerRendererRef.current;
-      if (!renderer) return 0;
-
-      const allowBackground = options?.allowBackground === true;
-      const uniqueLayerIds = Array.from(new Set(layerIds));
-      if (uniqueLayerIds.length === 0) return 0;
-      if (uniqueLayerIds.length === 1) {
-        const layerId = uniqueLayerIds[0];
-        if (!layerId) return 0;
-        return handleMergeDownLayer(layerId);
-      }
-
-      const docState = useDocumentStore.getState();
-      const mergeCandidates: MergeCandidateSnapshot[] = [];
-      let lockedSkipped = 0;
-      let backgroundSkipped = 0;
-
-      for (const layerId of uniqueLayerIds) {
-        const layerIndex = docState.layers.findIndex((layer) => layer.id === layerId);
-        if (layerIndex < 0) continue;
-
-        const layerMeta = docState.layers[layerIndex];
-        if (!layerMeta) continue;
-        if (layerMeta.locked) {
-          lockedSkipped += 1;
-          continue;
-        }
-        if (layerMeta.isBackground && !allowBackground) {
-          backgroundSkipped += 1;
-          continue;
-        }
-
-        const imageData = renderer.getLayerImageData(layerId);
-        if (!imageData) continue;
-        mergeCandidates.push({
-          id: layerId,
-          index: layerIndex,
-          meta: { ...layerMeta },
-          imageData,
-        });
-      }
-
-      if (mergeCandidates.length < 2) {
-        showProtectedLayerSkipToast(lockedSkipped, backgroundSkipped);
-        return 0;
-      }
-
-      mergeCandidates.sort((left, right) => left.index - right.index);
-      const target = mergeCandidates[mergeCandidates.length - 1];
-      if (!target) return 0;
-      const mergedCount = commitMergedLayers(mergeCandidates, target.id);
-      showProtectedLayerSkipToast(lockedSkipped, backgroundSkipped);
-
-      return mergedCount;
-    },
-    [commitMergedLayers, handleMergeDownLayer, layerRendererRef, showProtectedLayerSkipToast]
+  useEffect(
+    () => registerMerge((ids) => (ids ? handleMergeSelectedLayers(ids) : handleMergeAllLayers())),
+    [handleMergeSelectedLayers, handleMergeAllLayers]
   );
-
-  const handleMergeAllLayers = useCallback((): number => {
-    const docState = useDocumentStore.getState();
-    return handleMergeSelectedLayers(
-      docState.layers.map((layer) => layer.id),
-      {
-        allowBackground: true,
-      }
-    );
-  }, [handleMergeSelectedLayers]);
-
-  return {
-    handleRemoveLayer,
-    handleRemoveLayers,
-    handleMergeSelectedLayers,
-    handleMergeAllLayers,
-  };
+  return { handleRemoveLayer, handleRemoveLayers, handleMergeSelectedLayers, handleMergeAllLayers };
 }

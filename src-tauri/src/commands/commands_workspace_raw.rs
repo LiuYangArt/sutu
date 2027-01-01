@@ -364,6 +364,7 @@ mod tests {
 
     fn sample_project_shell() -> ProjectDataCore {
         ProjectDataCore {
+            metadata: None,
             width: 8,
             height: 8,
             dpi: 144,
@@ -434,6 +435,8 @@ mod tests {
         project.thumbnail_png_bytes = Some(encode_solid_png(1, 1, [15, 22, 31, 255]));
         project.flattened_png_bytes = Some(png);
         let payload = WorkspaceRecoveryPayload {
+            journal_degraded: true,
+            journal_revision: 0,
             checkpoint_id: "ws_roundtrip".into(),
             created_at_ms: 1234,
             reason: WorkspaceCheckpointReason::Autosave,
@@ -448,6 +451,8 @@ mod tests {
         let header_len = u32::from_le_bytes(frame[8..12].try_into().unwrap()) as usize;
         let header: serde_json::Value =
             serde_json::from_slice(&frame[12..12 + header_len]).unwrap();
+        assert_eq!(header["journalRevision"], 0);
+        assert_eq!(header["journalDegraded"], true);
         assert_eq!(header["checkpointId"], "ws_roundtrip");
         assert_eq!(header["createdAtMs"], 1234);
         assert_eq!(header["sourceFilePath"], "test.psd");

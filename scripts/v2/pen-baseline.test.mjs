@@ -10,6 +10,11 @@ function fixture(runtime, platform = 'windows') {
       platform,
       build: 'synthetic',
       machine: 'A',
+      osVersion: 'fixture',
+      displayScale: '1x',
+      powerMode: 'AC',
+      pixelFormat: 'rgba8',
+      resourceHash: 'a'.repeat(64),
       tablet: 'B',
       driver: 'C',
       gpu: 'D',
@@ -87,4 +92,35 @@ describe('native pen evidence', () => {
     next.environment.machine = 'Other';
     expect(() => compare(fixture('tauri'), next)).toThrow(/machine/);
   });
+});
+
+import { joinPresent } from './join-present.mjs';
+it('joins by window generation, stroke and sequence, never nearest GPU timestamp', () => {
+  const run = fixture('tauri', 'macos');
+  const rows = run.samples.map((sample, i) => ({
+    ...sample,
+    traceId: 'test',
+    event: 'driver',
+    windowId: 1,
+    generation: 2,
+    strokeId: Number(sample.strokeId) + 1,
+    seq: i + 1,
+  }));
+  const data = {
+    ...run,
+    calibration: { traceId: 'test', method: 'fixture', maxErrorUs: 4 },
+    inputs: rows,
+    frames: rows
+      .map((row) => ({ ...row, frameId: row.seq, basis: 'fixture', event: 'present' }))
+      .reverse(),
+  };
+  expect(joinPresent(data).samples[0].frameId).toBe(1);
+  data.frames[0].event = 'gpuComplete';
+  expect(() => joinPresent(data)).toThrow(/Present/);
+  data.frames[0].event = 'present';
+  data.frames[0].generation++;
+  expect(() => joinPresent(data)).toThrow(/Unmatched/);
+  data.frames[0].generation--;
+  data.frames.push(data.frames[0]);
+  expect(() => joinPresent(data)).toThrow(/duplicate/);
 });

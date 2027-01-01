@@ -154,7 +154,13 @@ describe('useCanvasGpuStrokeRuntime', () => {
       await result.current.commitStrokeGpu('layer-at-pointer-down');
     });
 
-    expect(commit).toHaveBeenCalledWith('layer-at-pointer-down', undefined);
+    expect(commit).toHaveBeenCalledWith(
+      'layer-at-pointer-down',
+      expect.objectContaining({
+        isCurrent: expect.any(Function),
+        onRecoveryRequired: expect.any(Function),
+      })
+    );
   });
 
   it('forwards downgradeCapturedStrokeHistoryToCpu as onHistoryFallbackToCpu', async () => {

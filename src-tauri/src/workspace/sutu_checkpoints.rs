@@ -720,6 +720,7 @@ fn load_checkpoint_snapshot(
     };
 
     Ok(Some(ProjectDataCore {
+        metadata: None,
         width: width as u32,
         height: height as u32,
         dpi: dpi as u32,

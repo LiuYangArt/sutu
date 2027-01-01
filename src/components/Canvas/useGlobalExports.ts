@@ -1,3 +1,9 @@
+import { copyImage } from '@/document/interactionActions';
+import { blendPreview } from '@/document/interactionActions';
+import { surfaceActions } from '@/document/surfaceActions';
+import type { WriteTarget } from '@/document/transactions';
+import { registerDocumentActions, registerLayerActions } from '@/document/actions';
+import { registerCanvasHistory } from '@/commands/canvasHistory';
 import { waitForCanvasEdits } from './layerOperations/canvasEditOrder';
 import type { CanvasLayerPng } from '@/stores/fileCanvasExport';
 import { useEffect, useRef, type RefObject } from 'react';
@@ -29,8 +35,8 @@ import {
   cloneCanvasElement,
   imageDataToCanvas,
 } from '@/components/Canvas/displayPreview';
-import { encodeCanvasToPngBytes, encodeImageDataToPngBytesWithTiming } from '@/utils/pngEncode';
-import { consumeLastGpuLayerReadbackTileCount } from '@/stores/desktopWorkspaceMetrics';
+import { encodeCanvasToPngBytes } from '@/utils/pngEncode';
+import { createLayerPngReader } from './layerPngReader';
 import { bytesToBase64 } from '@/artboard/utils';
 import { compressLz4PrependSize } from '@/utils/lz4';
 import type { StrokeFinalizeDebugSnapshot } from '@/utils/strokeBuffer';
@@ -73,8 +79,8 @@ type KritaPressureGateModule = typeof import('@/engine/kritaParityInput/testing/
 interface UseGlobalExportsParams {
   layerRendererRef: RefObject<LayerRenderer | null>;
   compositeAndRender: () => void;
-  fillActiveLayer: (color: string) => void;
-  handleClearSelection: () => void;
+  fillActiveLayer: (color: string) => void | Promise<boolean>;
+  handleClearSelection: (target?: Readonly<WriteTarget>) => void | Promise<boolean>;
   handleUndo: () => void;
   handleRedo: () => void;
   jumpToHistoryIndex?: (targetIndex: number) => Promise<boolean>;
@@ -88,8 +94,6 @@ interface UseGlobalExportsParams {
   handleSetLayerBlendMode?: (ids: string[], blendMode: BlendMode) => number;
   handleRemoveLayer: (id: string) => void;
   handleRemoveLayers?: (ids: string[]) => number;
-  handleMergeSelectedLayers?: (ids?: string[]) => number;
-  handleMergeAllLayers?: () => number;
   handleResizeCanvas: (options: ResizeCanvasOptions) => void;
   getGpuDiagnosticsSnapshot?: () => unknown;
   resetGpuDiagnostics?: () => boolean;
@@ -104,7 +108,7 @@ interface UseGlobalExportsParams {
   getStrokeFinalizeDebugSnapshot?: () => StrokeFinalizeDebugSnapshot | null;
   markGpuLayerDirty?: (layerIds?: string | string[]) => void;
   getLayerRevision?: (layerId: string) => number;
-  exportGpuLayerImageData?: (layerId: string) => Promise<ImageData | null>;
+  exportGpuLayerImageData?: (layerId: string, purpose?: 'recovery') => Promise<ImageData | null>;
   exportGpuFlattenedImageData?: () => Promise<ImageData | null>;
   syncGpuLayerToCpu?: (layerId: string) => Promise<boolean>;
   syncAllGpuLayersToCpu?: () => Promise<number>;
@@ -244,17 +248,11 @@ export function useGlobalExports({
   handleRedo,
   jumpToHistoryIndex,
   handleClearLayer,
-  handleDuplicateLayer,
-  handleDuplicateActiveLayer,
   handleCopyImage,
   handlePreviewLayerBlendMode,
   handleClearLayerBlendModePreview,
   handleSetLayerOpacity,
   handleSetLayerBlendMode,
-  handleRemoveLayer,
-  handleRemoveLayers,
-  handleMergeSelectedLayers,
-  handleMergeAllLayers,
   handleResizeCanvas,
   getGpuDiagnosticsSnapshot,
   resetGpuDiagnostics,
@@ -305,9 +303,11 @@ export function useGlobalExports({
   useEffect(() => {
     const win = window as Window & {
       __canvasFillLayer?: (color: string) => void;
-      __canvasClearSelection?: () => void;
       __getLayerImageData?: (layerId: string) => Promise<string | undefined>;
-      __getLayerImageBytes?: (layerId: string) => Promise<number[] | undefined>;
+      __getLayerImageBytes?: (
+        layerId: string,
+        purpose?: 'recovery'
+      ) => Promise<number[] | undefined>;
       __getLayerImagePng?: (
         layerId: string,
         purpose?: 'recovery'
@@ -325,21 +325,10 @@ export function useGlobalExports({
       __getFlattenedImageDataRaw?: () => Promise<ImageData | null>;
       __getThumbnail?: () => Promise<string | undefined>;
       __getThumbnailBytes?: () => Promise<number[] | undefined>;
-      __canvasUndo?: () => void;
-      __canvasRedo?: () => void;
-      __canvasHistoryJumpTo?: (targetIndex: number) => Promise<boolean>;
+
       __canvasClearLayer?: () => void;
-      __canvasDuplicateLayer?: (from: string, to: string) => void;
-      __canvasDuplicateActiveLayer?: () => void;
-      __canvasCopyImage?: () => void | Promise<void>;
       __canvasPreviewLayerBlendMode?: (ids: string[], blendMode: BlendMode) => number;
       __canvasClearLayerBlendModePreview?: () => number;
-      __canvasSetLayerOpacity?: (ids: string[], opacity: number) => number;
-      __canvasSetLayerBlendMode?: (ids: string[], blendMode: BlendMode) => number;
-      __canvasRemoveLayer?: (id: string) => void;
-      __canvasRemoveLayers?: (ids: string[]) => number;
-      __canvasMergeSelectedLayers?: (ids?: string[]) => number;
-      __canvasMergeAllLayers?: () => number;
       __canvasResize?: (options: ResizeCanvasOptions) => void;
       __gpuM0Baseline?: () => Promise<void>;
       __gpuFormatCompare?: (options?: {
@@ -416,45 +405,41 @@ export function useGlobalExports({
       return kritaPressureGateModulePromise;
     };
 
-    win.__canvasFillLayer = fillActiveLayer;
-    win.__canvasClearSelection = handleClearSelection;
-    win.__canvasUndo = handleUndo;
-    win.__canvasRedo = handleRedo;
-    win.__canvasHistoryJumpTo = async (targetIndex: number) => {
-      if (!Number.isInteger(targetIndex)) return false;
-      return (await jumpToHistoryIndex?.(targetIndex)) ?? false;
-    };
-    win.__canvasClearLayer = handleClearLayer;
-    win.__canvasDuplicateLayer = handleDuplicateLayer;
-    if (handleDuplicateActiveLayer) {
-      win.__canvasDuplicateActiveLayer = handleDuplicateActiveLayer;
-    }
-    if (handleCopyImage) {
-      win.__canvasCopyImage = handleCopyImage;
-    }
-    if (handlePreviewLayerBlendMode) {
+    // Compatibility for development-only benchmark and transform fixtures.
+    if (import.meta.env.DEV) win.__canvasFillLayer = fillActiveLayer;
+    const unregisterClear = registerDocumentActions((action) =>
+      action.type === 'layer.fill'
+        ? fillActiveLayer(action.color)
+        : handleClearSelection(action.target)
+    );
+    const unregisterHistory = registerCanvasHistory({
+      undo: handleUndo,
+      redo: handleRedo,
+      jump: jumpToHistoryIndex,
+    });
+    const releaseSurface = surfaceActions.register({
+      clear: handleClearLayer,
+      resize: handleResizeCanvas,
+    });
+    if (import.meta.env.DEV) win.__canvasClearLayer = handleClearLayer;
+    const releaseCopy = handleCopyImage ? copyImage.register(handleCopyImage) : undefined;
+    const releasePreview = blendPreview.register({
+      preview: handlePreviewLayerBlendMode,
+      clear: handleClearLayerBlendModePreview,
+    });
+    if (import.meta.env.DEV && handlePreviewLayerBlendMode) {
       win.__canvasPreviewLayerBlendMode = handlePreviewLayerBlendMode;
     }
-    if (handleClearLayerBlendModePreview) {
+    if (import.meta.env.DEV && handleClearLayerBlendModePreview) {
       win.__canvasClearLayerBlendModePreview = handleClearLayerBlendModePreview;
     }
-    if (handleSetLayerOpacity) {
-      win.__canvasSetLayerOpacity = handleSetLayerOpacity;
-    }
-    if (handleSetLayerBlendMode) {
-      win.__canvasSetLayerBlendMode = handleSetLayerBlendMode;
-    }
-    win.__canvasRemoveLayer = handleRemoveLayer;
-    if (handleRemoveLayers) {
-      win.__canvasRemoveLayers = handleRemoveLayers;
-    }
-    if (handleMergeSelectedLayers) {
-      win.__canvasMergeSelectedLayers = handleMergeSelectedLayers;
-    }
-    if (handleMergeAllLayers) {
-      win.__canvasMergeAllLayers = handleMergeAllLayers;
-    }
-    win.__canvasResize = handleResizeCanvas;
+    const unregisterLayers = registerLayerActions((action) =>
+      action.type === 'layer.opacity'
+        ? (handleSetLayerOpacity?.(action.ids, action.value) ?? 0)
+        : (handleSetLayerBlendMode?.(action.ids, action.value) ?? 0)
+    );
+
+    if (import.meta.env.DEV) win.__canvasResize = handleResizeCanvas;
     win.__tabletInputTraceGet = () => isTabletInputTraceEnabled();
     win.__tabletInputTraceSet = async (enabled) => {
       const requestedEnabled = !!enabled;
@@ -674,13 +659,7 @@ export function useGlobalExports({
             }
             return fn(capture, replayOptions);
           },
-          clearLayer: () => {
-            const fn = win.__canvasClearLayer;
-            if (typeof fn !== 'function') {
-              throw new Error('Missing API: window.__canvasClearLayer');
-            }
-            fn();
-          },
+          clearLayer: handleClearLayer,
           getFlattenedImage: async () => {
             const fn = win.__getFlattenedImage;
             if (typeof fn !== 'function') {
@@ -778,61 +757,18 @@ export function useGlobalExports({
       if (!exportGpuLayerImageData) return null;
       return await exportGpuLayerImageData(layerId);
     };
-    const readLayerPng = async (
+    const readLayerPng = createLayerPngReader({
+      layerRendererRef,
+      finalizeFloatingSelectionForReadback,
+      exportGpuLayerImageData,
+      syncGpuLayerToCpu,
+    });
+    win.__getLayerImagePng = readLayerPng;
+    win.__getLayerImageBytes = async (
       layerId: string,
       purpose?: 'recovery'
-    ): Promise<CanvasLayerPng | undefined> => {
-      if (purpose !== 'recovery') await finalizeFloatingSelectionForReadback();
-      else await waitForCanvasEdits(layerRendererRef);
-      if (exportGpuLayerImageData) {
-        try {
-          const readbackStart = performance.now();
-          const image = await exportGpuLayerImageData(layerId);
-          const gpuReadbackMs = Math.max(0, performance.now() - readbackStart);
-          const allocatedTileCount = consumeLastGpuLayerReadbackTileCount(layerId);
-          if (image) {
-            const encoded = await encodeImageDataToPngBytesWithTiming(image);
-            return encoded
-              ? {
-                  bytes: encoded.bytes,
-                  source: 'gpu',
-                  timing: {
-                    gpuReadbackMs,
-                    imageBitmapMs: encoded.timing.imageBitmapMs,
-                    pngEncodeMs: encoded.timing.pngEncodeMs,
-                    allocatedTileCount,
-                  },
-                }
-              : undefined;
-          }
-        } catch (error) {
-          if (purpose === 'recovery') throw error;
-          console.warn('[M5] GPU layer bytes export failed, fallback to CPU path', error);
-        }
-      }
-
-      const cpuStart = performance.now();
-      await syncGpuLayerToCpu?.(layerId);
-      if (!layerRendererRef.current) return undefined;
-      const layer = layerRendererRef.current.getLayer(layerId);
-      if (!layer) return undefined;
-      const bytes = await canvasToPngBytes(layer.canvas);
-      return bytes
-        ? {
-            bytes,
-            source: 'cpu',
-            timing: {
-              gpuReadbackMs: 0,
-              imageBitmapMs: 0,
-              pngEncodeMs: Math.max(0, performance.now() - cpuStart),
-              allocatedTileCount: 0,
-            },
-          }
-        : undefined;
-    };
-    win.__getLayerImagePng = readLayerPng;
-    win.__getLayerImageBytes = async (layerId: string): Promise<number[] | undefined> => {
-      const png = await readLayerPng(layerId);
+    ): Promise<number[] | undefined> => {
+      const png = await readLayerPng(layerId, purpose);
       return png ? Array.from(png.bytes) : undefined;
     };
     win.__getLayerTileRgbaPayloads = async (
@@ -941,8 +877,10 @@ export function useGlobalExports({
     };
 
     return () => {
-      delete win.__canvasFillLayer;
-      delete win.__canvasClearSelection;
+      if (import.meta.env.DEV) delete win.__canvasFillLayer;
+      releaseSurface();
+      unregisterClear();
+      unregisterLayers();
       delete win.__getLayerImageData;
       delete win.__getLayerImageBytes;
       delete win.__getLayerImagePng;
@@ -956,22 +894,14 @@ export function useGlobalExports({
       delete win.__getFlattenedImageDataRaw;
       delete win.__getThumbnail;
       delete win.__getThumbnailBytes;
-      delete win.__canvasUndo;
-      delete win.__canvasRedo;
-      delete win.__canvasHistoryJumpTo;
-      delete win.__canvasClearLayer;
-      delete win.__canvasDuplicateLayer;
-      delete win.__canvasDuplicateActiveLayer;
-      delete win.__canvasCopyImage;
-      delete win.__canvasPreviewLayerBlendMode;
-      delete win.__canvasClearLayerBlendModePreview;
-      delete win.__canvasSetLayerOpacity;
-      delete win.__canvasSetLayerBlendMode;
-      delete win.__canvasRemoveLayer;
-      delete win.__canvasRemoveLayers;
-      delete win.__canvasMergeSelectedLayers;
-      delete win.__canvasMergeAllLayers;
-      delete win.__canvasResize;
+      unregisterHistory();
+
+      if (import.meta.env.DEV) delete win.__canvasClearLayer;
+      releaseCopy?.();
+      releasePreview();
+      if (import.meta.env.DEV) delete win.__canvasPreviewLayerBlendMode;
+      if (import.meta.env.DEV) delete win.__canvasClearLayerBlendModePreview;
+      if (import.meta.env.DEV) delete win.__canvasResize;
       delete win.__gpuM0Baseline;
       delete win.__gpuFormatCompare;
       delete win.__gpuTileSizeCompare;
@@ -1010,17 +940,11 @@ export function useGlobalExports({
     handleRedo,
     jumpToHistoryIndex,
     handleClearLayer,
-    handleDuplicateLayer,
-    handleDuplicateActiveLayer,
     handleCopyImage,
     handlePreviewLayerBlendMode,
     handleClearLayerBlendModePreview,
     handleSetLayerOpacity,
     handleSetLayerBlendMode,
-    handleRemoveLayer,
-    handleRemoveLayers,
-    handleMergeSelectedLayers,
-    handleMergeAllLayers,
     handleResizeCanvas,
     getGpuDiagnosticsSnapshot,
     resetGpuDiagnostics,

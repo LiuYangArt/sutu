@@ -18,6 +18,7 @@ export interface DesktopDocumentFingerprintInput {
   height: number;
   dpi: number;
   documentKind?: string;
+  sourceIccHex?: string;
   filePath: string | null;
   fileFormat: string | null;
   layers: readonly DesktopDocumentFingerprintLayerInput[];
@@ -33,6 +34,19 @@ export interface DesktopLayerPngCacheEntry {
 }
 
 let documentSessionEpoch = 1;
+// Resize invalidates async work, but retains the undo chain and its GPU resources.
+let historyOwner = 1;
+export function getHistoryOwner() {
+  return historyOwner;
+}
+const retirement = new Set<() => void>();
+export function onDocumentRetired(release: () => void) {
+  retirement.add(release);
+  return () => {
+    retirement.delete(release);
+  };
+}
+
 const desktopLayerPngCache = new Map<string, DesktopLayerPngCacheEntry>();
 let lastRecoverableCheckpointFingerprint: string | null = null;
 let lastCleanFileFingerprint: string | null = null;
@@ -41,7 +55,11 @@ export function getDocumentSessionEpoch(): number {
   return documentSessionEpoch;
 }
 
-export function bumpDocumentSessionEpoch(): number {
+export function bumpDocumentSessionEpoch(reason: 'replace' | 'resize' = 'replace'): number {
+  if (reason === 'replace') {
+    historyOwner++;
+    for (const release of retirement) release();
+  }
   documentSessionEpoch += 1;
   desktopLayerPngCache.clear();
   lastRecoverableCheckpointFingerprint = null;
@@ -211,6 +229,7 @@ export function computeDesktopDocumentFingerprint(
     height: doc.height,
     dpi: doc.dpi,
     documentKind: doc.documentKind ?? 'canvas',
+    sourceIccHex: doc.sourceIccHex,
     filePath: doc.filePath,
     fileFormat: doc.fileFormat,
     layers: layerTuples,
@@ -235,6 +254,7 @@ export function setLastCleanFileFingerprint(fingerprint: string | null): void {
 
 export function resetDesktopWorkspaceStateForTests(): void {
   documentSessionEpoch = 1;
+  historyOwner = 1;
   desktopLayerPngCache.clear();
   lastRecoverableCheckpointFingerprint = null;
   lastCleanFileFingerprint = null;

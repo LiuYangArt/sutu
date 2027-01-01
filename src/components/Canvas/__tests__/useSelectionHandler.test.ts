@@ -1,3 +1,4 @@
+import { documentReadBlocked, documentTarget, prepareWrite } from '@/document/transactions';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
 import { useSelectionHandler, waitForSelectionMaskBuild } from '../useSelectionHandler';
@@ -121,6 +122,43 @@ describe('useSelectionHandler', () => {
     resetTestTimers();
     vi.restoreAllMocks();
   });
+
+  it.each(['pointercancel', 'lostpointercapture', 'blur', 'Escape'] as const)(
+    'isolates the pointer owner and aborts on %s',
+    (reason) => {
+      const { result, unmount } = renderHook(() =>
+        useSelectionHandler({ currentTool: 'select', scale: 1 })
+      );
+      const owner = documentTarget();
+      act(() =>
+        result.current.handleSelectionPointerDown(10, 12, { pointerId: 3 } as PointerEvent)
+      );
+      const state = useSelectionStore.getState();
+      act(() => {
+        result.current.handleSelectionPointerMove(65, 44, { pointerId: 4 } as PointerEvent);
+        result.current.handleSelectionPointerUp(65, 44, { pointerId: 4, reason: 'pointerup' });
+      });
+      expect(useSelectionStore.getState()).toBe(state);
+      expect(documentReadBlocked()).toBe(true);
+      expect(
+        prepareWrite(
+          { ...owner, layerId: 'L', selectionGeneration: 0, expectedSelectionRevision: null },
+          () => true
+        )
+      ).toBeNull();
+      act(() => {
+        if (reason === 'blur') window.dispatchEvent(new Event('blur'));
+        else if (reason === 'Escape')
+          window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape' }));
+        else result.current.handleSelectionPointerUp(65, 44, { pointerId: 3, reason });
+      });
+      expect(documentReadBlocked()).toBe(false);
+      expect(useSelectionStore.getState().isCreating).toBe(false);
+      expect(useHistoryStore.getState().undoStack).toHaveLength(0);
+      expect(documentTarget().expectedRevision).toEqual(owner.expectedRevision);
+      unmount();
+    }
+  );
 
   it('离开选区工具时会自动完成当前 lasso 选区', () => {
     const { result, rerender } = renderHook(

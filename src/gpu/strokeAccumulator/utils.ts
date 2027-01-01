@@ -160,7 +160,7 @@ export function normalizeNoiseJitter(value: number | undefined): number {
 }
 
 export function extractPatternSettings(
-  settings?: import('@/components/BrushPanel/types').TextureSettings | null
+  settings?: import('@/engine/brushPreset').TextureSettings | null
 ): GPUPatternSettings | null {
   if (!settings || !settings.patternId) {
     return null;

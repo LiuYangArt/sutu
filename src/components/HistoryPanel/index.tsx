@@ -1,3 +1,4 @@
+import { jumpCanvasHistory } from '@/commands/canvasHistory';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { History } from 'lucide-react';
 import { useHistoryStore, type HistoryEntry } from '@/stores/history';
@@ -8,10 +9,6 @@ import {
 } from './historyTimeline';
 import { useI18n } from '@/i18n';
 import './HistoryPanel.css';
-
-type HistoryPanelWindow = Window & {
-  __canvasHistoryJumpTo?: (targetIndex: number) => Promise<boolean>;
-};
 
 interface DisplayHistoryItem {
   entry: HistoryEntry;
@@ -66,16 +63,13 @@ export function HistoryPanel(): JSX.Element {
       if (jumpingRef.current) return;
       if (targetIndex === currentIndex) return;
 
-      const jumpTo = (window as HistoryPanelWindow).__canvasHistoryJumpTo;
-      if (typeof jumpTo !== 'function') return;
-
       jumpingRef.current = true;
       setOptimisticIndex(targetIndex);
       pendingTimerRef.current = window.setTimeout(() => {
         setSlowPendingIndex(targetIndex);
       }, PENDING_INDICATOR_DELAY_MS);
       try {
-        await jumpTo(targetIndex);
+        await jumpCanvasHistory(targetIndex);
       } finally {
         if (pendingTimerRef.current !== null) {
           window.clearTimeout(pendingTimerRef.current);

@@ -1,5 +1,9 @@
+import { createDisplayProof } from '../displayProof';
+import type { DisplayTable } from '../../../packages/engine/displayLut';
+import { observeRendererDevice, rendererDeviceLost } from './rendererDeviceLifetime';
 import { copyHistoryTiles } from './gpuTransformHistory';
-import { markLayerContentChanged } from '@/stores/canvasContentActivity';
+import { recordGpuTiles, pruneVersions } from './layerVersions';
+import { getLayerContentVersion, markLayerContentChanged } from '@/stores/canvasContentActivity';
 import { createRendererCorePipelines } from './gpuCanvasRendererPipelines';
 import { commitSelectionClear, type ClearRequest } from './gpuCanvasRendererSelectionClear';
 import { GpuLayerStore, type TileCoord, type TileRect } from './GpuLayerStore';
@@ -146,9 +150,24 @@ const SELECTION_FILL_UNIFORM_BYTES = 48;
 const INITIAL_SELECTION_FILL_UNIFORM_SLOTS = 1024;
 const TRANSFORM_UNIFORM_BYTES = 144;
 const INITIAL_TRANSFORM_UNIFORM_SLOTS = 1024;
-const lostDevices = new WeakSet<GPUDevice>();
 
+const effectLabels = {
+  gradient: 'Tile Gradient Composite Uniforms',
+  curves: 'Tile Curves Composite Uniforms',
+  selectionFill: 'Tile Selection Fill Composite Uniforms',
+};
+type EffectKind = keyof typeof effectLabels;
 export class GpuCanvasRenderer {
+  private proof?: ReturnType<typeof createDisplayProof>;
+  setDisplayProof(table: DisplayTable | null) {
+    const prior = this.proof;
+    this.proof = table ? createDisplayProof(this.device, this.canvasFormat, table) : undefined;
+    prior?.dispose();
+  }
+  hasDisplayProof() {
+    return !!this.proof;
+  }
+
   private device: GPUDevice;
   private canvas: HTMLCanvasElement;
   private context: GPUCanvasContext;
@@ -246,7 +265,7 @@ export class GpuCanvasRenderer {
 
   constructor(device: GPUDevice, canvas: HTMLCanvasElement, options: GpuCanvasRendererOptions) {
     this.device = device;
-    void device.lost?.then(() => lostDevices.add(device));
+    observeRendererDevice(this, device);
     this.canvas = canvas;
     this.context = canvas.getContext('webgpu') as GPUCanvasContext;
     if (!this.context) {
@@ -607,7 +626,7 @@ export class GpuCanvasRenderer {
     this.layerStore.ensureLayer(layerId);
     this.layerRevisions.set(layerId, revision);
     this.composedTileCache.markAllDirty();
-    this.bumpLayerContentGeneration(layerId);
+    this.bumpLayerContentGeneration(layerId, true);
   }
 
   syncLayerFromCanvas(layerId: string, canvas: HTMLCanvasElement, revision: number): void {
@@ -617,7 +636,7 @@ export class GpuCanvasRenderer {
     this.layerStore.unpinLayer(layerId);
     this.layerRevisions.set(layerId, revision);
     this.composedTileCache.markAllDirty();
-    this.bumpLayerContentGeneration(layerId);
+    this.bumpLayerContentGeneration(layerId, true);
   }
   syncLayerTilesFromCanvas(layerId: string, canvas: HTMLCanvasElement, tiles: TileCoord[]): void {
     this.residencyHelper.rememberLayerCanvas(layerId, canvas);
@@ -625,7 +644,7 @@ export class GpuCanvasRenderer {
     if (tiles.length > 0) {
       this.layerStore.setTilesPinned(layerId, tiles, false);
       this.invalidateComposedTilesForCoords(tiles);
-      this.bumpLayerContentGeneration(layerId);
+      this.bumpLayerContentGeneration(layerId, false, tiles);
     }
   }
 
@@ -637,7 +656,8 @@ export class GpuCanvasRenderer {
     const activeVisibleTiles = this.getActiveVisibleTiles(false);
     this.tileCompositeUniforms.reset();
     this.tileCompositeUniforms.ensureCapacity(Math.max(1, activeVisibleTiles.length));
-    const view = this.context.getCurrentTexture().createView();
+    const output = this.context.getCurrentTexture().createView();
+    const view = this.proof?.begin(this.presentationWidth, this.presentationHeight) ?? output;
     const encoder = this.device.createCommandEncoder();
     const pass = encoder.beginRenderPass({
       colorAttachments: [
@@ -707,6 +727,7 @@ export class GpuCanvasRenderer {
     }
 
     pass.end();
+    this.proof?.encode(encoder, output);
     this.tileCompositeUniforms.flush();
     this.device.queue.submit([encoder.finish()]);
   }
@@ -805,11 +826,11 @@ export class GpuCanvasRenderer {
     this.layerBlendUniforms.reset();
     this.layerBlendUniforms.ensureCapacity(Math.max(1, estimatedBlendPasses));
     if (gradientPreview) {
-      this.ensureGradientUniformBufferCapacity(Math.max(1, activeVisibleTiles.length));
+      this.ensureEffectCapacity('gradient', Math.max(1, activeVisibleTiles.length));
       this.gradientRampLut.update(toGradientLutInput(gradientPreview));
     }
     if (curvesPreview) {
-      this.ensureCurvesUniformBufferCapacity(Math.max(1, activeVisibleTiles.length));
+      this.ensureEffectCapacity('curves', Math.max(1, activeVisibleTiles.length));
       this.curvesLut.update(curvesPreview);
     }
     if (transformPreview) {
@@ -836,9 +857,11 @@ export class GpuCanvasRenderer {
     const clampedStrokeOpacity = Math.max(0, Math.min(1, strokeOpacity));
     const colorEffectContext = this.createColorEffectContext();
     const compositeContext = this.createCompositeContext();
-    const canvasView = this.skyspherePanorama.isEnabled()
+    const output = this.skyspherePanorama.isEnabled()
       ? null
       : this.context.getCurrentTexture().createView();
+    const proof = output ? this.proof : undefined;
+    const canvasView = proof?.begin(this.presentationWidth, this.presentationHeight) ?? output;
     let uniformIndex = 0;
     void drawDisplayTileInstances;
 
@@ -852,6 +875,7 @@ export class GpuCanvasRenderer {
         tileSize: this.tileSize,
         displayPipeline: this.displayPipeline,
         canvasView,
+        finishDisplay: proof && output ? (encoder) => proof.encode(encoder, output) : undefined,
         viewportTransform: this.viewportTransform,
         viewportDisplayResources: this.viewportDisplayResources,
         viewportDisplayUniforms: this.viewportDisplayUniforms,
@@ -1349,7 +1373,7 @@ export class GpuCanvasRenderer {
     if (committedTiles.length > 0) {
       this.invalidateBelowCache(`transform-${layerId}`);
       this.invalidateComposedTilesForCoords(committedTiles);
-      this.bumpLayerContentGeneration(layerId);
+      this.bumpLayerContentGeneration(layerId, false, committedTiles);
     }
     return committedTiles;
   }
@@ -1485,7 +1509,7 @@ export class GpuCanvasRenderer {
     this.device.queue.submit([encoder.finish()]);
     if (committedTiles.length > 0) {
       this.invalidateComposedTilesForCoords(committedTiles);
-      this.bumpLayerContentGeneration(layerId);
+      this.bumpLayerContentGeneration(layerId, false, committedTiles);
     }
     return committedTiles;
   }
@@ -1503,7 +1527,7 @@ export class GpuCanvasRenderer {
   }
 
   commitSelectionClear(req: ClearRequest) {
-    if (lostDevices.has(this.device)) throw Error('Selection clear rejected after GPU device loss');
+    if (rendererDeviceLost(this)) throw Error('Selection clear rejected after GPU device loss');
     if (this.layerFormat !== 'rgba8unorm') return 'format';
     return commitSelectionClear(
       {
@@ -1521,7 +1545,7 @@ export class GpuCanvasRenderer {
         rollback: (payload) => this.applyHistoryTiles(payload),
         invalidate: (coords) => {
           this.invalidateComposedTilesForCoords(coords);
-          this.bumpLayerContentGeneration(req.layerId);
+          this.bumpLayerContentGeneration(req.layerId, false, coords);
         },
       },
       req
@@ -1555,12 +1579,14 @@ export class GpuCanvasRenderer {
       selectionFillBindGroupLayout: this.selectionFillBindGroupLayout,
       selectionFillPipeline: this.selectionFillPipeline,
       selectionFillUniformBuffer: this.selectionFillUniformBuffer,
-      ensureGradientUniformBufferCapacity: this.ensureGradientUniformBufferCapacity.bind(this),
-      ensureCurvesUniformBufferCapacity: this.ensureCurvesUniformBufferCapacity.bind(this),
-      ensureSelectionFillUniformBufferCapacity:
-        this.ensureSelectionFillUniformBufferCapacity.bind(this),
+      ensureGradientUniformBufferCapacity: this.ensureEffectCapacity.bind(this, 'gradient'),
+      ensureCurvesUniformBufferCapacity: this.ensureEffectCapacity.bind(this, 'curves'),
+      ensureSelectionFillUniformBufferCapacity: this.ensureEffectCapacity.bind(
+        this,
+        'selectionFill'
+      ),
       writeGradientUniforms: (args) => {
-        const offset = this.nextGradientUniformOffset();
+        const offset = this.nextEffectOffset('gradient');
         return writeGradientUniform({
           device: this.device,
           buffer: this.gradientUniformBuffer,
@@ -1570,7 +1596,7 @@ export class GpuCanvasRenderer {
         });
       },
       writeCurvesUniforms: (args) => {
-        const offset = this.nextCurvesUniformOffset();
+        const offset = this.nextEffectOffset('curves');
         return writeCurvesUniform({
           device: this.device,
           buffer: this.curvesUniformBuffer,
@@ -1580,7 +1606,7 @@ export class GpuCanvasRenderer {
         });
       },
       writeSelectionFillUniforms: (args) => {
-        const offset = this.nextSelectionFillUniformOffset();
+        const offset = this.nextEffectOffset('selectionFill');
         return writeSelectionFillUniform({
           device: this.device,
           buffer: this.selectionFillUniformBuffer,
@@ -1596,9 +1622,9 @@ export class GpuCanvasRenderer {
       ensureTileResident: (layerId, coord, fallbackCanvas) =>
         this.residencyHelper.ensureTileResident(this.layerStore, layerId, coord, fallbackCanvas),
       isFullTileDraw: this.isFullTileDraw.bind(this),
-      bumpLayerContentGeneration: (layerId) => {
+      bumpLayerContentGeneration: (layerId, tiles) => {
         this.composedTileCache.markAllDirty();
-        this.bumpLayerContentGeneration(layerId);
+        this.bumpLayerContentGeneration(layerId, false, tiles);
       },
       resolveSelectionFillColor,
       toGradientLutInput,
@@ -1736,7 +1762,7 @@ export class GpuCanvasRenderer {
     layerId: string;
     tiles: GpuStrokeHistoryTileApplyItem[];
   }): TileCoord[] {
-    if (lostDevices.has(this.device)) throw Error('Cannot replay history after GPU device loss');
+    if (rendererDeviceLost(this)) throw Error('Cannot replay history after GPU device loss');
     const appliedTiles = copyHistoryTiles(
       this.device,
       this.layerStore,
@@ -1752,8 +1778,7 @@ export class GpuCanvasRenderer {
   }
 
   async readbackTilesToLayer(params: ReadbackTarget): Promise<void> {
-    if (lostDevices.has(this.device))
-      throw Error('Cannot read pending tiles after GPU device loss');
+    if (rendererDeviceLost(this)) throw Error('Cannot read pending tiles after GPU device loss');
     await readbackTilesToLayer(this.createReadbackContext(), params);
   }
 
@@ -1809,23 +1834,19 @@ export class GpuCanvasRenderer {
     return this.layerContentGenerations.get(layerId) ?? 0;
   }
 
-  private bumpLayerContentGeneration(layerId: string): void {
+  private bumpLayerContentGeneration(
+    layerId: string,
+    baselineUpload = false,
+    tiles?: readonly TileCoord[]
+  ): void {
     this.layerContentGenerations.set(layerId, this.getLayerContentGeneration(layerId) + 1);
-    markLayerContentChanged(layerId);
+    const previous = getLayerContentVersion(layerId);
+    markLayerContentChanged(layerId, baselineUpload);
+    if (tiles) recordGpuTiles(layerId, previous, tiles, this.tileSize);
   }
 
   private pruneLayerRevisionState(layers: readonly GpuRenderableLayer[]): void {
-    const liveIds = new Set(layers.map((layer) => layer.id));
-    for (const layerId of this.layerRevisions.keys()) {
-      if (!liveIds.has(layerId)) {
-        this.layerRevisions.delete(layerId);
-      }
-    }
-    for (const layerId of this.layerContentGenerations.keys()) {
-      if (!liveIds.has(layerId)) {
-        this.layerContentGenerations.delete(layerId);
-      }
-    }
+    pruneVersions(layers, this.layerRevisions, this.layerContentGenerations);
   }
 
   private invalidateBelowCache(reason: string): void {
@@ -1885,48 +1906,20 @@ export class GpuCanvasRenderer {
     });
   }
 
-  private ensureGradientUniformBufferCapacity(requiredSlots: number): void {
+  private ensureEffectCapacity(kind: EffectKind, requiredSlots: number) {
+    const slots = `${kind}UniformSlots` as const;
+    const buffer = `${kind}UniformBuffer` as const;
     const grown = ensureRendererUniformBufferCapacity({
       device: this.device,
-      label: 'Tile Gradient Composite Uniforms',
-      stride: this.gradientUniformStride,
-      currentSlots: this.gradientUniformSlots,
+      label: effectLabels[kind],
+      stride: this[`${kind}UniformStride`],
+      currentSlots: this[slots],
       requiredSlots,
-      currentBuffer: this.gradientUniformBuffer,
+      currentBuffer: this[buffer],
     });
     if (grown) {
-      this.gradientUniformSlots = grown.slots;
-      this.gradientUniformBuffer = grown.buffer;
-    }
-  }
-
-  private ensureCurvesUniformBufferCapacity(requiredSlots: number): void {
-    const grown = ensureRendererUniformBufferCapacity({
-      device: this.device,
-      label: 'Tile Curves Composite Uniforms',
-      stride: this.curvesUniformStride,
-      currentSlots: this.curvesUniformSlots,
-      requiredSlots,
-      currentBuffer: this.curvesUniformBuffer,
-    });
-    if (grown) {
-      this.curvesUniformSlots = grown.slots;
-      this.curvesUniformBuffer = grown.buffer;
-    }
-  }
-
-  private ensureSelectionFillUniformBufferCapacity(requiredSlots: number): void {
-    const grown = ensureRendererUniformBufferCapacity({
-      device: this.device,
-      label: 'Tile Selection Fill Composite Uniforms',
-      stride: this.selectionFillUniformStride,
-      currentSlots: this.selectionFillUniformSlots,
-      requiredSlots,
-      currentBuffer: this.selectionFillUniformBuffer,
-    });
-    if (grown) {
-      this.selectionFillUniformSlots = grown.slots;
-      this.selectionFillUniformBuffer = grown.buffer;
+      this[slots] = grown.slots;
+      this[buffer] = grown.buffer;
     }
   }
 
@@ -1972,31 +1965,11 @@ export class GpuCanvasRenderer {
       });
   }
 
-  private nextGradientUniformOffset(): number {
-    if (this.gradientUniformWriteIndex >= this.gradientUniformSlots) {
-      this.ensureGradientUniformBufferCapacity(this.gradientUniformWriteIndex + 1);
-    }
-    const offset = this.gradientUniformWriteIndex * this.gradientUniformStride;
-    this.gradientUniformWriteIndex += 1;
-    return offset;
-  }
-
-  private nextCurvesUniformOffset(): number {
-    if (this.curvesUniformWriteIndex >= this.curvesUniformSlots) {
-      this.ensureCurvesUniformBufferCapacity(this.curvesUniformWriteIndex + 1);
-    }
-    const offset = this.curvesUniformWriteIndex * this.curvesUniformStride;
-    this.curvesUniformWriteIndex += 1;
-    return offset;
-  }
-
-  private nextSelectionFillUniformOffset(): number {
-    if (this.selectionFillUniformWriteIndex >= this.selectionFillUniformSlots) {
-      this.ensureSelectionFillUniformBufferCapacity(this.selectionFillUniformWriteIndex + 1);
-    }
-    const offset = this.selectionFillUniformWriteIndex * this.selectionFillUniformStride;
-    this.selectionFillUniformWriteIndex += 1;
-    return offset;
+  private nextEffectOffset(kind: EffectKind) {
+    const index = `${kind}UniformWriteIndex` as const;
+    if (this[index] >= this[`${kind}UniformSlots`])
+      this.ensureEffectCapacity(kind, this[index] + 1);
+    return this[index]++ * this[`${kind}UniformStride`];
   }
 
   private writeTransformUniformBatchToBuffer(

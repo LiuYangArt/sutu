@@ -1,3 +1,4 @@
+import { requireDocumentRecovery, documentTarget, sameDocument } from '@/document/transactions';
 import { useCallback, type MutableRefObject, type RefObject } from 'react';
 import type { LayerRenderer } from '@/utils/layerRenderer';
 import type { Rect } from '@/utils/strokeBuffer';
@@ -177,6 +178,7 @@ export function useCanvasGpuStrokeRuntime({
 
   const commitStrokeGpu = useCallback(
     async (targetLayerId: string | null = activeLayerId): Promise<GpuStrokeCommitResult> => {
+      const origin = documentTarget();
       const coordinator = gpuCommitCoordinatorRef.current;
       if (!coordinator) {
         clearPendingGpuHistoryEntry();
@@ -189,22 +191,34 @@ export function useCanvasGpuStrokeRuntime({
       }
       const historyStore = gpuStrokeHistoryStoreRef.current;
       const historyEntryId = pendingGpuHistoryEntryIdRef.current;
+      const current = () =>
+        sameDocument(origin) &&
+        gpuCommitCoordinatorRef.current === coordinator &&
+        pendingGpuHistoryEntryIdRef.current === historyEntryId;
       const commitOptions =
         historyStore && historyEntryId
           ? {
               historyEntryId,
               historyStore,
               onHistoryEntriesEvicted: (entryIds: readonly string[]) => {
-                useHistoryStore.getState().removeEntriesById(entryIds);
+                if (current()) useHistoryStore.getState().removeEntriesById(entryIds);
               },
               onHistoryFallbackToCpu: downgradeCapturedStrokeHistoryToCpu,
             }
           : undefined;
       let result: GpuStrokeCommitResult;
       try {
-        result = await coordinator.commit(targetLayerId, commitOptions);
+        result = await coordinator.commit(targetLayerId, {
+          ...commitOptions,
+          isCurrent: current,
+          onRecoveryRequired: () => {
+            const now = documentTarget();
+            if (now.docId === origin.docId) requireDocumentRecovery(now);
+          },
+        });
+        if (!current()) throw Error('STALE_GPU_STROKE');
       } finally {
-        clearPendingGpuHistoryEntry();
+        if (current()) clearPendingGpuHistoryEntry();
       }
       if (targetLayerId && result.dirtyTiles.length > 0) {
         trackCanvasDirtyTiles(targetLayerId, result.dirtyTiles, GPU_TILE_SIZE);

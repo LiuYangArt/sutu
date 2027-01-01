@@ -1,3 +1,4 @@
+import { documentTarget, sameDocument } from '@/document/transactions';
 import { moveSessionMachine } from '@/components/Canvas/moveTool/moveSessionMachine';
 import type { TransformBounds } from '@/types/transform';
 import type { SelectionSnapshot } from '@/stores/selection';
@@ -162,6 +163,10 @@ function syncMoveProjectionCache(projection: {
   return next;
 }
 
+let moveOrigin: { id: string; target: ReturnType<typeof documentTarget> } | undefined;
+export function moveOriginCurrent(id: string) {
+  return !moveOrigin || moveOrigin.id !== id || sameDocument(moveOrigin.target);
+}
 function createMoveProjection(
   args: UpsertFloatingSelectionSessionArgs
 ): Readonly<FloatingSelectionSession> {
@@ -183,6 +188,7 @@ function createMoveProjection(
     canvasHeight: args.canvasHeight,
     revision: args.revision,
   });
+  moveOrigin = { id: sessionId, target: documentTarget() };
   return syncMoveProjectionCache(projection);
 }
 

@@ -31,7 +31,7 @@ interface AppOverlaysProps {
   setShowArtboardNewCanvasPanel: (value: boolean | ((previous: boolean) => boolean)) => void;
   showDebugPanel: boolean;
   setShowDebugPanel: (value: boolean | ((previous: boolean) => boolean)) => void;
-  resizeCanvas: (options: ResizeCanvasOptions) => void;
+  resizeCanvas: (options: ResizeCanvasOptions) => void | Promise<boolean>;
   saveCurrentDocument: () => Promise<boolean>;
   docDefaults: { width: number; height: number };
   artboardCanvasDefaults: { width: number; height: number };

@@ -1,3 +1,4 @@
+import { documentTarget, prepareWrite } from '@/document/transactions';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetReturnRuntimeForTests, runCaptureExclusive } from '@/artboard/returnRuntime';
 import { waitForPersistIdle } from '@/appExitSaveWait';
@@ -33,6 +34,31 @@ describe('waitForPersistIdle and desktop persistence queue', () => {
     const promise = waitForPersistIdle();
 
     await expect(promise).resolves.toBeUndefined();
+  });
+
+  it('blocks exit until the active document writer releases its lease', async () => {
+    const writer = prepareWrite(
+      {
+        ...documentTarget(),
+        layerId: 'a',
+        selectionGeneration: 0,
+        expectedSelectionRevision: null,
+      },
+      () => true
+    );
+    expect(writer).toBeTruthy();
+    const done = vi.fn();
+    try {
+      const wait = waitForPersistIdle(50).then(done);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(done).not.toHaveBeenCalled();
+      writer?.abort();
+      await vi.advanceTimersByTimeAsync(50);
+      await wait;
+      expect(done).toHaveBeenCalledOnce();
+    } finally {
+      writer?.abort();
+    }
   });
 
   it('waits until an active file save finishes', async () => {

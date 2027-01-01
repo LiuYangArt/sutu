@@ -43,12 +43,15 @@ export interface ReadbackTarget {
 }
 
 export interface ReadbackLayerExportParams {
+  region?: { x: number; y: number; width: number; height: number };
   layerId: string;
   chunkSize?: number;
   targetCtx?: CanvasRenderingContext2D;
 }
 
 export interface ReadbackFlattenedExportParams {
+  region?: ReadbackLayerExportParams['region'];
+  checkpoint?: () => void;
   layers: GpuRenderableLayer[];
   chunkSize?: number;
   targetCtx?: CanvasRenderingContext2D;
@@ -210,31 +213,52 @@ export async function readbackLayerExport(
   ctx: GpuCanvasRendererReadbackContext,
   params: ReadbackLayerExportParams
 ): Promise<ImageData> {
-  const { layerId, targetCtx } = params;
-  const out = new Uint8ClampedArray(ctx.width * ctx.height * 4);
-
-  ctx.ensureEvictedTilesResident?.(layerId);
-  const allocatedTiles = ctx.layerStore
-    .listTiles(layerId)
-    .map((tile) => tile.coord)
-    .sort((a, b) => a.y - b.y || a.x - b.x);
-  recordLastGpuLayerReadbackTileCount(layerId, allocatedTiles.length);
-
-  for (const coord of allocatedTiles) {
-    const rect = ctx.layerStore.getTileRect(coord);
-    if (rect.width <= 0 || rect.height <= 0) continue;
+  const { layerId, targetCtx, region } = params;
+  const { x, y, width, height } = region ?? { x: 0, y: 0, width: ctx.width, height: ctx.height };
+  if (
+    ![x, y, width, height].every(Number.isSafeInteger) ||
+    x < 0 ||
+    y < 0 ||
+    width <= 0 ||
+    height <= 0 ||
+    x + width > ctx.width ||
+    y + height > ctx.height
+  )
+    throw Error('INVALID_REGION');
+  const out = new Uint8ClampedArray(width * height * 4);
+  const requested = region
+    ? ctx.getTilesForRect({ left: x, top: y, right: x + width, bottom: y + height })
+    : undefined;
+  ctx.ensureEvictedTilesResident?.(layerId, requested);
+  const coords =
+    requested ??
+    ctx.layerStore
+      .listTiles(layerId)
+      .map((tile) => tile.coord)
+      .sort((a, b) => a.y - b.y || a.x - b.x);
+  let count = 0;
+  for (const coord of coords) {
     const tile = ctx.layerStore.getTile(layerId, coord);
     if (!tile) continue;
+    const r = ctx.layerStore.getTileRect(coord);
+    const left = Math.max(x, r.originX),
+      top = Math.max(y, r.originY);
+    const w = Math.min(x + width, r.originX + r.width) - left,
+      h = Math.min(y + height, r.originY + r.height) - top;
+    if (w <= 0 || h <= 0) continue;
+    count++;
     await readbackTextureRectToImageData(ctx, {
       texture: tile.texture,
-      rect,
+      rect: { originX: left - x, originY: top - y, width: w, height: h },
+      source: { x: left - r.originX, y: top - r.originY },
+      destWidth: width,
       out,
       destroyTextureAfterReadback: false,
     });
   }
-
-  const image = new ImageData(out, ctx.width, ctx.height);
-  targetCtx?.putImageData(image, 0, 0);
+  recordLastGpuLayerReadbackTileCount(layerId, count);
+  const image = new ImageData(out, width, height);
+  targetCtx?.putImageData(image, x, y);
   return image;
 }
 
@@ -245,15 +269,27 @@ export async function readbackFlattenedExport(
   const { targetCtx } = params;
   const visibleLayers = params.layers.filter((layer) => layer.visible);
   const chunkSize = normalizeExportChunkSize(params.chunkSize, ctx.tileSize);
-  const out = new Uint8ClampedArray(ctx.width * ctx.height * 4);
+  const region = params.region;
+  const { x, y, width, height } = region ?? { x: 0, y: 0, width: ctx.width, height: ctx.height };
+  if (
+    ![x, y, width, height].every(Number.isSafeInteger) ||
+    x < 0 ||
+    y < 0 ||
+    width <= 0 ||
+    height <= 0 ||
+    x + width > ctx.width ||
+    y + height > ctx.height
+  )
+    throw Error('INVALID_REGION');
+  const out = new Uint8ClampedArray(width * height * 4);
 
   if (visibleLayers.length === 0) {
-    const image = new ImageData(out, ctx.width, ctx.height);
-    targetCtx?.putImageData(image, 0, 0);
+    const image = new ImageData(out, width, height);
+    targetCtx?.putImageData(image, x, y);
     return image;
   }
 
-  const chunks = buildExportChunkRects(ctx.width, ctx.height, chunkSize);
+  const chunks = region ? [region] : buildExportChunkRects(ctx.width, ctx.height, chunkSize);
   for (const chunk of chunks) {
     const tiles = ctx.getTilesForRect({
       left: chunk.x,
@@ -263,8 +299,15 @@ export async function readbackFlattenedExport(
     });
 
     for (const coord of tiles) {
+      params.checkpoint?.();
       const rect = ctx.layerStore.getTileRect(coord);
-      if (rect.width <= 0 || rect.height <= 0) continue;
+      const left = Math.max(x, rect.originX),
+        top = Math.max(y, rect.originY);
+      const w = Math.min(x + width, rect.originX + rect.width) - left,
+        h = Math.min(y + height, rect.originY + rect.height) - top;
+      if (w <= 0 || h <= 0) continue;
+      if (region)
+        for (const layer of visibleLayers) ctx.ensureEvictedTilesResident?.(layer.id, [coord]);
       const sourceTexture = await composeFlattenedTileTexture(ctx, {
         coord,
         tileRect: rect,
@@ -272,15 +315,17 @@ export async function readbackFlattenedExport(
       });
       await readbackTextureRectToImageData(ctx, {
         texture: sourceTexture,
-        rect,
+        rect: { originX: left - x, originY: top - y, width: w, height: h },
+        source: { x: left - rect.originX, y: top - rect.originY },
+        destWidth: width,
         out,
         destroyTextureAfterReadback: true,
       });
     }
   }
 
-  const image = new ImageData(out, ctx.width, ctx.height);
-  targetCtx?.putImageData(image, 0, 0);
+  const image = new ImageData(out, width, height);
+  targetCtx?.putImageData(image, x, y);
   return image;
 }
 
@@ -314,15 +359,20 @@ async function composeFlattenedTileTexture(
   }
 
   const copyTarget = ctx.createTempTileTexture();
-  encoder.copyTextureToTexture({ texture: current.texture }, { texture: copyTarget }, [
-    ctx.tileSize,
-    ctx.tileSize,
-    1,
-  ]);
-  ctx.flushLayerBlendUniforms?.();
-  ctx.device.queue.submit([encoder.finish()]);
-  await ctx.device.queue.onSubmittedWorkDone();
-  return copyTarget;
+  try {
+    encoder.copyTextureToTexture({ texture: current.texture }, { texture: copyTarget }, [
+      ctx.tileSize,
+      ctx.tileSize,
+      1,
+    ]);
+    ctx.flushLayerBlendUniforms?.();
+    ctx.device.queue.submit([encoder.finish()]);
+    await ctx.device.queue.onSubmittedWorkDone();
+    return copyTarget;
+  } catch (error) {
+    copyTarget.destroy();
+    throw error;
+  }
 }
 
 async function readbackTextureRectToImageData(
@@ -330,6 +380,8 @@ async function readbackTextureRectToImageData(
   args: {
     texture: GPUTexture;
     rect: TileRect;
+    source?: { x: number; y: number };
+    destWidth?: number;
     out: Uint8ClampedArray;
     destroyTextureAfterReadback: boolean;
   }
@@ -337,16 +389,17 @@ async function readbackTextureRectToImageData(
   const { texture, rect, out, destroyTextureAfterReadback } = args;
   const bytesPerRow = computeReadbackBytesPerRow(rect.width);
   const bufferSize = bytesPerRow * rect.height;
-  const readbackBuffer = ctx.device.createBuffer({
-    label: 'Export Tile Readback',
-    size: bufferSize,
-    usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
-  });
-
+  let readbackBuffer: GPUBuffer | undefined;
   try {
+    readbackBuffer = ctx.device.createBuffer({
+      label: 'Export Tile Readback',
+      size: bufferSize,
+      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+    });
+
     const encoder = ctx.device.createCommandEncoder();
     encoder.copyTextureToBuffer(
-      { texture, origin: { x: 0, y: 0 } },
+      { texture, origin: args.source ?? { x: 0, y: 0 } },
       { buffer: readbackBuffer, bytesPerRow },
       [rect.width, rect.height]
     );
@@ -359,15 +412,15 @@ async function readbackTextureRectToImageData(
       width: rect.width,
       height: rect.height,
       dest: out,
-      destWidth: ctx.width,
+      destWidth: args.destWidth ?? ctx.width,
       destX: rect.originX,
       destY: rect.originY,
     });
   } finally {
-    if (readbackBuffer.mapState === 'mapped') {
+    if (readbackBuffer?.mapState === 'mapped') {
       readbackBuffer.unmap();
     }
-    readbackBuffer.destroy();
+    readbackBuffer?.destroy();
     if (destroyTextureAfterReadback) {
       texture.destroy();
     }
