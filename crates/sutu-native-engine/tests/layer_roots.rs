@@ -1,0 +1,125 @@
+use sutu_native_engine::*;
+
+fn brush(color: [u8; 4]) -> Stroke {
+    Stroke {
+        points: vec![Point {
+            x: 12,
+            y: 12,
+            pressure: u16::MAX,
+        }],
+        diameter: 4,
+        color,
+    }
+}
+fn publish(e: &mut Engine, id: RequestId, color: [u8; 4]) -> Complete {
+    e.submit(id, e.snapshot().revision(), Source::Human, brush(color))
+        .unwrap();
+    let job = e.job(id).unwrap();
+    assert_eq!(job.ticket().layer(), e.snapshot().layer_id());
+    e.complete(job.ticket(), rasterize_cpu(&job))
+}
+fn pixel(root: &Snapshot, layer: LayerId) -> [u8; 4] {
+    root.for_layer(layer).unwrap().pixel(12, 12).unwrap()
+}
+const RED: [u8; 4] = [255, 0, 0, 255];
+const BLUE: [u8; 4] = [0, 0, 255, 255];
+
+#[test]
+fn whole_root_history_keeps_distinct_tiles_and_target_identity() {
+    let mut e = Engine::new(7, CanvasSize::new(32, 32).unwrap(), Limits::default());
+    assert_eq!(publish(&mut e, 1, RED), Complete::Published(1));
+    let base = e.snapshot();
+    let top = e.add_raster_layer("Top".into()).unwrap();
+    assert_eq!(e.snapshot().layer_id(), top);
+    assert_eq!(e.snapshot().revision(), 2);
+    e.submit(2, 2, Source::Human, brush(BLUE)).unwrap();
+    let job = e.job(2).unwrap();
+    assert_eq!(job.ticket().layer(), top);
+    assert_eq!(e.select_layer(LayerId::BASE), Err(EngineError::Busy));
+    assert_eq!(e.add_raster_layer("Busy".into()), Err(EngineError::Busy));
+    assert_eq!(
+        e.complete(job.ticket(), rasterize_cpu(&job)),
+        Complete::Published(3)
+    );
+    let both = e.snapshot();
+    assert_eq!(
+        both.layer_info().map(|v| v.id).collect::<Vec<_>>(),
+        [LayerId::BASE, top]
+    );
+    assert_eq!(both.total_tile_count(), 2);
+    assert_eq!(both.tile_count(), 1);
+    assert_eq!(pixel(&both, LayerId::BASE), RED);
+    assert_eq!(pixel(&both, top), BLUE);
+    assert_eq!(base.layer_count(), 1);
+    assert_eq!(pixel(&base, LayerId::BASE), RED);
+    assert_eq!(
+        both.rgba8(4096),
+        Err(EngineError::UnsupportedLayeredDocument)
+    );
+    assert_eq!(both.layer_rgba8(4096).unwrap().len(), 4096);
+    e.request_save(99).unwrap();
+    let SaveResult::Ready(saved) = e.release_save(99).unwrap() else {
+        panic!("not pinned")
+    };
+    e.select_layer(LayerId::BASE).unwrap();
+    assert_eq!(e.snapshot().revision(), 3);
+    assert_eq!(e.history_depth(), (3, 0));
+    assert_eq!(
+        e.submit(2, 2, Source::Human, brush(BLUE)),
+        Err(EngineError::IdReused)
+    );
+    e.undo().unwrap();
+    assert_eq!(pixel(&e.snapshot(), LayerId::BASE), RED);
+    assert_eq!(pixel(&e.snapshot(), top), [0; 4]);
+    e.undo().unwrap();
+    assert_eq!(e.snapshot().layer_count(), 1);
+    assert_eq!(e.select_layer(top), Err(EngineError::InvalidLayer));
+    e.redo().unwrap();
+    e.redo().unwrap();
+    assert_eq!(pixel(&e.snapshot(), top), BLUE);
+    assert_eq!(pixel(&saved, top), BLUE);
+    assert_eq!(saved.revision(), 3);
+    e.undo().unwrap();
+    e.undo().unwrap();
+    let another = e.add_raster_layer("New".into()).unwrap();
+    assert_ne!(top, another);
+    assert_eq!(e.redo(), Err(EngineError::NoHistory));
+}
+
+#[test]
+fn total_tile_budget_and_stale_preview_are_document_scoped() {
+    let limits = Limits {
+        max_tiles: 1,
+        ..Limits::default()
+    };
+    let mut e = Engine::new(8, CanvasSize::new(32, 32).unwrap(), limits);
+    assert_eq!(publish(&mut e, 1, RED), Complete::Published(1));
+    let top = e.add_raster_layer("Top".into()).unwrap();
+    let current = e.snapshot();
+    let key = PreviewKey {
+        document: 8,
+        revision: current.revision(),
+        layer: top,
+        generation: 1,
+        pending: None,
+        active: true,
+        stroke: 2,
+        stroke_start: 0,
+        sequence: 1,
+    };
+    assert!(e.preview(key, Some(brush(BLUE))).is_ok());
+    e.select_layer(LayerId::BASE).unwrap();
+    assert!(matches!(
+        e.preview(key, Some(brush(BLUE))),
+        Err(EngineError::RevisionConflict)
+    ));
+    e.select_layer(top).unwrap();
+    assert_eq!(
+        publish(&mut e, 2, BLUE),
+        Complete::Failed(EngineError::BudgetExceeded)
+    );
+    assert_eq!(e.snapshot().revision(), 2);
+    assert_eq!(e.snapshot().total_tile_count(), 1);
+    assert_eq!(pixel(&e.snapshot(), LayerId::BASE), RED);
+    assert_eq!(pixel(&e.snapshot(), top), [0; 4]);
+}

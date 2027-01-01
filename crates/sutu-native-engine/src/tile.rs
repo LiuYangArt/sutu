@@ -1,4 +1,5 @@
-use crate::{CanvasSize, EngineError};
+use crate::layer::{LayerRoot, RasterLayer};
+use crate::{CanvasSize, EngineError, LayerId, LayerInfo};
 use std::{collections::BTreeMap, sync::Arc};
 
 pub const TILE_EDGE: u32 = 256;
@@ -46,13 +47,14 @@ pub(crate) fn offset(x: u32, y: u32) -> usize {
     ((y % TILE_EDGE) * TILE_EDGE + x % TILE_EDGE) as usize * 4
 }
 
-/// An immutable committed document root. The initial slice has one raster layer.
+/// An immutable whole-document root with an explicit target-layer view.
 #[derive(Clone, Debug)]
 pub struct Snapshot<T: TileData = CpuTile> {
     pub(crate) document: u64,
     pub(crate) revision: u64,
     pub(crate) size: CanvasSize,
-    pub(crate) tiles: Arc<TileMap<T>>,
+    pub(crate) layers: LayerRoot<T>,
+    pub(crate) layer: LayerId,
 }
 
 impl<T: TileData> Snapshot<T> {
@@ -61,12 +63,56 @@ impl<T: TileData> Snapshot<T> {
             document,
             revision: 0,
             size,
-            tiles: Arc::new(BTreeMap::new()),
+            layers: Arc::new(vec![RasterLayer::empty(LayerId::BASE, "Layer 1".into())]),
+            layer: LayerId::BASE,
         }
     }
 
+    /// Target-layer pixels, not a flattened document composite.
     pub fn tile(&self, coord: TileCoord) -> Option<&T> {
-        self.tiles.get(&coord)
+        self.target_tiles().get(&coord)
+    }
+
+    fn target_tiles(&self) -> &TileMap<T> {
+        &self
+            .layers
+            .iter()
+            .find(|layer| layer.info.id == self.layer)
+            .expect("valid target layer")
+            .tiles
+    }
+    pub fn layer_id(&self) -> LayerId {
+        self.layer
+    }
+    /// Bottom to top; layer IDs are stable across topology and pixel revisions.
+    pub fn layer_info(&self) -> impl ExactSizeIterator<Item = &LayerInfo> {
+        self.layers.iter().map(|layer| &layer.info)
+    }
+    pub fn layer_count(&self) -> usize {
+        self.layers.len()
+    }
+    pub fn total_tile_count(&self) -> usize {
+        self.layers.iter().map(|layer| layer.tiles.len()).sum()
+    }
+    pub fn for_layer(&self, layer: LayerId) -> Result<Self, EngineError> {
+        if !self.layers.iter().any(|v| v.info.id == layer) {
+            return Err(EngineError::InvalidLayer);
+        }
+        Ok(Self {
+            layer,
+            ..self.clone()
+        })
+    }
+    pub(crate) fn all_tiles(&self) -> impl Iterator<Item = (TileCoord, &T)> {
+        self.layers
+            .iter()
+            .flat_map(|layer| layer.tiles.iter().map(|(&coord, tile)| (coord, tile)))
+    }
+    pub(crate) fn install_root(&mut self, root: LayerRoot<T>) {
+        if !root.iter().any(|v| v.info.id == self.layer) {
+            self.layer = root.last().expect("document always has layer").info.id;
+        }
+        self.layers = root;
     }
 
     pub fn document(&self) -> u64 {
@@ -79,10 +125,12 @@ impl<T: TileData> Snapshot<T> {
         self.size
     }
     pub fn tile_count(&self) -> usize {
-        self.tiles.len()
+        self.target_tiles().len()
     }
     pub fn tiles(&self) -> impl Iterator<Item = (TileCoord, &T)> {
-        self.tiles.iter().map(|(&coord, tile)| (coord, tile))
+        self.target_tiles()
+            .iter()
+            .map(|(&coord, tile)| (coord, tile))
     }
 }
 
@@ -159,7 +207,14 @@ impl Snapshot<CpuTile> {
             document,
             revision: 0,
             size,
-            tiles: Arc::new(tiles),
+            layers: Arc::new(vec![RasterLayer {
+                info: LayerInfo {
+                    id: LayerId::BASE,
+                    name: "Layer 1".into(),
+                },
+                tiles: Arc::new(tiles),
+            }]),
+            layer: LayerId::BASE,
         })
     }
 
@@ -167,7 +222,7 @@ impl Snapshot<CpuTile> {
         if !self.size.contains(x, y) {
             return Err(EngineError::OutOfBounds);
         }
-        let Some(tile) = self.tiles.get(&TileCoord::at(x, y)) else {
+        let Some(tile) = self.target_tiles().get(&TileCoord::at(x, y)) else {
             return Ok([0; 4]);
         };
         let i = offset(x, y);
@@ -176,6 +231,13 @@ impl Snapshot<CpuTile> {
 
     /// Explicit cold-path materialization, bounded before allocation.
     pub fn rgba8(&self, byte_budget: usize) -> Result<Vec<u8>, EngineError> {
+        if self.layer_count() != 1 {
+            return Err(EngineError::UnsupportedLayeredDocument);
+        }
+        self.layer_rgba8(byte_budget)
+    }
+    /// Explicit layer materialization, never claims a composite or document save.
+    pub fn layer_rgba8(&self, byte_budget: usize) -> Result<Vec<u8>, EngineError> {
         let len = (self.size.width() as usize)
             .checked_mul(self.size.height() as usize)
             .and_then(|n| n.checked_mul(4))
@@ -183,7 +245,7 @@ impl Snapshot<CpuTile> {
             .ok_or(EngineError::BudgetExceeded)?;
         let mut out = vec![0; len];
         let width = self.size.width() as usize;
-        for (&TileCoord(tx, ty), tile) in self.tiles.iter() {
+        for (&TileCoord(tx, ty), tile) in self.target_tiles().iter() {
             let x = tx as usize * TILE_EDGE as usize;
             let y = ty as usize * TILE_EDGE as usize;
             let rows = (self.size.height() as usize - y).min(TILE_EDGE as usize);
@@ -213,7 +275,7 @@ impl<T: TileData> Snapshot<T> {
             return Err(EngineError::BudgetExceeded);
         }
         let mut root = Self::empty(document, size);
-        root.tiles = root.apply(tiles, max_tiles)?;
+        root.layers = root.apply(tiles, max_tiles)?;
         root.revision = revision;
         Ok(root)
     }
@@ -221,9 +283,9 @@ impl<T: TileData> Snapshot<T> {
         &self,
         changed: ChangedTiles<T>,
         max_tiles: usize,
-    ) -> Result<Arc<TileMap<T>>, EngineError> {
-        let mut tiles = self.tiles.as_ref().clone();
-        let mut first = self.tiles.values().next().cloned();
+    ) -> Result<LayerRoot<T>, EngineError> {
+        let mut tiles = self.target_tiles().clone();
+        let mut first = self.all_tiles().next().map(|(_, tile)| tile.clone());
         for (coord, tile) in changed {
             if !coord.valid(self.size) || !tile.valid_for(coord) {
                 return Err(EngineError::InvalidCandidate);
@@ -241,9 +303,18 @@ impl<T: TileData> Snapshot<T> {
                 tiles.insert(coord, tile);
             }
         }
-        if tiles.len() > max_tiles {
+        if self.total_tile_count() - self.tile_count() + tiles.len() > max_tiles {
             return Err(EngineError::BudgetExceeded);
         }
-        Ok(Arc::new(tiles))
+        if &tiles == self.target_tiles() {
+            return Ok(self.layers.clone());
+        }
+        let mut layers = self.layers.as_ref().clone();
+        layers
+            .iter_mut()
+            .find(|v| v.info.id == self.layer)
+            .ok_or(EngineError::InvalidLayer)?
+            .tiles = Arc::new(tiles);
+        Ok(Arc::new(layers))
     }
 }

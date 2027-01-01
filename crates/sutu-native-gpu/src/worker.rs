@@ -53,7 +53,7 @@ pub struct GpuCompletion {
 
 pub struct GpuPreviewCompletion {
     pub key: PreviewKey,
-    pub result: Result<PreviewFrame>,
+    pub result: Result<Arc<PreviewFrame>>,
 }
 
 /// One bounded worker owns the GPU device and queue. Input/document ownership
@@ -239,7 +239,7 @@ impl GpuWorker {
                         }
                         Command::Preview(work) => {
                             let key = work.key();
-                            let result = execute_preview(&gpu, &work);
+                            let result = execute_preview(&gpu, &work).map(Arc::new);
                             if preview_results
                                 .try_send(GpuPreviewCompletion { key, result })
                                 .is_err()

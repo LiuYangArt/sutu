@@ -127,6 +127,9 @@ pub struct RecoveryImage {
 }
 impl RecoveryImage {
     pub fn from_cpu(snapshot: &Snapshot, budget: RecoveryBudget) -> RecoveryResult<Self> {
+        if snapshot.layer_count() != 1 {
+            return Err(RecoveryError::Unsupported);
+        }
         let head = RecoveryHead {
             document: snapshot.document(),
             revision: snapshot.revision(),

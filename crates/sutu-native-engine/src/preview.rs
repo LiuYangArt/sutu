@@ -1,6 +1,6 @@
 //! Non-authoritative live-stroke input. There is no transaction ticket here
 //! and no method that converts preview output into a publication candidate.
-use crate::{Limits, RequestId, Snapshot, Stroke, TileData};
+use crate::{LayerId, Limits, RequestId, Snapshot, Stroke, TileData};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -13,6 +13,7 @@ pub struct PendingPreviewKey {
 pub struct PreviewKey {
     pub document: u64,
     pub revision: u64,
+    pub layer: LayerId,
     pub generation: u64,
     pub pending: Option<PendingPreviewKey>,
     pub active: bool,

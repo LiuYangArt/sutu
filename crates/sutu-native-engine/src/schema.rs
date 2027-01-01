@@ -107,6 +107,8 @@ pub enum EngineError {
     IdentityExhausted,
     UnknownRequest,
     InvalidCandidate,
+    InvalidLayer,
+    UnsupportedLayeredDocument,
     NoHistory,
     PriorEditFailed,
     Cancelled,

@@ -93,6 +93,7 @@ impl<T: TileData> HostSession<T> {
         Some(sutu_native_engine::PreviewKey {
             document: root.document(),
             revision: root.revision(),
+            layer: root.layer_id(),
             generation,
             pending,
             active: active.is_some(),

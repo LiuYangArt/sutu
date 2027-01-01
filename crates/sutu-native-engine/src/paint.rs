@@ -72,8 +72,7 @@ pub fn rasterize_cpu(job: &Job) -> Result<Candidate, EngineError> {
                     }
                     let data = job
                         .snapshot()
-                        .tiles
-                        .get(&coord)
+                        .tile(coord)
                         .map_or_else(|| vec![0; TILE_BYTES], |tile| tile.to_vec());
                     changed.insert(coord, data);
                 }

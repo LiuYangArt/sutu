@@ -1,6 +1,7 @@
 //! Shared GPU display scheduler for the actual window owner. It never waits
 //! for a preview or frame and coalesces requests to the newest eligible prefix.
 use crate::{CanvasGeometry, HostSession, LivePreviewGate};
+use std::sync::Arc;
 use sutu_native_engine::{EngineError, PreviewKey};
 use sutu_native_gpu::{
     FrameContent, FrameOutcome, FrameRequest, GpuFrameCompletion, GpuPreviewCompletion, GpuTile,
@@ -28,8 +29,8 @@ pub(crate) struct LiveDisplay {
     gate: LivePreviewGate,
     requested: Option<PreviewKey>,
     preview_pending: bool,
-    ready: Option<PreviewFrame>,
-    last_preview: Option<PreviewFrame>,
+    ready: Option<Arc<PreviewFrame>>,
+    last_preview: Option<Arc<PreviewFrame>>,
     base_dirty: bool,
     frame_pending: Option<(u64, SubmittedFrame)>,
     pub(crate) submitted: Option<SubmittedFrame>,

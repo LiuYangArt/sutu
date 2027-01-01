@@ -6,12 +6,15 @@ use crate::{
     preview::PreviewFrame,
     surface::{FrameOutcome, SurfaceOutput},
 };
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    Arc,
+};
 use sutu_native_engine::{PreviewKey, Snapshot};
 pub enum FrameContent {
     Committed(Snapshot<GpuTile>),
     Preview {
-        frame: PreviewFrame,
+        frame: Arc<PreviewFrame>,
         expected: PreviewKey,
     },
 }
@@ -42,7 +45,7 @@ impl FrameRequest {
                 if frame.key() != *expected {
                     return Err("preview key differs from owner".into());
                 }
-                (frame.base(), Some((frame, *expected)))
+                (frame.base(), Some((frame.as_ref(), *expected)))
             }
         };
         surface.expect(root, self.view.geometry_revision);

@@ -1,5 +1,8 @@
-use crate::tile::{CpuTile, TileCoord, TileData, TileMap};
-use crate::{Candidate, CanvasSize, EngineError, Limits, RequestId, Snapshot, Source, Stroke};
+use crate::layer::{LayerRoot, RasterLayer, MAX_LAYERS, MAX_LAYER_NAME_BYTES};
+use crate::tile::{CpuTile, TileCoord, TileData};
+use crate::{
+    Candidate, CanvasSize, EngineError, LayerId, Limits, RequestId, Snapshot, Source, Stroke,
+};
 use std::{
     collections::{BTreeMap, VecDeque},
     sync::Arc,
@@ -11,6 +14,12 @@ pub struct Ticket {
     device: u64,
     request: RequestId,
     revision: u64,
+    layer: LayerId,
+}
+impl Ticket {
+    pub fn layer(self) -> LayerId {
+        self.layer
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -70,6 +79,7 @@ pub enum SaveResult<T: TileData = CpuTile> {
 struct Request {
     expected: u64,
     source: Source,
+    layer: LayerId,
     stroke: Arc<Stroke>,
     state: RequestState,
 }
@@ -90,13 +100,55 @@ pub struct Engine<T: TileData = CpuTile> {
     queue: VecDeque<Entry>,
     requests: BTreeMap<RequestId, Request>,
     saves: BTreeMap<RequestId, SaveResult<T>>,
-    undo: VecDeque<Arc<TileMap<T>>>,
-    redo: Vec<Arc<TileMap<T>>>,
+    undo: VecDeque<LayerRoot<T>>,
+    redo: Vec<LayerRoot<T>>,
+    next_layer: u64,
 }
 
 impl Engine<CpuTile> {
     pub fn new(document: u64, size: CanvasSize, limits: Limits) -> Self {
         Self::new_with_tiles(document, size, limits)
+    }
+    /// CPU reference topology first; GPU activation is gated on actual layered composition and storage.
+    pub fn add_raster_layer(&mut self, name: String) -> Result<LayerId, EngineError> {
+        self.ensure_live()?;
+        if !self.queue.is_empty() {
+            return Err(EngineError::Busy);
+        }
+        if name.is_empty() || name.len() > MAX_LAYER_NAME_BYTES {
+            return Err(EngineError::InvalidLayer);
+        }
+        if self.current.layer_count() >= MAX_LAYERS {
+            return Err(EngineError::BudgetExceeded);
+        }
+        let id = LayerId(self.next_layer);
+        let next = self
+            .next_layer
+            .checked_add(1)
+            .ok_or(EngineError::IdentityExhausted)?;
+        let revision = self
+            .current
+            .revision
+            .checked_add(1)
+            .ok_or(EngineError::IdentityExhausted)?;
+        let mut layers = self.current.layers.as_ref().clone();
+        layers.push(RasterLayer::empty(id, name));
+        self.push_undo(self.current.layers.clone());
+        self.redo.clear();
+        self.current.layers = Arc::new(layers);
+        self.current.layer = id;
+        self.current.revision = revision;
+        self.next_layer = next;
+        Ok(id)
+    }
+    /// Selection is session state, not a document history entry. Do not redirect a pending stroke.
+    pub fn select_layer(&mut self, layer: LayerId) -> Result<(), EngineError> {
+        self.ensure_live()?;
+        if !self.queue.is_empty() {
+            return Err(EngineError::Busy);
+        }
+        self.current = self.current.for_layer(layer)?;
+        Ok(())
     }
 }
 impl<T: TileData> Engine<T> {
@@ -111,22 +163,33 @@ impl<T: TileData> Engine<T> {
             saves: BTreeMap::new(),
             undo: VecDeque::new(),
             redo: Vec::new(),
+            next_layer: 2,
         }
     }
 
     /// Restore into a new owner session, not a replacement of a live document.
     /// History and pending tickets are not made up from recovered pixels.
     pub fn from_recovered_root(root: Snapshot<T>, limits: Limits) -> Result<Self, EngineError> {
-        if root.tile_count() > limits.max_tiles {
+        if T::DEVICE_OWNED && root.layer_count() != 1 {
+            return Err(EngineError::UnsupportedLayeredDocument);
+        }
+        if root.total_tile_count() > limits.max_tiles {
             return Err(EngineError::BudgetExceeded);
         }
-        let first = root.tiles().next().map(|(_, tile)| tile);
-        if root.tiles().any(|(coord, tile)| {
+        let first = root.all_tiles().next().map(|(_, tile)| tile);
+        if root.all_tiles().any(|(coord, tile)| {
             !tile.valid_for(coord) || first.is_some_and(|base| !base.compatible_with(tile))
         }) {
             return Err(EngineError::InvalidCandidate);
         }
         let mut engine = Self::new_with_tiles(root.document(), root.size(), limits);
+        engine.next_layer = root
+            .layer_info()
+            .map(|v| v.id.get())
+            .max()
+            .ok_or(EngineError::InvalidLayer)?
+            .checked_add(1)
+            .ok_or(EngineError::IdentityExhausted)?;
         engine.current = root;
         Ok(engine)
     }
@@ -163,6 +226,7 @@ impl<T: TileData> Engine<T> {
         self.ensure_live()?;
         if key.document != self.current.document()
             || key.revision != self.current.revision()
+            || key.layer != self.current.layer_id()
             || key.pending != self.pending_preview_key()
             || key.active != active.is_some()
         {
@@ -173,7 +237,7 @@ impl<T: TileData> Engine<T> {
             if let Entry::Edit(id) = entry {
                 let request = self.requests.get(id).ok_or(EngineError::InvalidCandidate)?;
                 // A preview cannot predict a version-checked external mutation.
-                if request.source != Source::Human {
+                if request.source != Source::Human || request.layer != self.current.layer_id() {
                     return Err(EngineError::Busy);
                 }
                 strokes.push(request.stroke.clone());
@@ -233,7 +297,11 @@ impl<T: TileData> Engine<T> {
     ) -> Result<RequestState, EngineError> {
         self.ensure_live()?;
         if let Some(r) = self.requests.get(&id) {
-            return if r.expected == expected && r.source == source && *r.stroke == stroke {
+            return if r.expected == expected
+                && r.source == source
+                && r.layer == self.current.layer_id()
+                && *r.stroke == stroke
+            {
                 Ok(r.state)
             } else {
                 Err(EngineError::IdReused)
@@ -256,6 +324,7 @@ impl<T: TileData> Engine<T> {
             Request {
                 expected,
                 source,
+                layer: self.current.layer_id(),
                 stroke: Arc::new(stroke),
                 state: RequestState::Pending,
             },
@@ -285,8 +354,9 @@ impl<T: TileData> Engine<T> {
                 device: self.device,
                 request: id,
                 revision: self.current.revision,
+                layer: r.layer,
             },
-            snapshot: self.current.clone(),
+            snapshot: self.current.for_layer(r.layer)?,
             stroke: r.stroke.clone(),
             limits: self.limits,
         })
@@ -304,7 +374,8 @@ impl<T: TileData> Engine<T> {
         {
             return Complete::Stale;
         }
-        if ticket.revision != self.current.revision
+        if ticket.layer != self.current.layer_id()
+            || ticket.revision != self.current.revision
             || !matches!(self.queue.front(), Some(Entry::Edit(id)) if *id == ticket.request)
         {
             return Complete::Recompute;
@@ -327,14 +398,14 @@ impl<T: TileData> Engine<T> {
         });
         self.queue.pop_front();
         let (state, outcome) = match applied {
-            Ok((tiles, _)) if tiles == self.current.tiles => {
+            Ok((tiles, _)) if Arc::ptr_eq(&tiles, &self.current.layers) => {
                 let rev = self.current.revision;
                 (RequestState::NoChange(rev), Complete::NoChange(rev))
             }
             Ok((tiles, rev)) => {
-                self.push_undo(self.current.tiles.clone());
+                self.push_undo(self.current.layers.clone());
                 self.redo.clear();
-                self.current.tiles = tiles;
+                self.current.install_root(tiles);
                 self.current.revision = rev;
                 (RequestState::Published(rev), Complete::Published(rev))
             }
@@ -350,7 +421,7 @@ impl<T: TileData> Engine<T> {
         outcome
     }
 
-    fn push_undo(&mut self, tiles: Arc<TileMap<T>>) {
+    fn push_undo(&mut self, tiles: LayerRoot<T>) {
         if self.limits.max_history == 0 {
             return;
         }
@@ -432,8 +503,8 @@ impl<T: TileData> Engine<T> {
             .checked_add(1)
             .ok_or(EngineError::IdentityExhausted)?;
         let tiles = self.undo.pop_back().ok_or(EngineError::NoHistory)?;
-        self.redo.push(self.current.tiles.clone());
-        self.current.tiles = tiles;
+        self.redo.push(self.current.layers.clone());
+        self.current.install_root(tiles);
         self.current.revision = rev;
         Ok(())
     }
@@ -449,8 +520,8 @@ impl<T: TileData> Engine<T> {
             .checked_add(1)
             .ok_or(EngineError::IdentityExhausted)?;
         let tiles = self.redo.pop().ok_or(EngineError::NoHistory)?;
-        self.push_undo(self.current.tiles.clone());
-        self.current.tiles = tiles;
+        self.push_undo(self.current.layers.clone());
+        self.current.install_root(tiles);
         self.current.revision = rev;
         Ok(())
     }

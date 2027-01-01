@@ -52,6 +52,7 @@ pub(crate) fn verify(gpu: &Executor) -> Result<()> {
     let key = PreviewKey {
         document: root.document(),
         revision: root.revision(),
+        layer: root.layer_id(),
         generation: 0,
         pending: None,
         active: true,
@@ -122,6 +123,7 @@ fn verify_ordered(gpu: &Executor, a: Stroke, b: Stroke) -> Result<()> {
     let initial = PreviewKey {
         document: root.document(),
         revision: 0,
+        layer: root.layer_id(),
         generation: 0,
         pending: engine.pending_preview_key(),
         active: true,

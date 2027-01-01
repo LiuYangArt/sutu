@@ -2,6 +2,8 @@
 //! The CPU reference uses RGBA8; it is not the production GPU renderer.
 
 mod engine;
+mod layer;
+pub use layer::{LayerId, LayerInfo};
 mod paint;
 mod preview;
 pub use preview::{PendingPreviewKey, PreviewKey, PreviewWork};
