@@ -28,7 +28,24 @@ fn show_state(panel: &Panel, state: &HostState) {
         state.panel_lease, state.document, state.config_revision
     );
     if panel.get_brush_state_token().as_str() != brush_token {
+        // Invalidate old gesture identity before displaying a new recipe.
         panel.set_brush_state_token(brush_token.into());
+        panel.set_has_round(state.round_brush.is_some());
+        if let Some(v) = state.round_brush {
+            panel.set_round_brush(RoundBrushView {
+                spacing: i32::from(v.spacing_percent),
+                flow: i32::from(v.flow_percent),
+                opacity: i32::from(v.opacity_percent),
+                hardness: i32::from(v.hardness_percent),
+                red: i32::from(v.rgb[0]),
+                green: i32::from(v.rgb[1]),
+                blue: i32::from(v.rgb[2]),
+                pressure_size: v.pressure_size,
+                pressure_flow: v.pressure_flow,
+                pressure_opacity: v.pressure_opacity,
+                buildup: v.buildup,
+            });
+        }
     }
     panel.set_revision(state.doc_revision.to_string().into());
     panel.set_drawing(state.drawing);
@@ -208,6 +225,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
         if let Some(action) = action {
             layer_send(action);
+        }
+    });
+    let round_send = send.clone();
+    let round_state = state.clone();
+    panel.on_round_edit(move |kind, value| {
+        let action = stream::round_action(&round_state.borrow(), kind.as_str(), value);
+        if let Some(action) = action {
+            round_send(action);
         }
     });
     let brush_state = state.clone();

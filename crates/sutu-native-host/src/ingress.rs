@@ -3,6 +3,7 @@ use sutu_native_engine::{
     brush::{BrushPhase, BrushRecipe, BrushSample, PaintStroke, RoundStroke},
     CanvasSize, EngineError, Point, Stroke,
 };
+use sutu_native_protocol::{RoundBrushEdit, RoundBrushState};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Brush {
@@ -16,6 +17,48 @@ impl Brush {
             Self::Round(recipe) => recipe.settings().size_px.round() as u16,
         }
     }
+    pub fn round_state(&self) -> Option<RoundBrushState> {
+        let Self::Round(recipe) = self else {
+            return None;
+        };
+        let s = recipe.settings();
+        Some(RoundBrushState {
+            spacing_percent: (s.spacing * 100.).round() as u16,
+            flow_percent: (s.flow * 100.).round() as u8,
+            opacity_percent: (s.opacity * 100.).round() as u8,
+            hardness_percent: (s.hardness * 100.).round() as u8,
+            rgb: s.color,
+            pressure_size: s.pressure_size,
+            pressure_flow: s.pressure_flow,
+            pressure_opacity: s.pressure_opacity,
+            buildup: s.buildup,
+        })
+    }
+
+    pub fn edit_round(&mut self, edit: RoundBrushEdit) -> Result<bool, EngineError> {
+        let Self::Round(recipe) = self else {
+            return Err(EngineError::InvalidStroke);
+        };
+        let mut settings = recipe.settings();
+        match edit {
+            RoundBrushEdit::Spacing { percent } => settings.spacing = f64::from(percent) / 100.,
+            RoundBrushEdit::Flow { percent } => settings.flow = f64::from(percent) / 100.,
+            RoundBrushEdit::Opacity { percent } => settings.opacity = f64::from(percent) / 100.,
+            RoundBrushEdit::Hardness { percent } => settings.hardness = f64::from(percent) / 100.,
+            RoundBrushEdit::Color { rgb } => settings.color = rgb,
+            RoundBrushEdit::PressureSize { enabled } => settings.pressure_size = enabled,
+            RoundBrushEdit::PressureFlow { enabled } => settings.pressure_flow = enabled,
+            RoundBrushEdit::PressureOpacity { enabled } => settings.pressure_opacity = enabled,
+            RoundBrushEdit::Buildup { enabled } => settings.buildup = enabled,
+        }
+        let next = BrushRecipe::round_v1(settings, recipe.pressure_lut().clone())?;
+        if *recipe == next {
+            return Ok(false);
+        }
+        *recipe = next;
+        Ok(true)
+    }
+
     pub fn set_diameter(&mut self, diameter: u16) -> Result<(), EngineError> {
         match self {
             Self::Reference { diameter: old, .. } => *old = diameter,

@@ -16,7 +16,7 @@ use std::{
 };
 use sutu_native_protocol::{
     read_frame, write_frame, HostState, PanelAction, PanelLayerEdit, PanelReply, PanelRequest,
-    PanelUpdate, LAYER_PAGE_SIZE,
+    PanelUpdate, RoundBrushEdit, LAYER_PAGE_SIZE,
 };
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 #[derive(Default)]
@@ -166,6 +166,21 @@ fn setup(panel: &Panel, model: Arc<Mutex<Client>>, tx: SyncSender<PanelRequest>)
         }
     });
     let weak = panel.as_weak();
+    let round_model = model.clone();
+    let round_tx = tx.clone();
+    panel.on_round_edit(move |kind, value| {
+        let Some(panel) = weak.upgrade() else { return };
+        let Ok(mut m) = round_model.lock() else {
+            return;
+        };
+        let Some(state) = m.state.as_ref() else {
+            return;
+        };
+        if let Some(action) = round_action(state, kind.as_str(), value) {
+            m.submit(&panel, &round_tx, action);
+        }
+    });
+    let weak = panel.as_weak();
     panel.on_brush_committed(move |size| {
         let Some(panel) = weak.upgrade() else {
             return;
@@ -185,6 +200,49 @@ fn setup(panel: &Panel, model: Arc<Mutex<Client>>, tx: SyncSender<PanelRequest>)
         };
         m.submit(&panel, &tx, action);
     });
+}
+pub(crate) fn round_action(state: &HostState, kind: &str, value: i32) -> Option<PanelAction> {
+    let current = state.round_brush?;
+    let edit = match kind {
+        "spacing" if (1..=1000).contains(&value) => RoundBrushEdit::Spacing {
+            percent: value as u16,
+        },
+        "flow" if (0..=100).contains(&value) => RoundBrushEdit::Flow {
+            percent: value as u8,
+        },
+        "opacity" if (0..=100).contains(&value) => RoundBrushEdit::Opacity {
+            percent: value as u8,
+        },
+        "hardness" if (0..=100).contains(&value) => RoundBrushEdit::Hardness {
+            percent: value as u8,
+        },
+        "red" | "green" | "blue" if (0..=255).contains(&value) => {
+            let mut rgb = current.rgb;
+            rgb[match kind {
+                "red" => 0,
+                "green" => 1,
+                _ => 2,
+            }] = value as u8;
+            RoundBrushEdit::Color { rgb }
+        }
+        "pressure-size" if (0..=1).contains(&value) => RoundBrushEdit::PressureSize {
+            enabled: value == 1,
+        },
+        "pressure-flow" if (0..=1).contains(&value) => RoundBrushEdit::PressureFlow {
+            enabled: value == 1,
+        },
+        "pressure-opacity" if (0..=1).contains(&value) => RoundBrushEdit::PressureOpacity {
+            enabled: value == 1,
+        },
+        "buildup" if (0..=1).contains(&value) => RoundBrushEdit::Buildup {
+            enabled: value == 1,
+        },
+        _ => return None,
+    };
+    Some(PanelAction::EditRoundBrush {
+        expected_config_revision: state.config_revision,
+        edit,
+    })
 }
 pub(crate) fn layer_action(
     state: &HostState,
@@ -406,6 +464,31 @@ pub fn run_live(dev_mode: bool) -> Result<()> {
     Ok(())
 }
 
+// Real Slint control interactions, after the existing size probe. Each next
+// gesture waits for the previous command's authoritative state and reply.
+fn round_probe_step(panel: &Panel, step: i32) -> bool {
+    let v = panel.get_round_brush();
+    let w = panel.window();
+    match step {
+        2 => {
+            w.set_size(slint::PhysicalSize::new(300, 950));
+            super::enter_value(w, 200., 689., "80");
+        }
+        3 if v.flow == 80 => super::enter_value(w, 200., 721., "60"),
+        4 if v.opacity == 60 => super::enter_value(w, 200., 753., "70"),
+        5 if v.hardness == 70 => super::enter_value(w, 200., 785., "40"),
+        6 if v.spacing == 40 => super::tap(w, 80., 820.),
+        7 if v.pressure_size => super::tap(w, 105., 689.),
+        8 if v.pressure_flow => super::tap(w, 105., 721.),
+        9 if !v.pressure_opacity => super::tap(w, 215., 820.),
+        10 if v.buildup => super::enter_value(w, 200., 856., "180"),
+        11 if v.red == 180 => super::enter_value(w, 200., 888., "60"),
+        12 if v.green == 60 => super::enter_value(w, 200., 920., "30"),
+        13 if v.blue == 30 => (),
+        _ => return false,
+    }
+    true
+}
 pub fn run_stream_probe(layer_probe: bool) -> Result<()> {
     let panel = Panel::new()?;
     panel.window().set_size(slint::PhysicalSize::new(
@@ -447,8 +530,14 @@ pub fn run_stream_probe(layer_probe: bool) -> Result<()> {
         } else if ready && stage == base_stage + 1 && matches!(panel.get_brush_size(), 24 | 28) {
             super::enter_value(panel.window(), 111., 185., "100");
             stage = base_stage + 2;
-        } else if ready && stage == base_stage + 2 && panel.get_brush_size() == 100 {
-            stage = base_stage + 3;
+        } else if ready && stage >= base_stage + 2 && panel.get_brush_size() == 100 {
+            if panel.get_has_round() {
+                if round_probe_step(&panel, stage - base_stage) {
+                    stage += 1;
+                }
+            } else if stage == base_stage + 2 {
+                stage = base_stage + 3;
+            }
         }
         if panel.get_revision() == final_revision.to_string().as_str()
             && panel.get_undo_count() == final_revision
@@ -460,10 +549,14 @@ pub fn run_stream_probe(layer_probe: bool) -> Result<()> {
             write_frame(&mut output, &request)?;
         }
     }
-    if stage != base_stage + 3 || !saw_final {
+    let last_stage = base_stage + if panel.get_has_round() { 14 } else { 3 };
+    if stage != last_stage || !saw_final {
         return Err(
             format!("live panel stream incomplete: stage={stage} final={saw_final}").into(),
         );
+    }
+    if panel.get_has_round() {
+        eprintln!("PASS Round Brush actual Slint slider and pressure/color controls: eleven edits acknowledged");
     }
     panel.hide()?;
     eprintln!("PASS live Slint peer: async state/reply, actual controls, layer_probe={layer_probe}, final rev{final_revision} undo{final_revision}, no visible window");
@@ -480,6 +573,7 @@ mod tests {
             doc_revision: revision,
             config_revision: 0,
             brush_size: 16,
+            round_brush: None,
             undo: 0,
             redo: 0,
             drawing: false,

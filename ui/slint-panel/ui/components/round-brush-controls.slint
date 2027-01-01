@@ -1,0 +1,63 @@
+import { SutuTheme } from "theme.slint";
+import { SutuButton, ButtonVariant } from "button.slint";
+import { SliderField } from "slider-field.slint";
+
+export struct RoundBrushView {
+    spacing:int, flow:int, opacity:int, hardness:int,
+    red:int, green:int, blue:int,
+    pressure-size:bool, pressure-flow:bool, pressure-opacity:bool, buildup:bool,
+}
+
+// Each property row delegates all numeric editing and drag behavior to SliderField.
+component RoundSliderRow inherits Rectangle {
+    in property <string> label;
+    in property <int> value;
+    in property <int> minimum:0;
+    in property <int> maximum:100;
+    in property <string> unit:"%";
+    in property <string> identity;
+    in property <bool> enabled;
+    in property <bool> pressure-available:false;
+    in property <bool> pressure-enabled:false;
+    callback committed(int);
+    callback pressure-toggled(bool);
+    Text {
+        x:0; width:65px; height:root.height; text:root.label;
+        color:SutuTheme.text; font-size:13px;
+        horizontal-alignment:right; vertical-alignment:center;
+    }
+    if root.pressure-available : SutuButton {
+        x:72px; y:2px; width:26px; height:26px;
+        label:"P"; variant:root.pressure-enabled ? ButtonVariant.primary : ButtonVariant.normal;
+        enabled:root.enabled; identity:root.identity + "/pressure";
+        activated => { root.pressure-toggled(!root.pressure-enabled); }
+    }
+    SliderField {
+        x:105px; width:root.width - 105px; height:root.height;
+        minimum:root.minimum; maximum:root.maximum; value:root.value;
+        unit:root.unit; label:root.label; identity:root.identity; enabled:root.enabled;
+        committed(v) => { root.committed(v); }
+    }
+}
+
+// This independent prototype panel is a view of authoritative host state.
+// It does not hold brush settings or rebuild recipe logic in Slint.
+export component RoundBrushControls inherits Rectangle {
+    in property <RoundBrushView> state;
+    in property <string> identity;
+    in property <bool> enabled;
+    callback edit(string,int);
+    background:SutuTheme.panel;
+    border-radius:SutuTheme.shell-radius;
+    Text {x:8px;y:7px;color:SutuTheme.text;font-size:13px;text:"ROUND BRUSH · V1";}
+    Rectangle {x:root.width - 32px;y:6px;width:24px;height:20px;border-radius:SutuTheme.small-radius;background:Colors.rgb(root.state.red,root.state.green,root.state.blue);}
+    RoundSliderRow {x:6px;y:32px;width:root.width - 12px;height:30px;label:"Flow";value:root.state.flow;identity:root.identity+"/flow";enabled:root.enabled;pressure-available:true;pressure-enabled:root.state.pressure-flow;committed(v)=>{root.edit("flow",v);}pressure-toggled(v)=>{root.edit("pressure-flow",v?1:0);}}
+    RoundSliderRow {x:6px;y:64px;width:root.width - 12px;height:30px;label:"Opacity";value:root.state.opacity;identity:root.identity+"/opacity";enabled:root.enabled;pressure-available:true;pressure-enabled:root.state.pressure-opacity;committed(v)=>{root.edit("opacity",v);}pressure-toggled(v)=>{root.edit("pressure-opacity",v?1:0);}}
+    RoundSliderRow {x:6px;y:96px;width:root.width - 12px;height:30px;label:"Hardness";value:root.state.hardness;identity:root.identity+"/hardness";enabled:root.enabled;committed(v)=>{root.edit("hardness",v);}}
+    RoundSliderRow {x:6px;y:128px;width:root.width - 12px;height:30px;label:"Spacing";minimum:1;maximum:1000;value:root.state.spacing;identity:root.identity+"/spacing";enabled:root.enabled;committed(v)=>{root.edit("spacing",v);}}
+    SutuButton {x:6px;y:164px;width:126px;height:28px;label:"Size pressure";variant:root.state.pressure-size?ButtonVariant.primary:ButtonVariant.normal;identity:root.identity+"/size-pressure";enabled:root.enabled;activated=>{root.edit("pressure-size",root.state.pressure-size?0:1);}}
+    SutuButton {x:138px;y:164px;width:root.width - 144px;height:28px;label:"Build-up";variant:root.state.buildup?ButtonVariant.primary:ButtonVariant.normal;identity:root.identity+"/buildup";enabled:root.enabled;activated=>{root.edit("buildup",root.state.buildup?0:1);}}
+    RoundSliderRow {x:6px;y:199px;width:root.width - 12px;height:30px;label:"Red";unit:"";maximum:255;value:root.state.red;identity:root.identity+"/red";enabled:root.enabled;committed(v)=>{root.edit("red",v);}}
+    RoundSliderRow {x:6px;y:231px;width:root.width - 12px;height:30px;label:"Green";unit:"";maximum:255;value:root.state.green;identity:root.identity+"/green";enabled:root.enabled;committed(v)=>{root.edit("green",v);}}
+    RoundSliderRow {x:6px;y:263px;width:root.width - 12px;height:30px;label:"Blue";unit:"";maximum:255;value:root.state.blue;identity:root.identity+"/blue";enabled:root.enabled;committed(v)=>{root.edit("blue",v);}}
+}

@@ -1178,3 +1178,177 @@ fn round_recipe_and_subpixel_samples_are_frozen_until_next_contact() {
     h.fence().unwrap();
     assert_eq!(h.state().undo, 1);
 }
+
+#[test]
+fn round_panel_edits_are_versioned_and_preserve_frozen_recipe_and_lut() {
+    use sutu_native_engine::brush::{BrushRecipe, PressureLut, RoundBrushSettings};
+    use sutu_native_protocol::{RoundBrushEdit as Edit, RoundBrushState};
+    let lut = PressureLut::from_samples(vec![0., 0.15, 0.8, 1.]).unwrap();
+    let original = BrushRecipe::round_v1(RoundBrushSettings::default(), lut.clone()).unwrap();
+    let mut h = HostSession::new_round(
+        Engine::new(7, CanvasSize::new(520, 260).unwrap(), Limits::default()),
+        Backend::WinTab,
+        original.clone(),
+    );
+    let initial = h.attach_panel().unwrap();
+    assert_eq!(
+        initial.round_brush,
+        Some(RoundBrushState {
+            spacing_percent: 25,
+            flow_percent: 100,
+            opacity_percent: 100,
+            hardness_percent: 100,
+            rgb: [0; 3],
+            pressure_size: false,
+            pressure_flow: false,
+            pressure_opacity: true,
+            buildup: false
+        })
+    );
+    let lease = initial.panel_lease;
+    let action = |revision, edit| PanelAction::EditRoundBrush {
+        expected_config_revision: revision,
+        edit,
+    };
+    h.admit_input(0, event(1, Phase::Down, 100., 100.), viewport())
+        .unwrap();
+    let edits = [
+        Edit::Spacing { percent: 40 },
+        Edit::Flow { percent: 80 },
+        Edit::Opacity { percent: 60 },
+        Edit::Hardness { percent: 70 },
+        Edit::Color { rgb: [210, 40, 30] },
+        Edit::PressureSize { enabled: true },
+        Edit::PressureFlow { enabled: true },
+        Edit::PressureOpacity { enabled: false },
+        Edit::Buildup { enabled: true },
+    ];
+    for (rev, edit) in edits.into_iter().enumerate() {
+        let cmd = req(lease, rev as u64 + 1, action(rev as u64, edit));
+        let reply = h.panel(cmd.clone());
+        assert!(matches!(reply, PanelReply::Accepted { .. }));
+        assert_eq!(h.panel(cmd), reply);
+        assert_eq!(h.state().config_revision, rev as u64 + 1);
+        assert_eq!(h.state().doc_revision, 0);
+        assert_eq!(h.state().undo, 0);
+    }
+    let expected = RoundBrushState {
+        spacing_percent: 40,
+        flow_percent: 80,
+        opacity_percent: 60,
+        hardness_percent: 70,
+        rgb: [210, 40, 30],
+        pressure_size: true,
+        pressure_flow: true,
+        pressure_opacity: false,
+        buildup: true,
+    };
+    assert_eq!(h.state().round_brush, Some(expected));
+    assert!(matches!(
+        h.panel(req(lease, 10, action(9, Edit::Opacity { percent: 60 }))),
+        PanelReply::Accepted { .. }
+    ));
+    assert_eq!(h.state().config_revision, 9);
+    for (id, edit) in [
+        (11, Edit::Spacing { percent: 0 }),
+        (12, Edit::Spacing { percent: 1001 }),
+        (13, Edit::Flow { percent: 101 }),
+        (14, Edit::Opacity { percent: 101 }),
+        (15, Edit::Hardness { percent: 101 }),
+    ] {
+        assert!(matches!(
+            h.panel(req(lease, id, action(9, edit))),
+            PanelReply::Rejected {
+                error: PanelError::Rejected,
+                ..
+            }
+        ));
+    }
+    assert!(matches!(
+        h.panel(req(lease, 16, action(8, Edit::Color { rgb: [1, 2, 3] }))),
+        PanelReply::Rejected {
+            error: PanelError::RevisionConflict,
+            ..
+        }
+    ));
+    assert_eq!(h.state().round_brush, Some(expected));
+    h.admit_input(0, event(2, Phase::Move, 120., 100.), viewport())
+        .unwrap();
+    assert_eq!(
+        h.preview_work()
+            .unwrap()
+            .unwrap()
+            .stroke()
+            .round()
+            .unwrap()
+            .recipe(),
+        &original
+    );
+    let replacement = h.attach_panel().unwrap();
+    assert_eq!(replacement.round_brush, Some(expected));
+    assert!(matches!(
+        h.panel(req(lease, 17, action(9, Edit::Flow { percent: 30 }))),
+        PanelReply::Rejected {
+            error: PanelError::StalePanel,
+            ..
+        }
+    ));
+    h.admit_input(0, event(3, Phase::Up, 120., 100.), viewport())
+        .unwrap();
+    let job = h.dispatch_next().unwrap().unwrap();
+    assert_eq!(job.stroke().round().unwrap().recipe(), &original);
+    assert_eq!(
+        h.complete_job(job.ticket(), rasterize_cpu(&job)).unwrap(),
+        Complete::Published(1)
+    );
+    let mut down = event(4, Phase::Down, 300., 100.);
+    down.stroke_id = 2;
+    let mut next = event(5, Phase::Move, 330., 100.);
+    next.stroke_id = 2;
+    let mut up = event(6, Phase::Up, 330., 100.);
+    up.stroke_id = 2;
+    h.admit_input(0, down, viewport()).unwrap();
+    h.admit_input(0, next, viewport()).unwrap();
+    let work = h.preview_work().unwrap().unwrap();
+    let recipe = work.stroke().round().unwrap().recipe();
+    assert_eq!(recipe.pressure_lut().samples(), lut.samples());
+    assert_eq!(
+        recipe.settings(),
+        RoundBrushSettings {
+            spacing: 0.4,
+            flow: 0.8,
+            opacity: 0.6,
+            hardness: 0.7,
+            color: [210, 40, 30],
+            pressure_size: true,
+            pressure_flow: true,
+            pressure_opacity: false,
+            buildup: true,
+            ..RoundBrushSettings::default()
+        }
+    );
+    h.admit_input(0, up, viewport()).unwrap();
+    let job = h.dispatch_next().unwrap().unwrap();
+    assert_eq!(job.stroke().round().unwrap().recipe(), recipe);
+    assert_eq!(
+        h.complete_job(job.ticket(), rasterize_cpu(&job)).unwrap(),
+        Complete::Published(2)
+    );
+    let old = h.snapshot().pixel(110, 100).unwrap();
+    let new = h.snapshot().pixel(310, 100).unwrap();
+    assert_eq!(&old[0..3], &[0, 0, 0]);
+    assert!(old[3] > 0);
+    assert!(new[0] > new[1] && new[1] > new[2] && new[3] > 0 && new[3] <= 153);
+    assert_eq!(h.state().undo, 2);
+    let mut reference = host();
+    let l = reference.attach_panel().unwrap().panel_lease;
+    assert!(reference.state().round_brush.is_none());
+    assert!(matches!(
+        reference.panel(req(l, 1, action(0, Edit::Opacity { percent: 50 }))),
+        PanelReply::Rejected {
+            error: PanelError::Rejected,
+            ..
+        }
+    ));
+    assert_eq!(reference.state().config_revision, 0);
+}

@@ -116,6 +116,7 @@ impl<T: TileData> HostSession<T> {
             doc_revision: snapshot.revision(),
             config_revision: self.config_revision,
             brush_size: self.brush.diameter(),
+            round_brush: self.brush.round_state(),
             undo,
             redo,
             drawing: self.ingress.held() || self.engine.queue_len() != 0,
@@ -326,6 +327,26 @@ impl<T: TileData> HostSession<T> {
                         .checked_add(1)
                         .ok_or(PanelError::Budget)?;
                     self.brush.set_diameter(diameter).map_err(layer_error)?;
+                    self.config_revision = rev;
+                }
+                Ok(())
+            }
+            PanelAction::EditRoundBrush {
+                expected_config_revision,
+                edit,
+            } => {
+                if expected_config_revision != self.config_revision {
+                    return Err(PanelError::RevisionConflict);
+                }
+                // The ingress owns the frozen recipe of any held contact.
+                // Editing the next recipe never mutates that stroke or history.
+                let mut next = self.brush.clone();
+                if next.edit_round(edit).map_err(layer_error)? {
+                    let rev = self
+                        .config_revision
+                        .checked_add(1)
+                        .ok_or(PanelError::Budget)?;
+                    self.brush = next;
                     self.config_revision = rev;
                 }
                 Ok(())

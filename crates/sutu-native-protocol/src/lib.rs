@@ -28,6 +28,36 @@ pub enum PanelLayerEdit {
     Delete,
 }
 
+/// Integer display units for the current Round V1 recipe. Size remains in
+/// HostState; the reference brush does not advertise these controls.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RoundBrushState {
+    pub spacing_percent: u16,
+    pub flow_percent: u8,
+    pub opacity_percent: u8,
+    pub hardness_percent: u8,
+    pub rgb: [u8; 3],
+    pub pressure_size: bool,
+    pub pressure_flow: bool,
+    pub pressure_opacity: bool,
+    pub buildup: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "parameter", rename_all = "snake_case", deny_unknown_fields)]
+pub enum RoundBrushEdit {
+    Spacing { percent: u16 },
+    Flow { percent: u8 },
+    Opacity { percent: u8 },
+    Hardness { percent: u8 },
+    Color { rgb: [u8; 3] },
+    PressureSize { enabled: bool },
+    PressureFlow { enabled: bool },
+    PressureOpacity { enabled: bool },
+    Buildup { enabled: bool },
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PanelAction {
@@ -35,6 +65,10 @@ pub enum PanelAction {
     SetBrushSize {
         expected_config_revision: u64,
         diameter: u16,
+    },
+    EditRoundBrush {
+        expected_config_revision: u64,
+        edit: RoundBrushEdit,
     },
     Undo {
         expected_doc_revision: u64,
@@ -95,6 +129,8 @@ pub struct HostState {
     pub doc_revision: u64,
     pub config_revision: u64,
     pub brush_size: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub round_brush: Option<RoundBrushState>,
     pub undo: usize,
     pub redo: usize,
     pub drawing: bool,

@@ -2,13 +2,17 @@ import { SutuTheme } from "components/theme.slint";
 import { SutuButton, ButtonVariant } from "components/button.slint";
 import { SliderField } from "components/slider-field.slint";
 import { LayerPanel, LayerRow } from "components/layer-panel.slint";
-export { LayerRow }
+import { RoundBrushControls, RoundBrushView } from "components/round-brush-controls.slint";
+export { LayerRow, RoundBrushView }
 export component Panel inherits Window {
     title: "Sutu Native Panel";
-    width: 300px; height: 642px;
+    width: 300px; height: root.has-round ? 950px : 642px;
     background: SutuTheme.background;
     in property <int> brush-size;
     in property <string> brush-state-token;
+    in property <bool> has-round:false;
+    in property <RoundBrushView> round-brush;
+    callback round-edit(string,int);
     in property <string> revision;
     in property <bool> drawing;
     in property <int> undo-count;
@@ -44,6 +48,11 @@ export component Panel inherits Window {
         commands-enabled:!root.command-pending;
         mutations-enabled:!root.command-pending&&!root.drawing;
         action(kind,id,value)=>{root.layer-action(kind,id,value);}
+    }
+    if root.has-round : RoundBrushControls {
+        x:14px;y:642px;width:272px;height:302px;
+        state:root.round-brush;identity:root.brush-state-token;enabled:!root.command-pending;
+        edit(kind,value)=>{root.round-edit(kind,value);}
     }
 }
 export component ElementGallery inherits Window {

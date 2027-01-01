@@ -78,6 +78,21 @@ impl Default for HiddenProbe {
         }
     }
 }
+fn panel_brush_ready(state: &sutu_native_protocol::HostState) -> bool {
+    state.brush_size == 100
+        && state.round_brush.is_none_or(|s| {
+            state.config_revision == 13
+                && s.flow_percent == 80
+                && s.opacity_percent == 60
+                && s.hardness_percent == 70
+                && s.spacing_percent == 40
+                && s.rgb == [180, 60, 30]
+                && s.pressure_size
+                && s.pressure_flow
+                && !s.pressure_opacity
+                && s.buildup
+        })
+}
 impl HiddenProbe {
     pub(super) fn advance(
         &mut self,
@@ -214,7 +229,7 @@ impl HiddenProbe {
                 self.phase = Probe::First;
             }
             (Probe::Start, CloseState::Open)
-                if owner.started && (!has_panel || owner.live.state().brush_size == 100) =>
+                if owner.started && (!has_panel || panel_brush_ready(&owner.live.state())) =>
             {
                 if self.layer_probe
                     && (owner.live.state().doc_revision != 2
@@ -322,7 +337,7 @@ impl HiddenProbe {
             || owner.live.durability().saved != expected_saved
             || owner.live.state().undo != final_revision as usize
             || owner.live.geometry().revision() <= 1
-            || (has_panel && owner.live.state().brush_size != 100)
+            || (has_panel && !panel_brush_ready(&owner.live.state()))
             || unsafe { IsWindowVisible(hwnd).as_bool() }
         {
             return Err("hidden native application close state mismatch".into());
@@ -658,6 +673,7 @@ fn run_hidden_with_mode(
             b"external target",
         )?;
     }
+    let configured_round = launch.is_some() && mode.brush == NativeBrushMode::Round;
     let layer_probe = launch.as_ref().is_some_and(|v| v.layer_probe);
     let result = run(
         path.clone(),
@@ -706,12 +722,32 @@ fn run_hidden_with_mode(
             let mut ink = false;
             for data in image.tiles.values(){
                 for pixel in data.as_chunks::<8>().0 {
-                    if pixel[..6].iter().any(|&v|v!=0){return Err("round actual owner did not preserve frozen default black RGB".into());}
-                    ink |= pixel[6]!=0 || pixel[7]!=0;
+                    if configured_round {
+                        // Decode positive finite half bits independently of
+                        // the renderer and validate actual premultiplied RGB,
+                        // not merely that a coloured pixel is nonzero.
+                        let raw = std::array::from_fn::<u16,4,_>(|i|u16::from_le_bytes([pixel[2*i],pixel[2*i+1]]));
+                        if raw.iter().any(|&v|v>=0x7c00){return Err("round recovery contains invalid half values".into());}
+                        if raw[3]>=0x2000 {
+                            let decode=|v:u16|{let e=i32::from(v>>10);let f=f32::from(v&1023)/1024.;if e==0{f*2_f32.powi(-14)}else{(1.+f)*2_f32.powi(e-15)}};
+                            let a=decode(raw[3]);
+                            for (channel,rgb) in [180.,60.,30.].into_iter().enumerate(){
+                                if (decode(raw[channel])-rgb*a/255.).abs()>0.0015 {return Err("round configured RGB did not match premultiplied alpha".into());}
+                            }
+                            ink = true;
+                        }
+                    } else {
+                        if pixel[..6].iter().any(|&v|v!=0){return Err("round actual owner did not preserve frozen default black RGB".into());}
+                        ink |= pixel[6]!=0 || pixel[7]!=0;
+                    }
                 }
             }
             if !ink{return Err("round owner stored no actual ink".into());}
-            println!("PASS round recovery ink contains default black premultiplied F16 pixels and nonzero coverage");
+            if configured_round {
+                println!("PASS round recovery ink uses configured RGB 180/60/30 in premultiplied F16, RGB × alpha tolerance 0.0015, authoritative nonzero coverage");
+            } else {
+                println!("PASS round recovery ink contains default black premultiplied F16 pixels and nonzero coverage");
+            }
         }
         println!(
             "PASS reopened recovery after GPU/SQLite worker shutdown: rev{final_revision}, tiles={}, raw_bytes={}",
