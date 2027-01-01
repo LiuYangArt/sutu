@@ -40,7 +40,7 @@ pub fn run_gpu_layer_blend_probe() -> Result<()> {
         let (db, d) = quantized(parse(fields[1]));
         let (sb, s) = quantized(parse(fields[2]));
         let opacity: f32 = fields[3].parse()?;
-        let expected = composite_layer_reference(mode, d, s, f64::from(opacity));
+        let expected = composite_layer_reference(mode, d, s, f64::from(opacity), [0, 0]);
         let expected_bits = expected.map(|v| f16::from_f64(v).to_bits());
         let dst = gpu.restore_tile([0, 0], &pixels(db))?;
         let src = gpu.restore_tile([0, 0], &pixels(sb))?;
@@ -113,6 +113,7 @@ pub fn run_gpu_layer_blend_probe() -> Result<()> {
     }
     println!("PASS actual GPU layer blend independent kernel cases={count} channels={channels} exact_bits={exact} max_abs_error={max_error:.8}; partial outside zero, immutable sources, alias/origin rejected, budget restored; not display integration");
     verify_stack(&gpu, &pipeline)?;
+    verify_dissolve_coordinates(&gpu, &pipeline)?;
     Ok(())
 }
 
@@ -131,8 +132,9 @@ fn verify_stack(gpu: &Executor, pipeline: &BlendPipeline) -> Result<()> {
     for (i, c) in colors.into_iter().enumerate() {
         let (bits, p) = quantized(c);
         input.push(gpu.restore_tile([256, 256], &pixels(bits))?);
-        expected = composite_layer_reference(modes[i], expected, p, f64::from(opacities[i]))
-            .map(|n| f16::from_f64(n).to_f64());
+        expected =
+            composite_layer_reference(modes[i], expected, p, f64::from(opacities[i]), [256, 256])
+                .map(|n| f16::from_f64(n).to_f64());
     }
     if gpu.available_tiles() != 0 || gpu.blank([256, 256]).is_ok() {
         return Err("stack scratch budget was exceeded".into());
@@ -196,5 +198,85 @@ fn verify_stack(gpu: &Executor, pipeline: &BlendPipeline) -> Result<()> {
         }
     }
     println!("PASS GPU transparent layer stack ordered Normal/Multiply/Screen, 3 source tiles + 2 reused scratch, one submission, channels={} max_abs_error={max_error:.8}",out.len());
+    Ok(())
+}
+
+fn verify_dissolve_coordinates(gpu: &Executor, pipeline: &BlendPipeline) -> Result<()> {
+    let (db, d) = quantized([0.17, 0.57, 0.71, 0.65]);
+    let (sb, s) = quantized([0.92, 0.27, 0.18, 0.72]);
+    let opacity = 0.77f32;
+    let mut first_pixels = std::collections::BTreeSet::new();
+    let mut channels = 0usize;
+    let mut max_error = 0f64;
+    for (origin, extent, reset) in [
+        ([0, 0], [256, 256], false),
+        ([256, 0], [249, 256], false),
+        ([0, 256], [256, 251], false),
+        ([256, 256], [249, 251], false),
+        ([512, 256], [9, 251], true),
+    ] {
+        let dst = gpu.restore_tile([0, 0], &pixels(db))?;
+        let src = gpu.restore_tile(origin, &pixels(sb))?;
+        let out = gpu.blank([0, 0])?;
+        let mut enc = gpu.device.create_command_encoder(&Default::default());
+        pipeline.encode_scratch(
+            gpu,
+            &mut enc,
+            &dst,
+            &src,
+            &out,
+            BlendParams {
+                mode: LayerBlend::Dissolve,
+                opacity,
+                extent,
+                reset,
+            },
+        )?;
+        gpu.wait(gpu.queue.submit([enc.finish()]))?;
+        let actual = gpu.readback_for_validation(&out)?;
+        first_pixels.insert([actual[0], actual[1], actual[2], actual[3]]);
+        for y in 0..EDGE {
+            for x in 0..EDGE {
+                let valid = x < extent[0] && y < extent[1];
+                let expected = if valid {
+                    composite_layer_reference(
+                        LayerBlend::Dissolve,
+                        if reset { [0.; 4] } else { d },
+                        s,
+                        f64::from(opacity),
+                        [origin[0] + x, origin[1] + y],
+                    )
+                    .map(|v| f16::from_f64(v).to_f64())
+                } else {
+                    [0.; 4]
+                };
+                for i in 0..4 {
+                    let got = actual[((y * EDGE + x) * 4) as usize + i];
+                    let err = (f16::from_bits(got).to_f64() - expected[i]).abs();
+                    max_error = max_error.max(err);
+                    if (!valid && got != 0) || err > 0.00098 || !err.is_finite() {
+                        return Err(format!(
+                            "dissolve global coordinate {origin:?} {x},{y} channel {i} error {err}"
+                        )
+                        .into());
+                    }
+                    channels += 1;
+                }
+            }
+        }
+        if gpu
+            .readback_for_validation(&src)?
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|p| *p != sb)
+        {
+            return Err("Dissolve changed source".into());
+        }
+    }
+    if first_pixels.len() < 4 || gpu.available_tiles() != 5 {
+        return Err("Dissolve repeated local tile hash or exceeded scratch budget".into());
+    }
+    println!("PASS dissolve absolute-document coordinate scratch proof: five tiles incl right/bottom partial + transparent reset; {channels} F16 channels, max_abs_error={max_error:.8}, local-origin-zero scratch does not repeat pattern");
     Ok(())
 }

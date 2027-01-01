@@ -98,8 +98,8 @@ impl BlendPipeline {
             params.extent[0],
             params.extent[1],
             u32::from(params.reset),
-            0,
-            0,
+            src.origin()[0],
+            src.origin()[1],
             0,
         ]
         .into_iter()

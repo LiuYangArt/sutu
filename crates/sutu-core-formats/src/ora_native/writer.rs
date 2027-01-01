@@ -152,6 +152,7 @@ pub fn write_native_raster_ora(
     let stack = stack_xml(ora)?;
     let composite = composite_raster_rgba8(
         len,
+        ora.width as usize,
         ora.layers
             .iter()
             .map(|l| (l.rgba8.as_slice(), l.visible, l.opacity, l.blend)),
@@ -283,6 +284,7 @@ mod tests {
             sutu_core_color::LayerBlend::HardMix,
             sutu_core_color::LayerBlend::DarkerColor,
             sutu_core_color::LayerBlend::LighterColor,
+            sutu_core_color::LayerBlend::Dissolve,
         ] {
             let mut unsupported = ora.clone();
             unsupported.layers[1].blend = mode;

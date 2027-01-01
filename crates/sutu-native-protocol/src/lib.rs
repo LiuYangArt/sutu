@@ -49,9 +49,10 @@ pub enum PanelBlendMode {
     Saturation,
     Color,
     Luminosity,
+    Dissolve,
 }
 impl PanelBlendMode {
-    const UI_ORDER: [Self; 26] = [
+    const UI_ORDER: [Self; 27] = [
         Self::Normal,
         Self::Multiply,
         Self::Screen,
@@ -78,6 +79,7 @@ impl PanelBlendMode {
         Self::Saturation,
         Self::Color,
         Self::Luminosity,
+        Self::Dissolve,
     ];
     pub fn ui_index(self) -> i32 {
         Self::UI_ORDER
@@ -344,6 +346,7 @@ mod blend_tests {
             (PanelBlendMode::Saturation, "saturation"),
             (PanelBlendMode::Color, "color"),
             (PanelBlendMode::Luminosity, "luminosity"),
+            (PanelBlendMode::Dissolve, "dissolve"),
         ] {
             assert_eq!(PanelBlendMode::from_ui_index(mode.ui_index()), Some(mode));
             let edit = PanelLayerEdit::Blend { value: mode };
@@ -352,11 +355,11 @@ mod blend_tests {
             assert_eq!(serde_json::from_str::<PanelLayerEdit>(&json).unwrap(), edit);
         }
         assert!(serde_json::from_str::<PanelLayerEdit>(
-            r#"{"operation":"blend","value":"dissolve"}"#
+            r#"{"operation":"blend","value":"unknown"}"#
         )
         .is_err());
         assert_eq!(PanelBlendMode::from_ui_index(-1), None);
-        assert_eq!(PanelBlendMode::from_ui_index(26), None);
+        assert_eq!(PanelBlendMode::from_ui_index(27), None);
         let row = serde_json::from_str::<PanelLayer>(
             r#"{"id":1,"display_name":"Paint","opacity":255,"visible":true,"locked":false}"#,
         )

@@ -110,11 +110,14 @@ fn decode_raster_payload_bytes(
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn composite_raster_rgba8<'a>(
     len: usize,
+    width: usize,
     layers: impl ExactSizeIterator<Item = (&'a [u8], bool, u8, sutu_core_color::LayerBlend)> + Clone,
     rgba_budget: usize,
 ) -> Result<Vec<u8>, CoreError> {
     if len == 0
+        || width == 0
         || !len.is_multiple_of(4)
+        || !(len / 4).is_multiple_of(width)
         || layers.len() == 0
         || layers.len() > 256
         || len
@@ -141,13 +144,20 @@ pub(crate) fn composite_raster_rgba8<'a>(
     for (pixels, _, opacity, mode) in
         layers.filter(|(_, visible, opacity, _)| *visible && *opacity != 0)
     {
-        for (dst, src) in composite
+        for (i, (dst, src)) in composite
             .as_chunks_mut::<4>()
             .0
             .iter_mut()
             .zip(pixels.as_chunks::<4>().0)
+            .enumerate()
         {
-            *dst = sutu_core_color::composite_layer_rgba8(mode, *dst, *src, opacity);
+            *dst = sutu_core_color::composite_layer_rgba8(
+                mode,
+                *dst,
+                *src,
+                opacity,
+                [(i % width) as u32, (i / width) as u32],
+            );
         }
     }
     Ok(composite)

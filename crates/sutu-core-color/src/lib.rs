@@ -28,6 +28,7 @@ pub enum LayerBlend {
     Saturation = 23,
     Color = 24,
     Luminosity = 25,
+    Dissolve = 26,
 }
 impl LayerBlend {
     pub const fn code(self) -> u8 {
@@ -61,6 +62,7 @@ impl LayerBlend {
             23 => Some(Self::Saturation),
             24 => Some(Self::Color),
             25 => Some(Self::Luminosity),
+            26 => Some(Self::Dissolve),
             _ => None,
         }
     }
@@ -92,6 +94,7 @@ impl LayerBlend {
             Self::Saturation => "saturation",
             Self::Color => "color",
             Self::Luminosity => "luminosity",
+            Self::Dissolve => "dissolve",
         }
     }
     pub fn parse(value: &str) -> Option<Self> {
@@ -122,12 +125,13 @@ impl LayerBlend {
             "saturation" => Some(Self::Saturation),
             "color" => Some(Self::Color),
             "luminosity" => Some(Self::Luminosity),
+            "dissolve" => Some(Self::Dissolve),
             _ => None,
         }
     }
     fn blend(self, dst: f64, src: f64) -> f64 {
         match self {
-            Self::Normal => src,
+            Self::Normal | Self::Dissolve => src,
             Self::Multiply => dst * src,
             Self::Screen => 1. - (1. - dst) * (1. - src),
             Self::Overlay if dst < 0.5 => 2. * dst * src,
@@ -296,6 +300,26 @@ fn set_lum(c: [f64; 3], l: f64) -> [f64; 3] {
     }
     out.map(|v| v.clamp(0., 1.))
 }
+// Original Sutu dissolve alpha modulation. The absolute document coordinate
+// is mandatory even when the input came from a scratch tile.
+fn dissolve_alpha(src_alpha: f64, [x, y]: [u32; 2]) -> f64 {
+    if src_alpha <= 0.0001 {
+        return 0.;
+    }
+    if src_alpha >= 0.9999 {
+        return 1.;
+    }
+    let n = x
+        .wrapping_mul(1973)
+        .wrapping_add(y.wrapping_mul(9277))
+        .wrapping_add(89173);
+    let m = (n << 13) ^ n;
+    let t = m
+        .wrapping_mul(m.wrapping_mul(m).wrapping_mul(15731).wrapping_add(789221))
+        .wrapping_add(1376312589);
+    let noise = f64::from(t & 0x00ff_ffff) / 16_777_215.;
+    LayerBlend::Overlay.blend(src_alpha, noise).clamp(0., 1.)
+}
 /// Straight-color legacy blend applied only in the overlapping coverage.
 /// Input and output are numeric premultiplied working RGB (no extra gamma
 /// conversion); opacity attenuates source coverage and premultiplied color.
@@ -304,9 +328,15 @@ pub fn composite_layer_reference(
     dst: [f64; 4],
     src: [f64; 4],
     opacity: f64,
+    document_xy: [u32; 2],
 ) -> [f64; 4] {
     let da = dst[3].clamp(0., 1.);
     let sa = (src[3].clamp(0., 1.) * opacity.clamp(0., 1.)).clamp(0., 1.);
+    let sa = if mode == LayerBlend::Dissolve {
+        dissolve_alpha(sa, document_xy)
+    } else {
+        sa
+    };
     let straight = |p: [f64; 4], i: usize| {
         if p[3] > 0. {
             (p[i] / p[3]).clamp(0., 1.)
@@ -341,9 +371,23 @@ pub fn composite_layer_reference(
 
 /// SDR interchange straight RGBA8, shared by native CPU oracle and strict
 /// PSD/ORA codecs. Keep the historical integer normal path byte-exact.
-pub fn composite_layer_rgba8(mode: LayerBlend, dst: [u8; 4], src: [u8; 4], opacity: u8) -> [u8; 4] {
+pub fn composite_layer_rgba8(
+    mode: LayerBlend,
+    dst: [u8; 4],
+    src: [u8; 4],
+    opacity: u8,
+    document_xy: [u32; 2],
+) -> [u8; 4] {
     let sa = (u32::from(src[3]) * u32::from(opacity) + 127) / 255;
-    if sa == 0 {
+    if mode == LayerBlend::Dissolve {
+        if dissolve_alpha(
+            f64::from(src[3]) / 255. * f64::from(opacity) / 255.,
+            document_xy,
+        ) <= 0.0001
+        {
+            return dst;
+        }
+    } else if sa == 0 {
         return dst;
     }
     if mode == LayerBlend::Normal {
@@ -363,7 +407,13 @@ pub fn composite_layer_rgba8(mode: LayerBlend, dst: [u8; 4], src: [u8; 4], opaci
             a,
         ]
     };
-    let p = composite_layer_reference(mode, premul(dst), premul(src), f64::from(opacity) / 255.);
+    let p = composite_layer_reference(
+        mode,
+        premul(dst),
+        premul(src),
+        f64::from(opacity) / 255.,
+        document_xy,
+    );
     let a = p[3];
     let value = |n: f64| (n * 255.).round().clamp(0., 255.) as u8;
     let rgb = |i: usize| if a > 0. { value(p[i] / a) } else { 0 };
@@ -397,6 +447,7 @@ mod tests {
                 premultiply(array(f[1])),
                 premultiply(array(f[2])),
                 f[3].parse().unwrap(),
+                [0, 0],
             );
             let expected = array(f[4]);
             for i in 0..4 {
@@ -411,5 +462,42 @@ mod tests {
         }
         assert_eq!(count, 676);
         assert_eq!(LayerBlend::parse("unsupported"), None);
+    }
+    #[test]
+    fn dissolve_matches_old_math_at_absolute_coordinates() {
+        let mut count = 0;
+        for line in include_str!("../tests/fixtures/layer-dissolve-v1.tsv")
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+        {
+            let f: Vec<_> = line.split('\t').collect();
+            let actual = composite_layer_reference(
+                LayerBlend::Dissolve,
+                premultiply(array(f[0])),
+                premultiply(array(f[1])),
+                f[2].parse().unwrap(),
+                [f[3].parse().unwrap(), f[4].parse().unwrap()],
+            );
+            let expected = array(f[5]);
+            for i in 0..4 {
+                assert!(
+                    (actual[i] - expected[i]).abs() < 1e-12,
+                    "{line} channel {i}: {}",
+                    actual[i]
+                );
+            }
+            count += 1;
+        }
+        assert_eq!(count, 234);
+        // Low alpha can become visible after dissolve; integer pre-rounding
+        // must not cause it to vanish before the coordinate hash runs.
+        let dst = [0, 0, 0, 0];
+        let src = [255, 0, 0, 1];
+        let mut visible = false;
+        for x in 0..256 {
+            let v = composite_layer_rgba8(LayerBlend::Dissolve, dst, src, 120, [x, 0]);
+            visible |= v[3] > 0;
+        }
+        assert!(visible);
     }
 }

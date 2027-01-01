@@ -317,6 +317,16 @@ fn verify_blended(gpu: &Executor) -> Result<()> {
         }
     }
     let rev = g.snapshot().revision();
+    g.edit_layer(rev, top, LayerEdit::Blend(LayerBlend::Dissolve))?;
+    c.edit_layer(rev, top, LayerEdit::Blend(LayerBlend::Dissolve))?;
+    let dissolve_white = compare_blended(gpu, &mut renderer, &g, &c, view, wgpu::Color::WHITE)?;
+    let dissolve_transparent =
+        compare_blended(gpu, &mut renderer, &g, &c, view, wgpu::Color::TRANSPARENT)?;
+    if dissolve_white == dissolve_transparent || gpu.available_tiles() + 2 != before_budget {
+        return Err("Dissolve document frame / scratch mismatch".into());
+    }
+    println!("PASS actual GPU Dissolve display across tile seams on white and transparent backgrounds, CPU frame comparison {} bytes",dissolve_white.len());
+    let rev = g.snapshot().revision();
     g.edit_layer(rev, top, LayerEdit::Blend(LayerBlend::Screen))?;
     c.edit_layer(rev, top, LayerEdit::Blend(LayerBlend::Screen))?;
     let root = g.snapshot();

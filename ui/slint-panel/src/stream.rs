@@ -587,7 +587,7 @@ pub fn run_stream_probe(layer_probe: bool) -> Result<()> {
             && matches!(panel.get_brush_size(), 16 | 20)
             && (!layer_probe
                 || ((45..=55).contains(&panel.get_active_layer_opacity())
-                    && panel.get_active_layer_blend() == 25))
+                    && panel.get_active_layer_blend() == 26))
         {
             super::tap(panel.window(), 225., 57.);
             stage = base_stage + 1;

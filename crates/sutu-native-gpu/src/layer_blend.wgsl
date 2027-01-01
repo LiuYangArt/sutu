@@ -5,8 +5,8 @@ struct Params {
     opacity: f32,
     valid_extent: vec2<u32>,
     reset: u32,
-    padding0:u32,
-    padding1:u32,
+    origin_x:u32,
+    origin_y:u32,
     padding2:u32,
 }
 @group(0) @binding(0) var backdrop: texture_2d<f32>;
@@ -100,6 +100,15 @@ fn overlap(d:vec3<f32>,s:vec3<f32>)->vec3<f32>{
         default: {return s;}
     }
 }
+fn dissolve_alpha(alpha:f32,xy:vec2<u32>)->f32{
+    if alpha<=0.0001 {return 0.0;}
+    if alpha>=0.9999 {return 1.0;}
+    let n=xy.x*1973u+xy.y*9277u+89173u;
+    let m=(n<<13u)^n;
+    let t=m*(m*m*15731u+789221u)+1376312589u;
+    let noise=f32(t&0x00ffffffu)/16777215.0;
+    return clamp(select(1.0-2.0*(1.0-alpha)*(1.0-noise),2.0*alpha*noise,alpha<0.5),0.0,1.0);
+}
 @compute @workgroup_size(8,8)
 fn composite(@builtin(global_invocation_id) id:vec3<u32>){
     let coord=vec2<i32>(id.xy);
@@ -111,7 +120,8 @@ fn composite(@builtin(global_invocation_id) id:vec3<u32>){
     if params.reset==0u {d=textureLoad(backdrop,coord,0);}
     let s=textureLoad(source,coord,0);
     let da=clamp(d.a,0.0,1.0);
-    let sa=clamp(s.a,0.0,1.0)*params.opacity;
+    var sa=clamp(s.a,0.0,1.0)*params.opacity;
+    if params.mode==26u {sa=dissolve_alpha(sa,vec2<u32>(params.origin_x,params.origin_y)+id.xy);}
     let dc=straight(d);
     if sa<=0.0001 {
         textureStore(output_tile,coord,vec4<f32>(dc*da,da));

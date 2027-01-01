@@ -422,7 +422,7 @@ mod layered_tests {
         protected[position + 10] |= 1;
         assert!(read_native_raster_psd(&protected, 65536).is_err());
         let mut unknown = bytes.clone();
-        unknown[position + 4..position + 8].copy_from_slice(b"diss");
+        unknown[position + 4..position + 8].copy_from_slice(b"xxxx");
         assert!(read_native_raster_psd(&unknown, 65536).is_err());
     }
     #[test]
@@ -475,6 +475,7 @@ mod layered_tests {
             (LayerBlend::Saturation, [255, 0, 0, 255]),
             (LayerBlend::Color, [154, 27, 128, 255]),
             (LayerBlend::Luminosity, [174, 0, 0, 255]),
+            (LayerBlend::Dissolve, [22, 0, 233, 255]),
         ] {
             let mut mixed = layers.clone();
             mixed[1].blend = mode;
@@ -482,13 +483,59 @@ mod layered_tests {
             let decoded = read_native_raster_psd(&bytes, 1 << 20).unwrap();
             assert_eq!(decoded.layers, mixed);
             assert_eq!(&decoded.composite_rgba8[..4], &expected);
-            assert_eq!(&decoded.composite_rgba8[4..8], &[0, 20, 30, 64]);
+            assert_eq!(
+                &decoded.composite_rgba8[4..8],
+                &[
+                    0,
+                    20,
+                    30,
+                    if mode == LayerBlend::Dissolve { 62 } else { 64 }
+                ]
+            );
             let old = load_project_core_from_bytes(&bytes, Some("mixed.psd")).unwrap();
             assert!(old
                 .layers
                 .iter()
                 .any(|l| l.name == "Top" && l.blend_mode == mode.as_str()));
             assert!(read_native_single_layer_psd(&bytes, 1 << 20).is_err());
+        }
+    }
+
+    #[test]
+    fn dissolve_psd_composite_preserves_absolute_coordinates_across_row_and_tile_boundaries() {
+        use sutu_core_formats::{read_native_raster_psd, NativeRasterLayer};
+        use sutu_native_engine::LayerBlend;
+        let size = CanvasSize::new(257, 2).unwrap();
+        let layers = vec![
+            NativeRasterLayer {
+                name: "Base".into(),
+                opacity: 255,
+                visible: true,
+                blend: LayerBlend::Normal,
+                rgba8: [255, 0, 0, 255].repeat(514),
+            },
+            NativeRasterLayer {
+                name: "Dissolve".into(),
+                opacity: 128,
+                visible: true,
+                blend: LayerBlend::Dissolve,
+                rgba8: [0, 0, 255, 255].repeat(514),
+            },
+        ];
+        let bytes = encode_psd8_raster_document(size, 180, &layers, 1 << 20).unwrap();
+        let decoded = read_native_raster_psd(&bytes, 1 << 20).unwrap();
+        assert_eq!(decoded.layers, layers);
+        // Expected bytes independently generated from master layerBlendMath.ts.
+        for (x, y, expected) in [
+            (0, 0, [22, 0, 233, 255]),
+            (255, 0, [101, 0, 154, 255]),
+            (256, 0, [36, 0, 219, 255]),
+            (0, 1, [181, 0, 74, 255]),
+            (255, 1, [58, 0, 197, 255]),
+            (256, 1, [4, 0, 251, 255]),
+        ] {
+            let i = (y * 257 + x) * 4;
+            assert_eq!(&decoded.composite_rgba8[i..i + 4], &expected);
         }
     }
 }

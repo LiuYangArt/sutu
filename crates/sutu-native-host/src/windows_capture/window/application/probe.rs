@@ -500,7 +500,7 @@ impl HiddenProbe {
                         .into(),
                 );
             }
-            println!("PASS native streamed layer panel: layer addition+opacity+Luminosity via actual Slint commands, then 2 GPU strokes on selected layer; base untouched, durable rev5");
+            println!("PASS native streamed layer panel: layer addition+opacity+Dissolve via actual Slint commands, then 2 GPU strokes on selected layer; base untouched, durable rev5");
         }
         if owner.mode.brush.is_class_a() {
             if owner.live.state().round_brush.is_none_or(|v| {

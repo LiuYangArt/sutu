@@ -135,6 +135,7 @@ pub fn native_raster_composite(
     let len = rgba_len(width, height)?;
     crate::raster_payload::composite_raster_rgba8(
         len,
+        width as usize,
         layers
             .iter()
             .map(|l| (l.rgba8.as_slice(), l.visible, l.opacity, l.blend)),
@@ -207,6 +208,7 @@ fn read_record(bytes: &[u8], p: &mut usize, width: u32, height: u32) -> Result<R
         b"8BIMsat " => LayerBlend::Saturation,
         b"8BIMcolr" => LayerBlend::Color,
         b"8BIMlum " => LayerBlend::Luminosity,
+        b"8BIMdiss" => LayerBlend::Dissolve,
         _ => return Err(unsupported("unsupported layer blend mode")),
     };
     if blend[9] != 0 || blend[10] & !0x0a != 0 || blend[11] != 0 {

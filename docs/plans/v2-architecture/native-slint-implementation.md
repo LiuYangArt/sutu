@@ -503,3 +503,12 @@ macOS hosted 53148110040 旧 .sutu fixture 并行创建时同一时钟粒度/同
 - 严格 PSD8 新增 hMix/dkCl/lgCl/hue /sat /colr/lum ，原旧 reader mode 对照和精确合成/透明 source roundtrip通过。ORA 仅加合法 svg:hue/saturation/color/luminosity，不能表达 Hard Mix/Darker/Lighter 时拒绝导出，保持既有不创建目标/不改文件边界。旧 .sutu 严格已知26 modes，未知 Dissolve仍暂拒绝，下一轮特处理其文档坐标；SUTR v6不变。
 - 真实 Slint 共用 Select 26项导航与长菜单回归，CPU peer Screen保留；实际 RTX5090 hidden Round Slint End/Enter 选 Luminosity，真实 GPU 画笔和橡皮/关闭/resize、rev5 exact SUTR metadata和 F16，base 未改；物理 Wacom/可见Present仍未验证。证据 artifacts/v2/native-slint/layer-blend-nonseparable-proof-20270102-0656/；workspace148、storage combined25/legacy6、panel2、default/GPU-only/combined/native-window strict、实际GPU document/recovery/UI 通过。无新增第三方依赖。下一步最后既有模式 Dissolve，一定用全局 document pixel XY 的原 hash，而不是 tile local。
 - 最终 standard 2273 passed / 1 skipped / 8 todo，build audit、git diff --check通过。
+
+### Round 67：最后一个既有 Dissolve 图层合成按绝对文档坐标验证
+
+- 原 master TS / tileLayerBlend.wgsl 的 wrapping u32 hash + Overlay alpha modulation（非二值随机、新颜料模拟均不是本行为），code26。CPU reference 和 SDR composite 强制传 document XY，按原 TS 保留 src alpha <=0.0001 / >=0.9999 endpoint；低 alpha 不在 modulation 前整数预舍入（回归覆盖可见量化）。GPU uniform 从实际 source tile origin 获取 XY，即使复用 scratch 地址为(0,0)也绝不重复局部模式。普通 Normal/GPU 快路径 unchanged，不加任何读回、依赖或新色彩模型。
+- 676 原TS非坐标案例 + 234 Dissolve 坐标案例含0/255/256/远端/透明和threshold，每通道 CPU<1e-12；RTX5090 177209344 常规 F16 channels 与五 tile(跨X/Y seam、partial right/bottom、transparent reset)额外1310720 F16 channels，max error0.00048828、源不变、origin模式不重复、scratch预算可复用。实际完整 DisplayRenderer 540800 byte白底/透明帧与 CPU对照（含 seam），Normal快路径、25其他 nonnormal、历史、preview==commit 回归。
+- Strict PSD8 接既有 diss key，2×1 原 TS exact composite 和257×2 跨行/256边界6个独立旧 TS 像素位点、整层 roundtrip 通过；旧 .sutu 27种原模式均有明确映射，未知仍拒绝。ORA 不支持 Dissolve 与其他不可表示 mode，拒绝导出，不隐式 Normal。严格存储预览要求保持原 Sutu 行为，不宣称第三方 Photoshop Dissolve 随机图案普适兼容。SUTR v6继续同一 code 语义。
+- 实际 Slint共用 Select 27项导航/键盘/滚轮，真实 hidden Round peer 选择 Dissolve，GPU笔/橡皮6856 pixels/关闭/resize/SQLite重开rev5，base untouched，独立 mode、opacity、F16 tile 524288 bytes; 物理笔/可见Present未测。旧产品现有27种 blend mode 全部完成该严格子集的原生纵向验证，不涉及 #256 颜料混合。证据 artifacts/v2/native-slint/layer-blend-dissolve-proof-20270102-0701/。
+- 默认 workspace 149（新增 dissolve oracle）、storage combined26 unit/legacy6/两项专用 fixture ignored、panel2、strict default/GPU-only/combined/native-window、实际 GPU document/recovery/Slint 通过。下一阶段继续其他关键工具与 UI，旧文件完整兼容及真人绘制/可见 Present 尚不够验收。
+- 最终 standard 2273 passed / 1 skipped / 8 todo，build audit/diff check通过，GitHub 仅原生分支。

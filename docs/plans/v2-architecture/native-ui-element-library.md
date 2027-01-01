@@ -170,3 +170,5 @@
 - Round64：共享 Select 长列表有固定可见行上限（默认10）、稳定绝对索引窗口、滚轮和同主题 R4/R3 scroll track/thumb；thumb 拖动保留抓取偏移，不在按下时跳跃。重新打开显示当前选项所在页，Home/End/PageUp/PageDown/上下键保证导航可见但不改值，Enter/Space 唯一提交；滚动中退役旧 row press（generation + absolute index gate），焦点/身份失效仍取消。Dev Mode 增加 24 条假数据长菜单，六行可见，实际 Slint 软件窗口验证滚轮、拖动、键盘跳转、Escape、滚动中 held row release 不误选、新位置真实点击，原十项和 single gray hover 也通过。不能把长列表滚动当成尚未实现的通用嵌套 Menu/Safe Triangle。
 
 - Round65：产品图层下拉现有19种模式，复用长列表与单灰 hover，键盘可以从首项导航并揭示末项，真实 Slint End/Enter 选择 Divide 走既有 owner，未新增颜料混合。
+
+- Round67：旧产品27种既有图层混合模式均可在共享 Select 中访问，长列表支持实际 Dev Mode/生产同控件导航。后续正式面板可按原 Photoshop 式分组优化顺序与分隔线；仍不表示颜料混合功能已实现。

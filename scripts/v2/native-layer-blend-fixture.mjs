@@ -61,4 +61,16 @@ if (process.argv.includes('--write')) writeFileSync(resultUrl, expected);
 else if (readFileSync(resultUrl, 'utf8').replace(/\r\n/g,'\n') !== expected) {
   throw new Error('Layer blend fixture differs from existing Sutu math: '+fileURLToPath(resultUrl));
 }
-console.log('Original Sutu layer blend fixture: '+(modes.length*cases.length)+' exact reference cases');
+const coords = [[0,0],[1,0],[255,0],[256,0],[257,255],[255,256],[256,256],[511,511],[16383,8191]];
+const dissolveUrl = new URL('../../crates/sutu-core-color/tests/fixtures/layer-dissolve-v1.tsv',import.meta.url);
+const dissolveLines = [lines[0],'# dst_straight_RGBA src_straight_RGBA opacity x y expected_premultiplied_RGBA'];
+for (const [pixelX,pixelY] of coords) {
+  for (const [d,s,opacity] of cases) {
+    const r=composite({blendMode:'dissolve',dstRgb:d.slice(0,3),dstAlpha:d[3],srcRgb:s.slice(0,3),srcAlpha:s[3]*opacity,pixelX,pixelY});
+    dissolveLines.push([d.join(','),s.join(','),opacity,pixelX,pixelY,[...r.rgb.map(v=>v*r.alpha),r.alpha].join(',')].join('\t'));
+  }
+}
+const dissolveExpected=dissolveLines.join('\n')+'\n';
+if (process.argv.includes('--write')) writeFileSync(dissolveUrl,dissolveExpected);
+else if (readFileSync(dissolveUrl,'utf8').replace(/\r\n/g,'\n')!==dissolveExpected) throw new Error('Dissolve fixture mismatch');
+console.log('Original Sutu layer blend fixture: '+(modes.length*cases.length)+' scalar/color cases, '+(coords.length*cases.length)+' coordinate-specific dissolve cases');

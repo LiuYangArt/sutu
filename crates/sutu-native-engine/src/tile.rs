@@ -395,6 +395,7 @@ impl Snapshot<CpuTile> {
                             dst,
                             src,
                             layer.info.opacity,
+                            [(x + col) as u32, (y + row) as u32],
                         ));
                     }
                 }

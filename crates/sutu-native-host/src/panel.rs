@@ -32,6 +32,7 @@ pub(crate) fn panel_blend(mode: LayerBlend) -> PanelBlendMode {
         LayerBlend::Saturation => PanelBlendMode::Saturation,
         LayerBlend::Color => PanelBlendMode::Color,
         LayerBlend::Luminosity => PanelBlendMode::Luminosity,
+        LayerBlend::Dissolve => PanelBlendMode::Dissolve,
     }
 }
 pub(crate) fn engine_blend(mode: PanelBlendMode) -> LayerBlend {
@@ -62,5 +63,6 @@ pub(crate) fn engine_blend(mode: PanelBlendMode) -> LayerBlend {
         PanelBlendMode::Saturation => LayerBlend::Saturation,
         PanelBlendMode::Color => LayerBlend::Color,
         PanelBlendMode::Luminosity => LayerBlend::Luminosity,
+        PanelBlendMode::Dissolve => LayerBlend::Dissolve,
     }
 }

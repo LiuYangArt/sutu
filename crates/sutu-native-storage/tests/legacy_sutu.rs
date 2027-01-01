@@ -362,6 +362,7 @@ fn supported_legacy_layer_blend_exactly_maps_and_unknown_modes_remain_rejected()
         ("saturation", LayerBlend::Saturation),
         ("color", LayerBlend::Color),
         ("luminosity", LayerBlend::Luminosity),
+        ("dissolve", LayerBlend::Dissolve),
     ] {
         f.edit(&format!(
             "UPDATE canvas_layers SET blend_mode='{value}' WHERE layer_order=1"
@@ -388,7 +389,7 @@ fn supported_legacy_layer_blend_exactly_maps_and_unknown_modes_remain_rejected()
             .unwrap();
         output.write_all(&std::fs::read(&f.file).unwrap()).unwrap();
     }
-    f.edit("UPDATE canvas_layers SET blend_mode='dissolve' WHERE layer_order=1");
+    f.edit("UPDATE canvas_layers SET blend_mode='unsupported-mode' WHERE layer_order=1");
     assert!(extract_canvas(&f.file, "embedded", LegacyBudget::default())
         .unwrap()
         .native_manifest()
