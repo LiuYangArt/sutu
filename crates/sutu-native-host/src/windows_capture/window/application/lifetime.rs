@@ -68,6 +68,7 @@ pub(super) enum Event {
     Confirm,
     Cancel,
     Command(u64, crate::CanvasCommand),
+    Wheel(u64, [f32; 2], i16),
     #[cfg(feature = "gpu-psd-copy")]
     ExportCopy,
     #[cfg(feature = "gpu-psd-copy")]
@@ -182,6 +183,19 @@ unsafe extern "system" fn procedure(
             // Mouse is explicitly opted into WM_POINTER, no duplicate WM_MOUSE
             // input even when a digitizer synthesizes compatibility messages.
             WM_LBUTTONDOWN | WM_LBUTTONUP | WM_MOUSEMOVE => return LRESULT(0),
+            WM_POINTERWHEEL | WM_MOUSEWHEEL => {
+                // Mouse-in-pointer uses the pointer wheel; WinTab's mouse
+                // wheel remains a normal mouse message. Never route both.
+                let correct = match ctx.backend {
+                    NativeInputBackend::Pointer => message == WM_POINTERWHEEL,
+                    NativeInputBackend::WinTab => message == WM_MOUSEWHEEL,
+                };
+                if correct && ctx.input.get() {
+                    let (point, delta) = wheel_fields(wparam, lparam);
+                    ctx.deliver(Event::Wheel(ctx.epoch.get(), point, delta));
+                }
+                return LRESULT(0);
+            }
             WM_POINTERCAPTURECHANGED if ctx.backend == NativeInputBackend::Pointer => {
                 ctx.deliver(Event::Fence(ctx.bump()))
             }
@@ -327,6 +341,17 @@ fn pump_shutdown(ctx: &Context, gpu: &mut GpuWorker, app: Option<&mut Applicatio
         std::thread::sleep(Duration::from_millis(1));
     }
 }
+fn wheel_fields(wparam: WPARAM, lparam: LPARAM) -> ([f32; 2], i16) {
+    // Sign-extension is essential on monitors left/above the primary.
+    (
+        [
+            f32::from(lparam.0 as i16),
+            f32::from((lparam.0 >> 16) as i16),
+        ],
+        (wparam.0 >> 16) as i16,
+    )
+}
+
 fn canvas_key(wparam: WPARAM, lparam: LPARAM) -> Option<crate::CanvasCommand> {
     use crate::{CanvasCommand, CanvasKey, KeyModifiers};
     let key = match wparam.0 {
@@ -351,6 +376,21 @@ fn canvas_key(wparam: WPARAM, lparam: LPARAM) -> Option<crate::CanvasCommand> {
         },
         lparam.0 & (1 << 30) != 0,
     )
+}
+
+/// Windows rejects posting reserved WM_POINTERWHEEL messages. Exercise the
+/// actual hidden window's handler directly with copied synthetic fields.
+pub(super) fn probe_wheel(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> Result<()> {
+    let ptr = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *const Context;
+    if !unsafe { ptr.as_ref() }.is_some_and(|ctx| ctx.hidden)
+        || !matches!(message, WM_POINTERWHEEL | WM_MOUSEWHEEL)
+    {
+        return Err("wheel probe requires the actual hidden canvas".into());
+    }
+    unsafe {
+        procedure(hwnd, message, wparam, lparam);
+    }
+    post(hwnd, WAKE, 0)
 }
 
 pub(super) fn post(hwnd: HWND, message: u32, key: usize) -> Result<()> {
@@ -551,5 +591,23 @@ pub(super) fn run(
         let _ = DestroyWindow(hwnd);
         let _ = UnregisterClassW(class, instance);
         result
+    }
+}
+
+#[cfg(test)]
+mod wheel_tests {
+    use super::*;
+    #[test]
+    fn signed_wheel_fields_preserve_negative_monitor_coordinates() {
+        let x = -1234i16 as u16;
+        let y = -321i16 as u16;
+        let signed = -60i16 as u16;
+        assert_eq!(
+            wheel_fields(
+                WPARAM((usize::from(signed) << 16) | 7),
+                LPARAM(((u32::from(y) << 16) | u32::from(x)) as isize)
+            ),
+            ([-1234., -321.], -60)
+        );
     }
 }

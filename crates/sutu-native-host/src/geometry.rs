@@ -64,6 +64,52 @@ impl CanvasGeometry {
             placement,
         )
     }
+    /// Native resize/DPI/move carries window metrics, not camera state.
+    pub fn update_window(self, mut placement: CanvasPlacement) -> Result<Self, GeometryError> {
+        placement.document_origin = self.placement.document_origin;
+        if !placement.dpi_scale.is_finite() || placement.dpi_scale <= 0.0 {
+            return Err(GeometryError::InvalidTransform);
+        }
+        // Very high DPI must not invalidate the GPU's supported scale.
+        placement.logical_zoom = self
+            .placement
+            .logical_zoom
+            .clamp(0.01 / placement.dpi_scale, 128.0 / placement.dpi_scale);
+        self.update(placement)
+    }
+
+    /// Keep the document point underneath a physical screen-space wheel anchor.
+    /// One Windows wheel notch is the existing Sutu 1.2x step. Fractional
+    /// deltas preserve high-resolution wheel input without extra sessions.
+    pub fn wheel_zoom(self, screen: [f32; 2], delta: i16) -> Result<Self, GeometryError> {
+        if !screen.into_iter().all(f32::is_finite) {
+            return Err(GeometryError::InvalidTransform);
+        }
+        if delta == 0 || !self.contains_screen(screen) {
+            return Ok(self);
+        }
+        let mut p = self.placement;
+        let min = 0.1f64.max(0.01 / f64::from(p.dpi_scale));
+        let max = 32f64.min(128. / f64::from(p.dpi_scale));
+        if min > max {
+            return Err(GeometryError::InvalidTransform);
+        }
+        let next = (f64::from(p.logical_zoom) * 1.2f64.powf(f64::from(delta) / 120.))
+            .clamp(min, max) as f32;
+        if next == p.logical_zoom {
+            return Ok(self);
+        }
+        let old_scale = f64::from(self.physical_scale());
+        let new_scale = f64::from(next * p.dpi_scale);
+        for (i, coordinate) in screen.into_iter().enumerate() {
+            let local = f64::from(coordinate) - f64::from(p.screen_origin[i]);
+            p.document_origin[i] =
+                (f64::from(p.document_origin[i]) + local / old_scale - local / new_scale) as f32;
+        }
+        p.logical_zoom = next;
+        self.update(p)
+    }
+
     pub fn physical_scale(self) -> f32 {
         self.placement.logical_zoom * self.placement.dpi_scale
     }

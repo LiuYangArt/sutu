@@ -12,6 +12,7 @@ use crate::windows_capture::{
 };
 use sutu_input::types::{InputPhaseV3, InputSourceV3};
 use windows::Win32::UI::WindowsAndMessaging::*;
+mod camera;
 #[cfg(feature = "gpu-psd-copy")]
 mod psd_fixture;
 mod shortcut;
@@ -35,6 +36,7 @@ pub(super) struct HiddenProbe {
     erase: EraseWindowProof,
     retired_wintab: Option<u64>,
     shortcut_stage: u8,
+    camera: camera::CameraProof,
     #[cfg(feature = "gpu-psd-copy")]
     open_verified: bool,
     #[cfg(feature = "gpu-psd-copy")]
@@ -51,6 +53,7 @@ impl Default for HiddenProbe {
             erase: Default::default(),
             retired_wintab: None,
             shortcut_stage: 0,
+            camera: Default::default(),
             layer_probe: false,
             #[cfg(feature = "gpu-psd-copy")]
             open_verified: false,
@@ -160,6 +163,12 @@ impl HiddenProbe {
         #[cfg(not(feature = "gpu-psd-copy"))]
         let has_save = false;
         if !self.shortcut_ready(owner, hwnd, ctx, has_panel, has_export, has_save)? {
+            return Ok(());
+        }
+        if self.phase == Probe::Start
+            && self.shortcut_stage == 4
+            && !self.camera.advance(owner, hwnd, ctx, gpu)?
+        {
             return Ok(());
         }
         if !self

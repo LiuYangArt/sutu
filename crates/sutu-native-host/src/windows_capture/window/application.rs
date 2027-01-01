@@ -444,12 +444,31 @@ impl Application {
                 }
             }
             Event::Command(..) => {}
+            Event::Wheel(epoch, point, delta)
+                if self.started && self.close.admits_input() && epoch == ctx.epoch.get() =>
+            {
+                // In WinTab mode the wake is asynchronous. Admit any queued
+                // packets first so a held contact cannot be mistaken for idle.
+                if ctx.backend == NativeInputBackend::WinTab {
+                    self.wintab_wake(hwnd, ctx, gpu)?;
+                }
+                if !self.live.state().drawing && epoch == ctx.epoch.get() {
+                    let current = self.live.geometry();
+                    let next = current
+                        .wheel_zoom(point, delta)
+                        .map_err(|e| format!("{e:?}"))?;
+                    if next != current {
+                        self.live.geometry_changed(gpu, ctx.bump(), next)?;
+                    }
+                }
+            }
+            Event::Wheel(..) => {}
             Event::Fence(epoch) => self.live.fence(gpu, epoch)?,
             Event::Geometry(epoch, placement) => {
                 let geom = self
                     .live
                     .geometry()
-                    .update(placement)
+                    .update_window(placement)
                     .map_err(|e| format!("{e:?}"))?;
                 self.live.geometry_changed(gpu, epoch, geom)?;
             }
