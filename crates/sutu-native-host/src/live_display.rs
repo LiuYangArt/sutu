@@ -2,7 +2,7 @@
 //! for a preview or frame and coalesces requests to the newest eligible prefix.
 use crate::{CanvasGeometry, HostSession, LivePreviewGate};
 use std::sync::Arc;
-use sutu_native_engine::{EngineError, PreviewKey};
+use sutu_native_engine::{EngineError, PixelRect, PreviewKey};
 use sutu_native_gpu::{
     FrameContent, FrameOutcome, FrameRequest, GpuFrameCompletion, GpuPreviewCompletion, GpuTile,
     GpuWorker, PreviewFrame, RenderView,
@@ -14,6 +14,7 @@ struct Scene {
     revision: u64,
     geometry: u64,
     context: Option<PreviewKey>,
+    overlay: Option<PixelRect>,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SubmittedFrame {
@@ -21,6 +22,7 @@ pub struct SubmittedFrame {
     pub revision: u64,
     pub geometry: u64,
     pub preview: Option<PreviewKey>,
+    pub selection_overlay: Option<PixelRect>,
     pub draws: usize,
 }
 #[derive(Default)]
@@ -43,6 +45,7 @@ impl LiveDisplay {
             document: root.document(),
             revision: root.revision(),
             geometry: geometry.revision(),
+            overlay: host.selection_overlay(),
             context: host
                 .preview_key()
                 .map(|key| PreviewKey { sequence: 0, ..key }),
@@ -214,6 +217,7 @@ impl LiveDisplay {
                 zoom,
             },
             content,
+            selection_overlay: host.selection_overlay(),
         })?;
         self.frame_pending = Some((
             epoch,
@@ -222,6 +226,7 @@ impl LiveDisplay {
                 revision: root.revision(),
                 geometry: geometry.revision(),
                 preview,
+                selection_overlay: host.selection_overlay(),
                 draws: 0,
             },
         ));

@@ -53,6 +53,22 @@ fn show_state(panel: &Panel, state: &HostState) {
     }
     panel.set_revision(state.doc_revision.to_string().into());
     panel.set_drawing(state.drawing);
+    panel.set_rectangle_tool(state.tool == sutu_native_protocol::CanvasTool::RectangleSelect);
+    panel.set_has_pixel_selection(state.has_pixel_selection);
+    panel.set_can_delete_selection(state.can_delete_selection);
+    panel.set_selection_token(
+        format!(
+            "{}:{}:{}:{}:{}:{}:{}",
+            state.panel_lease,
+            state.document,
+            state.doc_revision,
+            state.config_revision,
+            state.pixel_selection_revision,
+            state.layer_view_revision,
+            state.active_layer
+        )
+        .into(),
+    );
     panel.set_undo_count(state.undo as i32);
     panel.set_redo_count(state.redo as i32);
     let token = format!(

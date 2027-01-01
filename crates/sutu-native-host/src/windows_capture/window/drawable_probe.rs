@@ -73,6 +73,7 @@ fn submit_frame(
     worker.dispatch_frame(FrameRequest {
         epoch,
         view: render_view(geometry),
+        selection_overlay: None,
         content,
     })?;
     Ok(epoch)
@@ -328,6 +329,7 @@ fn pump(hwnd: HWND, ctx: &Context, rx: &Receiver<Event>, worker: &mut GpuWorker)
                         worker.dispatch_frame(FrameRequest {
                             epoch: old,
                             view: render_view(initial_geometry),
+                            selection_overlay: None,
                             content: FrameContent::Committed(owner.gpu.snapshot()),
                         })?;
                         frame_epoch = old;

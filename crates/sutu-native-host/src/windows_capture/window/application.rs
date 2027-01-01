@@ -469,6 +469,8 @@ impl Application {
                     self.live.fence(gpu, ctx.bump())?;
                     self.ensure_wintab_available(ctx, gpu)?;
                     ctx.set_input(self.started);
+                } else if self.live.selection_drag_active() {
+                    self.live.fence(gpu, ctx.bump())?;
                 }
             }
             Event::Timeout => return Err("native application hidden probe watchdog".into()),

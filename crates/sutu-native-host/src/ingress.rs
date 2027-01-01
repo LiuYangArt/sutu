@@ -1,7 +1,7 @@
 use sutu_input::types::{InputPhaseV3 as Phase, InputSourceV3 as Backend, NativeTabletEventV3};
 use sutu_native_engine::{
     brush::{BrushPhase, BrushRecipe, BrushSample, PaintStroke, RoundStroke, StrokeComposite},
-    CanvasSize, EngineError, Point, Stroke,
+    CanvasSize, EngineError, PixelRect, PixelSelection, Point, Stroke,
 };
 use sutu_native_protocol::{RoundBrushEdit, RoundBrushState};
 
@@ -158,6 +158,28 @@ impl Viewport {
             pressure: (event.pressure_0_1 * u16::MAX as f32).round() as u16,
         })
     }
+    fn selection_point(
+        self,
+        event: &NativeTabletEventV3,
+        size: CanvasSize,
+    ) -> Result<[f64; 2], IngressError> {
+        if !self.physical_per_document_pixel.is_finite() || self.physical_per_document_pixel <= 0. {
+            return Err(IngressError::InvalidSample);
+        }
+        let p = [
+            (f64::from(event.x_px) - f64::from(self.physical_origin_x))
+                / f64::from(self.physical_per_document_pixel),
+            (f64::from(event.y_px) - f64::from(self.physical_origin_y))
+                / f64::from(self.physical_per_document_pixel),
+        ];
+        if !p.into_iter().all(f64::is_finite) {
+            return Err(IngressError::InvalidSample);
+        }
+        Ok([
+            p[0].clamp(0., size.width() as f64),
+            p[1].clamp(0., size.height() as f64),
+        ])
+    }
     fn brush_sample(
         self,
         event: &NativeTabletEventV3,
@@ -219,6 +241,31 @@ pub enum Route {
     Ignored,
     Buffered,
     Finished(CapturedStroke),
+    SelectionFinished(PixelSelection),
+}
+
+#[derive(Clone, Copy)]
+pub enum CaptureTool<'a> {
+    Paint(&'a Brush),
+    Rectangle,
+}
+struct RectDrag {
+    anchor: [f64; 2],
+    current: [f64; 2],
+}
+impl RectDrag {
+    fn selection(&self) -> PixelSelection {
+        if self.anchor[0] == self.current[0] || self.anchor[1] == self.current[1] {
+            return PixelSelection::Unrestricted;
+        }
+        let min = std::array::from_fn(|i| self.anchor[i].min(self.current[i]).floor() as u32);
+        let max = std::array::from_fn(|i| self.anchor[i].max(self.current[i]).ceil() as u32);
+        PixelRect::new(min, max).map_or(PixelSelection::Unrestricted, PixelSelection::Rect)
+    }
+}
+enum ActiveCapture {
+    Paint(Brush),
+    Rectangle(RectDrag),
 }
 
 struct Active {
@@ -226,7 +273,8 @@ struct Active {
     pointer: u32,
     stroke: u64,
     viewport: Viewport,
-    brush: Brush,
+    capture: ActiveCapture,
+    last_time: u64,
     events: Vec<NativeTabletEventV3>,
     points: Vec<Point>,
     round_samples: Vec<BrushSample>,
@@ -234,17 +282,27 @@ struct Active {
 
 impl Active {
     fn push(&mut self, event: NativeTabletEventV3, size: CanvasSize) -> Result<(), IngressError> {
-        match self.brush {
-            Brush::Reference { .. } => self.points.push(self.viewport.point(&event, size)?),
-            Brush::Round(_) => self
+        self.last_time = event.host_time_us;
+        match &mut self.capture {
+            ActiveCapture::Paint(Brush::Reference { .. }) => {
+                self.points.push(self.viewport.point(&event, size)?)
+            }
+            ActiveCapture::Paint(Brush::Round(_)) => self
                 .round_samples
                 .push(self.viewport.brush_sample(&event, size)?),
+            ActiveCapture::Rectangle(drag) => {
+                drag.current = self.viewport.selection_point(&event, size)?;
+                return Ok(());
+            }
         }
         self.events.push(event);
         Ok(())
     }
-    fn prefix(&self) -> PaintStroke {
-        match &self.brush {
+    fn prefix(&self) -> Option<PaintStroke> {
+        let ActiveCapture::Paint(brush) = &self.capture else {
+            return None;
+        };
+        Some(match brush {
             Brush::Reference { diameter, color } => Stroke {
                 points: self.points.clone(),
                 diameter: *diameter,
@@ -254,10 +312,14 @@ impl Active {
             Brush::Round(recipe) => {
                 RoundStroke::new(recipe.clone(), self.round_samples.clone()).into()
             }
-        }
+        })
     }
-    fn finish(self) -> CapturedStroke {
-        let stroke = match self.brush {
+    fn finish(self) -> Route {
+        let brush = match self.capture {
+            ActiveCapture::Paint(brush) => brush,
+            ActiveCapture::Rectangle(drag) => return Route::SelectionFinished(drag.selection()),
+        };
+        let stroke = match brush {
             Brush::Reference { diameter, color } => Stroke {
                 points: self.points,
                 diameter,
@@ -266,10 +328,10 @@ impl Active {
             .into(),
             Brush::Round(recipe) => RoundStroke::new(recipe, self.round_samples).into(),
         };
-        CapturedStroke {
+        Route::Finished(CapturedStroke {
             stroke,
             events: self.events,
-        }
+        })
     }
 }
 
@@ -320,9 +382,16 @@ impl Ingress {
         ))
     }
     pub(crate) fn prefix(&self) -> Option<PaintStroke> {
-        self.active.as_ref().map(Active::prefix)
+        self.active.as_ref().and_then(Active::prefix)
     }
 
+    pub(crate) fn selection_draft(&self) -> Option<PixelSelection> {
+        let active = self.active.as_ref()?;
+        match &active.capture {
+            ActiveCapture::Rectangle(drag) => Some(drag.selection()),
+            _ => None,
+        }
+    }
     /// Explicitly retire the old stream on focus, capture, DPI or queue fault.
     pub fn fence(&mut self) -> Result<u64, IngressError> {
         self.active = None;
@@ -348,7 +417,7 @@ impl Ingress {
         event: NativeTabletEventV3,
         viewport: Viewport,
         size: CanvasSize,
-        brush: &Brush,
+        tool: CaptureTool<'_>,
         editable: bool,
     ) -> Result<Route, IngressError> {
         // Consume blocked contacts without fabricating a Down after the user
@@ -379,11 +448,7 @@ impl Ingress {
             if active.viewport != viewport {
                 return Err(IngressError::ChangedViewport);
             }
-            if active
-                .events
-                .last()
-                .is_some_and(|e| e.host_time_us >= event.host_time_us)
-            {
+            if active.last_time >= event.host_time_us {
                 return Err(IngressError::InvalidSample);
             }
         }
@@ -398,7 +463,17 @@ impl Ingress {
                     pointer: event.pointer_id,
                     stroke: event.stroke_id,
                     viewport,
-                    brush: brush.clone(),
+                    capture: match tool {
+                        CaptureTool::Paint(brush) => ActiveCapture::Paint(brush.clone()),
+                        CaptureTool::Rectangle => {
+                            let anchor = viewport.selection_point(&event, size)?;
+                            ActiveCapture::Rectangle(RectDrag {
+                                anchor,
+                                current: anchor,
+                            })
+                        }
+                    },
+                    last_time: 0,
                     events: Vec::new(),
                     points: Vec::new(),
                     round_samples: Vec::new(),
@@ -416,7 +491,7 @@ impl Ingress {
                 active.push(event, size)?;
                 if last {
                     let active = self.active.take().ok_or(IngressError::UnexpectedPhase)?;
-                    Ok(Route::Finished(active.finish()))
+                    Ok(active.finish())
                 } else {
                     Ok(Route::Buffered)
                 }
@@ -431,7 +506,7 @@ impl Ingress {
         event: NativeTabletEventV3,
         viewport: Viewport,
         size: CanvasSize,
-        brush: &Brush,
+        tool: CaptureTool<'_>,
         editable: bool,
     ) -> Result<Route, IngressError> {
         if generation != self.generation || event.source != self.backend {
@@ -449,7 +524,7 @@ impl Ingress {
             }
         }
         self.last_seq = Some(event.seq);
-        let result = self.route_inner(event, viewport, size, brush, editable);
+        let result = self.route_inner(event, viewport, size, tool, editable);
         match result {
             Ok(value) => Ok(value),
             Err(error) => self.fault(error),

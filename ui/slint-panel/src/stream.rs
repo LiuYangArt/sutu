@@ -130,6 +130,23 @@ fn setup(panel: &Panel, model: Arc<Mutex<Client>>, tx: SyncSender<PanelRequest>)
             return;
         };
         let action = match command.as_str() {
+            "rectangle" => PanelAction::SetTool {
+                expected_config_revision: state.config_revision,
+                tool: if state.tool == sutu_native_protocol::CanvasTool::RectangleSelect {
+                    sutu_native_protocol::CanvasTool::Brush
+                } else {
+                    sutu_native_protocol::CanvasTool::RectangleSelect
+                },
+            },
+            "deselect" => PanelAction::Deselect {
+                expected_doc_revision: state.doc_revision,
+                expected_selection_revision: state.pixel_selection_revision,
+            },
+            "delete-selection" => PanelAction::DeleteSelection {
+                expected_doc_revision: state.doc_revision,
+                expected_selection_revision: state.pixel_selection_revision,
+                layer: state.active_layer,
+            },
             "plus" => PanelAction::SetBrushSize {
                 expected_config_revision: state.config_revision,
                 diameter: state.brush_size.saturating_add(8),
@@ -604,91 +621,5 @@ pub fn run_stream_probe(layer_probe: bool) -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    fn state(revision: u64) -> HostState {
-        HostState {
-            panel_lease: 1,
-            document: 7,
-            doc_revision: revision,
-            config_revision: 0,
-            brush_size: 16,
-            round_brush: None,
-            undo: 0,
-            redo: 0,
-            drawing: false,
-            layer_view_revision: 0,
-            layer_count: 1,
-            layer_page_start: 0,
-            layer_rows: Arc::new(Vec::new()),
-            active_layer: 1,
-            layer_editable: true,
-        }
-    }
-    #[test]
-    fn coalesced_inbox_keeps_reply_order_and_only_one_scheduled_wake() {
-        let mut inbox = Inbox::default();
-        for revision in 0..1000 {
-            assert_eq!(
-                inbox
-                    .push(PanelUpdate::State {
-                        state: state(revision),
-                        accepting_commands: true
-                    })
-                    .unwrap(),
-                revision == 0
-            );
-        }
-        let reply = PanelUpdate::Reply {
-            request_id: 1,
-            reply: PanelReply::Accepted { state: state(999) },
-        };
-        assert!(!inbox.push(reply.clone()).unwrap());
-        for revision in 1000..2000 {
-            assert!(!inbox
-                .push(PanelUpdate::State {
-                    state: state(revision),
-                    accepting_commands: false
-                })
-                .unwrap());
-        }
-        let items = inbox.take();
-        assert_eq!(items.len(), 3);
-        assert_eq!(
-            items[0],
-            PanelUpdate::State {
-                state: state(999),
-                accepting_commands: true
-            }
-        );
-        assert_eq!(items[1], reply);
-        assert_eq!(
-            items[2],
-            PanelUpdate::State {
-                state: state(1999),
-                accepting_commands: false
-            }
-        );
-        assert!(inbox
-            .push(PanelUpdate::State {
-                state: state(2000),
-                accepting_commands: true
-            })
-            .unwrap());
-        for id in 2..=16 {
-            inbox
-                .push(PanelUpdate::Reply {
-                    request_id: id,
-                    reply: PanelReply::Accepted { state: state(2000) },
-                })
-                .unwrap();
-        }
-        assert!(inbox
-            .push(PanelUpdate::Reply {
-                request_id: 17,
-                reply: PanelReply::Accepted { state: state(2000) }
-            })
-            .is_err());
-        assert_eq!(inbox.take().len(), 16);
-    }
-}
+#[path = "stream_tests.rs"]
+mod tests;

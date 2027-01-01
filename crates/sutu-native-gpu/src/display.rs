@@ -7,7 +7,7 @@ use crate::{
     executor::{Executor, EDGE},
 };
 use std::time::Duration;
-use sutu_native_engine::{PreviewKey, Snapshot, TileCoord};
+use sutu_native_engine::{PixelRect, PreviewKey, Snapshot, TileCoord};
 use wgpu::util::DeviceExt;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -75,6 +75,7 @@ impl FrameGate {
 
 pub(crate) struct DisplayRenderer {
     pipeline: wgpu::RenderPipeline,
+    outline: crate::selection_outline::SelectionOutline,
     format: wgpu::TextureFormat,
     gate: FrameGate,
 }
@@ -114,11 +115,13 @@ impl DisplayRenderer {
                 multiview_mask: None,
                 cache: None,
             });
+        let outline = crate::selection_outline::SelectionOutline::new(gpu, format);
         if let Some(error) = crate::executor::await_native(scope.pop()) {
             return Err(error.into());
         }
         Ok(Self {
             pipeline,
+            outline,
             format,
             gate: FrameGate::default(),
         })
@@ -250,6 +253,28 @@ impl DisplayRenderer {
         Ok((encoder.finish(), groups.len()))
     }
 
+    pub(crate) fn encode_outline(
+        &self,
+        gpu: &Executor,
+        target: &wgpu::TextureView,
+        view: RenderView,
+        rect: PixelRect,
+    ) -> wgpu::CommandBuffer {
+        self.outline.encode(gpu, target, view, rect)
+    }
+
+    /// A bounded offscreen cold capture with a draw-only selection overlay.
+    pub(crate) fn capture_outline_for_validation(
+        &self,
+        gpu: &Executor,
+        snapshot: &Snapshot<GpuTile>,
+        view: RenderView,
+        clear: wgpu::Color,
+        rect: PixelRect,
+    ) -> Result<(Vec<u8>, usize)> {
+        self.capture(gpu, snapshot, None, view, clear, Some(rect))
+    }
+
     /// A bounded offscreen cold capture for an independent pixel oracle.
     pub fn capture_for_validation(
         &self,
@@ -258,7 +283,7 @@ impl DisplayRenderer {
         view: RenderView,
         clear: wgpu::Color,
     ) -> Result<(Vec<u8>, usize)> {
-        self.capture(gpu, snapshot, None, view, clear)
+        self.capture(gpu, snapshot, None, view, clear, None)
     }
 
     pub(crate) fn capture_preview_for_validation(
@@ -269,7 +294,14 @@ impl DisplayRenderer {
         view: RenderView,
         clear: wgpu::Color,
     ) -> Result<(Vec<u8>, usize)> {
-        self.capture(gpu, preview.base(), Some((preview, expected)), view, clear)
+        self.capture(
+            gpu,
+            preview.base(),
+            Some((preview, expected)),
+            view,
+            clear,
+            None,
+        )
     }
 
     fn capture(
@@ -279,6 +311,7 @@ impl DisplayRenderer {
         preview: Option<(&PreviewFrame, PreviewKey)>,
         view: RenderView,
         clear: wgpu::Color,
+        overlay: Option<PixelRect>,
     ) -> Result<(Vec<u8>, usize)> {
         if self.format != wgpu::TextureFormat::Rgba8Unorm {
             return Err("unexpected validation format".into());
@@ -343,7 +376,12 @@ impl DisplayRenderer {
             },
             extent,
         );
-        let submission = gpu.queue.submit([render, encoder.finish()]);
+        let outline = overlay.map(|r| self.encode_outline(gpu, &target_view, view, r));
+        let submission = gpu.queue.submit(
+            std::iter::once(render)
+                .chain(outline)
+                .chain(std::iter::once(encoder.finish())),
+        );
         let slice = buffer.slice(..);
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
         slice.map_async(wgpu::MapMode::Read, move |r| {

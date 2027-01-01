@@ -78,6 +78,38 @@ pub(crate) fn verify(
     if crop_draws >= drawn || crop_draws == 0 {
         return Err("viewport culling not exercised".into());
     }
+    let rect = sutu_native_engine::PixelRect::new([242, 246], [251, 250])?;
+    let (outlined, outline_draws) =
+        renderer.capture_outline_for_validation(gpu, root, view, wgpu::Color::WHITE, rect)?;
+    let mut black = 0;
+    let mut white = 0;
+    for y in 0..16usize {
+        for x in 0..32usize {
+            let p = (y * 32 + x) * 4;
+            let edge = (4..22).contains(&x) && (y == 4 || y == 11)
+                || (4..12).contains(&y) && (x == 4 || x == 21);
+            let expected = if edge {
+                let intensity = if ((x + y + 1) / 4) & 1 == 0 {
+                    black += 1;
+                    0
+                } else {
+                    white += 1;
+                    255
+                };
+                [intensity, intensity, intensity, 255]
+            } else {
+                crop[p..p + 4].try_into()?
+            };
+            if outlined[p..p + 4] != expected {
+                return Err(format!("selection outline display mismatch at {x},{y}").into());
+            }
+        }
+    }
+    if black == 0 || white == 0 || outline_draws != crop_draws || cold_rgba8(gpu, root)? != expected
+    {
+        return Err("selection outline changed content or missed dashed edges".into());
+    }
+    println!("selection_outline=zoom_pan_exact black={black} white={white} unchanged_document_channels={}", expected.len());
     renderer.expect(FrameIdentity::new(empty, 2));
     let (blank, blank_draws) =
         renderer.capture_for_validation(gpu, empty, view, wgpu::Color::WHITE)?;

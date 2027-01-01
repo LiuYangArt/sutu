@@ -1,6 +1,6 @@
 use crate::{
-    Brush, HostState, Ingress, IngressError, PanelAction, PanelError, PanelReply, PanelRequest,
-    Route, Viewport,
+    Brush, CaptureTool, HostState, Ingress, IngressError, PanelAction, PanelError, PanelReply,
+    PanelRequest, Route, Viewport,
 };
 use std::{collections::BTreeMap, sync::Arc};
 use sutu_input::types::{InputSourceV3, NativeTabletEventV3};
@@ -8,7 +8,9 @@ use sutu_native_engine::{
     rasterize_cpu, Candidate, Complete, CpuTile, Engine, EngineError, Job, LayerEdit, LayerId,
     PixelRect, PixelSelection, RequestId, Snapshot, Source, Ticket, TileData,
 };
-use sutu_native_protocol::{PanelLayer, PanelLayerEdit, LAYER_DISPLAY_NAME_BYTES, LAYER_PAGE_SIZE};
+use sutu_native_protocol::{
+    CanvasTool, PanelLayer, PanelLayerEdit, LAYER_DISPLAY_NAME_BYTES, LAYER_PAGE_SIZE,
+};
 
 const PANEL_REQUEST_LIMIT: usize = 1024;
 
@@ -23,6 +25,12 @@ fn bounded_layer_label(name: &str) -> String {
         label.push(ch);
     }
     label
+}
+fn host_panel_error(error: HostError) -> PanelError {
+    match error {
+        HostError::Engine(e) => layer_error(e),
+        _ => PanelError::Rejected,
+    }
 }
 fn layer_error(error: EngineError) -> PanelError {
     match error {
@@ -46,6 +54,7 @@ pub struct HostSession<T: TileData = CpuTile> {
     engine: Engine<T>,
     ingress: Ingress,
     brush: Brush,
+    tool: CanvasTool,
     config_revision: u64,
     canvas_units_per_logical_pixel: f64,
     panel_lease: u64,
@@ -95,6 +104,7 @@ impl<T: TileData> HostSession<T> {
             engine,
             ingress: Ingress::new(source, 4096),
             brush,
+            tool: CanvasTool::Brush,
             config_revision: 0,
             canvas_units_per_logical_pixel,
             panel_lease: 0,
@@ -131,6 +141,13 @@ impl<T: TileData> HostSession<T> {
             doc_revision: snapshot.revision(),
             config_revision: self.config_revision,
             brush_size: self.brush.diameter(),
+            tool: self.tool,
+            pixel_selection_revision: snapshot.pixel_selection().revision,
+            has_pixel_selection: snapshot.pixel_selection().shape != PixelSelection::Unrestricted,
+            can_delete_selection: matches!(
+                snapshot.pixel_selection().shape,
+                PixelSelection::Rect(_)
+            ) && self.layer_editable,
             round_brush: self
                 .brush
                 .round_state(self.ingress.backend() == InputSourceV3::PointerEvent),
@@ -161,6 +178,19 @@ impl<T: TileData> HostSession<T> {
         self.engine.snapshot()
     }
 
+    pub fn selection_overlay(&self) -> Option<PixelRect> {
+        match self
+            .ingress
+            .selection_draft()
+            .unwrap_or(self.snapshot().pixel_selection().shape)
+        {
+            PixelSelection::Rect(rect) => Some(rect),
+            _ => None,
+        }
+    }
+    pub fn selection_drag_active(&self) -> bool {
+        self.ingress.selection_draft().is_some()
+    }
     /// Called by the owner only when a preview slot is available. No raster work
     /// occurs here. The prefix uses the same frozen brush as the final stroke.
     pub fn preview_key(&self) -> Option<sutu_native_engine::PreviewKey> {
@@ -231,6 +261,17 @@ impl<T: TileData> HostSession<T> {
             return Err(HostError::Engine(EngineError::DeviceLost));
         }
         let snap = self.engine.snapshot();
+        let rectangle = self.tool == CanvasTool::RectangleSelect;
+        let tool = if rectangle {
+            CaptureTool::Rectangle
+        } else {
+            CaptureTool::Paint(&self.brush)
+        };
+        let editable = if rectangle {
+            self.engine.queue_len() == 0
+        } else {
+            self.layer_editable && !self.engine.has_pending_discrete()
+        };
         let route = self
             .ingress
             .route(
@@ -238,12 +279,17 @@ impl<T: TileData> HostSession<T> {
                 event,
                 viewport,
                 snap.size(),
-                &self.brush,
-                self.layer_editable && allow_new_contact && !self.engine.has_pending_discrete(),
+                tool,
+                editable && allow_new_contact,
             )
             .map_err(HostError::Input)?;
-        let Route::Finished(stroke) = route else {
-            return Ok(None);
+        let stroke = match route {
+            Route::Finished(stroke) => stroke,
+            Route::SelectionFinished(shape) => {
+                self.set_pixel_selection(snap.revision(), shape)?;
+                return Ok(None);
+            }
+            _ => return Ok(None),
         };
         let id = self.next_edit;
         self.next_edit = id
@@ -406,6 +452,50 @@ impl<T: TileData> HostSession<T> {
     fn apply(&mut self, request: &PanelRequest) -> Result<(), PanelError> {
         match request.action.clone() {
             PanelAction::Inspect => Ok(()),
+            PanelAction::SetTool {
+                expected_config_revision,
+                tool,
+            } => {
+                if expected_config_revision != self.config_revision {
+                    return Err(PanelError::RevisionConflict);
+                }
+                if self.ingress.held() || self.engine.queue_len() != 0 || self.in_flight.is_some() {
+                    return Err(PanelError::Busy);
+                }
+                if tool != self.tool {
+                    self.config_revision = self
+                        .config_revision
+                        .checked_add(1)
+                        .ok_or(PanelError::Budget)?;
+                    self.tool = tool;
+                }
+                Ok(())
+            }
+            PanelAction::Deselect {
+                expected_doc_revision,
+                expected_selection_revision,
+            } => {
+                if self.snapshot().pixel_selection().revision != expected_selection_revision {
+                    return Err(PanelError::RevisionConflict);
+                }
+                self.set_pixel_selection(expected_doc_revision, PixelSelection::Unrestricted)
+                    .map_err(host_panel_error)?;
+                Ok(())
+            }
+            PanelAction::DeleteSelection {
+                expected_doc_revision,
+                expected_selection_revision,
+                layer,
+            } => {
+                let layer = LayerId::from_raw(layer).map_err(layer_error)?;
+                self.admit_delete_selection(
+                    expected_doc_revision,
+                    layer,
+                    expected_selection_revision,
+                )
+                .map_err(host_panel_error)?;
+                Ok(())
+            }
             PanelAction::SetBrushSize {
                 expected_config_revision,
                 diameter,

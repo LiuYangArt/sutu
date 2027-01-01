@@ -135,3 +135,102 @@ fn delete_selection_uses_document_shape_and_rejects_stale_identity() {
         }
     }
 }
+
+#[test]
+fn rectangle_capture_uses_single_owner_without_paint_or_intermediate_history() {
+    use sutu_native_protocol::{CanvasTool, PanelAction, PanelError, PanelReply, PanelRequest};
+    use Phase::*;
+    let mut h = HostSession::new(
+        Engine::new(9, CanvasSize::new(520, 260).unwrap(), Limits::default()),
+        Backend::WinTab,
+    );
+    let lease = h.attach_panel().unwrap().panel_lease;
+    let req = |id, action| PanelRequest {
+        panel_lease: lease,
+        document: 9,
+        request_id: id,
+        action,
+    };
+    let v = Viewport {
+        revision: 1,
+        physical_origin_x: 0.,
+        physical_origin_y: 0.,
+        physical_per_document_pixel: 1.,
+    };
+    assert!(matches!(
+        h.panel(req(
+            1,
+            PanelAction::SetTool {
+                expected_config_revision: 0,
+                tool: CanvasTool::RectangleSelect
+            }
+        )),
+        PanelReply::Accepted { .. }
+    ));
+    h.input(0, pt(1, 1, Down, 260., 130.), v).unwrap();
+    assert!(h.selection_drag_active());
+    h.input(0, pt(2, 1, Move, 250., 120.), v).unwrap();
+    let rect = PixelRect::new([250, 120], [260, 130]).unwrap();
+    assert_eq!(h.selection_overlay(), Some(rect));
+    assert_eq!(h.state().doc_revision, 0);
+    assert_eq!(h.state().undo, 0);
+    assert!(h.preview_work().unwrap().is_none());
+    assert!(matches!(
+        h.panel(req(
+            2,
+            PanelAction::SetTool {
+                expected_config_revision: 1,
+                tool: CanvasTool::Brush
+            }
+        )),
+        PanelReply::Rejected {
+            error: PanelError::Busy,
+            ..
+        }
+    ));
+    h.input(0, pt(3, 1, Up, 250., 120.), v).unwrap();
+    assert_eq!(
+        h.snapshot().pixel_selection().shape,
+        PixelSelection::Rect(rect)
+    );
+    assert_eq!(h.state().doc_revision, 1);
+    assert_eq!(h.state().undo, 1);
+    assert_eq!(h.snapshot().tile_count(), 0);
+    assert!(!h.selection_drag_active());
+    assert_eq!(h.selection_overlay(), Some(rect));
+    h.input(0, pt(4, 2, Down, 10., 10.), v).unwrap();
+    h.input(0, pt(5, 2, Move, 20., 20.), v).unwrap();
+    assert_ne!(h.selection_overlay(), Some(rect));
+    let epoch = h.fence().unwrap();
+    assert_eq!(h.selection_overlay(), Some(rect));
+    assert_eq!(h.state().doc_revision, 1);
+    assert!(matches!(
+        h.panel(req(
+            3,
+            PanelAction::SetTool {
+                expected_config_revision: 1,
+                tool: CanvasTool::Brush
+            }
+        )),
+        PanelReply::Accepted { .. }
+    ));
+    h.input(epoch, pt(6, 3, Down, 255., 125.), v).unwrap();
+    h.input(epoch, pt(7, 3, Up, 255., 125.), v).unwrap();
+    assert!(h.snapshot().pixel(255, 125).unwrap()[3] > 0);
+    assert_eq!(h.snapshot().pixel(249, 125).unwrap(), [0; 4]);
+    let s = h.state();
+    assert!(matches!(
+        h.panel(req(
+            4,
+            PanelAction::Deselect {
+                expected_doc_revision: s.doc_revision,
+                expected_selection_revision: s.pixel_selection_revision
+            }
+        )),
+        PanelReply::Accepted { .. }
+    ));
+    assert_eq!(
+        h.snapshot().pixel_selection().shape,
+        PixelSelection::Unrestricted
+    );
+}

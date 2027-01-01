@@ -31,6 +31,8 @@ mod display;
 mod display_proof;
 #[cfg(all(windows, feature = "runtime"))]
 mod layer_display_proof;
+#[cfg(all(windows, feature = "runtime"))]
+mod selection_outline;
 
 #[cfg(all(windows, feature = "runtime"))]
 mod surface;

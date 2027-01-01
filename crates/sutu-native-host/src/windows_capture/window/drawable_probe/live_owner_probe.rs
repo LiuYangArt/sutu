@@ -20,6 +20,9 @@ enum Phase {
     Undo,
     Redo,
     Clear,
+    SelectionDraft,
+    SelectionCommit,
+    Deselect,
 }
 struct Reference {
     cpu: HostSession,
@@ -492,6 +495,85 @@ fn pump(
                                         );
                                     }
                                     println!("PASS actual hidden LiveCanvas rectangle clear: exact CPU/GPU {} bytes, submitted rev5, undo3, no paint preview, synthetic input only",bytes.len());
+                                    panel_pair(
+                                        owner,
+                                        &mut reference,
+                                        worker,
+                                        3,
+                                        PanelAction::SetTool {
+                                            expected_config_revision: owner.state().config_revision,
+                                            tool: sutu_native_protocol::CanvasTool::RectangleSelect,
+                                        },
+                                    )?;
+                                    let epoch = ctx.advance_epoch();
+                                    owner.fence(worker, epoch)?;
+                                    reference.fence(epoch)?;
+                                    reference.admit(owner, worker, epoch, 3..5)?;
+                                    phase = Phase::SelectionDraft;
+                                }
+                                Phase::SelectionDraft
+                                    if frame.revision == 5
+                                        && frame.preview.is_none()
+                                        && frame.selection_overlay.is_some()
+                                        && owner.display_idle() =>
+                                {
+                                    if !owner.selection_drag_active()
+                                        || frame.selection_overlay
+                                            != reference.cpu.selection_overlay()
+                                        || owner.state().undo != 3
+                                        || owner.durability().committed != 5
+                                    {
+                                        return Err("selection draft mutated document or did not submit overlay".into());
+                                    }
+                                    reference.admit(owner, worker, ctx.epoch.get(), 5..6)?;
+                                    phase = Phase::SelectionCommit;
+                                }
+                                Phase::SelectionCommit
+                                    if frame.revision == 6
+                                        && frame.preview.is_none()
+                                        && frame.selection_overlay.is_some()
+                                        && owner.display_idle() =>
+                                {
+                                    let bytes = reference.compare(owner, worker)?;
+                                    if owner.selection_drag_active()
+                                        || frame.selection_overlay
+                                            != reference.cpu.selection_overlay()
+                                        || owner.state().undo != 4
+                                        || owner.durability().committed != 6
+                                    {
+                                        return Err("selection commit inconsistent".into());
+                                    }
+                                    println!("PASS hidden LiveCanvas selection draft->commit: rect={:?} actual overlay submitted, no raster edit, exact document bytes={}, committed=6", frame.selection_overlay, bytes.len());
+                                    let rev = owner.state().pixel_selection_revision;
+                                    panel_pair(
+                                        owner,
+                                        &mut reference,
+                                        worker,
+                                        4,
+                                        PanelAction::Deselect {
+                                            expected_doc_revision: 6,
+                                            expected_selection_revision: rev,
+                                        },
+                                    )?;
+                                    phase = Phase::Deselect;
+                                }
+                                Phase::Deselect
+                                    if frame.revision == 7
+                                        && frame.preview.is_none()
+                                        && frame.selection_overlay.is_none()
+                                        && owner.display_idle() =>
+                                {
+                                    let bytes = reference.compare(owner, worker)?;
+                                    if owner.state().has_pixel_selection
+                                        || owner.state().undo != 5
+                                        || owner.durability().committed != 7
+                                        || owner.warning().is_some()
+                                    {
+                                        return Err(
+                                            "deselect owner history or display mismatch".into()
+                                        );
+                                    }
+                                    println!("PASS hidden LiveCanvas deselect: outline removed, exact document bytes={}, rev7, synthetic input only, physical_pen=false visible_present=false",bytes.len());
                                     return Ok(());
                                 }
                                 _ => {}

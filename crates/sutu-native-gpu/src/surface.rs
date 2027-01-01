@@ -7,7 +7,7 @@ use crate::{
     preview::PreviewFrame,
 };
 use std::num::NonZeroIsize;
-use sutu_native_engine::{PreviewKey, Snapshot};
+use sutu_native_engine::{PixelRect, PreviewKey, Snapshot};
 use wgpu::rwh::{RawDisplayHandle, RawWindowHandle, Win32WindowHandle, WindowsDisplayHandle};
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -130,7 +130,7 @@ impl<'w> SurfaceOutput<'w> {
             document_origin: origin,
             zoom,
         };
-        self.draw_frame(gpu, root, None, view, || true)
+        self.draw_frame(gpu, root, None, view, None, || true)
     }
 
     pub(crate) fn draw_frame(
@@ -139,6 +139,7 @@ impl<'w> SurfaceOutput<'w> {
         root: &Snapshot<GpuTile>,
         preview: Option<(&PreviewFrame, PreviewKey)>,
         view: RenderView,
+        overlay: Option<PixelRect>,
         is_current: impl Fn() -> bool,
     ) -> Result<FrameOutcome> {
         if gpu.is_lost() {
@@ -181,7 +182,11 @@ impl<'w> SurfaceOutput<'w> {
         if !is_current() {
             return Ok(FrameOutcome::Stale);
         }
-        gpu.queue.submit([commands]);
+        let outline = overlay.map(|r| self.renderer.encode_outline(gpu, &target, view, r));
+        if !is_current() {
+            return Ok(FrameOutcome::Stale);
+        }
+        gpu.queue.submit(std::iter::once(commands).chain(outline));
         gpu.queue.present(frame);
         self.reconfigure = suboptimal;
         Ok(FrameOutcome::Submitted { draws, suboptimal })

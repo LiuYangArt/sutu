@@ -68,10 +68,31 @@ pub enum RoundBrushEdit {
     BasicSmoothing { enabled: bool },
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CanvasTool {
+    #[default]
+    Brush,
+    RectangleSelect,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PanelAction {
     Inspect,
+    SetTool {
+        expected_config_revision: u64,
+        tool: CanvasTool,
+    },
+    Deselect {
+        expected_doc_revision: u64,
+        expected_selection_revision: u64,
+    },
+    DeleteSelection {
+        expected_doc_revision: u64,
+        expected_selection_revision: u64,
+        layer: u64,
+    },
     SetBrushSize {
         expected_config_revision: u64,
         diameter: u16,
@@ -139,6 +160,14 @@ pub struct HostState {
     pub doc_revision: u64,
     pub config_revision: u64,
     pub brush_size: u16,
+    #[serde(default)]
+    pub tool: CanvasTool,
+    #[serde(default)]
+    pub pixel_selection_revision: u64,
+    #[serde(default)]
+    pub has_pixel_selection: bool,
+    #[serde(default)]
+    pub can_delete_selection: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub round_brush: Option<RoundBrushState>,
     pub undo: usize,

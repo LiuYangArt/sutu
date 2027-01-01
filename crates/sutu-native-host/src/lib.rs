@@ -9,7 +9,7 @@ mod session;
 #[cfg(windows)]
 pub mod windows_capture;
 
-pub use ingress::{Brush, CapturedStroke, Ingress, IngressError, Route, Viewport};
+pub use ingress::{Brush, CaptureTool, CapturedStroke, Ingress, IngressError, Route, Viewport};
 pub use panel::{
     parse_panel_request, HostState, PanelAction, PanelError, PanelReply, PanelRequest,
 };

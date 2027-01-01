@@ -115,6 +115,17 @@ impl LiveCanvas {
     pub fn acknowledge_edit_failure(&mut self) {
         self.edit_failure = None;
     }
+    pub fn selection_drag_active(&self) -> bool {
+        self.session.selection_drag_active()
+    }
+    fn reconcile_immediate_commits(&mut self) -> Result<()> {
+        let committed = self.session.snapshot().revision();
+        while self.durability.status().committed < committed {
+            self.durability
+                .committed(self.durability.status().committed + 1)?;
+        }
+        Ok(())
+    }
     pub fn warning(&self) -> Option<&str> {
         self.edit_failure
             .as_deref()
@@ -188,12 +199,14 @@ impl LiveCanvas {
         Ok(id)
     }
     pub fn accept(&mut self, worker: &GpuWorker, epoch: u64, batch: PointerBatch) -> Result<usize> {
-        let n = self.input.accept(
+        let outcome = self.input.accept(
             &mut self.session,
             epoch,
             batch,
             self.geometry.input_viewport(),
-        )?;
+        );
+        self.reconcile_immediate_commits()?;
+        let n = outcome?;
         self.refresh(worker)?;
         Ok(n)
     }
@@ -204,9 +217,11 @@ impl LiveCanvas {
         epoch: u64,
         events: Vec<NativeTabletEventV3>,
     ) -> Result<usize> {
-        let n = self
+        let outcome = self
             .input
-            .accept_wintab(&mut self.session, epoch, events, self.geometry)?;
+            .accept_wintab(&mut self.session, epoch, events, self.geometry);
+        self.reconcile_immediate_commits()?;
+        let n = outcome?;
         self.refresh(worker)?;
         Ok(n)
     }

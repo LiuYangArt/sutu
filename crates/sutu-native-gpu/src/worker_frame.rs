@@ -10,7 +10,7 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
     Arc,
 };
-use sutu_native_engine::{PreviewKey, Snapshot};
+use sutu_native_engine::{PixelRect, PreviewKey, Snapshot};
 pub enum FrameContent {
     Committed(Snapshot<GpuTile>),
     Preview {
@@ -22,6 +22,7 @@ pub struct FrameRequest {
     pub epoch: u64,
     pub view: RenderView,
     pub content: FrameContent,
+    pub selection_overlay: Option<PixelRect>,
 }
 pub struct GpuFrameCompletion {
     pub epoch: u64,
@@ -53,7 +54,14 @@ impl FrameRequest {
             .resize(gpu, self.view.extent)
             .map_err(|e| e.to_string())?;
         surface
-            .draw_frame(gpu, root, preview, self.view, current)
+            .draw_frame(
+                gpu,
+                root,
+                preview,
+                self.view,
+                self.selection_overlay,
+                current,
+            )
             .map_err(|e| e.to_string())
     }
 }
