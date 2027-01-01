@@ -79,13 +79,22 @@ impl<T: TileData> HostSession<T> {
     /// Called by the owner only when a preview slot is available. No raster work
     /// occurs here. The prefix uses the same frozen brush as the final stroke.
     pub fn preview_key(&self) -> Option<sutu_native_engine::PreviewKey> {
-        let (generation, stroke, sequence) = self.ingress.prefix_identity()?;
+        let pending = self.engine.pending_preview_key();
+        let active = self.ingress.prefix_identity();
+        if pending.is_none() && active.is_none() {
+            return None;
+        }
+        let (generation, stroke, stroke_start, sequence) =
+            active.unwrap_or((self.ingress.generation(), 0, 0, 0));
         let root = self.snapshot();
         Some(sutu_native_engine::PreviewKey {
             document: root.document(),
             revision: root.revision(),
             generation,
+            pending,
+            active: active.is_some(),
             stroke,
+            stroke_start,
             sequence,
         })
     }
@@ -93,10 +102,7 @@ impl<T: TileData> HostSession<T> {
         let Some(key) = self.preview_key() else {
             return Ok(None);
         };
-        let stroke = self
-            .ingress
-            .prefix()
-            .ok_or(HostError::Input(IngressError::UnexpectedPhase))?;
+        let stroke = self.ingress.prefix();
         self.engine
             .preview(key, stroke)
             .map(Some)

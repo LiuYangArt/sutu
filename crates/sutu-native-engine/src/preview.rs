@@ -1,20 +1,41 @@
 //! Non-authoritative live-stroke input. There is no transaction ticket here
 //! and no method that converts preview output into a publication candidate.
-use crate::{Limits, Snapshot, Stroke, TileData};
+use crate::{Limits, RequestId, Snapshot, Stroke, TileData};
+use std::sync::Arc;
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PendingPreviewKey {
+    pub first: RequestId,
+    pub last: RequestId,
+    pub count: usize,
+}
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PreviewKey {
     pub document: u64,
     pub revision: u64,
     pub generation: u64,
+    pub pending: Option<PendingPreviewKey>,
+    pub active: bool,
     pub stroke: u64,
+    pub stroke_start: u64,
     pub sequence: u64,
+}
+impl PreviewKey {
+    pub fn same_context(self, other: Self) -> bool {
+        Self {
+            sequence: 0,
+            ..self
+        } == Self {
+            sequence: 0,
+            ..other
+        }
+    }
 }
 #[derive(Clone, Debug)]
 pub struct PreviewWork<T: TileData> {
     pub(crate) key: PreviewKey,
     pub(crate) snapshot: Snapshot<T>,
-    pub(crate) stroke: Stroke,
+    pub(crate) strokes: Vec<Arc<Stroke>>,
     pub(crate) limits: Limits,
 }
 impl<T: TileData> PreviewWork<T> {
@@ -25,7 +46,10 @@ impl<T: TileData> PreviewWork<T> {
         &self.snapshot
     }
     pub fn stroke(&self) -> &Stroke {
-        &self.stroke
+        self.strokes.last().expect("validated preview is nonempty")
+    }
+    pub fn strokes(&self) -> impl ExactSizeIterator<Item = &Stroke> {
+        self.strokes.iter().map(Arc::as_ref)
     }
     pub fn limits(&self) -> Limits {
         self.limits

@@ -108,9 +108,14 @@ impl Ingress {
         self.active.is_some()
     }
 
-    pub(crate) fn prefix_identity(&self) -> Option<(u64, u64, u64)> {
+    pub(crate) fn prefix_identity(&self) -> Option<(u64, u64, u64, u64)> {
         let active = self.active.as_ref()?;
-        Some((self.generation, active.stroke, active.events.last()?.seq))
+        Some((
+            self.generation,
+            active.stroke,
+            active.events.first()?.seq,
+            active.events.last()?.seq,
+        ))
     }
     pub(crate) fn prefix(&self) -> Option<Stroke> {
         let active = self.active.as_ref()?;

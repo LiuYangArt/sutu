@@ -118,15 +118,33 @@ pub(crate) fn paint_tiles(
     stroke: &Stroke,
     limits: Limits,
 ) -> Result<BTreeMap<TileCoord, GpuTile>, EngineError> {
+    paint_tiles_over(gpu, snapshot, &BTreeMap::new(), stroke, limits)
+}
+
+pub(crate) fn paint_tiles_over(
+    gpu: &Executor,
+    snapshot: &Snapshot<GpuTile>,
+    prior: &BTreeMap<TileCoord, GpuTile>,
+    stroke: &Stroke,
+    limits: Limits,
+) -> Result<BTreeMap<TileCoord, GpuTile>, EngineError> {
     if gpu.is_lost() {
         return Err(EngineError::DeviceLost);
     }
     let plan = plan(stroke, snapshot.size(), limits)?;
     let missing = plan
         .keys()
-        .filter(|&coord| snapshot.tile(*coord).is_none())
+        .filter(|&coord| snapshot.tile(*coord).is_none() && !prior.contains_key(coord))
         .count();
-    if snapshot.tile_count().saturating_add(missing) > limits.max_tiles
+    let extra = prior
+        .keys()
+        .filter(|coord| snapshot.tile(**coord).is_none())
+        .count();
+    if snapshot
+        .tile_count()
+        .saturating_add(extra)
+        .saturating_add(missing)
+        > limits.max_tiles
         || plan.len().saturating_add(usize::from(missing != 0)) > gpu.available_tiles()
     {
         return Err(EngineError::BudgetExceeded);
@@ -142,7 +160,7 @@ pub(crate) fn paint_tiles(
     let mut changed = BTreeMap::new();
     for (coord, stamps) in plan {
         let blank;
-        let base = match snapshot.tile(coord) {
+        let base = match prior.get(&coord).or_else(|| snapshot.tile(coord)) {
             Some(tile) => tile.0.as_ref(),
             None => {
                 blank = gpu.blank([coord.0 * EDGE, coord.1 * EDGE]).map_err(fail)?;

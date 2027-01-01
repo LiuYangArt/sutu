@@ -4,7 +4,7 @@
 mod engine;
 mod paint;
 mod preview;
-pub use preview::{PreviewKey, PreviewWork};
+pub use preview::{PendingPreviewKey, PreviewKey, PreviewWork};
 mod schema;
 mod tile;
 

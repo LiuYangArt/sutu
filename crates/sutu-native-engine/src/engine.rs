@@ -118,23 +118,70 @@ impl<T: TileData> Engine<T> {
         self.current.clone()
     }
 
-    /// Build a bounded prefix from the current committed root without submitting
-    /// a document request, creating history or advancing the revision.
+    /// Queue order is stable: edits are appended and removed only from the
+    /// first or last edit. First/last/count identifies the pending edit range
+    /// even when a failed/no-op prefix is retired without advancing revision.
+    pub fn pending_preview_key(&self) -> Option<crate::PendingPreviewKey> {
+        let mut ids = self.queue.iter().filter_map(|entry| match entry {
+            Entry::Edit(id) => Some(*id),
+            Entry::Save(_) => None,
+        });
+        let first = ids.next()?;
+        let mut last = first;
+        let mut count = 1;
+        for id in ids {
+            last = id;
+            count += 1;
+        }
+        Some(crate::PendingPreviewKey { first, last, count })
+    }
+
+    /// Compose completed-but-unpublished human strokes in queue order, then
+    /// the active prefix. This is display only, with a bounded total budget.
     pub fn preview(
         &self,
         key: crate::PreviewKey,
-        stroke: Stroke,
+        active: Option<Stroke>,
     ) -> Result<crate::PreviewWork<T>, EngineError> {
         self.ensure_live()?;
-        if key.document != self.current.document() || key.revision != self.current.revision() {
+        if key.document != self.current.document()
+            || key.revision != self.current.revision()
+            || key.pending != self.pending_preview_key()
+            || key.active != active.is_some()
+        {
             return Err(EngineError::RevisionConflict);
         }
-        stroke.validate(self.current.size(), self.limits)?;
+        let mut strokes = Vec::new();
+        for entry in &self.queue {
+            if let Entry::Edit(id) = entry {
+                let request = self.requests.get(id).ok_or(EngineError::InvalidCandidate)?;
+                // A preview cannot predict a version-checked external mutation.
+                if request.source != Source::Human {
+                    return Err(EngineError::Busy);
+                }
+                strokes.push(request.stroke.clone());
+            }
+        }
+        if let Some(stroke) = active {
+            stroke.validate(self.current.size(), self.limits)?;
+            strokes.push(Arc::new(stroke));
+        }
+        if strokes.is_empty() {
+            return Err(EngineError::InvalidStroke);
+        }
+        // Do not make one preview arbitrarily expensive when edits back up.
+        if strokes.len() > 4
+            || strokes.iter().map(|s| s.points.len()).sum::<usize>() > self.limits.max_points
+        {
+            return Err(EngineError::BudgetExceeded);
+        }
+        let mut limits = self.limits;
+        limits.max_raster_work /= strokes.len() as u64;
         Ok(crate::PreviewWork {
             key,
             snapshot: self.snapshot(),
-            stroke,
-            limits: self.limits,
+            strokes,
+            limits,
         })
     }
 

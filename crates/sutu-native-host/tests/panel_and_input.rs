@@ -280,7 +280,10 @@ fn drawing_prefix_is_read_only_frozen_and_retired_on_fence() {
     h.admit_input(1, event(2, Phase::Up, 250., 125.), viewport())
         .unwrap();
     assert!(!h.admits_preview(fresh.key()));
-    assert!(h.preview_work().unwrap().is_none());
+    let pending = h.preview_work().unwrap().unwrap();
+    assert!(!pending.key().active);
+    assert_eq!(pending.key().pending.unwrap().count, 1);
+    assert_eq!(pending.stroke().diameter, 64);
     assert_eq!(h.state().undo, 0);
     let job = h.dispatch_next().unwrap().unwrap();
     assert_eq!(
@@ -303,6 +306,7 @@ fn prefix_based_on_older_published_root_is_retired() {
     h.admit_input(0, down, viewport()).unwrap();
     let prefix = h.preview_work().unwrap().unwrap();
     assert_eq!(prefix.key().revision, 0);
+    assert_eq!(prefix.strokes().len(), 2);
     assert_eq!(
         h.complete_job(job.ticket(), rasterize_cpu(&job)).unwrap(),
         Complete::Published(1)
@@ -310,6 +314,7 @@ fn prefix_based_on_older_published_root_is_retired() {
     assert!(!h.admits_preview(prefix.key()));
     let rebased = h.preview_work().unwrap().unwrap();
     assert_eq!(rebased.key().revision, 1);
+    assert_eq!(rebased.strokes().len(), 1);
     assert_eq!(prefix.stroke(), rebased.stroke());
     assert!(h.admits_preview(rebased.key()));
     assert_eq!(h.state().undo, 1);
@@ -422,4 +427,60 @@ fn geometry_rejects_invalid_scale_and_clips_new_downs() {
         }),
         Err(GeometryError::InvalidTransform)
     );
+}
+
+#[test]
+fn pending_preview_is_invalidated_even_when_predecessor_fails_without_revision_change() {
+    let mut h = host();
+    h.admit_input(0, event(1, Phase::Down, 250., 125.), viewport())
+        .unwrap();
+    h.admit_input(0, event(2, Phase::Up, 250., 125.), viewport())
+        .unwrap();
+    let job = h.dispatch_next().unwrap().unwrap();
+    let mut b = event(3, Phase::Down, 250., 125.);
+    b.stroke_id = 2;
+    h.admit_input(0, b, viewport()).unwrap();
+    let combined = h.preview_work().unwrap().unwrap();
+    assert_eq!(combined.strokes().len(), 2);
+    assert_eq!(combined.key().pending.unwrap().first, 1);
+    assert_eq!(
+        h.complete_job(job.ticket(), Err(EngineError::InvalidCandidate))
+            .unwrap(),
+        Complete::Failed(EngineError::InvalidCandidate)
+    );
+    assert_eq!(h.state().doc_revision, 0);
+    assert!(!h.admits_preview(combined.key()));
+    let fresh = h.preview_work().unwrap().unwrap();
+    assert_eq!(fresh.strokes().len(), 1);
+    assert!(fresh.key().pending.is_none());
+    assert_eq!(fresh.stroke(), combined.stroke());
+}
+
+#[test]
+fn progressive_preview_accepts_nonregressing_held_prefix_but_never_a_new_session() {
+    let mut h = host();
+    let mut gate = LivePreviewGate::default();
+    h.admit_input(0, event(1, Phase::Down, 250., 125.), viewport())
+        .unwrap();
+    let first = h.preview_key().unwrap();
+    h.admit_input(0, event(2, Phase::Move, 251., 125.), viewport())
+        .unwrap();
+    h.admit_input(0, event(3, Phase::Move, 252., 125.), viewport())
+        .unwrap();
+    let latest = h.preview_key().unwrap();
+    assert!(!h.admits_preview(first));
+    assert!(gate.accept(Some(latest), first));
+    assert!(gate.accept(Some(latest), latest));
+    assert!(!gate.accept(Some(latest), first));
+    assert!(!gate.accept(Some(latest), latest));
+    h.admit_input(0, event(4, Phase::Up, 253., 125.), viewport())
+        .unwrap();
+    let ended = h.preview_key().unwrap();
+    assert!(!gate.accept(Some(ended), latest));
+    assert!(gate.accept(Some(ended), ended));
+    h.fence().unwrap();
+    assert!(!gate.accept(h.preview_key(), ended));
+    h.admit_input(1, event(1, Phase::Down, 250., 125.), viewport())
+        .unwrap();
+    assert!(!gate.accept(h.preview_key(), first));
 }

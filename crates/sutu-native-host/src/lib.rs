@@ -3,6 +3,8 @@ mod geometry;
 mod ingress;
 pub use geometry::{CanvasGeometry, CanvasPlacement, GeometryError};
 mod panel;
+mod preview_gate;
+pub use preview_gate::LivePreviewGate;
 mod session;
 #[cfg(windows)]
 pub mod windows_capture;
