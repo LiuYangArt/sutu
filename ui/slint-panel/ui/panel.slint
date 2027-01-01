@@ -1,6 +1,7 @@
 import { SutuTheme } from "components/theme.slint";
 import { SutuButton, ButtonVariant } from "components/button.slint";
 import { SliderField } from "components/slider-field.slint";
+import { SutuSelect } from "components/select.slint";
 import { LayerPanel, LayerRow } from "components/layer-panel.slint";
 import { RoundBrushControls, RoundBrushView } from "components/round-brush-controls.slint";
 export { LayerRow, RoundBrushView }
@@ -65,11 +66,14 @@ export component Panel inherits Window {
 }
 export component ElementGallery inherits Window {
     title:"Sutu · UI Element Library (Dev Mode)";
-    width: 360px; height: 626px;
+    width: 360px; height: 684px;
     background:SutuTheme.canvas;
     in-out property <int> brush-size:100;
     in-out property <int> sample-opacity:50;
     in-out property <int> sample-blend:0;
+    in-out property <int> long-choice:17;
+    out property <int> long-first-row: long-select.first-visible-row;
+    out property <int> long-commits;
     in property <bool> layer-controls-enabled:true;
     in property <bool> slider-enabled:true;
     out property <int> commits;
@@ -99,5 +103,13 @@ export component ElementGallery inherits Window {
         view-token:"gallery";total:3;page-start:0;active-id:"2";active-index:1;active-opacity:root.sample-opacity;active-blend:root.sample-blend;mutations-enabled:root.layer-controls-enabled;
         rows:[{id:"3",name:"Highlights",opacity:255,visible:true,locked:false,selected:false},{id:"2",name:"Paint",opacity:128,visible:true,locked:false,selected:true},{id:"1",name:"Background",opacity:255,visible:true,locked:true,selected:false}];
         action(kind,id,value)=>{if kind=="opacity" {root.sample-opacity=value;} else if kind=="blend" {root.sample-blend=value;}}
+    }
+    Text {x:14px;y:620px;color:SutuTheme.secondary;font-size:14px;text:"Select · long list (Dev Mode sample)";}
+    long-select := SutuSelect {
+        x:14px;y:642px;width:330px;height:28px;
+        label:"Long list";identity:"gallery-long";open-above:true;max-visible-rows:6;
+        options:["01 · Sample","02 · Sample","03 · Sample","04 · Sample","05 · Sample","06 · Sample","07 · Sample","08 · Sample","09 · Sample","10 · Sample","11 · Sample","12 · Sample","13 · Sample","14 · Sample","15 · Sample","16 · Sample","17 · Sample","18 · Sample","19 · Sample","20 · Sample","21 · Sample","22 · Sample","23 · Sample","24 · Sample"];
+        current-index:root.long-choice;
+        committed(v)=>{root.long-choice=v;root.long-commits += 1;}
     }
 }

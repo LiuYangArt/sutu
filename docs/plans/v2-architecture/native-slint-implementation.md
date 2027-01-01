@@ -481,3 +481,10 @@ macOS hosted 53148110040 旧 .sutu fixture 并行创建时同一时钟粒度/同
 - 实际 Slint 同一 Select 十项均可点击/键盘与中断，单灰 hover 像素回归通过。CPU 真实 peer rev7、Screen保留；RTX5090 hidden app reference 与 Round 的实际 Slint add/opacity/Soft Light→GPU绘画/关闭取消/resize/recovery rev5，base 未改、Soft Light 持久元数据/新 F16 tile精确。真实 Wacom/可见 Present 尚未测。
 - 本轮证据 artifacts/v2/native-slint/layer-blend-expanded-proof-20270102-0639/；默认 workspace 148、storage combined 25 unit + legacy 6 / 1专门忽略 + 独立实际 v5 test通过，panel2、default/GPU-only/combined strict、native-window panel、真实 GPU document/recovery 均通过。后续剩余旧模式（包含阈值 mode、非 separable、coordinate-sensitive dissolve）需逐组真实旧数学/实际GPU验收；Dissolve 需要文档全局像素坐标，不可把局部 tile 坐标作随机种子。没有新增第三方依赖，主线不动。
 - 最终 standard 2273 passed / 1 skipped / 8 todo；build audit 与 diff check 通过，额外真实 recovery Open source rev11 原文件 byte exact、新 doc rev13 / 180dpi / 3 layers / 3 old exact tiles + 1 new active tile、896 constrained pixels。证据 standard.log、build-audit.json、gpu-recovery-open.log。
+
+### Round 64：共用 Select 长列表滚动与稳定索引
+
+- 复用同一 SutuSelect，而非图层专用下拉：默认10行最大、可见索引窗口、打开定位当前值、滚轮/滚动条拖动（抓取位置不跳）、上下/PageUp/PageDown/Home/End 导航自动揭示、Enter/Space 提交、Escape/点击外部取消；滚动期间 generation + absolute index 门禁使已按下旧行的 release 不会提交另一个值。旧十项的圆角、单灰 hover、当前未 hover 不另高亮保持不变。24项 Dev Mode 假数据、6可见行真实 Slint 点击/滚动/拖动/键盘回归通过，不接文档。
+- Engine↔PanelBlendMode 的显式双向映射收口现有 panel.rs 边界，session.rs 保持 owner 单入口及文件规模硬上限，不增加依赖、不改变已有协议或绘画算法。真实 Slint CPU peer 与 RTX5090 hidden Round/SQLite rev5 Soft Light 回归通过，未测物理 Wacom/可见 Present。
+- 证据 artifacts/v2/native-slint/long-select-proof-20270102-0650/。下一轮按旧 master 实际公式补部分现有图层模式，ORA 不可表示的模式导出拒绝（不隐式变 Normal），与延后 #256 颜料混色无关。
+- 默认 workspace 148、panel tests2、default/combined strict/native-window build、standard 2273 passed / 1 skipped / 8 todo、build audit 均通过。

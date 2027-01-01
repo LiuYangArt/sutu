@@ -24,7 +24,7 @@ pub fn run() -> Result<()> {
     let gallery = ElementGallery::new()?;
     gallery
         .window()
-        .set_size(slint::PhysicalSize::new(360, 626));
+        .set_size(slint::PhysicalSize::new(360, 684));
     gallery.show()?;
     let w = gallery.window();
     for (x, expected) in [(0., 1), (0.25, 51), (0.5, 100), (0.75, 966), (1., 5000)] {
@@ -222,6 +222,87 @@ pub fn run() -> Result<()> {
             return Err(format!("Select expanded mode {index} failed").into());
         }
     }
+    // Long dropdown opens with current selection in the visible viewport.
+    tap(w, 190., 656.);
+    if gallery.get_long_first_row() != 12 || gallery.get_long_choice() != 17 {
+        return Err("long Select initial selected row was not revealed".into());
+    }
+    tap(w, 190., 480.);
+    if gallery.get_long_choice() != 12 || gallery.get_long_commits() != 1 {
+        return Err("long Select opened row selection failed".into());
+    }
+    let wheel = |dy| {
+        w.dispatch_event(WindowEvent::PointerScrolled {
+            position: LogicalPosition::new(190., 480.),
+            delta_x: 0.,
+            delta_y: dy,
+        });
+        slint::platform::update_timers_and_animations();
+    };
+    tap(w, 190., 656.);
+    wheel(-56.);
+    if gallery.get_long_first_row() != 9 || gallery.get_long_choice() != 12 {
+        return Err(format!(
+            "wheel did not move menu only: {}",
+            gallery.get_long_first_row()
+        )
+        .into());
+    }
+    tap(w, 190., 480.);
+    if gallery.get_long_choice() != 9 || gallery.get_long_commits() != 2 {
+        return Err("wheel-scrolled item did not select its absolute index".into());
+    }
+    tap(w, 190., 656.);
+    pointer(w, 190., 480., Some(true));
+    wheel(-84.);
+    if gallery.get_long_first_row() != 7 {
+        return Err("wheel while pressed did not scroll".into());
+    }
+    pointer(w, 190., 480., Some(false));
+    if gallery.get_long_choice() != 9 || gallery.get_long_commits() != 2 {
+        return Err("held row click selected different item after scrolling".into());
+    }
+    // End / Home / PageDown only change navigation, including clipping.
+    key(w, Key::End.into());
+    if gallery.get_long_first_row() != 18 || gallery.get_long_choice() != 9 {
+        return Err("End failed to reveal last item".into());
+    }
+    key(w, Key::Home.into());
+    if gallery.get_long_first_row() != 0 {
+        return Err("Home failed to reveal first item".into());
+    }
+    key(w, Key::PageDown.into());
+    if gallery.get_long_first_row() != 1 {
+        return Err("PageDown failed to reveal selection".into());
+    }
+    key(w, Key::Escape.into());
+    if gallery.get_long_choice() != 9 || gallery.get_long_commits() != 2 {
+        return Err("keyboard navigation committed without Enter".into());
+    }
+    tap(w, 190., 656.);
+    // Drag from the thumb's leading edge with no initial jump.
+    let start = gallery.get_long_first_row();
+    // 24 options / 6 visible gives a 42px thumb on a 168px track.
+    let thumb_y = 466. + (126. * start as f32 / 18.) + 3.;
+    pointer(w, 336., thumb_y, Some(true));
+    if gallery.get_long_first_row() != start {
+        return Err("scrollbar thumb jumped on press".into());
+    }
+    pointer(w, 336., 632., None);
+    pointer(w, 336., 632., Some(false));
+    if gallery.get_long_first_row() != 18 || gallery.get_long_commits() != 2 {
+        return Err("scrollbar failed to reveal end without selection".into());
+    }
+    tap(w, 190., 620.);
+    if gallery.get_long_choice() != 23 || gallery.get_long_commits() != 3 {
+        return Err("scrollbar-scrolled last item failed".into());
+    }
+    tap(w, 190., 656.);
+    key(w, Key::Home.into());
+    key(w, Key::Return.into());
+    if gallery.get_long_choice() != 0 || gallery.get_long_commits() != 4 {
+        return Err("Home/Enter did not commit first row".into());
+    }
     gallery.hide()?;
 
     let panel = Panel::new()?;
@@ -240,6 +321,6 @@ pub fn run() -> Result<()> {
         return Err("Dev library entry did not activate".into());
     }
     panel.hide()?;
-    println!("PASS shared Slint gallery: button variants, disabled, nonlinear map, drag outside release, Escape/disable cancel, numeric commit, Select mouse/keyboard/Escape/outside, single neutral hover, Dev Mode gate; no document writes");
+    println!("PASS shared Slint gallery: button variants, disabled, nonlinear map, drag outside release, Escape/disable cancel, numeric commit, Select mouse/keyboard/Escape/outside, single neutral hover, long Select wheel/scrollbar/keyboard/stale held row, Dev Mode gate; no document writes");
     Ok(())
 }

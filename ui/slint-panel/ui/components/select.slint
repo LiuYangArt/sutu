@@ -9,6 +9,8 @@ export component SutuSelect inherits Rectangle {
     in property <string> label;
     in property <bool> enabled: true;
     in property <bool> open-above: false;
+    in property <int> max-visible-rows: 10;
+    out property <int> first-visible-row: root.scroll-start;
     callback committed(int);
     private property <string> pressed-identity;
     private property <string> opened-identity;
@@ -16,7 +18,15 @@ export component SutuSelect inherits Rectangle {
     private property <bool> keyboard-mode: false;
     private property <bool> popup-focused: false;
     private property <length> row-height: 28px;
-    private property <length> menu-height: root.options.length * root.row-height + 2 * SutuTheme.menu-inset;
+    private property <int> visible-count: min(root.options.length, max(1, root.max-visible-rows));
+    private property <int> max-start: max(0, root.options.length - root.visible-count);
+    private property <int> scroll-start: 0;
+    private property <int> scroll-generation: 0;
+    private property <length> menu-height: root.visible-count * root.row-height + 2 * SutuTheme.menu-inset;
+    private property <length> track-height: root.visible-count * root.row-height;
+    private property <length> thumb-grab-offset:0px;
+    private property <length> thumb-top: (root.track-height - root.thumb-height) * root.scroll-start / max(1,root.max-start);
+    private property <length> thumb-height: root.max-start > 0 ? max(18px, root.track-height * root.visible-count / max(1, root.options.length)) : root.track-height;
     background: trigger.pressed ? SutuTheme.pressed : trigger.has-hover && root.enabled ? SutuTheme.hover : SutuTheme.field;
     border-radius: SutuTheme.menu-radius;
     accessible-role: combobox;
@@ -32,8 +42,42 @@ export component SutuSelect inherits Rectangle {
             root.opened-identity = root.identity;
             root.keyboard-mode = keyboard;
             root.keyboard-index = root.current-index.clamp(0, root.options.length - 1);
+            root.scroll-start = (root.keyboard-index - root.visible-count + 1).clamp(0, root.max-start);
+            root.scroll-generation += 1;
             popup.show();
         }
+    }
+    function set-scroll(start: int) {
+        let next = start.clamp(0, root.max-start);
+        if next != root.scroll-start {
+            root.scroll-start = next;
+            root.scroll-generation += 1;
+        }
+    }
+    function navigate(index: int) {
+        root.keyboard-mode = true;
+        root.keyboard-index = index.clamp(0, max(0, root.options.length - 1));
+        if root.keyboard-index < root.scroll-start {
+            root.set-scroll(root.keyboard-index);
+        } else if root.keyboard-index >= root.scroll-start + root.visible-count {
+            root.set-scroll(root.keyboard-index - root.visible-count + 1);
+        }
+    }
+    function scroll-by(rows: int) {
+        root.keyboard-mode = false;
+        root.set-scroll(root.scroll-start + rows);
+        root.keyboard-index = root.keyboard-index.clamp(root.scroll-start, max(root.scroll-start, root.scroll-start + root.visible-count - 1));
+    }
+    function wheel(delta: length) {
+        if delta != 0px {
+            let rows = max(1, round(abs(delta / root.row-height)));
+            root.scroll-by(delta > 0px ? -rows : rows);
+        }
+    }
+    function scroll-to-pointer(y: length) {
+        root.keyboard-mode = false;
+        root.set-scroll(round((y - root.thumb-grab-offset) / max(1px, root.track-height - root.thumb-height) * root.max-start));
+        root.keyboard-index = root.keyboard-index.clamp(root.scroll-start, max(root.scroll-start, root.scroll-start + root.visible-count - 1));
     }
     function choose(index: int) {
         popup.close();
@@ -44,6 +88,7 @@ export component SutuSelect inherits Rectangle {
     changed identity => { popup.close(); }
     changed options => { popup.close(); }
     changed current-index => { popup.close(); }
+    changed max-visible-rows => { popup.close(); }
     changed enabled => { if !root.enabled { popup.close(); } }
     Text {
         x:10px; width:root.width - 36px; height:root.height;
@@ -88,37 +133,82 @@ export component SutuSelect inherits Rectangle {
                 if event.text == Key.Escape { popup.close(); return accept; }
                 if event.text == Key.Return || event.text == " " { root.choose(root.keyboard-index); return accept; }
                 if event.text == Key.UpArrow || event.text == Key.DownArrow {
-                    root.keyboard-mode = true;
-                    root.keyboard-index = (root.keyboard-index + (event.text == Key.UpArrow ? -1 : 1)).clamp(0, root.options.length - 1);
+                    root.navigate(root.keyboard-index + (event.text == Key.UpArrow ? -1 : 1));
+                    return accept;
+                }
+                if event.text == Key.PageUp || event.text == Key.PageDown {
+                    root.navigate(root.keyboard-index + (event.text == Key.PageUp ? -root.visible-count : root.visible-count));
+                    return accept;
+                }
+                if event.text == Key.Home || event.text == Key.End {
+                    root.navigate(event.text == Key.Home ? 0 : root.options.length - 1);
                     return accept;
                 }
                 reject
             }
             Rectangle {
                 background:SutuTheme.panel; border-radius:SutuTheme.menu-radius; accessible-role:list;
-                for option[index] in root.options: Rectangle {
-                    x:SutuTheme.menu-inset; y:SutuTheme.menu-inset + index * root.row-height;
-                    height:root.row-height; width:parent.width - 2 * SutuTheme.menu-inset;
+                for row in root.visible-count: item := Rectangle {
+                    private property <int> option-index: root.scroll-start + row;
+                    private property <string> option: root.options[self.option-index];
+                    private property <int> pressed-index: -1;
+                    private property <int> pressed-generation: -1;
+                    x:SutuTheme.menu-inset; y:SutuTheme.menu-inset + row * root.row-height;
+                    height:root.row-height; width:parent.width - 2 * SutuTheme.menu-inset - (root.max-start > 0 ? 12px : 0px);
                     border-radius:SutuTheme.menu-item-radius;
                     accessible-role:list-item;
-                    accessible-label:option;
+                    accessible-label:item.option;
                     accessible-enabled:root.enabled;
-                    accessible-action-default => { root.choose(index); }
-                    background:(root.keyboard-mode ? root.keyboard-index == index : item-touch.has-hover) ? SutuTheme.menu-hover : transparent;
+                    accessible-action-default => { root.choose(item.option-index); }
+                    background:(root.keyboard-mode ? root.keyboard-index == item.option-index : item-touch.has-hover) ? SutuTheme.menu-hover : transparent;
                     Text {
                         x:6px; width:parent.width - 12px; height:parent.height;
-                        text:option; color:SutuTheme.text; font-size:SutuTheme.font;
+                        text:item.option; color:SutuTheme.text; font-size:SutuTheme.font;
                         overflow:elide; vertical-alignment:center;
                     }
                     item-touch := TouchArea { x:0;y:0;width:parent.width;height:parent.height;
                         changed has-hover => {
                             if self.has-hover {
                                 root.keyboard-mode=false;
-                                root.keyboard-index=index;
+                                root.keyboard-index=item.option-index;
                             }
                         }
-                        moved => { root.keyboard-mode=false; root.keyboard-index=index; }
-                        clicked => { root.choose(index); }
+                        moved => { root.keyboard-mode=false; root.keyboard-index=item.option-index; }
+                        pointer-event(event) => {
+                            if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                                item.pressed-index = item.option-index;
+                                item.pressed-generation = root.scroll-generation;
+                            }
+                        }
+                        scroll-event(event) => { root.wheel(event.delta-y); return accept; }
+                        clicked => {
+                            if item.pressed-index == item.option-index && item.pressed-generation == root.scroll-generation {
+                                root.choose(item.option-index);
+                            }
+                        }
+                    }
+                }
+                if root.max-start > 0: Rectangle {
+                    x:parent.width - SutuTheme.menu-inset - 8px;
+                    y:SutuTheme.menu-inset;
+                    width:8px; height:root.track-height;
+                    border-radius:4px; background:SutuTheme.field;
+                    Rectangle {
+                        x:1px; width:6px; height:root.thumb-height;
+                        y:root.thumb-top;
+                        border-radius:3px; background:SutuTheme.secondary;
+                    }
+                    TouchArea {
+                        x:-4px; width:parent.width + 4px; height:parent.height;
+                        pointer-event(event) => {
+                            if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                                root.thumb-grab-offset = self.mouse-y >= root.thumb-top && self.mouse-y <= root.thumb-top + root.thumb-height
+                                    ? self.mouse-y - root.thumb-top : root.thumb-height / 2;
+                                root.scroll-to-pointer(self.mouse-y);
+                            }
+                        }
+                        moved => { if self.pressed { root.scroll-to-pointer(self.mouse-y); } }
+                        scroll-event(event) => { root.wheel(event.delta-y); return accept; }
                     }
                 }
             }

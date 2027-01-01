@@ -5,12 +5,11 @@ use crate::{
 use std::{collections::BTreeMap, sync::Arc};
 use sutu_input::types::{InputSourceV3, NativeTabletEventV3};
 use sutu_native_engine::{
-    rasterize_cpu, Candidate, Complete, CpuTile, Engine, EngineError, Job, LayerBlend, LayerEdit,
-    LayerId, PixelRect, PixelSelection, RequestId, Snapshot, Source, Ticket, TileData,
+    rasterize_cpu, Candidate, Complete, CpuTile, Engine, EngineError, Job, LayerEdit, LayerId,
+    PixelRect, PixelSelection, RequestId, Snapshot, Source, Ticket, TileData,
 };
 use sutu_native_protocol::{
-    CanvasTool, PanelBlendMode, PanelLayer, PanelLayerEdit, LAYER_DISPLAY_NAME_BYTES,
-    LAYER_PAGE_SIZE,
+    CanvasTool, PanelLayer, PanelLayerEdit, LAYER_DISPLAY_NAME_BYTES, LAYER_PAGE_SIZE,
 };
 
 const PANEL_REQUEST_LIMIT: usize = 1024;
@@ -458,18 +457,7 @@ impl<T: TileData> HostSession<T> {
                     id: v.id.get(),
                     display_name: bounded_layer_label(&v.name),
                     opacity: v.opacity,
-                    blend: match v.blend {
-                        LayerBlend::Normal => PanelBlendMode::Normal,
-                        LayerBlend::Multiply => PanelBlendMode::Multiply,
-                        LayerBlend::Screen => PanelBlendMode::Screen,
-                        LayerBlend::Overlay => PanelBlendMode::Overlay,
-                        LayerBlend::Darken => PanelBlendMode::Darken,
-                        LayerBlend::Lighten => PanelBlendMode::Lighten,
-                        LayerBlend::Difference => PanelBlendMode::Difference,
-                        LayerBlend::Exclusion => PanelBlendMode::Exclusion,
-                        LayerBlend::HardLight => PanelBlendMode::HardLight,
-                        LayerBlend::SoftLight => PanelBlendMode::SoftLight,
-                    },
+                    blend: crate::panel::panel_blend(v.blend),
                     visible: v.visible,
                     locked: v.locked,
                 })
@@ -702,18 +690,9 @@ impl<T: TileData> HostSession<T> {
                 let edit = match edit {
                     PanelLayerEdit::Rename { name } => LayerEdit::Rename(name),
                     PanelLayerEdit::Opacity { value } => LayerEdit::Opacity(value),
-                    PanelLayerEdit::Blend { value } => LayerEdit::Blend(match value {
-                        PanelBlendMode::Normal => LayerBlend::Normal,
-                        PanelBlendMode::Multiply => LayerBlend::Multiply,
-                        PanelBlendMode::Screen => LayerBlend::Screen,
-                        PanelBlendMode::Overlay => LayerBlend::Overlay,
-                        PanelBlendMode::Darken => LayerBlend::Darken,
-                        PanelBlendMode::Lighten => LayerBlend::Lighten,
-                        PanelBlendMode::Difference => LayerBlend::Difference,
-                        PanelBlendMode::Exclusion => LayerBlend::Exclusion,
-                        PanelBlendMode::HardLight => LayerBlend::HardLight,
-                        PanelBlendMode::SoftLight => LayerBlend::SoftLight,
-                    }),
+                    PanelLayerEdit::Blend { value } => {
+                        LayerEdit::Blend(crate::panel::engine_blend(value))
+                    }
                     PanelLayerEdit::Visible { value } => LayerEdit::Visible(value),
                     PanelLayerEdit::Locked { value } => LayerEdit::Locked(value),
                     PanelLayerEdit::MoveTo { index } => LayerEdit::MoveTo(index),

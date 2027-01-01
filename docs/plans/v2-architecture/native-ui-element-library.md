@@ -166,3 +166,5 @@
 - 真实 Slint 软件窗口像素快照验证当前 Screen 已选时，Multiply hover 为 RGB(65,65,65)，Screen 行为容器 RGB(36,36,36)，无重复选中高亮；四种菜单项真实点击、keyboard/Esc、外部点击、禁用中断均通过。实际独立 panel 进程 held menu item 期间修改 identity 后 release 不产生错误请求。生产 LayerPanel 只公开已验证的 Normal/Multiply/Screen/Overlay，owner revision/lease 与历史/恢复见 Round62。其他 Menu / Context Menu / Safe Triangle、Dock/PanelShell 与专用工具仍待落地。
 
 - Round 63：LayerPanel Select 已开放十种原版支持的图层混合模式，十项实际点击和共享样式/取消验证通过；更多模式需要统一滚动与键盘定位，并保留选中语义。不扩展笔刷颜料混合，亦不修改旧版 UI。
+
+- Round64：共享 Select 长列表有固定可见行上限（默认10）、稳定绝对索引窗口、滚轮和同主题 R4/R3 scroll track/thumb；thumb 拖动保留抓取偏移，不在按下时跳跃。重新打开显示当前选项所在页，Home/End/PageUp/PageDown/上下键保证导航可见但不改值，Enter/Space 唯一提交；滚动中退役旧 row press（generation + absolute index gate），焦点/身份失效仍取消。Dev Mode 增加 24 条假数据长菜单，六行可见，实际 Slint 软件窗口验证滚轮、拖动、键盘跳转、Escape、滚动中 held row release 不误选、新位置真实点击，原十项和 single gray hover 也通过。不能把长列表滚动当成尚未实现的通用嵌套 Menu/Safe Triangle。
