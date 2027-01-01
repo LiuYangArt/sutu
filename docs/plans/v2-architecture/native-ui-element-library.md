@@ -38,4 +38,11 @@
 
 ## HTML 审阅稿
 
-[UI Element Library · 可交互视觉草案](native-ui-element-library.html)，独立 HTML，离线打开。10 类元素提供实际可试用的按钮状态、滑条数值、下拉/色彩/列表及画布尺寸浮层示例；保留现版主题变量作为基准，非 Slint 实现，不读写真实文档。
+[UI Element Library · 可交互视觉草案](native-ui-element-library.html)，独立 HTML，离线打开。12 类元素提供实际可试用的按钮状态、滑条数值、下拉/色彩/列表及画布尺寸浮层示例；保留现版主题变量作为基准，非 Slint 实现，不读写真实文档。
+
+## 第二轮审阅：渐变与曲线专用元素（2027-01-01）
+
+- **GradientRamp / GradientStop / Midpoint**：复用 `src/components/GradientEditor/GradientBar.tsx` 的色标、透明度标记、中点、顺序约束与采样语义；`StopEditor.tsx` 使用普通 Select/NumericField/ColorSwatch/Button，`PresetGrid.tsx` 使用 ListRow + GradientPreview。视觉优化先分离上透明度轨、下颜色轨，明确百分比、蓝色选中外框、菱形中点、端点可见性与稳定命中区。不要在迁移中偷偷更改原有渐变数学及透明度合成；点和中点拖离视觉区域的捕获、最小点数及相邻约束要做回归。
+- **CurveGraph / CurveAnchor**：建议纳入。现版 `CurvesPanel` 与 `SettingsPanel/PressureCurveEditor.tsx` 已共同依赖 `CurveEditor/singleChannelCore.ts`、`useSingleChannelCurveEditor.ts`。原生迁移保留共同坐标转换、网格、控制点命中/选择、拖动边界、添加/删除点、数值框及通道显示。直方图、其他通道参考线为可选绘制数据；色彩调整、压感响应的曲线插值、端点规则与文档/配置写入由各自业务维护，不创建一个万能算法。
+- 用户截图显示旧版 Curves GPU 预览 `SESSION_INVALID`（Curves session is no longer active）。这是会话生命周期问题，不是元素美观问题；新架构的验收须覆盖开始/结束、Preview 切换、拖动、Cancel/OK、切换文档/面板重连及旧回调不覆盖新会话，不借此次 HTML 设计预览修旧版或宣称已修复。
+- HTML Draft 02 补充独立渐变轨道（含色标、中点、预设）及 RGB/压感两个使用共同图表交互的预览。布局、颜色、标记位置可先审；HTML 插值为视觉原型，真实数位板捕获、GPU 预览及原生性能都未测。
