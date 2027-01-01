@@ -14,3 +14,21 @@ serde = { version = "1", features = ["derive"] }
 thiserror = "1"
 tracing = "0.1"
 zip = { version = "2.1", default-features = false, features = ["deflate"] }
+
+# Brush-file import is an explicit cold-path feature. Core builds do not compile it by default.
+indexmap = { version = "2.11.4", optional = true }
+serde_json = { version = "1", optional = true }
+hex = { version = "0.4", optional = true }
+sha2 = { version = "0.10", optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = { version = "0.3", optional = true }
+uuid = { version = "1", features = ["v4", "fast-rng", "js"], optional = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+rayon = { version = "1.10", optional = true }
+uuid = { version = "1", features = ["v4", "fast-rng"], optional = true }
+
+[features]
+brush-assets = ["dep:indexmap", "dep:serde_json", "dep:hex", "dep:sha2", "dep:uuid", "dep:js-sys"]
+parallel-import = ["brush-assets", "dep:rayon"]

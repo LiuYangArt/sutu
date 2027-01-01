@@ -46,3 +46,9 @@
 - `sutu-native-protocol` 单独封装版本化命令/状态及 4096 字节有界消息；面板只依赖协议，不链接绘画、文档、输入或旧宿主。Slint 1.19.1 最低 Rust 1.95，与核心 1.88 的锁独立；二者使用根 target。面板默认仅软件渲染与离屏验证，窗口和预览为显式功能，不拉入默认核心构建。
 - `scripts/v2/native-panel-proof.ps1 -Offline` 对实际 Slint 二进制 A/B 进行更换，同一宿主进程及文档保持，断开面板期间完成笔画，重连后撤销、重做共 540800 字节 RGBA 对照通过。第二次独立编译 1582.9 ms，宿主 SHA256 与修改时间不变，两个面板哈希不同。证据位于 `artifacts/v2/native-slint/panel-proof-*/summary.json`（忽略生成物，不提交二进制）。这是离屏软件验证，非真实同窗或实际 UI 热布局回归；真实数位板和 Present 未测。
 - Windows 原生 58 项测试通过，核心与面板分别严格 Clippy 通过；第二轮 GitHub CI Windows/macOS 通过（53089014099）。`node scripts/v2/native-build-audit.mjs --panel` 验证锁与 target 边界、旧宿主和 UI 引擎依赖禁入。根锁 76 包；面板锁 524 包含可选/跨平台项，并非全部实际编译。合计开发 target 2360.3 MiB，已超过 2048 MiB 软预算；其中 deps 1635.4 MiB、build 392.0 MiB、incremental 295.4 MiB。此为测试+Clippy+两种面板编译缓存，不是发布包。继续逐阶段实测增长、记录核心/面板 profile 和依赖；不抬高阈值掩盖超标、不自动清除旧工程缓存。发布体积、GPU 吞吐、实体笔及 Present 未测。
+## 第四轮 · ABR/PAT 笔刷资产复用（Windows 本机）
+
+- 复用旧候选 `a194beb0` 的 `abr` 解码、笔尖/纹理、光标 LOD、笔刷库契约与内容哈希去重/双笔尖重映射；旧 `src-tauri/src/pattern` 的独立 PAT 纯解码器、类型也迁入共享格式库。原 v2.3 PSD 和 ORA 源码未覆盖，旧产品未修改。
+- `brush-assets` 明确控制编译，默认核心路径不主动编译 UUID、SHA2、Rayon；`parallel-import` 独立可选。锁文件包含所有跨平台/可选包增至 111，不能等同默认编译数。包含 Slint 与本次专项编译在内的共享 target 2547.2 MiB，增长约 186.9 MiB，软阈值继续告警（不抬预算）。
+- `cargo test --offline --locked -p sutu-core-formats --features brush-assets --lib` 44 通过、0 失败、2 明确忽略（仓库未提供 tahraart.abr、lingybrush.abr）。仓库跟踪 `liuyang_paintbrushes.abr`、`202002.abr` 与 `test_patterns.pat` 实测：ABR 内 13 个纹理全部 RGBA 解码；独立 PAT 13 个纹理路径/字节一致；双笔尖资源及重复导入映射测试通过。新默认原生 workspace 58 项仍通过，brush-assets + parallel-import 严格 Clippy 通过。CI 新增专项回归，默认核心依然独立。
+- 仅为解析与资源规划层复用，并未接入新 GPU 笔刷、生产资产库的持久化或真实笔触；不宣称兼容任意不可信外部文件。真实板、GPU 与 Present 未测。

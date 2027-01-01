@@ -1,7 +1,15 @@
+#[cfg(feature = "brush-assets")]
+pub mod abr;
 mod benchmark;
+#[cfg(feature = "brush-assets")]
+pub mod brush_library_contract;
+#[cfg(feature = "brush-assets")]
+pub mod brush_library_import;
 mod contracts;
 mod error;
 mod ora;
+#[cfg(feature = "brush-assets")]
+pub mod pattern;
 mod psd;
 mod raster_payload;
 mod timing;

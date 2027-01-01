@@ -30,4 +30,6 @@ jobs:
           node-version: '22'
       - run: cargo test --locked --workspace
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo test --locked -p sutu-core-formats --features brush-assets
+      - run: cargo clippy --locked -p sutu-core-formats --features brush-assets,parallel-import --all-targets -- -D warnings
       - run: node scripts/v2/native-build-audit.mjs
