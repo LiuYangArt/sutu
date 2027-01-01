@@ -6,12 +6,13 @@ rust-version.workspace = true
 publish = false
 
 [features]
-default = []
+default = ["ora"]
+ora = ["dep:sutu-core-formats"]
 recovery = ["dep:rusqlite", "dep:sha2"]
 
 [dependencies]
 sutu-native-engine = { path = "../sutu-native-engine" }
-sutu-core-formats = { path = "../sutu-core-formats" }
+sutu-core-formats = { path = "../sutu-core-formats", optional = true }
 lz4_flex = "0.11"
 
 rusqlite = { version = "=0.31.0", default-features = false, features = ["bundled"], optional = true }

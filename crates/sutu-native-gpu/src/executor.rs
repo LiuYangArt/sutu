@@ -179,6 +179,9 @@ impl Executor {
             .saturating_sub(self.resident_tiles.load(Ordering::Acquire))
     }
     pub fn blank(&self, origin: [u32; 2]) -> Result<Tile> {
+        self.allocate_tile(origin, wgpu::TextureUsages::empty())
+    }
+    fn allocate_tile(&self, origin: [u32; 2], extra: wgpu::TextureUsages) -> Result<Tile> {
         if self.is_lost() {
             return Err("GPU device lost".into());
         }
@@ -210,7 +213,8 @@ impl Executor {
             format: wgpu::TextureFormat::Rgba16Float,
             usage: wgpu::TextureUsages::TEXTURE_BINDING
                 | wgpu::TextureUsages::STORAGE_BINDING
-                | wgpu::TextureUsages::COPY_SRC,
+                | wgpu::TextureUsages::COPY_SRC
+                | extra,
             view_formats: &[],
         });
         Ok(Tile {
@@ -330,8 +334,40 @@ impl Executor {
         Ok(())
     }
 
+    /// Explicit cold recovery upload. No existing immutable tile is writable.
+    #[cfg(feature = "recovery-runtime")]
+    pub(crate) fn restore_tile(&self, origin: [u32; 2], bytes: &[u8]) -> Result<Tile> {
+        if bytes.len() as u64 != TILE_BYTES {
+            return Err("invalid exact recovery tile size".into());
+        }
+        let tile = self.allocate_tile(origin, wgpu::TextureUsages::COPY_DST)?;
+        self.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &tile.texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            bytes,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(EDGE * 8),
+                rows_per_image: Some(EDGE),
+            },
+            extent(),
+        );
+        self.wait(self.queue.submit(std::iter::empty()))?;
+        self.owns(&tile)?;
+        Ok(tile)
+    }
+
     /// Explicit validation-only readback, never used by paint or finish.
     pub fn readback_for_validation(&self, tile: &Tile) -> Result<Vec<u16>> {
+        self.readback_tile_bits_cold(tile)
+    }
+
+    /// Explicit cold path only. The caller must not wait in the drawing owner.
+    pub(crate) fn readback_tile_bits_cold(&self, tile: &Tile) -> Result<Vec<u16>> {
         self.owns(tile)?;
         let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("validation staging"),
@@ -373,6 +409,7 @@ impl Executor {
         let result = pairs.iter().copied().map(u16::from_le_bytes).collect();
         drop(bytes);
         buffer.unmap();
+        self.owns(tile)?;
         Ok(result)
     }
 }

@@ -43,3 +43,10 @@ pub use display::RenderView;
 pub use surface::FrameOutcome;
 #[cfg(all(windows, feature = "runtime"))]
 pub use worker_frame::{FrameContent, FrameRequest, GpuFrameCompletion};
+
+#[cfg(all(windows, feature = "recovery-runtime"))]
+mod recovery;
+#[cfg(all(windows, feature = "recovery-runtime"))]
+mod recovery_proof;
+#[cfg(all(windows, feature = "recovery-runtime"))]
+pub use recovery_proof::run_gpu_recovery_probe;

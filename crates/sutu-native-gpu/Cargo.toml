@@ -8,8 +8,11 @@ publish = false
 [features]
 default = []
 runtime = ["dep:wgpu", "dep:half", "dep:sutu-native-engine"]
+recovery-runtime = ["runtime", "dep:sutu-native-storage", "sutu-native-storage/recovery"]
 
 [target.'cfg(windows)'.dependencies]
 wgpu = { version = "=30.0.2", default-features = false, features = ["std", "dx12", "wgsl"], optional = true }
 half = { version = "2.7", default-features = false, optional = true }
 sutu-native-engine = { path = "../sutu-native-engine", optional = true }
+
+sutu-native-storage = { path = "../sutu-native-storage", default-features = false, optional = true }

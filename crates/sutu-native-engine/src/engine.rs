@@ -114,6 +114,23 @@ impl<T: TileData> Engine<T> {
         }
     }
 
+    /// Restore into a new owner session, not a replacement of a live document.
+    /// History and pending tickets are not made up from recovered pixels.
+    pub fn from_recovered_root(root: Snapshot<T>, limits: Limits) -> Result<Self, EngineError> {
+        if root.tile_count() > limits.max_tiles {
+            return Err(EngineError::BudgetExceeded);
+        }
+        let first = root.tiles().next().map(|(_, tile)| tile);
+        if root.tiles().any(|(coord, tile)| {
+            !tile.valid_for(coord) || first.is_some_and(|base| !base.compatible_with(tile))
+        }) {
+            return Err(EngineError::InvalidCandidate);
+        }
+        let mut engine = Self::new_with_tiles(root.document(), root.size(), limits);
+        engine.current = root;
+        Ok(engine)
+    }
+
     pub fn snapshot(&self) -> Snapshot<T> {
         self.current.clone()
     }

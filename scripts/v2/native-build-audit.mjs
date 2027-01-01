@@ -58,7 +58,19 @@ if (process.argv.includes('--gpu')) {
   if (oldWindows.includes('gpu-allocator')) throw new Error('GPU allocator must use the same Windows crate as wgpu-hal.');
   gpuInfo.gpuFeatures = features;
   gpuInfo.defaultGpuRuntime = false;
+  if (graph.includes('rusqlite v') || graph.includes('libsqlite3-sys v')) throw new Error('GPU-only runtime unexpectedly compiles SQLite');
 }
+if (process.argv.includes('--gpu-recovery')) {
+  if (process.platform !== 'win32') throw new Error('GPU recovery currently Windows only.');
+  const graph = run('cargo', ['tree', '--offline', '--locked', '-p', 'sutu-native-host', '--features','gpu-recovery','-e','features']);
+  const gpu = [...new Set([...graph.matchAll(/\bwgpu feature "([^"]+)"/g)].map(m => m[1]))].sort();
+  const db = [...new Set([...graph.matchAll(/\brusqlite feature "([^"]+)"/g)].map(m => m[1]))].sort();
+  if (gpu.join(',') !== 'dx12,std,wgsl' || db.join(',') !== 'bundled,modern_sqlite') throw new Error('Unreviewed GPU recovery feature graph');
+  if (graph.includes('sutu-core-formats v')) throw new Error('GPU recovery-only runtime unexpectedly pulls the ORA/format adapter');
+  gpuInfo.gpuRecoveryFeatures = {gpu,db};
+  gpuInfo.defaultGpuRecovery = false;
+}
+
 const tracked = run('git', ['ls-files', '-z']).split('\0');
 if (tracked.some((p) => /^(target\/|crates\/sutu-(?:input|native-[^/]+)\/target\/)/.test(p))) {
   throw new Error('Native build output is tracked by Git.');

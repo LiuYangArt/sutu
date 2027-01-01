@@ -977,6 +977,7 @@ version = "0.1.0"
 dependencies = [
  "half",
  "sutu-native-engine",
+ "sutu-native-storage",
  "wgpu",
 ]
 

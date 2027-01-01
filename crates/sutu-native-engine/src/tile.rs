@@ -115,10 +115,7 @@ impl Snapshot<CpuTile> {
                 }
             }
         }
-        let mut root = Self::empty(document, size);
-        root.tiles = root.apply(tiles, max_tiles)?;
-        root.revision = revision;
-        Ok(root)
+        Self::from_recovered_tiles(document, revision, size, tiles, max_tiles)
     }
 
     pub fn from_rgba8(
@@ -202,6 +199,24 @@ impl Snapshot<CpuTile> {
 }
 
 impl<T: TileData> Snapshot<T> {
+    /// Build a new session root from already decoded, independently validated
+    /// durable tiles. The caller supplies a fresh identity and stored revision.
+    /// TileData validity and device compatibility remain enforced here.
+    pub fn from_recovered_tiles(
+        document: u64,
+        revision: u64,
+        size: CanvasSize,
+        tiles: BTreeMap<TileCoord, T>,
+        max_tiles: usize,
+    ) -> Result<Self, EngineError> {
+        if tiles.len() > max_tiles {
+            return Err(EngineError::BudgetExceeded);
+        }
+        let mut root = Self::empty(document, size);
+        root.tiles = root.apply(tiles, max_tiles)?;
+        root.revision = revision;
+        Ok(root)
+    }
     pub(crate) fn apply(
         &self,
         changed: ChangedTiles<T>,

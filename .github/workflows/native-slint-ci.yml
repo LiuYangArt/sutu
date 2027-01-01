@@ -38,6 +38,8 @@ jobs:
         run: cargo clippy --locked -p sutu-native-gpu --features runtime --all-targets -- -D warnings
       - if: runner.os == 'Windows'
         run: cargo clippy --locked -p sutu-native-host --features gpu-runtime --all-targets -- -D warnings
+      - if: runner.os == 'Windows'
+        run: cargo clippy --locked -p sutu-native-host --features gpu-recovery --all-targets -- -D warnings
       - run: node scripts/v2/native-build-audit.mjs --recovery
       - if: runner.os == 'Windows'
-        run: node scripts/v2/native-build-audit.mjs --gpu
+        run: node scripts/v2/native-build-audit.mjs --gpu --gpu-recovery

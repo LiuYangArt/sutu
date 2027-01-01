@@ -11,6 +11,10 @@ use sutu_native_engine::{
 #[derive(Clone)]
 pub struct GpuTile(Arc<Tile>);
 impl GpuTile {
+    #[cfg(feature = "recovery-runtime")]
+    pub(crate) fn from_restored_tile(tile: Tile) -> Self {
+        Self(Arc::new(tile))
+    }
     pub(crate) fn tile(&self) -> &Tile {
         self.0.as_ref()
     }

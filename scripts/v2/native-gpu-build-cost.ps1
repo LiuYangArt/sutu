@@ -1,3 +1,4 @@
+param([switch]$RecoveryCompare)
 $ErrorActionPreference = 'Stop'
 # Never create extra target directories on a user's checkout. This evidence is produced
 # from independent, disposable targets on a GitHub-hosted Windows job.
@@ -13,7 +14,8 @@ try {
     $toolchain = (rustc -Vv | Out-String).Trim()
     $cargo = (cargo -V | Out-String).Trim()
     $records = @()
-    foreach ($variant in @('core','gpu','panel')) {
+    $variants = if ($RecoveryCompare) { @('gpu','gpu-recovery') } else { @('core','gpu','panel') }
+    foreach ($variant in $variants) {
         $target = Join-Path $work $variant
         $base = if ($variant -eq 'panel') {
             @('--manifest-path','ui/slint-panel/Cargo.toml')
@@ -21,6 +23,7 @@ try {
             @('-p','sutu-native-host')
         }
         if ($variant -eq 'gpu') { $base += @('--features','gpu-runtime') }
+        if ($variant -eq 'gpu-recovery') { $base += @('--features','gpu-recovery') }
         $exe = if ($variant -eq 'panel') { 'sutu-native-panel.exe' } else { 'sutu-native-host.exe' }
         $featureTree = cargo tree --locked @base -e features
         if ($LASTEXITCODE) { throw "$variant feature tree failed" }

@@ -2,6 +2,13 @@ name: Native GPU build cost
 
 on:
   workflow_dispatch:
+    inputs:
+      comparison:
+        description: "Build cost comparison"
+        required: true
+        type: choice
+        default: standard
+        options: [standard, recovery]
 
 permissions:
   contents: read
@@ -25,7 +32,14 @@ jobs:
       - shell: pwsh
         run: cargo clippy --locked -p sutu-native-gpu --features runtime --all-targets -- -D warnings
       - shell: pwsh
-        run: ./scripts/v2/native-gpu-build-cost.ps1
+        env:
+          COST_COMPARISON: ${{ inputs.comparison }}
+        run: |
+          if ($env:COST_COMPARISON -eq 'recovery') {
+            ./scripts/v2/native-gpu-build-cost.ps1 -RecoveryCompare
+          } else {
+            ./scripts/v2/native-gpu-build-cost.ps1
+          }
       - uses: actions/upload-artifact@v4
         if: success()
         with:

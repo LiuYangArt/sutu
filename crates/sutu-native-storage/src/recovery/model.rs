@@ -109,7 +109,7 @@ impl Default for RecoveryBudget {
     }
 }
 impl RecoveryBudget {
-    pub(crate) fn check(self, head: RecoveryHead, count: usize) -> RecoveryResult<()> {
+    pub fn check(self, head: RecoveryHead, count: usize) -> RecoveryResult<()> {
         if count > self.max_tiles
             || count
                 .checked_mul(head.encoding.tile_bytes())
@@ -170,7 +170,7 @@ impl RecoveryImage {
         )
         .map_err(|_| RecoveryError::Corrupt)
     }
-    pub(crate) fn validate(&self, budget: RecoveryBudget) -> RecoveryResult<()> {
+    pub fn validate(&self, budget: RecoveryBudget) -> RecoveryResult<()> {
         self.head.validate()?;
         budget.check(self.head, self.tiles.len())?;
         for (&coord, raw) in &self.tiles {
