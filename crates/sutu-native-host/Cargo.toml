@@ -22,6 +22,7 @@ gpu-psd-copy = ["gpu-recovery", "sutu-native-storage/psd"]
 gpu-brush-assets = ["gpu-recovery", "dep:sutu-core-formats", "sutu-core-formats/brush-assets"]
 gpu-legacy-sutu = ["gpu-recovery", "sutu-native-storage/legacy-sutu"]
 gpu-ora-import = ["gpu-recovery", "sutu-native-storage/ora-import"]
+gpu-ora-copy = ["gpu-ora-import", "gpu-psd-copy"]
 
 [target.'cfg(windows)'.dependencies.sutu-native-gpu]
 path = "../sutu-native-gpu"

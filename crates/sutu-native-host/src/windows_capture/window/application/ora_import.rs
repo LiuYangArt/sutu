@@ -52,7 +52,7 @@ pub(super) fn prepare(
 ) -> Result<LoadedRecovery> {
     startup::read_on_worker("ora-import", ctx, events, move || load(path))
 }
-pub(super) fn probe(source: PathBuf, target: PathBuf) -> Result<()> {
+pub(super) fn probe(source: PathBuf, target: PathBuf, export: Option<PathBuf>) -> Result<()> {
     use super::{lifetime::run, startup::StartupSource};
     use crate::windows_capture::{NativeBrushMode, NativeInputBackend, NativePaintMode};
     let before = open_native_raster_ora(&source, FILE_BUDGET, RASTER_BUDGET)?;
@@ -62,7 +62,7 @@ pub(super) fn probe(source: PathBuf, target: PathBuf) -> Result<()> {
         target.clone(),
         true,
         None,
-        None,
+        export,
         Some(StartupSource::Ora(source)),
         None,
         NativePaintMode {
@@ -95,5 +95,52 @@ pub(super) fn probe(source: PathBuf, target: PathBuf) -> Result<()> {
     }
     println!("PASS native ORA editable copy: original SHA256 retained, fresh doc{} rev{}, {}dpi {} layers, inactive tiles exact, {} raw recovery bytes; synthetic input only",
         next.head.document,next.head.revision,next.head.profile.dpi(),next.manifest.layers.len(),next.tiles.values().map(Vec::len).sum::<usize>());
+    Ok(())
+}
+
+#[cfg(feature = "gpu-ora-copy")]
+pub(super) fn capture_export_reference(
+    gpu: &super::GpuWorker,
+    root: &sutu_native_engine::Snapshot<sutu_native_gpu::GpuTile>,
+) -> Result<sutu_native_storage::NativeRasterOra> {
+    let layers = root
+        .layer_info()
+        .map(|info| {
+            let mut rgba8 = gpu.readback_layer_for_validation(root.for_layer(info.id)?)?;
+            for p in rgba8.as_chunks_mut::<4>().0 {
+                if p[3] == 0 {
+                    p[..3].fill(0);
+                }
+            }
+            Ok(sutu_native_storage::NativeOraLayer {
+                name: info.name.clone(),
+                opacity: info.opacity,
+                visible: info.visible,
+                locked: info.locked,
+                rgba8,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(sutu_native_storage::NativeRasterOra {
+        width: root.size().width(),
+        height: root.size().height(),
+        dpi: root.profile().dpi(),
+        layers,
+    })
+}
+#[cfg(feature = "gpu-ora-copy")]
+pub(super) fn verify_export(
+    target: &std::path::Path,
+    expected: &sutu_native_storage::NativeRasterOra,
+) -> Result<()> {
+    let opened = open_native_raster_ora(target, FILE_BUDGET, RASTER_BUDGET)?;
+    if opened.size.width() != expected.width
+        || opened.size.height() != expected.height
+        || opened.dpi != expected.dpi
+        || opened.layers != expected.layers
+    {
+        return Err("ORA copy differs from independent pinned layer readback".into());
+    }
+    println!("PASS ORA copy matches pinned ordered layer oracle: {} layers, exact RGBA8, locks/opacity/visibility/DPI retained",opened.layers.len());
     Ok(())
 }

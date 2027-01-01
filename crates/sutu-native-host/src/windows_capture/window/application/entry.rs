@@ -37,13 +37,8 @@ pub fn run_native_paint_with_export(
     target: PathBuf,
     mode: NativePaintMode,
 ) -> Result<()> {
-    if !target.is_absolute()
-        || !target
-            .extension()
-            .and_then(|v| v.to_str())
-            .is_some_and(|s| s.eq_ignore_ascii_case("psd"))
-    {
-        return Err("explicit absolute .psd compatibility copy target required".into());
+    if !crate::live_psd_copy::compatibility_target(&target) {
+        return Err("explicit absolute supported compatibility copy target required".into());
     }
     run(
         path,
@@ -235,6 +230,18 @@ pub fn run_hidden_native_panel_window_probe(panel: PathBuf) -> Result<()> {
     )
 }
 
+fn restored_export(source: &std::path::Path, export: Option<PathBuf>) -> Result<Option<PathBuf>> {
+    if let Some(path) = export.as_ref() {
+        #[cfg(feature = "gpu-ora-copy")]
+        if path != source && path.is_absolute() && crate::live_psd_copy::is_ora_target(path) {
+            return Ok(export);
+        }
+        let _ = (path, source);
+        return Err("restored/imported documents only accept a distinct absolute new ORA copy with gpu-ora-copy".into());
+    }
+    Ok(None)
+}
+
 /// A validated internal recovery is an unsaved fresh editing session with an
 /// independent new recovery destination, not a user-visible file Save.
 pub fn run_native_paint_recover(
@@ -242,6 +249,7 @@ pub fn run_native_paint_recover(
     panel: Option<PathBuf>,
     dev_mode: bool,
     source: PathBuf,
+    export: Option<PathBuf>,
     mode: NativePaintMode,
 ) -> Result<()> {
     if !target.is_absolute() || !source.is_absolute() || target == source {
@@ -258,7 +266,7 @@ pub fn run_native_paint_recover(
             probe: false,
             layer_probe: false,
         }),
-        None,
+        restored_export(&source, export)?,
         Some(StartupSource::Recovery(source)),
         None,
         mode,
@@ -293,6 +301,7 @@ pub fn run_native_paint_legacy_sutu(
     dev_mode: bool,
     source: PathBuf,
     item: String,
+    export: Option<PathBuf>,
     mode: NativePaintMode,
 ) -> Result<()> {
     run(
@@ -304,7 +313,7 @@ pub fn run_native_paint_legacy_sutu(
             probe: false,
             layer_probe: false,
         }),
-        None,
+        restored_export(&source, export)?,
         Some(StartupSource::LegacySutu { path: source, item }),
         None,
         mode,
@@ -325,6 +334,7 @@ pub fn run_native_paint_ora(
     panel: Option<PathBuf>,
     dev_mode: bool,
     source: PathBuf,
+    export: Option<PathBuf>,
     mode: NativePaintMode,
 ) -> Result<()> {
     run(
@@ -336,13 +346,18 @@ pub fn run_native_paint_ora(
             probe: false,
             layer_probe: false,
         }),
-        None,
+        restored_export(&source, export)?,
         Some(StartupSource::Ora(source)),
         None,
         mode,
     )
 }
 #[cfg(feature = "gpu-ora-import")]
-pub fn run_hidden_native_ora_probe(source: PathBuf, target: PathBuf) -> Result<()> {
-    super::ora_import::probe(source, target)
+pub fn run_hidden_native_ora_probe(
+    source: PathBuf,
+    target: PathBuf,
+    export: Option<PathBuf>,
+) -> Result<()> {
+    let export = restored_export(&source, export)?;
+    super::ora_import::probe(source, target, export)
 }

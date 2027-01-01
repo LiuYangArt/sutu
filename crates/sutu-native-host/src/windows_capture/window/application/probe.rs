@@ -30,6 +30,8 @@ pub(super) struct HiddenProbe {
     open_verified: bool,
     #[cfg(feature = "gpu-psd-copy")]
     save_expected: Option<Vec<sutu_native_storage::NativeRasterLayer>>,
+    #[cfg(feature = "gpu-ora-copy")]
+    ora_expected: Option<sutu_native_storage::NativeRasterOra>,
     #[cfg(feature = "gpu-psd-copy")]
     new_verified: bool,
 }
@@ -43,6 +45,8 @@ impl Default for HiddenProbe {
             open_verified: false,
             #[cfg(feature = "gpu-psd-copy")]
             save_expected: None,
+            #[cfg(feature = "gpu-ora-copy")]
+            ora_expected: None,
             #[cfg(feature = "gpu-psd-copy")]
             new_verified: false,
         }
@@ -96,7 +100,7 @@ impl HiddenProbe {
             {
                 return Err("imported root did not reach clean editable initial frame".into());
             }
-            let actual = readback_layers(gpu, &owner.live.snapshot())?;
+            let actual = super::probe_input::readback_layers(gpu, &owner.live.snapshot())?;
             let expected = if actual.len() > 1 {
                 open_fixture_layers()
             } else {
@@ -233,11 +237,32 @@ impl HiddenProbe {
                 {
                     return Ok(());
                 }
-                self.save_expected = Some(readback_layers(gpu, &owner.live.snapshot())?);
+                self.save_expected = Some(super::probe_input::readback_layers(
+                    gpu,
+                    &owner.live.snapshot(),
+                )?);
                 post(hwnd, WM_KEYDOWN, super::lifetime::SAVE_AS)?;
                 self.phase = Probe::CopyRequested;
             }
             (Probe::Cancelled, CloseState::Open) if has_export => {
+                #[cfg(feature = "gpu-ora-copy")]
+                if owner
+                    .copy_target
+                    .as_ref()
+                    .is_some_and(|p| crate::live_psd_copy::is_ora_target(p))
+                {
+                    if !owner.live.display_idle()
+                        || owner.recovery.is_pending()
+                        || gpu.capture_pending()
+                    {
+                        return Ok(());
+                    }
+                    self.ora_expected = Some(super::ora_import::capture_export_reference(
+                        gpu,
+                        &owner.live.snapshot(),
+                    )?);
+                }
+
                 #[cfg(feature = "gpu-psd-copy")]
                 post(hwnd, WM_KEYDOWN, super::lifetime::EXPORT_COPY)?;
                 self.phase = Probe::CopyRequested;
@@ -400,12 +425,16 @@ impl HiddenProbe {
                 .as_ref()
                 .and_then(|c| c.last_receipt())
                 .ok_or("missing application PSD copy receipt")?;
-            if receipt.token.revision != 1
-                || receipt.token.document != 7
+            if receipt.token.revision != baseline + 1
+                || receipt.token.document != owner.live.snapshot().document()
                 || receipt.result.is_err()
                 || owner.live.durability().saved.is_some()
             {
                 return Err(format!("wrong application copy receipt: {receipt:?}").into());
+            }
+            #[cfg(feature = "gpu-ora-copy")]
+            if let Some(expected) = &self.ora_expected {
+                super::ora_import::verify_export(&receipt.token.target, expected)?;
             }
             println!("PASS application copy command: copied_rev=1 final_rev=2 saved=None output_bytes={}",receipt.result.as_ref().unwrap().bytes);
         }
@@ -481,22 +510,6 @@ fn open_fixture_layers() -> Vec<sutu_native_storage::NativeRasterLayer> {
             rgba8: hidden,
         },
     ]
-}
-#[cfg(feature = "gpu-psd-copy")]
-fn readback_layers(
-    gpu: &GpuWorker,
-    root: &sutu_native_engine::Snapshot<sutu_native_gpu::GpuTile>,
-) -> Result<Vec<sutu_native_storage::NativeRasterLayer>> {
-    root.layer_info()
-        .map(|v| {
-            Ok(sutu_native_storage::NativeRasterLayer {
-                name: v.name.clone(),
-                opacity: v.opacity,
-                visible: v.visible,
-                rgba8: gpu.readback_layer_for_validation(root.for_layer(v.id)?)?,
-            })
-        })
-        .collect()
 }
 #[cfg(feature = "gpu-psd-copy")]
 pub(super) fn run_hidden_layered_save_collision() -> Result<()> {

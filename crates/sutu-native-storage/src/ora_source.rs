@@ -122,3 +122,30 @@ pub fn open_native_raster_ora(
     opened.native_manifest()?;
     Ok(opened)
 }
+
+/// Explicit new 8-bit compatibility copy. Never marks a native F16
+/// document saved, replaces a source, or accepts a relative destination.
+pub fn write_new_ora_raster_copy(
+    path: &Path,
+    ora: &sutu_core_formats::NativeRasterOra,
+    file_budget: usize,
+    rgba_budget: usize,
+) -> Result<crate::RasterCopyReceipt, StorageError> {
+    if !path.is_absolute()
+        || !path
+            .extension()
+            .and_then(|v| v.to_str())
+            .is_some_and(|v| v.eq_ignore_ascii_case("ora"))
+    {
+        return Err(StorageError::Unsupported);
+    }
+    if path.symlink_metadata().is_ok() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            "ORA target already exists",
+        )
+        .into());
+    }
+    let bytes = sutu_core_formats::write_native_raster_ora(ora, file_budget, rgba_budget)?;
+    Ok(crate::copy_publish::publish_new_raster(path, &bytes)?)
+}

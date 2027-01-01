@@ -1249,12 +1249,29 @@ fn export_shipping_writer_compatibility_fixture() {
         ],
     );
     let commit = last.session.unwrap().active_commit_id.unwrap();
+    // Inspect the synthetic writer records via its normal read-write
+    // connection before closing the session. A separate SQLite READ_ONLY
+    // inspection after close can itself create persistent WAL/SHM names.
+    let connection = open_sutu_connection(&path).unwrap();
+    let (raw, solid, null): (i64, i64, i64) = connection.query_row(
+        "SELECT (SELECT count(*) FROM tile_blobs WHERE codec='raw_rgba_zstd'), (SELECT count(*) FROM tile_blobs WHERE codec='solid_rgba'), (SELECT count(*) FROM layer_tile_heads WHERE blob_id IS NULL)", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+    ).unwrap();
+    assert!(raw > 0 && solid > 0 && null > 0);
+    drop(connection);
+    let sidecars = || {
+        ["-wal", "-shm", "-journal"].map(|suffix| {
+            fs::metadata(format!("{path_text}{suffix}"))
+                .ok()
+                .map(|m| m.len())
+        })
+    };
     assert!(super::super::sutu_sessions::close_sutu_session(
         &path_text,
         &session,
         unix_timestamp_ms()
     )
     .unwrap());
+    let after_close = sidecars();
     let old = load_sutu_canvas_snapshot(&path_text, "item_a")
         .unwrap()
         .unwrap();
@@ -1293,18 +1310,6 @@ fn export_shipping_writer_compatibility_fixture() {
             .unwrap();
         std::io::Write::write_all(&mut out, &pixels).unwrap();
     }
-    // This certifies that all three actual writer record types are present.
-    let connection =
-        rusqlite::Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-            .unwrap();
-    let (raw, solid, null): (i64, i64, i64) = connection.query_row(
-        "SELECT (SELECT count(*) FROM tile_blobs WHERE codec='raw_rgba_zstd'), (SELECT count(*) FROM tile_blobs WHERE codec='solid_rgba'), (SELECT count(*) FROM layer_tile_heads WHERE blob_id IS NULL)", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-    ).unwrap();
-    assert!(raw > 0 && solid > 0 && null > 0);
-    drop(connection);
-    for suffix in ["-wal", "-shm", "-journal"] {
-        assert!(!std::path::PathBuf::from(format!("{path_text}{suffix}")).exists());
-    }
     let expected = serde_json::json!({
         "item":"item_a","width":old.width,"height":old.height,"dpi":old.dpi,
         "commit":commit,"sha256":hex_encode(Sha256::digest(fs::read(&path).unwrap())),
@@ -1319,4 +1324,13 @@ fn export_shipping_writer_compatibility_fixture() {
         .open(dir.join("expected.json"))
         .unwrap();
     serde_json::to_writer_pretty(&mut out, &expected).unwrap();
+    assert_eq!(
+        after_close, [None; 3],
+        "shipping close left WAL/SHM/journal lengths"
+    );
+    assert_eq!(
+        sidecars(),
+        [None; 3],
+        "shipping reader left WAL/SHM/journal lengths"
+    );
 }

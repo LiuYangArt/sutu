@@ -28,6 +28,8 @@ pub struct NativeRasterOra {
     /// Bottom to top, matching the native engine order.
     pub layers: Vec<NativeOraLayer>,
 }
+mod writer;
+pub use writer::write_native_raster_ora;
 type Result<T> = std::result::Result<T, CoreError>;
 fn invalid(reason: &str) -> CoreError {
     CoreError::invalid_file(format!("ORA_NATIVE_INVALID: {reason}"))

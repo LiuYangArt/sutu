@@ -103,3 +103,60 @@ fn decode_raster_payload_bytes(
     }
     Ok(rgba)
 }
+
+/// Shared normal SDR straight RGBA8 compositing for interchange previews.
+/// Layers are bottom to top. Integer rounding is identical to the native
+/// PSD reference, including the direct fully-visible single-layer case.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn composite_normal_rgba8<'a>(
+    len: usize,
+    layers: impl ExactSizeIterator<Item = (&'a [u8], bool, u8)> + Clone,
+    rgba_budget: usize,
+) -> Result<Vec<u8>, CoreError> {
+    if len == 0
+        || !len.is_multiple_of(4)
+        || layers.len() == 0
+        || layers.len() > 256
+        || len
+            .checked_mul(layers.len() + 1)
+            .is_none_or(|n| n > rgba_budget)
+        || layers.clone().any(|(pixels, _, _)| pixels.len() != len)
+    {
+        return Err(CoreError::invalid_file("aggregate raster/composite budget"));
+    }
+    if layers.len() == 1 {
+        let (rgba, visible, opacity) = layers
+            .clone()
+            .next()
+            .ok_or_else(|| CoreError::invalid_file("missing layer"))?;
+        if visible && opacity == 255 {
+            return Ok(rgba.to_vec());
+        }
+    }
+    let mut composite = Vec::new();
+    composite
+        .try_reserve_exact(len)
+        .map_err(|_| CoreError::invalid_file("composite allocation"))?;
+    composite.resize(len, 0);
+    for (pixels, _, opacity) in layers.filter(|(_, visible, opacity)| *visible && *opacity != 0) {
+        for (dst, src) in composite
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(pixels.as_chunks::<4>().0)
+        {
+            let sa = (u32::from(src[3]) * u32::from(opacity) + 127) / 255;
+            if sa == 0 {
+                continue;
+            }
+            let da = u32::from(dst[3]);
+            let n = sa * 255 + da * (255 - sa);
+            for k in 0..3 {
+                let v = u32::from(src[k]) * sa * 255 + u32::from(dst[k]) * da * (255 - sa);
+                dst[k] = ((v + n / 2) / n) as u8;
+            }
+            dst[3] = ((n + 127) / 255) as u8;
+        }
+    }
+    Ok(composite)
+}

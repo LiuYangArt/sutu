@@ -97,3 +97,55 @@ fn bounded_ora_source_preserves_sha_and_exact_manifest() {
         new_file(&path, &bytes);
     }
 }
+
+#[test]
+fn quantized_ora_copy_roundtrips_and_cannot_clobber() {
+    use sutu_core_formats::{NativeOraLayer, NativeRasterOra};
+    let ora = NativeRasterOra {
+        width: 2,
+        height: 1,
+        dpi: 180,
+        layers: vec![
+            NativeOraLayer {
+                name: "Base".into(),
+                opacity: 255,
+                visible: true,
+                locked: true,
+                rgba8: vec![11, 22, 33, 255, 0, 0, 0, 0],
+            },
+            NativeOraLayer {
+                name: "Hidden".into(),
+                opacity: 127,
+                visible: false,
+                locked: false,
+                rgba8: vec![0, 0, 0, 0, 70, 90, 110, 128],
+            },
+        ],
+    };
+    let dir = std::env::temp_dir().join(format!(
+        "sutu-ora-copy-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir(&dir).unwrap();
+    let target = dir.join("copy.ora");
+    let receipt =
+        sutu_native_storage::write_new_ora_raster_copy(&target, &ora, 1 << 20, 1 << 20).unwrap();
+    let bytes = fs::read(&target).unwrap();
+    assert_eq!(bytes.len(), receipt.bytes);
+    let opened = open_native_raster_ora(&target, 1 << 20, 1 << 20).unwrap();
+    assert_eq!(opened.layers, ora.layers);
+    assert_eq!(opened.dpi, 180);
+    assert!(
+        sutu_native_storage::write_new_ora_raster_copy(&target, &ora, 1 << 20, 1 << 20).is_err()
+    );
+    assert_eq!(fs::read(&target).unwrap(), bytes);
+    let absent = dir.join("budget.ora");
+    assert!(sutu_native_storage::write_new_ora_raster_copy(&absent, &ora, 64, 1 << 20).is_err());
+    assert!(!absent.exists());
+    fs::remove_file(&target).unwrap();
+    fs::remove_dir(&dir).unwrap();
+}

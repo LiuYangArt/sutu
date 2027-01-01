@@ -25,4 +25,12 @@ pub mod legacy_sutu;
 #[cfg(feature = "ora-import")]
 mod ora_source;
 #[cfg(feature = "ora-import")]
-pub use ora_source::{open_native_raster_ora, ImportedRasterOra, OraSource};
+pub use ora_source::{
+    open_native_raster_ora, write_new_ora_raster_copy, ImportedRasterOra, OraSource,
+};
+#[cfg(feature = "ora-import")]
+pub use sutu_core_formats::{NativeOraLayer, NativeRasterOra};
+#[cfg(any(feature = "psd", feature = "ora-import"))]
+mod copy_publish;
+#[cfg(any(feature = "psd", feature = "ora-import"))]
+pub use copy_publish::RasterCopyReceipt;

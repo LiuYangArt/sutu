@@ -261,21 +261,24 @@ impl Application {
                 if d.save_pending {
                     "PSD 8bit Save As pending".into()
                 } else {
-                    "PSD compatibility copy pending".into()
+                    "Raster compatibility copy pending".into()
                 }
             } else if let Some(receipt) = copy.last_receipt() {
                 match &receipt.result {
                     Ok(_) if receipt.token.save_as_profile.is_some() => {
                         format!("PSD Save As file rev{} written", receipt.token.revision)
                     }
-                    Ok(_) => format!("PSD copy rev{} written (not Save)", receipt.token.revision),
-                    Err(error) => format!("PSD copy failed: {error}"),
+                    Ok(_) => format!(
+                        "Compatibility copy rev{} written (not Save)",
+                        receipt.token.revision
+                    ),
+                    Err(error) => format!("Compatibility copy failed: {error}"),
                 }
             } else {
                 if self.save_as.is_some() {
                     "F9: Save As new PSD (8bit)".into()
                 } else {
-                    "F8: export new PSD compatibility copy (not Save)".into()
+                    "F8: export new raster compatibility copy (not Save)".into()
                 }
             };
             next.push_str(" | ");

@@ -55,3 +55,20 @@ pub(super) fn panel_brush_ready(state: &sutu_native_protocol::HostState) -> bool
                 && s.smoothing_available
         })
 }
+
+#[cfg(feature = "gpu-psd-copy")]
+pub(super) fn readback_layers(
+    gpu: &GpuWorker,
+    root: &sutu_native_engine::Snapshot<sutu_native_gpu::GpuTile>,
+) -> Result<Vec<sutu_native_storage::NativeRasterLayer>> {
+    root.layer_info()
+        .map(|v| {
+            Ok(sutu_native_storage::NativeRasterLayer {
+                name: v.name.clone(),
+                opacity: v.opacity,
+                visible: v.visible,
+                rgba8: gpu.readback_layer_for_validation(root.for_layer(v.id)?)?,
+            })
+        })
+        .collect()
+}

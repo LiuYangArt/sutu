@@ -58,12 +58,12 @@ jobs:
       - if: runner.os == 'Windows'
         run: cargo clippy --locked -p sutu-native-host --features gpu-brush-assets,gpu-psd-copy --all-targets -- -D warnings
       - if: runner.os == 'Windows'
-        run: cargo clippy --locked -p sutu-native-host --features gpu-legacy-sutu,gpu-psd-copy,gpu-brush-assets,gpu-ora-import --all-targets -- -D warnings
+        run: cargo clippy --locked -p sutu-native-host --features gpu-legacy-sutu,gpu-ora-copy,gpu-brush-assets --all-targets -- -D warnings
       - if: runner.os == 'Windows'
         run: cargo clippy --locked -p sutu-native-host --features gpu-ora-import --all-targets -- -D warnings
       - run: node scripts/v2/native-build-audit.mjs --recovery --legacy-sutu
       - if: runner.os == 'Windows'
-        run: node scripts/v2/native-build-audit.mjs --gpu --gpu-recovery --gpu-psd-copy --gpu-brush-assets --gpu-legacy-sutu --gpu-ora-import
+        run: node scripts/v2/native-build-audit.mjs --gpu --gpu-recovery --gpu-psd-copy --gpu-brush-assets --gpu-legacy-sutu --gpu-ora-import --gpu-ora-copy
 
   legacy-writer-proof:
     if: github.ref == 'refs/heads/v2/native-slint' && inputs.legacy_writer_proof
@@ -84,8 +84,9 @@ jobs:
           cargo test --locked -p sutu-native-storage --no-default-features --features legacy-sutu --target-dir (Join-Path $env:RUNNER_TEMP 'native-reader-target') --test legacy_sutu shipping_writer_fixture_matches_legacy_reader -- --ignored --nocapture
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
-        if: success()
+        if: always()
         with:
           name: legacy-shipping-writer-proof
+          if-no-files-found: ignore
           path: ${{ runner.temp }}/sutu-legacy-writer-proof
           retention-days: 14

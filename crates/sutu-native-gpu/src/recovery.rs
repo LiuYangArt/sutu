@@ -144,6 +144,45 @@ pub fn declared_psd8_layers_rgba8(
         .collect()
 }
 
+/// Cold explicitly quantized multilayer SDR interchange copy. Preserve
+/// layer metadata and canonicalize transparent RGB only when 8-bit alpha
+/// rounds to zero; never claim that the F16 root is losslessly saved.
+pub fn compatibility_layers_rgba8(
+    image: &RecoveryImage,
+    budget: RecoveryBudget,
+    byte_budget: usize,
+) -> Result<Vec<(LayerInfo, Vec<u8>)>> {
+    if image.head.encoding != TileEncoding::GpuRgba16fPremultiplied {
+        return Err("layered compatibility conversion requires captured F16".into());
+    }
+    image.validate(budget)?;
+    let size = image.head.size;
+    let len = (size.width() as usize)
+        .checked_mul(size.height() as usize)
+        .and_then(|n| n.checked_mul(4))
+        .ok_or("RGBA8 layer extent overflow")?;
+    if len
+        .checked_mul(image.manifest.layers.len() + 1)
+        .is_none_or(|n| n > byte_budget)
+    {
+        return Err("aggregate interchange raster budget exceeded".into());
+    }
+    image
+        .manifest
+        .layers
+        .iter()
+        .map(|layer| {
+            let mut rgba = layer_rgba8_validated(image, layer.id, len)?;
+            for p in rgba.as_chunks_mut::<4>().0 {
+                if p[3] == 0 {
+                    p[..3].fill(0);
+                }
+            }
+            Ok((layer.clone(), rgba))
+        })
+        .collect()
+}
+
 fn layer_rgba8_validated(
     image: &RecoveryImage,
     layer: LayerId,
@@ -449,5 +488,16 @@ mod compat_tests {
             assert!(compatibility_rgba8(&fixture(px), budget, 4).is_err());
         }
         assert!(compatibility_rgba8(&fixture([0.; 4]), budget, 3).is_err());
+    }
+    #[test]
+    fn layered_compatibility_is_quantized_but_retains_lock_and_refuses_hdr() {
+        let budget = RecoveryBudget::default();
+        let mut image = fixture([0.0005, 0., 0., 0.001]);
+        image.manifest.layers[0].locked = true;
+        let layers = compatibility_layers_rgba8(&image, budget, 8).unwrap();
+        assert!(layers[0].0.locked);
+        assert_eq!(layers[0].1, vec![0; 4]);
+        assert!(compatibility_layers_rgba8(&fixture([1., 0., 0., 0.5]), budget, 8).is_err());
+        assert!(compatibility_layers_rgba8(&image, budget, 7).is_err());
     }
 }

@@ -131,44 +131,14 @@ pub fn native_raster_composite(
     rgba_budget: usize,
 ) -> Result<Vec<u8>> {
     let len = rgba_len(width, height)?;
-    if layers.is_empty()
-        || layers.len() > 256
-        || len
-            .checked_mul(layers.len() + 1)
-            .is_none_or(|n| n > rgba_budget)
-        || layers.iter().any(|v| v.rgba8.len() != len)
-    {
-        return Err(invalid("aggregate raster/composite budget"));
-    }
-    if layers.len() == 1 && layers[0].visible && layers[0].opacity == 255 {
-        return Ok(layers[0].rgba8.clone());
-    }
-    let mut composite = Vec::new();
-    composite
-        .try_reserve_exact(len)
-        .map_err(|_| invalid("composite allocation"))?;
-    composite.resize(len, 0);
-    for layer in layers.iter().filter(|l| l.visible && l.opacity != 0) {
-        for (dst, src) in composite
-            .as_chunks_mut::<4>()
-            .0
-            .iter_mut()
-            .zip(layer.rgba8.as_chunks::<4>().0)
-        {
-            let sa = (u32::from(src[3]) * u32::from(layer.opacity) + 127) / 255;
-            if sa == 0 {
-                continue;
-            }
-            let da = u32::from(dst[3]);
-            let n = sa * 255 + da * (255 - sa);
-            for k in 0..3 {
-                let v = u32::from(src[k]) * sa * 255 + u32::from(dst[k]) * da * (255 - sa);
-                dst[k] = ((v + n / 2) / n) as u8;
-            }
-            dst[3] = ((n + 127) / 255) as u8;
-        }
-    }
-    Ok(composite)
+    crate::raster_payload::composite_normal_rgba8(
+        len,
+        layers
+            .iter()
+            .map(|l| (l.rgba8.as_slice(), l.visible, l.opacity)),
+        rgba_budget,
+    )
+    .map_err(|_| invalid("aggregate raster/composite budget"))
 }
 
 struct Record {

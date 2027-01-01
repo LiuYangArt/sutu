@@ -1,12 +1,6 @@
 //! Explicit one-layer RGBA8 PSD compatibility copy. This path must not
 //! advertise arbitrary source PSD preservation or a full-precision document save.
-use std::{
-    fmt,
-    fs::{self, OpenOptions},
-    io::{self, Write},
-    path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
-};
+use std::{fmt, fs, io, path::Path};
 use sutu_core_formats::{
     load_project_core_from_bytes, save_project_core_to_bytes, CoreError, FileFormat,
 };
@@ -149,17 +143,9 @@ pub fn verify_generated_psd_copy(
     verify_encoded_copy(&bytes, size, expected)
 }
 
-#[derive(Debug, Eq, PartialEq)]
-pub struct PsdCopyReceipt {
-    pub bytes: usize,
-    /// A successful link must not be reported as failure solely because the
-    /// staging name could not be removed. The full written copy is available.
-    pub retained_staging: Option<PathBuf>,
-}
-static NEXT: AtomicU64 = AtomicU64::new(0);
-fn publish_staged(tmp: &Path, path: &Path) -> io::Result<()> {
-    fs::hard_link(tmp, path)
-}
+pub type PsdCopyReceipt = crate::RasterCopyReceipt;
+#[cfg(test)]
+use crate::copy_publish::publish_staged;
 fn publish_new(path: &Path, bytes: &[u8]) -> Result<PsdCopyReceipt, PsdCopyError> {
     if !path
         .extension()
@@ -168,33 +154,7 @@ fn publish_new(path: &Path, bytes: &[u8]) -> Result<PsdCopyReceipt, PsdCopyError
     {
         return Err(PsdCopyError::InvalidExtension);
     }
-    if path.symlink_metadata().is_ok() {
-        return Err(io::Error::new(
-            io::ErrorKind::AlreadyExists,
-            "PSD compatibility destination already exists",
-        )
-        .into());
-    }
-    let id = NEXT.fetch_add(1, Ordering::Relaxed);
-    let tmp = path.with_file_name(format!(".sutu-psd-copy-{}-{id}.tmp", std::process::id()));
-    let mut file = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
-    let stage = (|| -> io::Result<()> {
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        drop(file);
-        // Same-directory atomic no-replace publication. If hard links are not
-        // supported (some volumes), fail closed rather than overwrite a file.
-        publish_staged(&tmp, path)
-    })();
-    if let Err(error) = stage {
-        let _ = fs::remove_file(&tmp);
-        return Err(error.into());
-    }
-    let retained_staging = fs::remove_file(&tmp).err().map(|_| tmp);
-    Ok(PsdCopyReceipt {
-        bytes: bytes.len(),
-        retained_staging,
-    })
+    Ok(crate::copy_publish::publish_new_raster(path, bytes)?)
 }
 /// An explicitly opened supported PSD's declared 8-bit output semantics.
 #[derive(Clone, Debug, Eq, PartialEq)]

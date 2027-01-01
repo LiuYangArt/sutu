@@ -11,12 +11,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut args = std::env::args_os().skip(2);
         let source = args.next().ok_or("expected ORA source")?;
         let target = args.next().ok_or("expected new recovery target")?;
+        let export = args.next().map(Into::into);
         if args.next().is_some() {
             return Err("unexpected ORA probe argument".into());
         }
         return sutu_native_host::windows_capture::run_hidden_native_ora_probe(
             source.into(),
             target.into(),
+            export,
         );
     }
 
@@ -155,7 +157,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     panel = Some(args.next().ok_or("expected panel executable")?)
                 }
                 Some("--export-copy") if export.is_none() => {
-                    export = Some(args.next().ok_or("expected new PSD compatibility target")?)
+                    export = Some(
+                        args.next()
+                            .ok_or("expected new raster compatibility target")?,
+                    )
                 }
                 #[cfg(feature = "gpu-ora-import")]
                 Some("--open-ora") if ora_source.is_none() => {
@@ -218,31 +223,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if legacy_source.is_some() {
                 return Err("ORA and legacy Sutu sources are mutually exclusive".into());
             }
-            if source.is_some()
-                || recovery_source.is_some()
-                || new_psd8
-                || save_as_target.is_some()
-                || export.is_some()
+            if source.is_some() || recovery_source.is_some() || new_psd8 || save_as_target.is_some()
             {
-                return Err("ORA import is a distinct unsaved canvas copy; cannot combine with other source or save declarations".into());
+                return Err("ORA import is a distinct unsaved canvas copy; cannot combine with other source or Save As declarations".into());
             }
             return sutu_native_host::windows_capture::run_native_paint_ora(
                 path.into(),
                 panel.map(Into::into),
                 dev,
                 ora_path.into(),
+                export.map(Into::into),
                 mode,
             );
         }
         #[cfg(feature = "gpu-legacy-sutu")]
         if let Some((source_path, item)) = legacy_source {
-            if source.is_some()
-                || recovery_source.is_some()
-                || new_psd8
-                || save_as_target.is_some()
-                || export.is_some()
+            if source.is_some() || recovery_source.is_some() || new_psd8 || save_as_target.is_some()
             {
-                return Err("legacy Sutu import is a distinct unsaved canvas copy; cannot combine with other source or save declarations".into());
+                return Err("legacy Sutu import is a distinct unsaved canvas copy; cannot combine with other source or Save As declarations".into());
             }
             return sutu_native_host::windows_capture::run_native_paint_legacy_sutu(
                 path.into(),
@@ -250,18 +248,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 dev,
                 source_path.into(),
                 item,
+                export.map(Into::into),
                 mode,
             );
         }
         if let Some(recovery_source) = recovery_source {
-            if source.is_some() || new_psd8 || save_as_target.is_some() || export.is_some() {
-                return Err("--recover is a distinct unsaved recovery session; cannot combine with other source, export or Save As declarations".into());
+            if source.is_some() || new_psd8 || save_as_target.is_some() {
+                return Err("--recover is a distinct unsaved recovery session; cannot combine with other source, Save As declarations".into());
             }
             return sutu_native_host::windows_capture::run_native_paint_recover(
                 path.into(),
                 panel.map(Into::into),
                 dev,
                 recovery_source.into(),
+                export.map(Into::into),
                 mode,
             );
         }

@@ -22,7 +22,9 @@ pub use contracts::{
 };
 pub use error::CoreError;
 #[cfg(not(target_arch = "wasm32"))]
-pub use ora_native::{read_native_raster_ora, NativeOraLayer, NativeRasterOra};
+pub use ora_native::{
+    read_native_raster_ora, write_native_raster_ora, NativeOraLayer, NativeRasterOra,
+};
 #[cfg(not(target_arch = "wasm32"))]
 pub use psd::{
     native_raster_composite, read_native_raster_psd, read_native_single_layer_psd,

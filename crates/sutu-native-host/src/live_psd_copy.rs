@@ -15,6 +15,21 @@ use sutu_native_storage::{
     write_new_psd8_raster_document, write_new_psd_rgba8_copy, NativeRasterLayer, PsdCopyReceipt,
     PsdSource,
 };
+pub(crate) fn is_ora_target(path: &std::path::Path) -> bool {
+    cfg!(feature = "gpu-ora-copy")
+        && path
+            .extension()
+            .and_then(|v| v.to_str())
+            .is_some_and(|v| v.eq_ignore_ascii_case("ora"))
+}
+pub(crate) fn compatibility_target(path: &std::path::Path) -> bool {
+    path.is_absolute()
+        && (is_ora_target(path)
+            || path
+                .extension()
+                .and_then(|v| v.to_str())
+                .is_some_and(|v| v.eq_ignore_ascii_case("psd")))
+}
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CopyToken {
@@ -111,6 +126,35 @@ impl LivePsdCopy {
                                 written_source = Some(written.source);
                                 Ok(written.file)
                             } else {
+                                #[cfg(feature = "gpu-ora-copy")]
+                                if is_ora_target(&token.target) {
+                                    let ora = sutu_native_storage::NativeRasterOra {
+                                        width: size.width(),
+                                        height: size.height(),
+                                        dpi: image.head.profile.dpi(),
+                                        layers: sutu_native_gpu::compatibility_layers_rgba8(
+                                            &image,
+                                            budget,
+                                            byte_budget,
+                                        )?
+                                        .into_iter()
+                                        .map(|(info, rgba8)| sutu_native_storage::NativeOraLayer {
+                                            name: info.name,
+                                            opacity: info.opacity,
+                                            visible: info.visible,
+                                            locked: info.locked,
+                                            rgba8,
+                                        })
+                                        .collect(),
+                                    };
+                                    drop(image);
+                                    return Ok(sutu_native_storage::write_new_ora_raster_copy(
+                                        &token.target,
+                                        &ora,
+                                        byte_budget,
+                                        byte_budget,
+                                    )?);
+                                }
                                 let rgba = compatibility_rgba8(&image, budget, byte_budget)?;
                                 drop(image);
                                 Ok(write_new_psd_rgba8_copy(
@@ -176,13 +220,8 @@ impl LivePsdCopy {
         {
             return Err("PSD compatibility copy is busy or unavailable".into());
         }
-        if !target.is_absolute()
-            || !target
-                .extension()
-                .and_then(|v| v.to_str())
-                .is_some_and(|v| v.eq_ignore_ascii_case("psd"))
-        {
-            return Err("PSD copy requires an explicit absolute .psd target".into());
+        if !compatibility_target(&target) || (save_as_profile.is_some() && is_ora_target(&target)) {
+            return Err("copy requires an explicit absolute supported target (PSD or enabled ORA); Save As requires PSD".into());
         }
         let request = self.next_id;
         self.next_id = request.checked_add(1).ok_or("PSD copy request exhausted")?;
