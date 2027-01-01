@@ -436,6 +436,14 @@ impl Application {
                 }
             }
             Event::Pen(..) => {}
+            Event::Command(epoch, command)
+                if self.started && self.close.admits_input() && epoch == ctx.epoch.get() =>
+            {
+                if let Some(error) = self.live.local_command(gpu, command)? {
+                    self.capture_warning = Some(format!("Canvas command rejected: {error:?}"));
+                }
+            }
+            Event::Command(..) => {}
             Event::Fence(epoch) => self.live.fence(gpu, epoch)?,
             Event::Geometry(epoch, placement) => {
                 let geom = self

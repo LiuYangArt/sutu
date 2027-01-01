@@ -38,7 +38,10 @@ use windows::{
                 GetDpiForWindow, SetProcessDpiAwarenessContext,
                 DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
             },
-            Input::Pointer::EnableMouseInPointer,
+            Input::{
+                KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT},
+                Pointer::EnableMouseInPointer,
+            },
             WindowsAndMessaging::*,
         },
     },
@@ -64,6 +67,7 @@ pub(super) enum Event {
     Close,
     Confirm,
     Cancel,
+    Command(u64, crate::CanvasCommand),
     #[cfg(feature = "gpu-psd-copy")]
     ExportCopy,
     #[cfg(feature = "gpu-psd-copy")]
@@ -241,6 +245,14 @@ unsafe extern "system" fn procedure(
                 ctx.deliver(Event::Cancel);
                 return LRESULT(0);
             }
+            WM_KEYDOWN => {
+                if let Some(command) = canvas_key(wparam, lparam) {
+                    if ctx.input.get() {
+                        ctx.deliver(Event::Command(ctx.epoch.get(), command));
+                    }
+                    return LRESULT(0);
+                }
+            }
             PANEL_WAKE => {
                 ctx.deliver(Event::PanelWake);
                 return LRESULT(0);
@@ -315,6 +327,32 @@ fn pump_shutdown(ctx: &Context, gpu: &mut GpuWorker, app: Option<&mut Applicatio
         std::thread::sleep(Duration::from_millis(1));
     }
 }
+fn canvas_key(wparam: WPARAM, lparam: LPARAM) -> Option<crate::CanvasCommand> {
+    use crate::{CanvasCommand, CanvasKey, KeyModifiers};
+    let key = match wparam.0 {
+        0x42 => CanvasKey::B,
+        0x44 => CanvasKey::D,
+        0x4D => CanvasKey::M,
+        0x59 => CanvasKey::Y,
+        0x5A => CanvasKey::Z,
+        0x2E => CanvasKey::Delete,
+        _ => return None,
+    };
+    let down = |v: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY| unsafe {
+        GetKeyState(i32::from(v.0)) < 0
+    };
+    CanvasCommand::resolve(
+        key,
+        KeyModifiers {
+            control: down(VK_CONTROL),
+            shift: down(VK_SHIFT),
+            alt: down(VK_MENU),
+            system: down(VK_LWIN) || down(VK_RWIN),
+        },
+        lparam.0 & (1 << 30) != 0,
+    )
+}
+
 pub(super) fn post(hwnd: HWND, message: u32, key: usize) -> Result<()> {
     unsafe {
         PostMessageW(hwnd, message, WPARAM(key), LPARAM(0))?;

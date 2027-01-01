@@ -234,3 +234,108 @@ fn rectangle_capture_uses_single_owner_without_paint_or_intermediate_history() {
         PixelSelection::Unrestricted
     );
 }
+
+#[test]
+fn local_commands_share_document_gate_and_do_not_require_panel_lease() {
+    use sutu_native_host::CanvasCommand as Cmd;
+    use sutu_native_protocol::{CanvasTool, PanelAction, PanelError, PanelReply, PanelRequest};
+    use Phase::*;
+    let mut h = HostSession::new(
+        Engine::new(9, CanvasSize::new(520, 260).unwrap(), Limits::default()),
+        Backend::WinTab,
+    );
+    let v = Viewport {
+        revision: 1,
+        physical_origin_x: 0.,
+        physical_origin_y: 0.,
+        physical_per_document_pixel: 1.,
+    };
+    assert_eq!(h.state().panel_lease, 0);
+    h.local_command(Cmd::ClearSelection).unwrap();
+    h.local_command(Cmd::Undo).unwrap();
+    assert_eq!(h.state().doc_revision, 0);
+    h.input(0, pt(1, 1, Down, 100., 100.), v).unwrap();
+    assert_eq!(h.local_command(Cmd::Rectangle), Err(PanelError::Busy));
+    h.input(0, pt(2, 1, Up, 100., 100.), v).unwrap();
+    let initial = h.snapshot().pixel(100, 100).unwrap();
+    assert!(initial[3] > 0);
+    h.local_command(Cmd::ClearSelection).unwrap();
+    assert_eq!(h.state().doc_revision, 1);
+    assert_eq!(h.snapshot().layer_count(), 1);
+    h.local_command(Cmd::Rectangle).unwrap();
+    assert_eq!(h.state().tool, CanvasTool::RectangleSelect);
+    let lease = h.attach_panel().unwrap().panel_lease;
+    let req = |id, action| PanelRequest {
+        panel_lease: lease,
+        document: 9,
+        request_id: id,
+        action,
+    };
+    assert!(matches!(
+        h.panel(req(
+            1,
+            PanelAction::SetTool {
+                expected_config_revision: 0,
+                tool: CanvasTool::Brush
+            }
+        )),
+        PanelReply::Rejected {
+            error: PanelError::RevisionConflict,
+            ..
+        }
+    ));
+    h.input(0, pt(3, 2, Down, 96., 96.), v).unwrap();
+    assert_eq!(h.local_command(Cmd::Undo), Err(PanelError::Busy));
+    h.input(0, pt(4, 2, Move, 104., 104.), v).unwrap();
+    h.input(0, pt(5, 2, Up, 104., 104.), v).unwrap();
+    let selected = h.snapshot().pixel_selection();
+    h.local_command(Cmd::Brush).unwrap();
+    h.input(0, pt(6, 3, Down, 101., 101.), v).unwrap();
+    assert_eq!(h.local_command(Cmd::ClearSelection), Err(PanelError::Busy));
+    assert_eq!(h.local_command(Cmd::Deselect), Err(PanelError::Busy));
+    h.input(0, pt(7, 3, Up, 101., 101.), v).unwrap();
+    let before = h.snapshot();
+    h.local_command(Cmd::ClearSelection).unwrap();
+    assert_eq!(h.local_command(Cmd::Deselect), Err(PanelError::Busy));
+    let job = h.dispatch_next().unwrap().unwrap();
+    assert_eq!(
+        h.complete_job(job.ticket(), rasterize_cpu(&job)).unwrap(),
+        Complete::Published(before.revision() + 1)
+    );
+    assert_eq!(h.snapshot().pixel(100, 100).unwrap(), [0; 4]);
+    assert_eq!(
+        h.snapshot().pixel(95, 100).unwrap(),
+        before.pixel(95, 100).unwrap()
+    );
+    h.local_command(Cmd::Undo).unwrap();
+    assert_eq!(
+        h.snapshot().pixel(100, 100).unwrap(),
+        before.pixel(100, 100).unwrap()
+    );
+    assert_eq!(h.snapshot().pixel_selection().shape, selected.shape);
+    h.local_command(Cmd::Redo).unwrap();
+    assert_eq!(h.snapshot().pixel(100, 100).unwrap(), [0; 4]);
+    h.local_command(Cmd::Deselect).unwrap();
+    assert_eq!(
+        h.snapshot().pixel_selection().shape,
+        PixelSelection::Unrestricted
+    );
+    let s = h.state();
+    assert!(matches!(
+        h.panel(req(
+            2,
+            PanelAction::DeleteSelection {
+                expected_doc_revision: before.revision(),
+                expected_selection_revision: selected.revision,
+                layer: s.active_layer
+            }
+        )),
+        PanelReply::Rejected {
+            error: PanelError::RevisionConflict,
+            ..
+        }
+    ));
+    h.local_command(Cmd::ClearSelection).unwrap();
+    assert_eq!(h.state().doc_revision, s.doc_revision);
+    assert_eq!(h.snapshot().layer_count(), 1);
+}

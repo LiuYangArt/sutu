@@ -23,6 +23,8 @@ enum Phase {
     SelectionDraft,
     SelectionCommit,
     Deselect,
+    SelectionUndo,
+    SelectionRedo,
 }
 struct Reference {
     cpu: HostSession,
@@ -495,16 +497,16 @@ fn pump(
                                         );
                                     }
                                     println!("PASS actual hidden LiveCanvas rectangle clear: exact CPU/GPU {} bytes, submitted rev5, undo3, no paint preview, synthetic input only",bytes.len());
-                                    panel_pair(
-                                        owner,
-                                        &mut reference,
-                                        worker,
-                                        3,
-                                        PanelAction::SetTool {
-                                            expected_config_revision: owner.state().config_revision,
-                                            tool: sutu_native_protocol::CanvasTool::RectangleSelect,
-                                        },
-                                    )?;
+                                    if owner
+                                        .local_command(worker, crate::CanvasCommand::Rectangle)?
+                                        .is_some()
+                                    {
+                                        return Err("native rectangle command rejected".into());
+                                    }
+                                    reference
+                                        .cpu
+                                        .local_command(crate::CanvasCommand::Rectangle)
+                                        .map_err(|e| format!("{e:?}"))?;
                                     let epoch = ctx.advance_epoch();
                                     owner.fence(worker, epoch)?;
                                     reference.fence(epoch)?;
@@ -544,17 +546,16 @@ fn pump(
                                         return Err("selection commit inconsistent".into());
                                     }
                                     println!("PASS hidden LiveCanvas selection draft->commit: rect={:?} actual overlay submitted, no raster edit, exact document bytes={}, committed=6", frame.selection_overlay, bytes.len());
-                                    let rev = owner.state().pixel_selection_revision;
-                                    panel_pair(
-                                        owner,
-                                        &mut reference,
-                                        worker,
-                                        4,
-                                        PanelAction::Deselect {
-                                            expected_doc_revision: 6,
-                                            expected_selection_revision: rev,
-                                        },
-                                    )?;
+                                    if owner
+                                        .local_command(worker, crate::CanvasCommand::Deselect)?
+                                        .is_some()
+                                    {
+                                        return Err("native deselect command rejected".into());
+                                    }
+                                    reference
+                                        .cpu
+                                        .local_command(crate::CanvasCommand::Deselect)
+                                        .map_err(|e| format!("{e:?}"))?;
                                     phase = Phase::Deselect;
                                 }
                                 Phase::Deselect
@@ -574,6 +575,84 @@ fn pump(
                                         );
                                     }
                                     println!("PASS hidden LiveCanvas deselect: outline removed, exact document bytes={}, rev7, synthetic input only, physical_pen=false visible_present=false",bytes.len());
+                                    if owner
+                                        .local_command(
+                                            worker,
+                                            crate::CanvasCommand::ClearSelection,
+                                        )?
+                                        .is_some()
+                                        || owner.state().doc_revision != 7
+                                    {
+                                        return Err("unselected clear is destructive".into());
+                                    }
+                                    if owner
+                                        .local_command(worker, crate::CanvasCommand::Undo)?
+                                        .is_some()
+                                    {
+                                        return Err("native undo command rejected".into());
+                                    }
+                                    reference
+                                        .cpu
+                                        .local_command(crate::CanvasCommand::Undo)
+                                        .map_err(|e| format!("{e:?}"))?;
+                                    phase = Phase::SelectionUndo;
+                                }
+                                Phase::SelectionUndo
+                                    if frame.revision == 8
+                                        && frame.selection_overlay.is_some()
+                                        && frame.preview.is_none()
+                                        && owner.display_idle() =>
+                                {
+                                    let bytes = reference.compare(owner, worker)?;
+                                    if owner.durability().committed != 8
+                                        || owner.state().undo != 4
+                                        || owner.state().redo != 1
+                                        || frame.selection_overlay
+                                            != reference.cpu.selection_overlay()
+                                    {
+                                        return Err(
+                                            "native undo command overlay/history mismatch".into()
+                                        );
+                                    }
+                                    if owner
+                                        .local_command(worker, crate::CanvasCommand::Redo)?
+                                        .is_some()
+                                    {
+                                        return Err("native redo command rejected".into());
+                                    }
+                                    reference
+                                        .cpu
+                                        .local_command(crate::CanvasCommand::Redo)
+                                        .map_err(|e| format!("{e:?}"))?;
+                                    phase = Phase::SelectionRedo;
+                                    println!("PASS hidden owner local undo rev8 restores selection, exact document bytes={}",bytes.len());
+                                }
+                                Phase::SelectionRedo
+                                    if frame.revision == 9
+                                        && frame.selection_overlay.is_none()
+                                        && frame.preview.is_none()
+                                        && owner.display_idle() =>
+                                {
+                                    let bytes = reference.compare(owner, worker)?;
+                                    if owner.durability().committed != 9
+                                        || owner.state().undo != 5
+                                        || owner.state().redo != 0
+                                        || owner.state().has_pixel_selection
+                                    {
+                                        return Err("native redo command history mismatch".into());
+                                    }
+                                    if owner
+                                        .local_command(worker, crate::CanvasCommand::Brush)?
+                                        .is_some()
+                                    {
+                                        return Err("native brush command rejected".into());
+                                    }
+                                    if owner.state().tool != sutu_native_protocol::CanvasTool::Brush
+                                        || owner.state().doc_revision != 9
+                                    {
+                                        return Err("native brush command changed document".into());
+                                    }
+                                    println!("PASS hidden owner local redo rev9 and brush tool, exact document bytes={}, no selection clear is no-op; synthetic command/input only",bytes.len());
                                     return Ok(());
                                 }
                                 _ => {}

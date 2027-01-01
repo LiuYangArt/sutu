@@ -17,7 +17,7 @@ windows = { version = "0.56", features = ["Win32_Foundation", "Win32_UI_Input_Po
 [features]
 default = []
 gpu-runtime = ["dep:sutu-native-gpu", "sutu-native-gpu/runtime"]
-gpu-recovery = ["gpu-runtime", "sutu-native-gpu/recovery-runtime", "dep:sutu-native-storage", "sutu-native-storage/recovery"]
+gpu-recovery = ["gpu-runtime", "windows/Win32_UI_Input_KeyboardAndMouse", "sutu-native-gpu/recovery-runtime", "dep:sutu-native-storage", "sutu-native-storage/recovery"]
 gpu-psd-copy = ["gpu-recovery", "sutu-native-storage/psd"]
 gpu-brush-assets = ["gpu-recovery", "dep:sutu-core-formats", "sutu-core-formats/brush-assets"]
 gpu-legacy-sutu = ["gpu-recovery", "sutu-native-storage/legacy-sutu"]

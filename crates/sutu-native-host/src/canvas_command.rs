@@ -1,0 +1,158 @@
+//! Native canvas command registry slice. Input sources resolve intent; only the
+//! host owner binds current document, config, selection, and layer identities.
+//! Windows defaults align with the supported subset of commands/registry.ts.
+use sutu_native_protocol::{CanvasTool, HostState, PanelAction};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CanvasCommand {
+    Undo,
+    Redo,
+    Deselect,
+    ClearSelection,
+    Rectangle,
+    Brush,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CanvasKey {
+    B,
+    D,
+    M,
+    Y,
+    Z,
+    Delete,
+}
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct KeyModifiers {
+    pub control: bool,
+    pub shift: bool,
+    pub alt: bool,
+    pub system: bool,
+}
+impl CanvasCommand {
+    /// Windows defaults only for this native slice. No global hook, repeats, or
+    /// text-field dispatch. Match exact modifiers, not modifier subsets.
+    pub fn resolve(key: CanvasKey, mods: KeyModifiers, repeated: bool) -> Option<Self> {
+        if repeated || mods.alt || mods.system {
+            return None;
+        }
+        match (key, mods.control, mods.shift) {
+            (CanvasKey::Z, true, false) => Some(Self::Undo),
+            (CanvasKey::Z, true, true) | (CanvasKey::Y, true, false) => Some(Self::Redo),
+            (CanvasKey::D, true, false) => Some(Self::Deselect),
+            (CanvasKey::Delete, false, false) => Some(Self::ClearSelection),
+            (CanvasKey::M, false, false) => Some(Self::Rectangle),
+            (CanvasKey::B, false, false) => Some(Self::Brush),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn action(self, s: &HostState) -> Option<PanelAction> {
+        // Local requests are resolved on the owner, not sent through a fake
+        // Slint lease or replay ID. Explicit selection clear never deletes a layer.
+        let action = match self {
+            Self::Undo if s.undo > 0 => PanelAction::Undo {
+                expected_doc_revision: s.doc_revision,
+            },
+            Self::Redo if s.redo > 0 => PanelAction::Redo {
+                expected_doc_revision: s.doc_revision,
+            },
+            Self::Deselect if s.has_pixel_selection => PanelAction::Deselect {
+                expected_doc_revision: s.doc_revision,
+                expected_selection_revision: s.pixel_selection_revision,
+            },
+            Self::ClearSelection if s.can_delete_selection => PanelAction::DeleteSelection {
+                expected_doc_revision: s.doc_revision,
+                expected_selection_revision: s.pixel_selection_revision,
+                layer: s.active_layer,
+            },
+            Self::Rectangle if s.tool != CanvasTool::RectangleSelect => PanelAction::SetTool {
+                expected_config_revision: s.config_revision,
+                tool: CanvasTool::RectangleSelect,
+            },
+            // Return to the current paint recipe, including its erase flag.
+            Self::Brush if s.tool != CanvasTool::Brush => PanelAction::SetTool {
+                expected_config_revision: s.config_revision,
+                tool: CanvasTool::Brush,
+            },
+            _ => return None,
+        };
+        Some(action)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn bindings_are_exact_and_never_repeat_or_intercept_system_chords() {
+        let none = KeyModifiers::default();
+        let ctrl = KeyModifiers {
+            control: true,
+            ..none
+        };
+        let ctrl_shift = KeyModifiers {
+            shift: true,
+            ..ctrl
+        };
+        assert_eq!(
+            CanvasCommand::resolve(CanvasKey::Z, ctrl, false),
+            Some(CanvasCommand::Undo)
+        );
+        assert_eq!(
+            CanvasCommand::resolve(CanvasKey::Z, ctrl_shift, false),
+            Some(CanvasCommand::Redo)
+        );
+        assert_eq!(
+            CanvasCommand::resolve(CanvasKey::Y, ctrl, false),
+            Some(CanvasCommand::Redo)
+        );
+        assert_eq!(
+            CanvasCommand::resolve(CanvasKey::D, ctrl, false),
+            Some(CanvasCommand::Deselect)
+        );
+        assert_eq!(
+            CanvasCommand::resolve(CanvasKey::Delete, none, false),
+            Some(CanvasCommand::ClearSelection)
+        );
+        assert_eq!(
+            CanvasCommand::resolve(CanvasKey::M, none, false),
+            Some(CanvasCommand::Rectangle)
+        );
+        assert_eq!(
+            CanvasCommand::resolve(CanvasKey::B, none, false),
+            Some(CanvasCommand::Brush)
+        );
+        for mods in [
+            ctrl,
+            ctrl_shift,
+            KeyModifiers {
+                shift: true,
+                ..none
+            },
+            KeyModifiers { alt: true, ..none },
+            KeyModifiers {
+                system: true,
+                ..none
+            },
+        ] {
+            assert_eq!(CanvasCommand::resolve(CanvasKey::Delete, mods, false), None);
+        }
+        assert_eq!(
+            CanvasCommand::resolve(
+                CanvasKey::M,
+                KeyModifiers {
+                    shift: true,
+                    ..none
+                },
+                false
+            ),
+            None
+        );
+        assert_eq!(CanvasCommand::resolve(CanvasKey::Z, ctrl, true), None);
+        assert_eq!(
+            CanvasCommand::resolve(CanvasKey::D, KeyModifiers { alt: true, ..ctrl }, false),
+            None
+        );
+    }
+}

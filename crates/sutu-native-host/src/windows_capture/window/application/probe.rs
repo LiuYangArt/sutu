@@ -12,6 +12,11 @@ use crate::windows_capture::{
 };
 use sutu_input::types::{InputPhaseV3, InputSourceV3};
 use windows::Win32::UI::WindowsAndMessaging::*;
+#[cfg(feature = "gpu-psd-copy")]
+mod psd_fixture;
+mod shortcut;
+#[cfg(feature = "gpu-psd-copy")]
+use psd_fixture::{open_fixture_layers, open_fixture_pixels};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Probe {
     Start,
@@ -29,6 +34,7 @@ pub(super) struct HiddenProbe {
     phase: Probe,
     erase: EraseWindowProof,
     retired_wintab: Option<u64>,
+    shortcut_stage: u8,
     #[cfg(feature = "gpu-psd-copy")]
     open_verified: bool,
     #[cfg(feature = "gpu-psd-copy")]
@@ -44,6 +50,7 @@ impl Default for HiddenProbe {
             phase: Probe::Start,
             erase: Default::default(),
             retired_wintab: None,
+            shortcut_stage: 0,
             layer_probe: false,
             #[cfg(feature = "gpu-psd-copy")]
             open_verified: false,
@@ -152,6 +159,9 @@ impl HiddenProbe {
         let has_save = owner.save_as.is_some();
         #[cfg(not(feature = "gpu-psd-copy"))]
         let has_save = false;
+        if !self.shortcut_ready(owner, hwnd, ctx, has_panel, has_export, has_save)? {
+            return Ok(());
+        }
         if !self
             .erase
             .checkpoint(owner, gpu, self.phase, self.layer_probe)?
@@ -484,41 +494,6 @@ impl HiddenProbe {
         let _ = has_export;
         Ok(())
     }
-}
-#[cfg(feature = "gpu-psd-copy")]
-fn open_fixture_pixels() -> Vec<u8> {
-    let mut rgba = vec![0; 1024 * 768 * 4];
-    rgba[4 * (10 * 1024 + 10)..4 * (10 * 1024 + 10) + 4].copy_from_slice(&[23, 71, 211, 83]);
-    rgba[4 * (767 * 1024 + 1023)..].copy_from_slice(&[130, 51, 9, 255]);
-    rgba
-}
-#[cfg(feature = "gpu-psd-copy")]
-fn open_fixture_layers() -> Vec<sutu_native_storage::NativeRasterLayer> {
-    use sutu_native_storage::NativeRasterLayer;
-    let mut upper = vec![0; 1024 * 768 * 4];
-    upper[4 * (10 * 1024 + 10)..4 * (10 * 1024 + 10) + 4].copy_from_slice(&[19, 201, 71, 180]);
-    let mut hidden = vec![0; 1024 * 768 * 4];
-    hidden[4 * (450 * 1024 + 500)..4 * (450 * 1024 + 500) + 4].copy_from_slice(&[55, 34, 209, 111]);
-    vec![
-        NativeRasterLayer {
-            name: "Lower 画稿".into(),
-            opacity: 255,
-            visible: true,
-            rgba8: open_fixture_pixels(),
-        },
-        NativeRasterLayer {
-            name: "Upper".into(),
-            opacity: 128,
-            visible: true,
-            rgba8: upper,
-        },
-        NativeRasterLayer {
-            name: "Hidden".into(),
-            opacity: 77,
-            visible: false,
-            rgba8: hidden,
-        },
-    ]
 }
 #[cfg(feature = "gpu-psd-copy")]
 pub(super) fn run_hidden_layered_save_collision() -> Result<()> {

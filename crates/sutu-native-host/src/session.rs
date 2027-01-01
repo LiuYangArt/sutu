@@ -449,8 +449,17 @@ impl<T: TileData> HostSession<T> {
             .checked_add(1)
             .ok_or(PanelError::Budget)
     }
-    fn apply(&mut self, request: &PanelRequest) -> Result<(), PanelError> {
-        match request.action.clone() {
+    pub fn local_command(&mut self, command: crate::CanvasCommand) -> Result<(), PanelError> {
+        if let Some(action) = command.action(&self.state()) {
+            self.apply(action)
+        } else {
+            Ok(())
+        }
+    }
+
+    fn apply(&mut self, action: PanelAction) -> Result<(), PanelError> {
+        let is_undo = matches!(action, PanelAction::Undo { .. });
+        match action {
             PanelAction::Inspect => Ok(()),
             PanelAction::SetTool {
                 expected_config_revision,
@@ -556,7 +565,7 @@ impl<T: TileData> HostSession<T> {
                     return Err(PanelError::Busy);
                 }
                 let active_before = (self.engine.snapshot().layer_id(), self.active_page());
-                let result = if matches!(request.action, PanelAction::Undo { .. }) {
+                let result = if is_undo {
                     self.engine.undo()
                 } else {
                     self.engine.redo()
@@ -699,7 +708,7 @@ impl<T: TileData> HostSession<T> {
             self.replies.pop_first();
         }
         let result = if accepting {
-            self.apply(&request)
+            self.apply(request.action.clone())
         } else {
             Err(PanelError::Busy)
         };

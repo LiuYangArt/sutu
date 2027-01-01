@@ -139,13 +139,20 @@ impl LiveCanvas {
     pub fn reject_panel_while_closed(&mut self, request: PanelRequest) -> PanelReply {
         self.session.panel_gated(request, false)
     }
+    pub fn local_command(
+        &mut self,
+        worker: &GpuWorker,
+        command: crate::CanvasCommand,
+    ) -> Result<Option<crate::PanelError>> {
+        let rejection = self.session.local_command(command).err();
+        self.reconcile_immediate_commits()?;
+        self.refresh(worker)?;
+        Ok(rejection)
+    }
+
     pub fn panel(&mut self, worker: &GpuWorker, request: PanelRequest) -> Result<PanelReply> {
-        let before = self.session.snapshot().revision();
         let reply = self.session.panel(request);
-        let after = self.session.snapshot().revision();
-        if after != before {
-            self.durability.committed(after)?;
-        }
+        self.reconcile_immediate_commits()?;
         self.refresh(worker)?;
         Ok(reply)
     }
