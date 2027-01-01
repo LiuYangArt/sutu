@@ -5,21 +5,42 @@ pub const TILE_EDGE: u32 = 256;
 pub(crate) const TILE_BYTES: usize = TILE_EDGE as usize * TILE_EDGE as usize * 4;
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(crate) struct TileCoord(pub u32, pub u32);
+pub struct TileCoord(pub u32, pub u32);
 
 impl TileCoord {
-    pub(crate) fn at(x: u32, y: u32) -> Self {
+    pub fn at(x: u32, y: u32) -> Self {
         Self(x / TILE_EDGE, y / TILE_EDGE)
     }
 
-    pub(crate) fn valid(self, size: CanvasSize) -> bool {
+    pub fn valid(self, size: CanvasSize) -> bool {
         self.0 < size.width().div_ceil(TILE_EDGE) && self.1 < size.height().div_ceil(TILE_EDGE)
     }
 }
 
-pub(crate) type Tile = Arc<[u8]>;
-pub(crate) type TileMap = BTreeMap<TileCoord, Tile>;
-pub(crate) type ChangedTiles = BTreeMap<TileCoord, Vec<u8>>;
+/// The transaction engine publishes immutable tile values, not renderer resources itself.
+/// Device-owned tiles cannot survive a device loss without an independent recovery source.
+pub trait TileData: Clone + std::fmt::Debug + PartialEq {
+    const DEVICE_OWNED: bool;
+    fn valid_for(&self, coord: TileCoord) -> bool;
+    fn compatible_with(&self, other: &Self) -> bool;
+    fn is_empty(&self) -> bool;
+}
+
+pub type CpuTile = Arc<[u8]>;
+impl TileData for CpuTile {
+    const DEVICE_OWNED: bool = false;
+    fn valid_for(&self, _coord: TileCoord) -> bool {
+        self.len() == TILE_BYTES
+    }
+    fn compatible_with(&self, _other: &Self) -> bool {
+        true
+    }
+    fn is_empty(&self) -> bool {
+        self.iter().all(|&byte| byte == 0)
+    }
+}
+pub(crate) type TileMap<T = CpuTile> = BTreeMap<TileCoord, T>;
+pub(crate) type ChangedTiles<T = CpuTile> = BTreeMap<TileCoord, T>;
 
 pub(crate) fn offset(x: u32, y: u32) -> usize {
     ((y % TILE_EDGE) * TILE_EDGE + x % TILE_EDGE) as usize * 4
@@ -27,14 +48,14 @@ pub(crate) fn offset(x: u32, y: u32) -> usize {
 
 /// An immutable committed document root. The initial slice has one raster layer.
 #[derive(Clone, Debug)]
-pub struct Snapshot {
+pub struct Snapshot<T: TileData = CpuTile> {
     pub(crate) document: u64,
     pub(crate) revision: u64,
     pub(crate) size: CanvasSize,
-    pub(crate) tiles: Arc<TileMap>,
+    pub(crate) tiles: Arc<TileMap<T>>,
 }
 
-impl Snapshot {
+impl<T: TileData> Snapshot<T> {
     pub(crate) fn empty(document: u64, size: CanvasSize) -> Self {
         Self {
             document,
@@ -44,6 +65,28 @@ impl Snapshot {
         }
     }
 
+    pub fn tile(&self, coord: TileCoord) -> Option<&T> {
+        self.tiles.get(&coord)
+    }
+
+    pub fn document(&self) -> u64 {
+        self.document
+    }
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+    pub fn size(&self) -> CanvasSize {
+        self.size
+    }
+    pub fn tile_count(&self) -> usize {
+        self.tiles.len()
+    }
+    pub fn tiles(&self) -> impl Iterator<Item = (TileCoord, &T)> {
+        self.tiles.iter().map(|(&coord, tile)| (coord, tile))
+    }
+}
+
+impl Snapshot<CpuTile> {
     /// Load a new session from a bounded, already decoded RGBA8 image.
     pub fn from_rgba8(
         document: u64,
@@ -90,22 +133,6 @@ impl Snapshot {
         })
     }
 
-    pub fn document(&self) -> u64 {
-        self.document
-    }
-
-    pub fn revision(&self) -> u64 {
-        self.revision
-    }
-
-    pub fn size(&self) -> CanvasSize {
-        self.size
-    }
-
-    pub fn tile_count(&self) -> usize {
-        self.tiles.len()
-    }
-
     pub fn pixel(&self, x: u32, y: u32) -> Result<[u8; 4], EngineError> {
         if !self.size.contains(x, y) {
             return Err(EngineError::OutOfBounds);
@@ -139,21 +166,31 @@ impl Snapshot {
         }
         Ok(out)
     }
+}
 
+impl<T: TileData> Snapshot<T> {
     pub(crate) fn apply(
         &self,
-        changed: ChangedTiles,
+        changed: ChangedTiles<T>,
         max_tiles: usize,
-    ) -> Result<Arc<TileMap>, EngineError> {
+    ) -> Result<Arc<TileMap<T>>, EngineError> {
         let mut tiles = self.tiles.as_ref().clone();
-        for (coord, bytes) in changed {
-            if !coord.valid(self.size) || bytes.len() != TILE_BYTES {
+        let mut first = self.tiles.values().next().cloned();
+        for (coord, tile) in changed {
+            if !coord.valid(self.size) || !tile.valid_for(coord) {
                 return Err(EngineError::InvalidCandidate);
             }
-            if bytes.iter().all(|&b| b == 0) {
+            if let Some(root_tile) = &first {
+                if !root_tile.compatible_with(&tile) {
+                    return Err(EngineError::InvalidCandidate);
+                }
+            } else if !tile.is_empty() {
+                first = Some(tile.clone());
+            }
+            if tile.is_empty() {
                 tiles.remove(&coord);
             } else {
-                tiles.insert(coord, Arc::from(bytes));
+                tiles.insert(coord, tile);
             }
         }
         if tiles.len() > max_tiles {

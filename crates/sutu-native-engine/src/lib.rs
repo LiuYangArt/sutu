@@ -7,6 +7,6 @@ mod schema;
 mod tile;
 
 pub use engine::{Complete, Engine, Job, RequestState, SaveResult, Ticket};
-pub use paint::{rasterize_cpu, Candidate};
+pub use paint::{for_each_stamp, rasterize_cpu, Candidate};
 pub use schema::{CanvasSize, EngineError, Limits, Point, RequestId, Source, Stroke};
-pub use tile::{Snapshot, TILE_EDGE};
+pub use tile::{CpuTile, Snapshot, TileCoord, TileData, TILE_EDGE};

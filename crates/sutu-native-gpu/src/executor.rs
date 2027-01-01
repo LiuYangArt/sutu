@@ -1,6 +1,9 @@
 use std::{
     future::Future,
-    sync::Arc,
+    sync::{
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        Arc,
+    },
     task::{Context, Poll, Wake, Waker},
     thread,
     time::Duration,
@@ -9,7 +12,7 @@ use wgpu::util::DeviceExt;
 
 pub(crate) const EDGE: u32 = 256;
 pub(crate) const TILE_BYTES: u64 = EDGE as u64 * EDGE as u64 * 8;
-const MAX_STAMPS_PER_TILE: usize = 2048;
+pub(crate) const MAX_STAMPS_PER_TILE: usize = 2048;
 const TIMEOUT: Duration = Duration::from_secs(30);
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -65,6 +68,24 @@ pub(crate) struct Tile {
     texture: wgpu::Texture,
     origin: [u32; 2],
     device: Arc<()>,
+    lost: Arc<AtomicBool>,
+    resident_tiles: Arc<AtomicUsize>,
+}
+impl Drop for Tile {
+    fn drop(&mut self) {
+        self.resident_tiles.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+impl Tile {
+    pub(crate) fn origin(&self) -> [u32; 2] {
+        self.origin
+    }
+    pub(crate) fn same_device(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.device, &other.device)
+    }
+    pub(crate) fn live(&self) -> bool {
+        !self.lost.load(Ordering::Acquire)
+    }
 }
 pub(crate) struct PendingTile {
     tile: Tile,
@@ -75,11 +96,20 @@ pub(crate) struct Executor {
     queue: wgpu::Queue,
     pipeline: wgpu::ComputePipeline,
     identity: Arc<()>,
+    lost: Arc<AtomicBool>,
+    resident_tiles: Arc<AtomicUsize>,
+    max_resident_tiles: usize,
     pub info: wgpu::AdapterInfo,
 }
 
 impl Executor {
     pub fn new() -> Result<Self> {
+        Self::with_budget(128)
+    }
+    pub fn with_budget(max_resident_tiles: usize) -> Result<Self> {
+        if max_resident_tiles == 0 {
+            return Err("resident tile budget is zero".into());
+        }
         let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
         desc.backends = wgpu::Backends::DX12;
         let instance = wgpu::Instance::new(desc);
@@ -97,6 +127,11 @@ impl Executor {
             label: Some("Sutu native GPU"),
             ..Default::default()
         }))?;
+        let lost = Arc::new(AtomicBool::new(false));
+        let event = lost.clone();
+        device.set_device_lost_callback(move |_, _| {
+            event.store(true, Ordering::Release);
+        });
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("ordered tile stamp"),
@@ -118,13 +153,42 @@ impl Executor {
             queue,
             pipeline,
             identity: Arc::new(()),
+            lost,
+            resident_tiles: Arc::new(AtomicUsize::new(0)),
+            max_resident_tiles,
             info,
         })
     }
 
+    pub fn is_lost(&self) -> bool {
+        self.lost.load(Ordering::Acquire)
+    }
+    pub fn available_tiles(&self) -> usize {
+        self.max_resident_tiles
+            .saturating_sub(self.resident_tiles.load(Ordering::Acquire))
+    }
     pub fn blank(&self, origin: [u32; 2]) -> Result<Tile> {
+        if self.is_lost() {
+            return Err("GPU device lost".into());
+        }
         if origin.into_iter().any(|v| v % EDGE != 0 || v >= 15000) {
             return Err("invalid tile origin".into());
+        }
+        // compare_exchange keeps the declared Rust minimum; try_update is newer.
+        let mut current = self.resident_tiles.load(Ordering::Acquire);
+        loop {
+            if current >= self.max_resident_tiles {
+                return Err("resident GPU tile budget exceeded".into());
+            }
+            match self.resident_tiles.compare_exchange_weak(
+                current,
+                current + 1,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => break,
+                Err(next) => current = next,
+            }
         }
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Sutu immutable tile"),
@@ -142,19 +206,27 @@ impl Executor {
             texture,
             origin,
             device: self.identity.clone(),
+            lost: self.lost.clone(),
+            resident_tiles: self.resident_tiles.clone(),
         })
     }
 
     fn owns(&self, tile: &Tile) -> Result<()> {
-        if !Arc::ptr_eq(&tile.device, &self.identity) {
+        if self.is_lost() || !tile.live() || !Arc::ptr_eq(&tile.device, &self.identity) {
             return Err("stale or foreign GPU device".into());
         }
         Ok(())
     }
 
     // On an executor worker, not the UI/input thread. No pixel mapping on this path.
-    pub fn paint(&self, base: &Tile, stamps: &[Stamp]) -> Result<PendingTile> {
+    pub fn paint(&self, base: &Tile, stamps: &[Stamp], size: [u32; 2]) -> Result<PendingTile> {
         self.owns(base)?;
+        if size.into_iter().any(|v| v == 0 || v > 15000)
+            || base.origin[0] >= size[0]
+            || base.origin[1] >= size[1]
+        {
+            return Err("invalid canvas extent".into());
+        }
         if stamps.is_empty()
             || stamps.len() > MAX_STAMPS_PER_TILE
             || stamps.iter().any(|s| !s.valid())
@@ -166,10 +238,19 @@ impl Executor {
         for stamp in stamps {
             stamp.append_bytes(&mut stamp_bytes);
         }
-        let params: Vec<u8> = [base.origin[0], base.origin[1], stamps.len() as u32, 0]
-            .into_iter()
-            .flat_map(u32::to_le_bytes)
-            .collect();
+        let params: Vec<u8> = [
+            base.origin[0],
+            base.origin[1],
+            stamps.len() as u32,
+            0,
+            size[0],
+            size[1],
+            0,
+            0,
+        ]
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .collect();
         let input = self
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -226,6 +307,7 @@ impl Executor {
     pub fn finish(&self, pending: PendingTile) -> Result<Tile> {
         self.owns(&pending.tile)?;
         self.wait(pending.submission)?;
+        self.owns(&pending.tile)?;
         Ok(pending.tile)
     }
 

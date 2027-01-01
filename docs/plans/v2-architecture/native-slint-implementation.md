@@ -63,3 +63,21 @@
 - 真实 RTX 5090 / DX12：跨 2×2 tile 的 24 个固定 stamp 与第二笔对照，RGBA16F 对独立 CPU premultiplied 参考共比对 2,097,152 个通道值，覆盖 6,827 像素，最大绝对误差 0.00065917（预设阈值 0.001），旧 base 不变、两笔一致，超 2048/空列表拒绝。本测试不是实体数位板或真实 Present，也未测高负载 P95/P99。证据 `artifacts/v2/native-slint/gpu-tile-proof-20270101-055408/{hardware.txt,build-audit.json,gpu-features.txt}`。复验 `cargo run --offline --locked -p sutu-native-host --features gpu-runtime -- --gpu-tile-probe`。
 - 默认 workspace 58 项通过，GPU crate 和 host 各严格 Clippy 通过；`native-build-audit.mjs --gpu --panel` 通过依赖边界，但共享 target 累计 3238.9 MiB > 2048 MiB 软阈值；含调试/Clippy/Slint/笔刷/首次 GPU 失败与重编缓存，锁 165 包并非实际默认编译量，无 release 数据。新 GitHub-hosted Windows cost workflow 用独立临时 target（不在用户电脑产生第二套 target）测同 profile 的 core/GPU host release 字节、冷/热 build、Cargo timings、feature graph、cache 大小，以及独立 Slint panel 原型 release；不是最终安装包。此项 CI 结果待确认，不抬高预算或清已有缓存。此前 panel CI 仅 audit 因缺 autocfg 冷缓存失败，f9bc2a9e 修复按锁预热完整默认树，Windows panel 53096283472 已通过。
 - 下一步：复用 CPU 引擎的 ticket、device generation 与版本校验，使 GPU tile handle 成为 GPU 文档根的权威引用（保留 CPU 测试/降级参考），接入 stamp planner 和有界工作队列，确保全笔发布不发生部分可见、失败候选不污染历史；随后验证撤销/重做与实际显示，不在 UI 线程 wait/readback。
+## 第六轮 · GPU 文档根与事务（Windows RTX 5090）
+
+- `Engine<TileData>` 泛化不可变 tile 内容，原 CPU 入口不变，GPU 文档用 `Arc` GPU handle 作根引用；共享同一 request ticket、版本、设备代次、队列、历史、保存屏障与失败规则，不复制 sequencer。拒绝不同 GPU 设备的混合根、错位 tile、过期结果；GPU device lost owner event 冻结文档写入、撤销重做、未完成/已就绪保存，待独立恢复。CPU 参考行为保持。
+- GPU 计划复用 CPU 的逐点整数轨迹（不合并不同采样），按原顺序分 tile，剪裁画布边界，提前拒绝超 work、tile、stamp 和逻辑 resident handle 预算；单 tile 0.5 MiB，默认 128 句柄即 64 MiB 的逻辑计数，包含在途、根和历史共享句柄，非驱动实际显存预算。每个 tile 候选 fence 完成后作为整笔结果送给原 sequencer，禁止部分发布；没有热路径 map/readback。当前朴素 kernel 每 stamp 扫 tile，长负载故意保守失败，后续需分桶与 32F 长笔触精算；不能承诺吞吐。
+- `cargo run --offline --locked -p sutu-native-host --features gpu-runtime -- --gpu-document-probe` 真硬件通过：520×260 非对齐画布，共 540800 RGBA8 字节，与 CPU 不透明笔触逐字节一致；旧根不变、乱序重算、保存屏障、撤销/重做、零压无历史、过预算不分配/发布、resident 句柄预算释放、注入 device-loss 后拒绝写入。上一轮 2,097,152 通道浮点误差复验也通过。默认 workspace 61 项测试通过，三项新增设备 tile 契约跨平台回归；core/GPU/host strict Clippy 与构建 audit 通过。证据 `artifacts/v2/native-slint/gpu-document-proof-20270101-060506/`。实际 pen、Present、驱动真实重置，以及 GPU 生产 host 输入显示、持久化恢复尚未测。
+- 可证明零压力/零 alpha 无改动不会进入历史；非空但最终像素不变时 GPU handle identity 不能判等，需 GPU dirty metadata 机制而不是热路径读回像素。此项是后续生产行为一致性门禁。当前 save barrier 只保存 GPU 不可变根引用，未写正式 .sutu/PSD 文件，不允许 GPU-only lost 内容覆盖用户文件。
+
+### 可重复构建成本基线（569ddec0）
+
+[GitHub Hosted Windows CI 53097207830](https://github.com/LiuYangArt/sutu/actions/runs/53097207830) 通过并成功上传 feature graph、Cargo timings、summary。实际锁定同一 job rustc/cargo 1.101.0、x86_64-pc-windows-msvc，host core/GPU 用根相同 release profile、panel 使用独立 release profile。冷耗时指独立空 compilation target，registry 可预热：
+
+| 诊断原型 | Release exe | 冷构建 | 热构建 | 独立 release target 缓存 |
+|---|---:|---:|---:|---:|
+| CPU host | 468,992 B (0.45 MiB) | 17.07 s | 0.105 s | 101.84 MiB |
+| GPU host（DX12） | 4,434,944 B (4.23 MiB) | 84.65 s | 0.166 s | 334.13 MiB |
+| Slint panel 软件路径 | 5,848,064 B (5.58 MiB) | 150.22 s | 1.679 s | 1067.60 MiB |
+
+数据存档 [native-gpu-build-cost-baseline.json](native-gpu-build-cost-baseline.json)。这是原型的可执行文件（不是安装包、最终产品或进程内存）；Windows 实际 UI native-window 特性未启用。默认 core 无 wgpu；面板不链接 engine/host。用户本机累计 target 3359.3 MiB，超软阈值但与干净 release 结果并非同一指标。首次成本已可复验，后续成本 workflow 手动在依赖/特性发生显著变化时运行，常规 CI Windows 显式检查 GPU 与审计，不重复所有 release 测量，不清用户本机缓存。

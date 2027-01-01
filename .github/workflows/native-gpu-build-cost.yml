@@ -1,15 +1,6 @@
 name: Native GPU build cost
 
 on:
-  push:
-    branches: ["v2/native-slint"]
-    paths:
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "crates/sutu-native-gpu/**"
-      - "crates/sutu-native-host/**"
-      - "scripts/v2/native-gpu-build-cost.ps1"
-      - ".github/workflows/native-gpu-build-cost.yml"
   workflow_dispatch:
 
 permissions:

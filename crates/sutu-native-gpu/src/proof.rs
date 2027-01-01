@@ -46,8 +46,8 @@ pub fn run_gpu_tile_probe() -> Result<(), Box<dyn std::error::Error>> {
     let mut compared = 0usize;
     for origin in [[0, 0], [256, 0], [0, 256], [256, 256]] {
         let base = gpu.blank(origin)?;
-        let first = gpu.finish(gpu.paint(&base, &trajectory)?)?;
-        let next = gpu.finish(gpu.paint(&first, &second)?)?;
+        let first = gpu.finish(gpu.paint(&base, &trajectory, [512, 512])?)?;
+        let next = gpu.finish(gpu.paint(&first, &second, [512, 512])?)?;
         let base_bytes = gpu.readback_for_validation(&base)?;
         if base_bytes.iter().any(|v| *v != 0) {
             return Err("immutable blank base changed".into());
@@ -86,7 +86,11 @@ pub fn run_gpu_tile_probe() -> Result<(), Box<dyn std::error::Error>> {
         return Err("empty trajectory".into());
     }
     let blank = gpu.blank([0, 0])?;
-    if gpu.paint(&blank, &[]).is_ok() || gpu.paint(&blank, &vec![trajectory[0]; 2049]).is_ok() {
+    if gpu.paint(&blank, &[], [512, 512]).is_ok()
+        || gpu
+            .paint(&blank, &vec![trajectory[0]; 2049], [512, 512])
+            .is_ok()
+    {
         return Err("stamp budget was not enforced".into());
     }
     println!(

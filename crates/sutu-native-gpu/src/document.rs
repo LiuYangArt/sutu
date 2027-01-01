@@ -1,0 +1,344 @@
+use crate::executor::{Executor, Stamp, Tile, EDGE, MAX_STAMPS_PER_TILE, TILE_BYTES};
+use half::f16;
+use std::{collections::BTreeMap, fmt, sync::Arc};
+use sutu_native_engine::{
+    for_each_stamp, rasterize_cpu, Candidate, CanvasSize, Complete, Engine, EngineError, Job,
+    Limits, Point, SaveResult, Snapshot, Source, Stroke, TileCoord, TileData,
+};
+
+/// Immutable GPU tile reference. Equality is handle identity, not a pixel readback.
+/// Empty zero-pressure/zero-alpha plans can be rejected without GPU work.
+#[derive(Clone)]
+struct GpuTile(Arc<Tile>);
+impl fmt::Debug for GpuTile {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("GpuTile").field(&self.0.origin()).finish()
+    }
+}
+impl PartialEq for GpuTile {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+impl TileData for GpuTile {
+    const DEVICE_OWNED: bool = true;
+    fn valid_for(&self, coord: TileCoord) -> bool {
+        self.0.live() && self.0.origin() == [coord.0 * EDGE, coord.1 * EDGE]
+    }
+    fn compatible_with(&self, other: &Self) -> bool {
+        self.0.same_device(&other.0)
+    }
+    // The planner excludes zero-coverage tiles. Content-identical nonempty writes
+    // still need GPU-side dirty metadata before exact no-op history equivalence.
+    fn is_empty(&self) -> bool {
+        false
+    }
+}
+
+type Plan = BTreeMap<TileCoord, Vec<Stamp>>;
+fn plan(job: &Job<GpuTile>) -> Result<Plan, EngineError> {
+    let stroke = job.stroke();
+    let size = job.snapshot().size();
+    let limits = job.limits();
+    let color = stroke.color.map(|v| f32::from(v) / 255.0);
+    let mut result = Plan::new();
+    let mut work = 0u64;
+    for_each_stamp(job, |x, y, pressure| {
+        work = work.checked_add(1).ok_or(EngineError::BudgetExceeded)?;
+        if work > limits.max_raster_work {
+            return Err(EngineError::BudgetExceeded);
+        }
+        if pressure == 0 || stroke.color[3] == 0 {
+            return Ok(());
+        }
+        let r = i64::from(u32::from(stroke.diameter) * u32::from(pressure) / 65535 / 2);
+        let (x, y) = (i64::from(x), i64::from(y));
+        let tile_edge = i64::from(EDGE);
+        let lo_x = (x - r).max(0);
+        let hi_x = (x + r).min(i64::from(size.width()) - 1);
+        let lo_y = (y - r).max(0);
+        let hi_y = (y + r).min(i64::from(size.height()) - 1);
+        for ty in lo_y / tile_edge..=hi_y / tile_edge {
+            for tx in lo_x / tile_edge..=hi_x / tile_edge {
+                let closest_x = x.clamp(
+                    (tx * tile_edge).max(lo_x),
+                    ((tx + 1) * tile_edge - 1).min(hi_x),
+                );
+                let closest_y = y.clamp(
+                    (ty * tile_edge).max(lo_y),
+                    ((ty + 1) * tile_edge - 1).min(hi_y),
+                );
+                if (x - closest_x).pow(2) + (y - closest_y).pow(2) > r * r {
+                    continue;
+                }
+                let coord = TileCoord(tx as u32, ty as u32);
+                if result.len() >= limits.max_changed_tiles && !result.contains_key(&coord) {
+                    return Err(EngineError::BudgetExceeded);
+                }
+                // The current simple kernel scans all 256x256 pixels for each stamp;
+                // reject excessive work before any GPU allocation instead of stalling.
+                work = work
+                    .checked_add(u64::from(EDGE) * u64::from(EDGE))
+                    .ok_or(EngineError::BudgetExceeded)?;
+                if work > limits.max_raster_work {
+                    return Err(EngineError::BudgetExceeded);
+                }
+                let bin = result.entry(coord).or_default();
+                if bin.len() >= MAX_STAMPS_PER_TILE {
+                    return Err(EngineError::BudgetExceeded);
+                }
+                bin.push(Stamp {
+                    center: [x as f32, y as f32],
+                    radius: r as f32,
+                    opacity: 1.0,
+                    color,
+                });
+            }
+        }
+        Ok(())
+    })?;
+    Ok(result)
+}
+
+/// Execution belongs on a worker. Every tile fences before the candidate crosses
+/// the sequencer; no staging read or partial publication is part of this path.
+fn execute(gpu: &Executor, job: &Job<GpuTile>) -> Result<Candidate<GpuTile>, EngineError> {
+    if gpu.is_lost() {
+        return Err(EngineError::DeviceLost);
+    }
+    let plan = plan(job)?;
+    let missing = plan
+        .keys()
+        .filter(|&coord| job.snapshot().tile(*coord).is_none())
+        .count();
+    if job.snapshot().tile_count().saturating_add(missing) > job.limits().max_tiles
+        || plan.len().saturating_add(usize::from(missing != 0)) > gpu.available_tiles()
+    {
+        return Err(EngineError::BudgetExceeded);
+    }
+    let size = [
+        job.snapshot().size().width(),
+        job.snapshot().size().height(),
+    ];
+    let fail = |_| {
+        if gpu.is_lost() {
+            EngineError::DeviceLost
+        } else {
+            EngineError::InvalidCandidate
+        }
+    };
+    let mut changed = BTreeMap::new();
+    for (coord, stamps) in plan {
+        let blank;
+        let base = match job.snapshot().tile(coord) {
+            Some(tile) => tile.0.as_ref(),
+            None => {
+                blank = gpu.blank([coord.0 * EDGE, coord.1 * EDGE]).map_err(fail)?;
+                &blank
+            }
+        };
+        let pending = gpu.paint(base, &stamps, size).map_err(fail)?;
+        let tile = gpu.finish(pending).map_err(fail)?;
+        changed.insert(coord, GpuTile(Arc::new(tile)));
+    }
+    Ok(job.candidate(changed))
+}
+
+fn cold_rgba8(
+    gpu: &Executor,
+    snapshot: &Snapshot<GpuTile>,
+) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let size = snapshot.size();
+    let len = (size.width() as usize)
+        .checked_mul(size.height() as usize)
+        .and_then(|v| v.checked_mul(4))
+        .filter(|&len| len <= 16 * 1024 * 1024)
+        .ok_or(EngineError::BudgetExceeded)?;
+    let mut rgba = vec![0; len];
+    for (coord, tile) in snapshot.tiles() {
+        let data = gpu.readback_for_validation(&tile.0)?;
+        for y in 0..EDGE {
+            for x in 0..EDGE {
+                let global = [coord.0 * EDGE + x, coord.1 * EDGE + y];
+                let i = ((y * EDGE + x) * 4) as usize;
+                let px: [f32; 4] = std::array::from_fn(|k| f16::from_bits(data[i + k]).to_f32());
+                if !size.contains(global[0], global[1]) {
+                    if px != [0.0; 4] {
+                        return Err("out-of-canvas GPU color".into());
+                    }
+                    continue;
+                }
+                let p = ((global[1] * size.width() + global[0]) * 4) as usize;
+                let a = px[3];
+                for k in 0..3 {
+                    rgba[p + k] = if a > 0.0 {
+                        (px[k] / a * 255.0).round().clamp(0.0, 255.0) as u8
+                    } else {
+                        0
+                    };
+                }
+                rgba[p + 3] = (a * 255.0).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+    Ok(rgba)
+}
+
+fn stroke(color: [u8; 4], path: &[(u32, u32, u16)]) -> Stroke {
+    Stroke {
+        color,
+        diameter: 16,
+        points: path
+            .iter()
+            .map(|&(x, y, pressure)| Point { x, y, pressure })
+            .collect(),
+    }
+}
+fn publish(gpu: &Executor, engine: &mut Engine<GpuTile>, id: u64) -> Result<Complete, EngineError> {
+    let job = engine.job(id)?;
+    let candidate = execute(gpu, &job);
+    if matches!(candidate, Err(EngineError::DeviceLost)) {
+        engine.device_lost()?;
+        return Ok(Complete::Failed(EngineError::DeviceLost));
+    }
+    Ok(engine.complete(job.ticket(), candidate))
+}
+fn require(check: bool, what: &str) -> Result<(), Box<dyn std::error::Error>> {
+    if check {
+        Ok(())
+    } else {
+        Err(what.to_string().into())
+    }
+}
+
+pub fn run_gpu_document_probe() -> Result<(), Box<dyn std::error::Error>> {
+    let gpu = Executor::new()?;
+    let size = CanvasSize::new(520, 260)?;
+    let mut e = Engine::<GpuTile>::new_with_tiles(7, size, Limits::default());
+    let mut cpu = Engine::new(7, size, Limits::default());
+    let a = stroke(
+        [255, 0, 0, 255],
+        &[(244, 250, u16::MAX), (272, 259, u16::MAX), (259, 257, 0)],
+    );
+    let b = stroke(
+        [0, 0, 255, 255],
+        &[(250, 250, u16::MAX), (266, 259, u16::MAX)],
+    );
+    let empty = e.snapshot();
+    e.submit(1, 0, Source::Human, a.clone())?;
+    e.request_save(20)?;
+    e.submit(2, 0, Source::Human, b.clone())?;
+    let old = e.job(2)?;
+    let old_result = execute(&gpu, &old)?;
+    require(
+        e.complete(old.ticket(), Ok(old_result)) == Complete::Recompute,
+        "out of order GPU result published",
+    )?;
+    require(e.snapshot().revision() == 0, "partial GPU publication")?;
+    require(
+        publish(&gpu, &mut e, 1)? == Complete::Published(1),
+        "first GPU stroke failed",
+    )?;
+    let SaveResult::Ready(saved) = e.release_save(20)? else {
+        return Err("save barrier not ready".into());
+    };
+    require(saved.revision() == 1, "wrong save revision")?;
+    let first = cold_rgba8(&gpu, &saved)?;
+    require(
+        publish(&gpu, &mut e, 2)? == Complete::Published(2),
+        "second GPU stroke failed",
+    )?;
+    let final_bytes = cold_rgba8(&gpu, &e.snapshot())?;
+    for (i, value) in [a, b].into_iter().enumerate() {
+        cpu.submit((i + 1) as u64, i as u64, Source::Human, value)?;
+        let job = cpu.job((i + 1) as u64)?;
+        require(
+            cpu.complete(job.ticket(), rasterize_cpu(&job)) == Complete::Published((i + 1) as u64),
+            "CPU reference failed",
+        )?;
+    }
+    require(
+        final_bytes == cpu.snapshot().rgba8(final_bytes.len())?,
+        "GPU opaque reference differs",
+    )?;
+    require(
+        cold_rgba8(&gpu, &empty)?.iter().all(|&v| v == 0),
+        "empty root mutated",
+    )?;
+    e.undo()?;
+    require(
+        cold_rgba8(&gpu, &e.snapshot())? == first,
+        "GPU undo mismatch",
+    )?;
+    e.redo()?;
+    require(
+        cold_rgba8(&gpu, &e.snapshot())? == final_bytes,
+        "GPU redo mismatch",
+    )?;
+    let rev = e.snapshot().revision();
+    e.submit(
+        3,
+        rev,
+        Source::Human,
+        stroke([255, 255, 255, 255], &[(250, 250, 0)]),
+    )?;
+    require(
+        publish(&gpu, &mut e, 3)? == Complete::NoChange(rev),
+        "zero-pressure created GPU history",
+    )?;
+    e.request_save(21)?;
+    e.device_lost()?; // Inject owner event; not a real driver reset.
+    require(
+        e.requires_recovery() && e.undo() == Err(EngineError::DeviceLost),
+        "device-owned edits not frozen",
+    )?;
+    require(
+        matches!(
+            e.save_state(21),
+            Some(SaveResult::Failed(EngineError::DeviceLost))
+        ),
+        "GPU save exposed after loss",
+    )?;
+
+    let mut limited = Engine::<GpuTile>::new_with_tiles(
+        9,
+        size,
+        Limits {
+            max_changed_tiles: 1,
+            ..Limits::default()
+        },
+    );
+    let before = gpu.available_tiles();
+    limited.submit(
+        1,
+        0,
+        Source::Human,
+        stroke(
+            [255, 0, 0, 255],
+            &[(250, 250, u16::MAX), (266, 259, u16::MAX)],
+        ),
+    )?;
+    require(
+        publish(&gpu, &mut limited, 1)? == Complete::Failed(EngineError::BudgetExceeded),
+        "oversize tile plan published",
+    )?;
+    require(
+        limited.snapshot().revision() == 0 && gpu.available_tiles() == before,
+        "failed plan allocated or published",
+    )?;
+    let small = Executor::with_budget(2)?;
+    let one = small.blank([0, 0])?;
+    let two = small.blank([256, 0])?;
+    require(
+        small.available_tiles() == 0 && small.blank([0, 256]).is_err(),
+        "resident budget not enforced",
+    )?;
+    drop(one);
+    require(
+        small.blank([0, 256]).is_ok(),
+        "released GPU handle did not return permit",
+    )?;
+    drop(two);
+    println!("PASS GPU document adapter={:?} opaque_exact_bytes={} snapshot/undo/redo/order/save/zero-pressure; device_loss=injected; logical_tile_bytes={TILE_BYTES}; physical_pen=false present=false",gpu.info.name,final_bytes.len());
+    Ok(())
+}

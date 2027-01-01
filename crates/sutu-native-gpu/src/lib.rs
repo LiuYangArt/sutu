@@ -6,3 +6,7 @@ mod executor;
 mod proof;
 #[cfg(all(windows, feature = "runtime"))]
 pub use proof::run_gpu_tile_probe;
+#[cfg(all(windows, feature = "runtime"))]
+mod document;
+#[cfg(all(windows, feature = "runtime"))]
+pub use document::run_gpu_document_probe;

@@ -1,13 +1,14 @@
-use crate::tile::{offset, ChangedTiles, TileCoord, TILE_BYTES};
+use crate::tile::{offset, ChangedTiles, CpuTile, TileCoord, TileData, TILE_BYTES};
 use crate::{EngineError, Job, Ticket};
+use std::{collections::BTreeMap, sync::Arc};
 
 /// A candidate result has no write access to the committed document.
-pub struct Candidate {
+pub struct Candidate<T: TileData = CpuTile> {
     pub(crate) ticket: Ticket,
-    pub(crate) changed: ChangedTiles,
+    pub(crate) changed: ChangedTiles<T>,
 }
 
-impl Candidate {
+impl<T: TileData> Candidate<T> {
     pub fn changed_tile_count(&self) -> usize {
         self.changed.len()
     }
@@ -32,12 +33,12 @@ fn over(dst: [u8; 4], src: [u8; 4]) -> [u8; 4] {
 }
 
 pub fn rasterize_cpu(job: &Job) -> Result<Candidate, EngineError> {
-    let mut changed = ChangedTiles::new();
+    let mut changed: BTreeMap<TileCoord, Vec<u8>> = BTreeMap::new();
     let mut work = 0u64;
     let stroke = job.stroke();
     let size = job.snapshot().size();
     let limits = job.limits();
-    let mut stamp = |x: u32, y: u32, pressure: u16| -> Result<(), EngineError> {
+    let stamp = |x: u32, y: u32, pressure: u16| -> Result<(), EngineError> {
         work = work.checked_add(1).ok_or(EngineError::BudgetExceeded)?;
         if work > limits.max_raster_work {
             return Err(EngineError::BudgetExceeded);
@@ -86,7 +87,23 @@ pub fn rasterize_cpu(job: &Job) -> Result<Candidate, EngineError> {
         }
         Ok(())
     };
-    let first = stroke.points[0];
+    for_each_stamp(job, stamp)?;
+    Ok(Candidate {
+        ticket: job.ticket(),
+        changed: changed
+            .into_iter()
+            .map(|(coord, bytes)| (coord, Arc::from(bytes)))
+            .collect(),
+    })
+}
+
+/// Traverse the same ordered, uncoalesced integer trajectory for CPU and GPU.
+pub fn for_each_stamp<T: TileData>(
+    job: &Job<T>,
+    mut stamp: impl FnMut(u32, u32, u16) -> Result<(), EngineError>,
+) -> Result<(), EngineError> {
+    let stroke = job.stroke();
+    let first = *stroke.points.first().ok_or(EngineError::InvalidStroke)?;
     stamp(first.x, first.y, first.pressure)?;
     for pair in stroke.points.windows(2) {
         let a = pair[0];
@@ -103,8 +120,5 @@ pub fn rasterize_cpu(job: &Job) -> Result<Candidate, EngineError> {
             stamp(x, y, pressure)?;
         }
     }
-    Ok(Candidate {
-        ticket: job.ticket(),
-        changed,
-    })
+    Ok(())
 }

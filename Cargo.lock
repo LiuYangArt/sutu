@@ -881,6 +881,7 @@ name = "sutu-native-gpu"
 version = "0.1.0"
 dependencies = [
  "half",
+ "sutu-native-engine",
  "wgpu",
 ]
 

@@ -1,4 +1,4 @@
-use crate::tile::TileMap;
+use crate::tile::{CpuTile, TileCoord, TileData, TileMap};
 use crate::{Candidate, CanvasSize, EngineError, Limits, RequestId, Snapshot, Source, Stroke};
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -14,22 +14,28 @@ pub struct Ticket {
 }
 
 #[derive(Clone, Debug)]
-pub struct Job {
+pub struct Job<T: TileData = CpuTile> {
     ticket: Ticket,
-    snapshot: Snapshot,
+    snapshot: Snapshot<T>,
     stroke: Arc<Stroke>,
     limits: Limits,
 }
 
-impl Job {
+impl<T: TileData> Job<T> {
     pub fn ticket(&self) -> Ticket {
         self.ticket
     }
-    pub fn snapshot(&self) -> &Snapshot {
+    pub fn snapshot(&self) -> &Snapshot<T> {
         &self.snapshot
     }
     pub fn stroke(&self) -> &Stroke {
         &self.stroke
+    }
+    pub fn candidate(&self, changed: BTreeMap<TileCoord, T>) -> Candidate<T> {
+        Candidate {
+            ticket: self.ticket,
+            changed,
+        }
     }
     pub fn limits(&self) -> Limits {
         self.limits
@@ -54,9 +60,9 @@ pub enum Complete {
 }
 
 #[derive(Clone, Debug)]
-pub enum SaveResult {
+pub enum SaveResult<T: TileData = CpuTile> {
     Waiting,
-    Ready(Snapshot),
+    Ready(Snapshot<T>),
     Failed(EngineError),
 }
 
@@ -76,22 +82,29 @@ enum Entry {
 
 /// Exactly one owner publishes immutable roots. Executers may complete out of
 /// order; a ticket based on a different root is never silently rebased.
-pub struct Engine {
-    current: Snapshot,
+pub struct Engine<T: TileData = CpuTile> {
+    current: Snapshot<T>,
     device: u64,
+    requires_recovery: bool,
     limits: Limits,
     queue: VecDeque<Entry>,
     requests: BTreeMap<RequestId, Request>,
-    saves: BTreeMap<RequestId, SaveResult>,
-    undo: VecDeque<Arc<TileMap>>,
-    redo: Vec<Arc<TileMap>>,
+    saves: BTreeMap<RequestId, SaveResult<T>>,
+    undo: VecDeque<Arc<TileMap<T>>>,
+    redo: Vec<Arc<TileMap<T>>>,
 }
 
-impl Engine {
+impl Engine<CpuTile> {
     pub fn new(document: u64, size: CanvasSize, limits: Limits) -> Self {
+        Self::new_with_tiles(document, size, limits)
+    }
+}
+impl<T: TileData> Engine<T> {
+    pub fn new_with_tiles(document: u64, size: CanvasSize, limits: Limits) -> Self {
         Self {
             current: Snapshot::empty(document, size),
             device: 0,
+            requires_recovery: false,
             limits,
             queue: VecDeque::new(),
             requests: BTreeMap::new(),
@@ -101,10 +114,20 @@ impl Engine {
         }
     }
 
-    pub fn snapshot(&self) -> Snapshot {
+    pub fn snapshot(&self) -> Snapshot<T> {
         self.current.clone()
     }
 
+    pub fn requires_recovery(&self) -> bool {
+        self.requires_recovery
+    }
+    fn ensure_live(&self) -> Result<(), EngineError> {
+        if self.requires_recovery {
+            Err(EngineError::DeviceLost)
+        } else {
+            Ok(())
+        }
+    }
     pub fn history_depth(&self) -> (usize, usize) {
         (self.undo.len(), self.redo.len())
     }
@@ -124,6 +147,7 @@ impl Engine {
         source: Source,
         stroke: Stroke,
     ) -> Result<RequestState, EngineError> {
+        self.ensure_live()?;
         if let Some(r) = self.requests.get(&id) {
             return if r.expected == expected && r.source == source && *r.stroke == stroke {
                 Ok(r.state)
@@ -156,7 +180,8 @@ impl Engine {
         Ok(RequestState::Pending)
     }
 
-    pub fn job(&self, id: RequestId) -> Result<Job, EngineError> {
+    pub fn job(&self, id: RequestId) -> Result<Job<T>, EngineError> {
+        self.ensure_live()?;
         let r = self
             .requests
             .get(&id)
@@ -175,8 +200,13 @@ impl Engine {
         })
     }
 
-    pub fn complete(&mut self, ticket: Ticket, result: Result<Candidate, EngineError>) -> Complete {
-        if ticket.document != self.current.document
+    pub fn complete(
+        &mut self,
+        ticket: Ticket,
+        result: Result<Candidate<T>, EngineError>,
+    ) -> Complete {
+        if self.requires_recovery
+            || ticket.document != self.current.document
             || ticket.device != self.device
             || self.request_state(ticket.request) != Some(RequestState::Pending)
         {
@@ -228,7 +258,7 @@ impl Engine {
         outcome
     }
 
-    fn push_undo(&mut self, tiles: Arc<TileMap>) {
+    fn push_undo(&mut self, tiles: Arc<TileMap<T>>) {
         if self.limits.max_history == 0 {
             return;
         }
@@ -239,6 +269,7 @@ impl Engine {
     }
 
     pub fn request_save(&mut self, id: RequestId) -> Result<(), EngineError> {
+        self.ensure_live()?;
         if self.saves.contains_key(&id) {
             return Ok(());
         }
@@ -253,11 +284,11 @@ impl Engine {
         Ok(())
     }
 
-    pub fn save_state(&self, id: RequestId) -> Option<&SaveResult> {
+    pub fn save_state(&self, id: RequestId) -> Option<&SaveResult<T>> {
         self.saves.get(&id)
     }
 
-    pub fn release_save(&mut self, id: RequestId) -> Result<SaveResult, EngineError> {
+    pub fn release_save(&mut self, id: RequestId) -> Result<SaveResult<T>, EngineError> {
         match self.saves.get(&id) {
             Some(SaveResult::Waiting) => Err(EngineError::Busy),
             Some(_) => self.saves.remove(&id).ok_or(EngineError::UnknownRequest),
@@ -285,6 +316,7 @@ impl Engine {
     }
 
     pub fn undo(&mut self) -> Result<(), EngineError> {
+        self.ensure_live()?;
         if let Some(i) = self.queue.iter().rposition(|e| matches!(e, Entry::Edit(_))) {
             let Some(Entry::Edit(id)) = self.queue.remove(i) else {
                 return Err(EngineError::UnknownRequest);
@@ -315,6 +347,7 @@ impl Engine {
     }
 
     pub fn redo(&mut self) -> Result<(), EngineError> {
+        self.ensure_live()?;
         if !self.queue.is_empty() {
             return Err(EngineError::Busy);
         }
@@ -337,6 +370,12 @@ impl Engine {
             .device
             .checked_add(1)
             .ok_or(EngineError::IdentityExhausted)?;
+        if T::DEVICE_OWNED {
+            self.requires_recovery = true;
+            for save in self.saves.values_mut() {
+                *save = SaveResult::Failed(EngineError::DeviceLost);
+            }
+        }
         self.fail_queued_saves(EngineError::DeviceLost);
         while let Some(entry) = self.queue.pop_front() {
             if let Entry::Edit(id) = entry {
