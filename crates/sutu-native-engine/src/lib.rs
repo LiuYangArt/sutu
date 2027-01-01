@@ -7,6 +7,8 @@ mod raster_edit;
 mod selection;
 pub use raster_edit::{plan_clear_rect, ClearTile, PixelRect, RasterEdit};
 pub use selection::{PixelSelection, PixelSelectionState};
+mod layer_blend;
+pub use layer_blend::{composite_layer_reference, LayerBlend};
 mod layer;
 pub use layer::{LayerEdit, LayerId, LayerInfo, LayerManifest, LayerTileKey};
 mod paint;
