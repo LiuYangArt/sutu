@@ -1,6 +1,6 @@
 use sutu_input::types::{InputPhaseV3 as Phase, InputSourceV3 as Backend, NativeTabletEventV3};
 use sutu_native_engine::{
-    brush::{BrushPhase, BrushRecipe, BrushSample, PaintStroke, RoundStroke},
+    brush::{BrushPhase, BrushRecipe, BrushSample, PaintStroke, RoundStroke, StrokeComposite},
     CanvasSize, EngineError, Point, Stroke,
 };
 use sutu_native_protocol::{RoundBrushEdit, RoundBrushState};
@@ -32,6 +32,7 @@ impl Brush {
             pressure_flow: s.pressure_flow,
             pressure_opacity: s.pressure_opacity,
             buildup: s.buildup,
+            transparent_erase: recipe.composite() == StrokeComposite::TransparentErase,
             smoothing_basic: recipe.basic_smoothing_scale().is_some(),
             smoothing_available,
             static_tip: recipe.static_tip().is_some(),
@@ -47,6 +48,18 @@ impl Brush {
         let Self::Round(recipe) = self else {
             return Err(EngineError::InvalidStroke);
         };
+        if let RoundBrushEdit::TransparentErase { enabled } = edit {
+            let next = if enabled {
+                StrokeComposite::TransparentErase
+            } else {
+                StrokeComposite::Paint
+            };
+            if recipe.composite() == next {
+                return Ok(false);
+            }
+            *recipe = recipe.clone().with_composite(next);
+            return Ok(true);
+        }
         if let RoundBrushEdit::BasicSmoothing { enabled } = edit {
             if enabled && !smoothing_available {
                 return Err(EngineError::InvalidStroke);
@@ -76,7 +89,9 @@ impl Brush {
             RoundBrushEdit::PressureFlow { enabled } => settings.pressure_flow = enabled,
             RoundBrushEdit::PressureOpacity { enabled } => settings.pressure_opacity = enabled,
             RoundBrushEdit::Buildup { enabled } => settings.buildup = enabled,
-            RoundBrushEdit::BasicSmoothing { .. } => unreachable!(),
+            RoundBrushEdit::BasicSmoothing { .. } | RoundBrushEdit::TransparentErase { .. } => {
+                unreachable!()
+            }
         }
         let next = recipe.reconfigure(settings)?;
         if *recipe == next {

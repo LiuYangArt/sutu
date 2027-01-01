@@ -16,6 +16,7 @@ pub(crate) struct RoundBatch {
     dabs: wgpu::Buffer,
     count: usize,
     color_opacity: [f32; 4],
+    erase: bool,
     tip: Option<TipBatch>,
 }
 
@@ -144,6 +145,8 @@ impl RoundPipeline {
             dabs: buffer,
             count: dabs.len(),
             color_opacity: [r, g, b, recipe.settings().opacity as f32],
+            erase: recipe.composite()
+                == sutu_native_engine::brush::StrokeComposite::TransparentErase,
             tip,
         })
     }
@@ -201,6 +204,9 @@ impl RoundPipeline {
             .collect();
         for c in batch.color_opacity {
             params.extend_from_slice(&c.to_le_bytes());
+        }
+        for value in [u32::from(batch.erase), 0, 0, 0] {
+            params.extend_from_slice(&value.to_le_bytes());
         }
         let candidate = gpu.blank(origin)?;
         let storage = |label, contents: &[u8]| {

@@ -15,6 +15,11 @@ pub(super) fn rasterize_round(job: &Job, stroke: &RoundStroke) -> Result<Candida
     let plan = plan_brush_tiles(&dabs, size, limits, stroke.recipe().static_tip())?;
     let mut changed = BTreeMap::new();
     for (coord, bins) in plan.tiles {
+        if stroke.recipe().composite() == crate::brush::StrokeComposite::TransparentErase
+            && job.snapshot().tile(coord).is_none()
+        {
+            continue;
+        }
         let mut pixels = job
             .snapshot()
             .tile(coord)

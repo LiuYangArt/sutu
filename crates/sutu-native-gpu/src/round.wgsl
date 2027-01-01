@@ -5,6 +5,7 @@ struct Params {
     origin: vec2<u32>,
     size: vec2<u32>,
     color_opacity: vec4<f32>,
+    operation: vec4<u32>,
 }
 @group(0) @binding(0) var previous: texture_2d<f32>;
 @group(0) @binding(1) var result: texture_storage_2d<rgba16float, write>;
@@ -36,6 +37,12 @@ fn paint(@builtin(global_invocation_id) id:vec3<u32>,@builtin(workgroup_id) grou
     }
     let dst=textureLoad(previous,local,0);
     let a=scratch*params.color_opacity.a;
+    if(params.operation.x==1u){
+        // Straight RGB is retained by the legacy erase shader; the native
+        // root uses premultiplied RGB, so scale the complete vector.
+        textureStore(result,local,select(dst*(1.0-a),dst,a<=0.0001));
+        return;
+    }
     let value=vec4<f32>(params.color_opacity.rgb*a,a)+dst*(1.0-a);
     textureStore(result,local,value);
 }

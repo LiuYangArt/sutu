@@ -89,8 +89,16 @@ pub enum DabRecoveryMode {
     Guarantee,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum StrokeComposite {
+    #[default]
+    Paint,
+    TransparentErase,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct BrushRecipe {
+    composite: StrokeComposite,
     settings: RoundBrushSettings,
     pressure: PressureLut,
     dab_recovery: DabRecoveryMode,
@@ -129,6 +137,7 @@ impl BrushRecipe {
             return Err(EngineError::InvalidStroke);
         }
         Ok(Self {
+            composite: StrokeComposite::Paint,
             settings,
             pressure,
             dab_recovery: DabRecoveryMode::DirectReference,
@@ -143,8 +152,16 @@ impl BrushRecipe {
     pub fn dab_recovery(&self) -> DabRecoveryMode {
         self.dab_recovery
     }
+    pub fn with_composite(mut self, composite: StrokeComposite) -> Self {
+        self.composite = composite;
+        self
+    }
+    pub fn composite(&self) -> StrokeComposite {
+        self.composite
+    }
     pub fn reconfigure(&self, settings: RoundBrushSettings) -> Result<Self, EngineError> {
         Self::round_v1(settings, self.pressure.clone())?
+            .with_composite(self.composite)
             .with_dab_recovery(self.dab_recovery)
             .with_basic_smoothing(self.basic_smoothing_scale)
             .map(|v| v.with_static_tip(self.static_tip.clone()))

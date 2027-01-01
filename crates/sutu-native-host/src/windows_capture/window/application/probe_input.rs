@@ -11,6 +11,18 @@ pub(super) fn admit_fixture(
 ) -> Result<()> {
     let origin = live.geometry().placement().screen_origin;
     let mut adapter = PointerAdapter::default();
+    // The hidden round/layer-panel probe erases across the first stroke
+    // after the real Slint toggle. Keep the original raw sequence IDs.
+    let erase_offset = if range.start >= 3
+        && live
+            .state()
+            .round_brush
+            .is_some_and(|r| r.transparent_erase)
+    {
+        -125
+    } else {
+        0
+    };
     for (message, mut points) in
         application_fixture(ctx.brush.is_class_a() && ctx.backend == NativeInputBackend::WinTab)
             .into_iter()
@@ -19,9 +31,9 @@ pub(super) fn admit_fixture(
     {
         for p in &mut points {
             p.screen_x += origin[0] as i32;
-            p.screen_y += origin[1] as i32;
+            p.screen_y += origin[1] as i32 + erase_offset;
             p.raw_screen_x += origin[0] as i32;
-            p.raw_screen_y += origin[1] as i32;
+            p.raw_screen_y += origin[1] as i32 + erase_offset;
         }
         if let Some(stream) = ctx.wintab.get() {
             let generation = stream.generation();
@@ -39,9 +51,13 @@ pub(super) fn admit_fixture(
     Ok(())
 }
 pub(super) fn panel_brush_ready(state: &sutu_native_protocol::HostState) -> bool {
+    panel_brush_ready_mode(state, false)
+}
+
+pub(super) fn panel_brush_ready_mode(state: &sutu_native_protocol::HostState, erase: bool) -> bool {
     state.brush_size == 100
         && state.round_brush.is_none_or(|s| {
-            state.config_revision == if s.static_tip { 13 } else { 14 }
+            state.config_revision == (if s.static_tip { 15 } else { 16 }) + u64::from(erase)
                 && s.flow_percent == 80
                 && s.opacity_percent == 60
                 && s.hardness_percent == if s.static_tip { 100 } else { 70 }
@@ -53,7 +69,74 @@ pub(super) fn panel_brush_ready(state: &sutu_native_protocol::HostState) -> bool
                 && s.buildup
                 && s.smoothing_basic
                 && s.smoothing_available
+                && s.transparent_erase == erase
         })
+}
+
+// Diagnostic cold readback is limited to the hidden fixture and never called
+// by visible application input. Slint has to establish the actual erase mode.
+#[derive(Default)]
+pub(super) struct EraseWindowProof {
+    before: Option<Vec<u8>>,
+    verified: bool,
+}
+impl EraseWindowProof {
+    pub(super) fn checkpoint(
+        &mut self,
+        owner: &super::Application,
+        gpu: &GpuWorker,
+        phase: super::probe::Probe,
+        layer_probe: bool,
+    ) -> Result<bool> {
+        use super::{probe::Probe, CloseState};
+        if !layer_probe || !owner.mode.brush.is_class_a() {
+            return Ok(true);
+        }
+        let before_second = phase == Probe::Cancelled && owner.close.state() == CloseState::Open;
+        let after_second =
+            phase == Probe::Second && matches!(owner.close.state(), CloseState::Choose { .. });
+        if !before_second && !after_second {
+            return Ok(true);
+        }
+        if !panel_brush_ready_mode(&owner.live.state(), true)
+            || !owner.live.display_idle()
+            || owner.recovery.is_pending()
+            || gpu.capture_pending()
+        {
+            return Ok(false);
+        }
+        if before_second && self.before.is_none() {
+            self.before = Some(gpu.readback_layer_for_validation(owner.live.snapshot())?);
+        }
+        if after_second && !self.verified {
+            let before = self
+                .before
+                .as_ref()
+                .ok_or("missing pinned paint root before erase")?;
+            let after = gpu.readback_layer_for_validation(owner.live.snapshot())?;
+            if before.len() != after.len() {
+                return Err("eraser changed document dimensions".into());
+            }
+            let mut affected = 0;
+            for (a, b) in after
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(before.as_chunks::<4>().0)
+            {
+                if a[3] > b[3] {
+                    return Err("actual Slint eraser increased layer alpha".into());
+                }
+                affected += usize::from(a[3] < b[3]);
+            }
+            if affected == 0 {
+                return Err("actual Slint eraser did not overlap painted root".into());
+            }
+            println!("PASS actual Slint Erase command through HWND/GPU owner: {affected} affected pixels, no alpha increase, durable layer root");
+            self.verified = true;
+        }
+        Ok(true)
+    }
 }
 
 #[cfg(feature = "gpu-psd-copy")]

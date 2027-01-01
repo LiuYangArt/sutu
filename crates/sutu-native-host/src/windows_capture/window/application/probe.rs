@@ -1,7 +1,9 @@
 //! Hidden fixture and assertions, separate from native application scheduling.
 use super::super::worker_probe::{batch, fixture};
 use super::lifetime::{post, run, CANCEL, CONFIRM};
-use super::probe_input::{admit_fixture, panel_brush_ready};
+use super::probe_input::{
+    admit_fixture, panel_brush_ready, panel_brush_ready_mode, EraseWindowProof,
+};
 use super::{
     Application, CloseState, Context, GpuWorker, PanelLaunch, RecoveryBudget, Result, HWND,
 };
@@ -11,7 +13,7 @@ use crate::windows_capture::{
 use sutu_input::types::{InputPhaseV3, InputSourceV3};
 use windows::Win32::UI::WindowsAndMessaging::*;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Probe {
+pub(super) enum Probe {
     Start,
     WinTabHeld,
     WinTabCancelled,
@@ -25,6 +27,7 @@ enum Probe {
 pub(super) struct HiddenProbe {
     pub(super) layer_probe: bool,
     phase: Probe,
+    erase: EraseWindowProof,
     retired_wintab: Option<u64>,
     #[cfg(feature = "gpu-psd-copy")]
     open_verified: bool,
@@ -39,6 +42,7 @@ impl Default for HiddenProbe {
     fn default() -> Self {
         Self {
             phase: Probe::Start,
+            erase: Default::default(),
             retired_wintab: None,
             layer_probe: false,
             #[cfg(feature = "gpu-psd-copy")]
@@ -148,6 +152,12 @@ impl HiddenProbe {
         let has_save = owner.save_as.is_some();
         #[cfg(not(feature = "gpu-psd-copy"))]
         let has_save = false;
+        if !self
+            .erase
+            .checkpoint(owner, gpu, self.phase, self.layer_probe)?
+        {
+            return Ok(());
+        }
         match (self.phase, owner.close.state()) {
             (Probe::Start, CloseState::Open)
                 if ctx.backend == NativeInputBackend::WinTab && owner.started =>
@@ -297,7 +307,6 @@ impl HiddenProbe {
             }
             _ => {}
         }
-
         Ok(())
     }
     pub(super) fn verify(
@@ -339,7 +348,7 @@ impl HiddenProbe {
             || owner.live.durability().saved != expected_saved
             || owner.live.state().undo != edit_count as usize
             || owner.live.geometry().revision() <= 1
-            || (has_panel && !panel_brush_ready(&owner.live.state()))
+            || (has_panel && !panel_brush_ready_mode(&owner.live.state(), self.layer_probe))
             || unsafe { IsWindowVisible(hwnd).as_bool() }
         {
             return Err("hidden native application close state mismatch".into());

@@ -64,6 +64,13 @@ pub fn run_gpu_round_probe() -> Result<(), Box<dyn std::error::Error>> {
     }
     let batch = pipeline.prepare(&gpu, &recipe, &dabs)?;
     let batch2 = pipeline.prepare(&gpu, &second, &dabs2)?;
+    let erase = second
+        .clone()
+        .with_composite(sutu_native_engine::brush::StrokeComposite::TransparentErase);
+    let erase_batch = pipeline.prepare(&gpu, &erase, &dabs2)?;
+    let mut erased_channels = 0;
+    let mut erased_pixels = 0;
+    let mut max_erase_error = 0.0f32;
     let mut compared = 0;
     let mut max_error = 0.0f32;
     let mut painted = 0;
@@ -84,6 +91,12 @@ pub fn run_gpu_round_probe() -> Result<(), Box<dyn std::error::Error>> {
         }
         let actual = gpu.readback_for_validation(&first)?;
         let actual2 = gpu.readback_for_validation(&next)?;
+        let erased =
+            pipeline.paint_tile(&gpu, &first, &erase_batch, &plan2.tiles[coord], [512, 512])?;
+        let actual_erase = gpu.readback_for_validation(&erased)?;
+        if gpu.readback_for_validation(&first)? != actual {
+            return Err("eraser modified immutable base".into());
+        }
         for y in 0..EDGE {
             for x in 0..EDGE {
                 let pixel = [origin[0] + x, origin[1] + y];
@@ -91,6 +104,28 @@ pub fn run_gpu_round_probe() -> Result<(), Box<dyn std::error::Error>> {
                 let i = ((y * EDGE + x) * 4) as usize;
                 let quantized = std::array::from_fn(|j| f16::from_bits(actual[i + j]).to_f32());
                 let expected2 = round_pixel(&second, dabs2.iter().copied(), pixel, quantized);
+                // Independent oracle: alpha rendered to empty scratch, then
+                // apply legacy destination-out to the premultiplied F16 root.
+                let coverage = round_pixel(&second, dabs2.iter().copied(), pixel, [0.; 4])[3];
+                let expected_erase = quantized.map(|v| {
+                    if coverage <= 0.0001 {
+                        v
+                    } else {
+                        v * (1. - coverage)
+                    }
+                });
+                for j in 0..4 {
+                    let actual = f16::from_bits(actual_erase[i + j]).to_f32();
+                    let error = (actual - expected_erase[j]).abs();
+                    if error > 0.001 || !actual.is_finite() {
+                        return Err(
+                            format!("transparent erase mismatch {pixel:?}/{j}, {error}").into()
+                        );
+                    }
+                    max_erase_error = max_erase_error.max(error);
+                    erased_channels += 1;
+                }
+                erased_pixels += usize::from(actual_erase[i + 3] < actual[i + 3]);
                 for j in 0..4 {
                     for e in [
                         (quantized[j] - expected[j]).abs(),
@@ -111,6 +146,10 @@ pub fn run_gpu_round_probe() -> Result<(), Box<dyn std::error::Error>> {
         return Err("round brush empty".into());
     }
     println!("PASS hardware round Class A adapter={:?} tiles=4 compared_channels={compared} painted_pixels={painted} max_abs_error={max_error:.8} binned_work={}/{} physical_pen=false present=false",gpu.info.name,plan.work,plan2.work);
+    if erased_pixels == 0 {
+        return Err("eraser proof did not remove any alpha".into());
+    }
+    println!("PASS independent transparent round erase hardware oracle: channels={erased_channels} affected_pixels={erased_pixels} max_abs_error={max_erase_error:.8} immutable base unchanged");
     prove_long_round(&gpu, &pipeline)?;
     crate::round_owner_proof::verify_round_owner(&gpu)?;
     crate::round_recovery_proof::verify(&gpu, &pipeline)?;

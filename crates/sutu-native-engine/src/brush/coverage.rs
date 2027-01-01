@@ -85,6 +85,15 @@ pub fn round_pixel(
     if a == 0. {
         return dst;
     }
+    if recipe.composite() == super::StrokeComposite::TransparentErase {
+        // Legacy tileComposite stores straight RGB and reduces alpha; on
+        // a premultiplied root all four channels must be attenuated together.
+        return if a <= 0.0001 {
+            dst
+        } else {
+            dst.map(|v| v * (1. - a))
+        };
+    }
     let color = recipe.settings().color.map(|v| f32::from(v) / 255.);
     [
         color[0] * a + dst[0] * (1. - a),
@@ -109,6 +118,40 @@ mod tests {
         assert!(round_mask(16., 10., 0.) > 0.);
         assert_eq!(round_mask(18., 10., 0.), 0.);
         assert_eq!(effective_radius(0.5, 1.), 1.5);
+    }
+    #[test]
+    fn transparent_erase_preserves_unassociated_color_without_a_floor() {
+        let recipe = BrushRecipe::round_v1(
+            RoundBrushSettings {
+                flow: 0.5,
+                opacity: 0.5,
+                color: [255, 0, 0],
+                ..RoundBrushSettings::default()
+            },
+            PressureLut::linear(),
+        )
+        .unwrap()
+        .with_composite(super::super::StrokeComposite::TransparentErase);
+        let dab = RoundDab {
+            position: [10.5, 10.5],
+            pressure: 0.5,
+            time_us: 1,
+            attributes: recipe.dab_at(0.5),
+        };
+        let dst = [0.1, 0.2, 0.3, 0.5];
+        let expected = dst.map(|v| v * (1. - 0.4375 * 0.5));
+        assert_eq!(round_pixel(&recipe, [dab; 3], [10, 10], dst), expected);
+        assert_eq!(round_pixel(&recipe, [dab; 3], [10, 10], [0.; 4]), [0.; 4]);
+        assert_eq!(round_pixel(&recipe, [dab; 3], [100, 100], dst), dst);
+        let tiny = RoundDab {
+            attributes: recipe.dab_at(0.0001),
+            ..dab
+        };
+        assert_eq!(round_pixel(&recipe, [tiny], [10, 10], dst), dst);
+        assert_eq!(
+            recipe.reconfigure(recipe.settings()).unwrap().composite(),
+            super::super::StrokeComposite::TransparentErase
+        );
     }
     #[test]
     fn flow_accumulates_to_dab_ceiling_and_stroke_opacity_only_once() {

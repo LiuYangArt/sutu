@@ -6,7 +6,7 @@ export struct RoundBrushView {
     spacing:int, flow:int, opacity:int, hardness:int,
     red:int, green:int, blue:int,
     pressure-size:bool, pressure-flow:bool, pressure-opacity:bool, buildup:bool,
-    smoothing-basic:bool, smoothing-available:bool, static-tip:bool,
+    smoothing-basic:bool, smoothing-available:bool, static-tip:bool, transparent-erase:bool,
 }
 
 // Each property row delegates all numeric editing and drag behavior to SliderField.
@@ -51,6 +51,11 @@ export component RoundBrushControls inherits Rectangle {
     background:SutuTheme.panel;
     border-radius:SutuTheme.shell-radius;
     Text {x:8px;y:7px;color:SutuTheme.text;font-size:13px;text:root.state.static-tip?"STATIC TIP · V1":"ROUND BRUSH · V1";}
+    SutuButton {x:root.width - 112px;y:3px;width:76px;height:26px;
+        label:"Erase";variant:root.state.transparent-erase?ButtonVariant.primary:ButtonVariant.normal;
+        identity:root.identity+"/erase";enabled:root.enabled;
+        activated=>{root.edit("transparent-erase",root.state.transparent-erase?0:1);}
+    }
     Rectangle {x:root.width - 32px;y:6px;width:24px;height:20px;border-radius:SutuTheme.small-radius;background:Colors.rgb(root.state.red,root.state.green,root.state.blue);}
     RoundSliderRow {x:6px;y:32px;width:root.width - 12px;height:30px;label:"Flow";value:root.state.flow;identity:root.identity+"/flow";enabled:root.enabled;pressure-available:true;pressure-enabled:root.state.pressure-flow;committed(v)=>{root.edit("flow",v);}pressure-toggled(v)=>{root.edit("pressure-flow",v?1:0);}}
     RoundSliderRow {x:6px;y:64px;width:root.width - 12px;height:30px;label:"Opacity";value:root.state.opacity;identity:root.identity+"/opacity";enabled:root.enabled;pressure-available:true;pressure-enabled:root.state.pressure-opacity;committed(v)=>{root.edit("opacity",v);}pressure-toggled(v)=>{root.edit("pressure-opacity",v?1:0);}}

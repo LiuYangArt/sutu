@@ -154,9 +154,31 @@ pub(crate) fn paint_tiles_over(
             })
         }
         PaintStroke::Round(stroke) => {
+            let erase = stroke.recipe().composite()
+                == sutu_native_engine::brush::StrokeComposite::TransparentErase;
+            if erase
+                && (stroke.recipe().settings().opacity == 0.
+                    || (snapshot.tile_count() == 0 && prior.is_empty()))
+            {
+                return Ok(BTreeMap::new());
+            }
             let dabs = stroke.dabs(limits)?;
-            let plan =
+            if erase
+                && dabs
+                    .iter()
+                    .all(|d| d.attributes.ceiling * stroke.recipe().settings().opacity <= 0.0001)
+            {
+                return Ok(BTreeMap::new());
+            }
+            let mut plan =
                 plan_brush_tiles(&dabs, snapshot.size(), limits, stroke.recipe().static_tip())?;
+            // Erasing a missing tile is provably inert without a GPU readback.
+            // Include pending paint tiles for the ordered active preview.
+            if erase {
+                plan.tiles.retain(|coord, _| {
+                    snapshot.tile(*coord).is_some() || prior.contains_key(coord)
+                });
+            }
             check_tile_budget(gpu, snapshot, prior, &plan.tiles, limits)?;
             if plan.tiles.is_empty() {
                 return Ok(BTreeMap::new());

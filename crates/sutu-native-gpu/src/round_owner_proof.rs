@@ -31,15 +31,25 @@ fn samples(points: &[(BrushPhase, f64, f64, f64)]) -> Vec<BrushSample> {
 }
 
 pub(crate) fn verify_round_owner(gpu: &Executor) -> Result<()> {
-    verify_owner(gpu, None)
+    verify_owner(gpu, None)?;
+    verify_mode(gpu, None, true)
 }
 
 pub(crate) fn verify_owner(gpu: &Executor, tip: Option<StaticTip>) -> Result<()> {
+    verify_mode(gpu, tip.clone(), false)?;
+    if tip.is_some() {
+        verify_mode(gpu, tip, true)?;
+    }
+    Ok(())
+}
+
+fn verify_mode(gpu: &Executor, tip: Option<StaticTip>, erase: bool) -> Result<()> {
     use BrushPhase::*;
-    let label = if tip.is_some() {
-        "Static tip + Round"
-    } else {
-        "Round"
+    let label = match (tip.is_some(), erase) {
+        (true, true) => "Static tip + transparent erase",
+        (true, false) => "Static tip + Round",
+        (false, true) => "Round + transparent erase",
+        (false, false) => "Round",
     };
     let size = CanvasSize::new(520, 260)?;
     let mut engine = Engine::<GpuTile>::new_with_tiles(117, size, Limits::default());
@@ -55,7 +65,7 @@ pub(crate) fn verify_owner(gpu: &Executor, tip: Option<StaticTip>) -> Result<()>
         },
         PressureLut::linear(),
     )?
-    .with_static_tip(tip);
+    .with_static_tip(tip.clone());
     let rb = BrushRecipe::round_v1(
         RoundBrushSettings {
             size_px: 13.,
@@ -67,6 +77,12 @@ pub(crate) fn verify_owner(gpu: &Executor, tip: Option<StaticTip>) -> Result<()>
         },
         PressureLut::linear(),
     )?;
+    let rb = if erase {
+        rb.with_composite(sutu_native_engine::brush::StrokeComposite::TransparentErase)
+            .with_static_tip(tip)
+    } else {
+        rb
+    };
     let a = RoundStroke::new(
         ra,
         samples(&[
@@ -181,6 +197,22 @@ pub(crate) fn verify_owner(gpu: &Executor, tip: Option<StaticTip>) -> Result<()>
     if final_bytes == pinned_bytes {
         return Err("round B no effect".into());
     }
+    if erase
+        && (!final_bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(pinned_bytes.as_chunks::<4>().0.iter())
+            .all(|(after, before)| after[3] <= before[3])
+            || !final_bytes
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(pinned_bytes.as_chunks::<4>().0.iter())
+                .any(|(after, before)| after[3] < before[3]))
+    {
+        return Err("erase failed alpha monotonicity".into());
+    }
     engine.undo()?;
     if cold_layer_rgba8(gpu, &engine.snapshot())? != pinned_bytes {
         return Err("round undo wrong pixels".into());
@@ -201,6 +233,25 @@ pub(crate) fn verify_owner(gpu: &Executor, tip: Option<StaticTip>) -> Result<()>
         || engine.history_depth() != (2, 1)
     {
         return Err("zero round changed redo or history".into());
+    }
+    if erase {
+        let empty = RoundStroke::new(
+            BrushRecipe::round_v1(RoundBrushSettings::default(), PressureLut::linear())?
+                .with_composite(sutu_native_engine::brush::StrokeComposite::TransparentErase),
+            samples(&[
+                (Down, 30., 30., 1.),
+                (Move, 50., 50., 1.),
+                (Up, 50., 50., 0.),
+            ]),
+        );
+        let rev = engine.snapshot().revision();
+        engine.submit(4, rev, Source::Human, empty)?;
+        let job = engine.next_job()?.ok_or("missing empty erase job")?;
+        if engine.complete(job.ticket(), execute(gpu, &job)) != Complete::NoChange(rev)
+            || engine.history_depth() != (2, 1)
+        {
+            return Err("empty erase created tile/history or destroyed redo".into());
+        }
     }
     engine.redo()?;
     if cold_layer_rgba8(gpu, &engine.snapshot())? != final_bytes {

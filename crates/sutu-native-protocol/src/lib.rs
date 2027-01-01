@@ -43,6 +43,8 @@ pub struct RoundBrushState {
     pub pressure_opacity: bool,
     pub buildup: bool,
     #[serde(default)]
+    pub transparent_erase: bool,
+    #[serde(default)]
     pub smoothing_basic: bool,
     #[serde(default)]
     pub smoothing_available: bool,
@@ -62,6 +64,7 @@ pub enum RoundBrushEdit {
     PressureFlow { enabled: bool },
     PressureOpacity { enabled: bool },
     Buildup { enabled: bool },
+    TransparentErase { enabled: bool },
     BasicSmoothing { enabled: bool },
 }
 

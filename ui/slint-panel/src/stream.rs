@@ -236,6 +236,9 @@ pub(crate) fn round_action(state: &HostState, kind: &str, value: i32) -> Option<
         "pressure-opacity" if (0..=1).contains(&value) => RoundBrushEdit::PressureOpacity {
             enabled: value == 1,
         },
+        "transparent-erase" if (0..=1).contains(&value) => RoundBrushEdit::TransparentErase {
+            enabled: value == 1,
+        },
         "buildup" if (0..=1).contains(&value) => RoundBrushEdit::Buildup {
             enabled: value == 1,
         },
@@ -503,7 +506,9 @@ fn round_probe_step(panel: &Panel, step: i32) -> bool {
         11 if v.red == 180 => super::enter_value(w, 200., 888., "60"),
         12 if v.green == 60 => super::enter_value(w, 200., 920., "30"),
         13 if v.blue == 30 && v.smoothing_available => super::tap(w, 200., 953.),
-        14 if v.smoothing_basic => (),
+        14 if v.smoothing_basic && !v.transparent_erase => super::tap(w, 210., 657.),
+        15 if v.transparent_erase => super::tap(w, 210., 657.),
+        16 if !v.transparent_erase => (),
         _ => return false,
     }
     true
@@ -551,7 +556,14 @@ pub fn run_stream_probe(layer_probe: bool) -> Result<()> {
             stage = base_stage + 2;
         } else if ready && stage >= base_stage + 2 && panel.get_brush_size() == 100 {
             if panel.get_has_round() {
-                if round_probe_step(&panel, stage - base_stage) {
+                if layer_probe
+                    && stage == base_stage + 17
+                    && panel.get_revision() == "3"
+                    && !panel.get_round_brush().transparent_erase
+                {
+                    super::tap(panel.window(), 210., 657.);
+                    stage += 1;
+                } else if round_probe_step(&panel, stage - base_stage) {
                     stage += 1;
                 }
             } else if stage == base_stage + 2 {
@@ -571,9 +583,9 @@ pub fn run_stream_probe(layer_probe: bool) -> Result<()> {
     let last_stage = base_stage
         + if panel.get_has_round() {
             if panel.get_round_brush().static_tip {
-                14
+                16
             } else {
-                15
+                17 + i32::from(layer_probe)
             }
         } else {
             3
@@ -584,7 +596,7 @@ pub fn run_stream_probe(layer_probe: bool) -> Result<()> {
         );
     }
     if panel.get_has_round() {
-        eprintln!("PASS Class A actual Slint slider and pressure/color controls including basic smoothing; static_tip={}",panel.get_round_brush().static_tip);
+        eprintln!("PASS Class A actual Slint slider and pressure/color controls including basic smoothing and transparent erase toggle; static_tip={}",panel.get_round_brush().static_tip);
     }
     panel.hide()?;
     eprintln!("PASS live Slint peer: async state/reply, actual controls, layer_probe={layer_probe}, final rev{final_revision} undo{final_revision}, no visible window");
