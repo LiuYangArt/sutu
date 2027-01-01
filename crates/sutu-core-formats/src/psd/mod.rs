@@ -6,7 +6,10 @@ mod strict_single;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use disk::save_path;
 #[cfg(not(target_arch = "wasm32"))]
-pub use strict_single::{read_native_single_layer_psd, NativeSingleLayerPsd};
+pub use strict_single::{
+    native_raster_composite, read_native_raster_psd, read_native_single_layer_psd,
+    NativeRasterLayer, NativeRasterPsd, NativeSingleLayerPsd,
+};
 mod types;
 mod writer;
 

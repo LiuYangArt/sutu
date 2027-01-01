@@ -13,6 +13,25 @@ pub struct NativeSingleLayerPsd {
     pub layer_name: String,
     pub rgba8: Vec<u8>,
 }
+
+/// Strict, bounded raster-only PSD subset. Layers are in document order
+/// (bottom to top), matching the records of verified Photoshop fixtures.
+#[derive(Debug, Clone, Eq, PartialEq)]
+pub struct NativeRasterLayer {
+    pub name: String,
+    pub opacity: u8,
+    pub visible: bool,
+    pub rgba8: Vec<u8>,
+}
+#[derive(Debug, Clone, Eq, PartialEq)]
+pub struct NativeRasterPsd {
+    pub width: u32,
+    pub height: u32,
+    pub dpi: u32,
+    pub layers: Vec<NativeRasterLayer>,
+    pub composite_rgba8: Vec<u8>,
+}
+
 fn unsupported(reason: &str) -> CoreError {
     CoreError::unsupported_feature(format!(
         "PSD_NATIVE_UNSUPPORTED: {reason}; original file retained"
@@ -94,16 +113,143 @@ fn rle_rows(
     }
     Ok(())
 }
-/// Bounded, conservative native import for exactly one visible/unlocked normal
-/// 8-bit layer. The path uses the existing shared structural guard, DPI parser
-/// and PackBits codec, without asking a general PSD parser to decode unknown
-/// data. Layer pixels and all four composite channels must agree exactly.
-pub fn read_native_single_layer_psd(
+fn rgba_len(width: u32, height: u32) -> Result<usize> {
+    (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|v| v.checked_mul(4))
+        .filter(|&v| v > 0)
+        .ok_or_else(|| invalid("decoded pixel extent"))
+}
+
+/// Native normal, straight RGBA8 reference. The output is the exact premult
+/// composition converted back to straight bytes using integer rounding per
+/// layer. Hidden pixels in a single fully visible layer retain legacy semantics.
+pub fn native_raster_composite(
+    width: u32,
+    height: u32,
+    layers: &[NativeRasterLayer],
+    rgba_budget: usize,
+) -> Result<Vec<u8>> {
+    let len = rgba_len(width, height)?;
+    if layers.is_empty()
+        || layers.len() > 256
+        || len
+            .checked_mul(layers.len() + 1)
+            .is_none_or(|n| n > rgba_budget)
+        || layers.iter().any(|v| v.rgba8.len() != len)
+    {
+        return Err(invalid("aggregate raster/composite budget"));
+    }
+    if layers.len() == 1 && layers[0].visible && layers[0].opacity == 255 {
+        return Ok(layers[0].rgba8.clone());
+    }
+    let mut composite = Vec::new();
+    composite
+        .try_reserve_exact(len)
+        .map_err(|_| invalid("composite allocation"))?;
+    composite.resize(len, 0);
+    for layer in layers.iter().filter(|l| l.visible && l.opacity != 0) {
+        for (dst, src) in composite
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(layer.rgba8.as_chunks::<4>().0)
+        {
+            let sa = (u32::from(src[3]) * u32::from(layer.opacity) + 127) / 255;
+            if sa == 0 {
+                continue;
+            }
+            let da = u32::from(dst[3]);
+            let n = sa * 255 + da * (255 - sa);
+            for k in 0..3 {
+                let v = u32::from(src[k]) * sa * 255 + u32::from(dst[k]) * da * (255 - sa);
+                dst[k] = ((v + n / 2) / n) as u8;
+            }
+            dst[3] = ((n + 127) / 255) as u8;
+        }
+    }
+    Ok(composite)
+}
+
+struct Record {
+    top: usize,
+    left: usize,
+    w: usize,
+    h: usize,
+    lengths: [usize; 4],
+    name: String,
+    opacity: u8,
+    visible: bool,
+}
+fn read_record(bytes: &[u8], p: &mut usize, width: u32, height: u32) -> Result<Record> {
+    let top = u32be(bytes, p)?;
+    let left = u32be(bytes, p)?;
+    let bottom = u32be(bytes, p)?;
+    let right = u32be(bytes, p)?;
+    let w = right
+        .checked_sub(left)
+        .filter(|&v| v > 0)
+        .ok_or_else(|| invalid("layer width"))? as usize;
+    let h = bottom
+        .checked_sub(top)
+        .filter(|&v| v > 0)
+        .ok_or_else(|| invalid("layer height"))? as usize;
+    if bottom > height || right > width || u16be(bytes, p)? != 4 {
+        return Err(invalid("layer bounds"));
+    }
+    let mut lengths = [0usize; 4];
+    for (index, channel) in [-1i16, 0, 1, 2].into_iter().enumerate() {
+        if u16be(bytes, p)? as i16 != channel {
+            return Err(unsupported("extra or reordered channel"));
+        }
+        lengths[index] = u32be(bytes, p)? as usize;
+    }
+    let blend = take(bytes, p, 12)?;
+    // No lock flag, masks, clipping or unknown protection tags. The old writer
+    // does not preserve full layer locks; reject rather than silently unlock.
+    if &blend[..8] != b"8BIMnorm" || blend[9] != 0 || blend[10] & !0x0a != 0 || blend[11] != 0 {
+        return Err(unsupported("non-normal, protected or unsupported layer"));
+    }
+    let extra_len = u32be(bytes, p)? as usize;
+    let extra = take(bytes, p, extra_len)?;
+    if extra.get(..8) != Some(&[0; 8]) {
+        return Err(unsupported("mask or blending ranges"));
+    }
+    let n = *extra.get(8).ok_or_else(|| invalid("layer name"))? as usize;
+    let name = extra
+        .get(9..9 + n)
+        .ok_or_else(|| invalid("layer name bounds"))?;
+    if extra.get(9 + n..).is_none_or(|v| v.iter().any(|&x| x != 0)) {
+        return Err(unsupported("layer name padding metadata"));
+    }
+    let name = std::str::from_utf8(name)
+        .map_err(|_| unsupported("layer name cannot be roundtripped as UTF-8"))?
+        .to_owned();
+    if name.is_empty() {
+        return Err(unsupported("empty layer name"));
+    }
+    Ok(Record {
+        top: top as usize,
+        left: left as usize,
+        w,
+        h,
+        lengths,
+        name,
+        opacity: blend[8],
+        visible: blend[10] & 2 == 0,
+    })
+}
+
+/// Validate the known raster writer layout, decode editable channels strictly,
+/// and verify all four composite channels against the ordered normal layers.
+fn read_raster_impl(
     bytes: &[u8],
     rgba_budget: usize,
-) -> Result<NativeSingleLayerPsd> {
+    max_layers: usize,
+) -> Result<NativeRasterPsd> {
     let header = bytes.get(..26).ok_or_else(|| invalid("header"))?;
     if &header[..6] != b"8BPS\0\x01"
+        || header[6..12] != [0; 6]
         || &header[12..14] != b"\0\x04"
         || &header[22..] != b"\0\x08\0\x03"
     {
@@ -112,11 +258,7 @@ pub fn read_native_single_layer_psd(
     let mut dim = 14;
     let height = u32be(bytes, &mut dim)?;
     let width = u32be(bytes, &mut dim)?;
-    let len = (width as usize)
-        .checked_mul(height as usize)
-        .and_then(|n| n.checked_mul(4))
-        .filter(|&n| n > 0 && n <= rgba_budget)
-        .ok_or_else(|| invalid("decoded pixel budget"))?;
+    let len = rgba_len(width, height)?;
     let mut p = 26;
     if u32be(bytes, &mut p)? != 0 {
         return Err(unsupported("colour mode payload"));
@@ -135,84 +277,52 @@ pub fn read_native_single_layer_psd(
     if layer_info.checked_add(8) != Some(section) {
         return Err(unsupported("additional layer sections"));
     }
-    if u16be(bytes, &mut p)? as i16 != -1 {
-        return Err(unsupported("exactly one editable raster layer required"));
+    let count = u16be(bytes, &mut p)? as i16;
+    if count >= 0 || count == i16::MIN || count.unsigned_abs() as usize > max_layers {
+        return Err(unsupported("bounded editable raster layers required"));
+    }
+    let count = count.unsigned_abs() as usize;
+    if len.checked_mul(count + 1).is_none_or(|n| n > rgba_budget) {
+        return Err(invalid("aggregate raster/composite budget"));
     }
     if !simple_layout(&mut Cursor::new(bytes), bytes.len() as u64)
         .map_err(|_| invalid("structural layout"))?
     {
         return Err(unsupported("unknown layer metadata or non-writer layout"));
     }
-    let top = u32be(bytes, &mut p)?;
-    let left = u32be(bytes, &mut p)?;
-    let bottom = u32be(bytes, &mut p)?;
-    let right = u32be(bytes, &mut p)?;
-    let w = right
-        .checked_sub(left)
-        .filter(|&v| v > 0)
-        .ok_or_else(|| invalid("layer width"))? as usize;
-    let h = bottom
-        .checked_sub(top)
-        .filter(|&v| v > 0)
-        .ok_or_else(|| invalid("layer height"))? as usize;
-    if bottom > height || right > width || u16be(bytes, &mut p)? != 4 {
-        return Err(invalid("layer bounds"));
+    let mut records = Vec::with_capacity(count);
+    for _ in 0..count {
+        records.push(read_record(bytes, &mut p, width, height)?);
     }
-    let mut lengths = [0usize; 4];
-    for (index, channel) in [-1i16, 0, 1, 2].into_iter().enumerate() {
-        if u16be(bytes, &mut p)? as i16 != channel {
-            return Err(unsupported("extra or reordered channel"));
+    let mut layers = Vec::with_capacity(count);
+    for record in records {
+        let mut rgba8 = Vec::new();
+        rgba8
+            .try_reserve_exact(len)
+            .map_err(|_| invalid("pixel allocation"))?;
+        rgba8.resize(len, 0);
+        for (index, n) in record.lengths.into_iter().enumerate() {
+            let channel = [3, 0, 1, 2][index];
+            let data = take(bytes, &mut p, n)?;
+            rle_rows(data, record.h, record.w, |row, line| {
+                for (x, &value) in line.iter().enumerate() {
+                    let i = ((record.top + row) * width as usize + record.left + x) * 4 + channel;
+                    rgba8[i] = value;
+                }
+                Ok(())
+            })?;
         }
-        lengths[index] = u32be(bytes, &mut p)? as usize;
-    }
-    let blend = take(bytes, &mut p, 12)?;
-    if &blend[..8] != b"8BIMnorm"
-        || blend[8] != 255
-        || blend[9] != 0
-        || blend[10] & !8 != 0
-        || blend[11] != 0
-    {
-        return Err(unsupported(
-            "non-normal, transparent, hidden or protected layer",
-        ));
-    }
-    let extra_len = u32be(bytes, &mut p)? as usize;
-    let extra = take(bytes, &mut p, extra_len)?;
-    if extra.get(..8) != Some(&[0; 8]) {
-        return Err(unsupported("mask or blending ranges"));
-    }
-    let name_len = *extra.get(8).ok_or_else(|| invalid("layer name"))? as usize;
-    let name = extra
-        .get(9..9 + name_len)
-        .ok_or_else(|| invalid("layer name bounds"))?;
-    if extra
-        .get(9 + name_len..)
-        .is_none_or(|v| v.iter().any(|&x| x != 0))
-    {
-        return Err(unsupported("layer name padding metadata"));
-    }
-    let layer_name = std::str::from_utf8(name)
-        .map_err(|_| unsupported("layer name cannot be roundtripped as UTF-8"))?
-        .to_owned();
-    let mut rgba8 = Vec::new();
-    rgba8
-        .try_reserve_exact(len)
-        .map_err(|_| invalid("pixel allocation"))?;
-    rgba8.resize(len, 0);
-    for (index, n) in lengths.into_iter().enumerate() {
-        let channel = [3, 0, 1, 2][index];
-        let data = take(bytes, &mut p, n)?;
-        rle_rows(data, h, w, |row, line| {
-            for (x, &value) in line.iter().enumerate() {
-                let i = ((top as usize + row) * width as usize + left as usize + x) * 4 + channel;
-                rgba8[i] = value;
-            }
-            Ok(())
-        })?;
+        layers.push(NativeRasterLayer {
+            name: record.name,
+            opacity: record.opacity,
+            visible: record.visible,
+            rgba8,
+        });
     }
     if p > composite {
         return Err(invalid("overlapping composite"));
     }
+    let expected = native_raster_composite(width, height, &layers, rgba_budget)?;
     let composite_bytes = bytes.get(composite..).ok_or_else(|| invalid("composite"))?;
     rle_rows(
         composite_bytes,
@@ -222,19 +332,53 @@ pub fn read_native_single_layer_psd(
             let channel = row / height as usize;
             let y = row % height as usize;
             for (x, &value) in line.iter().enumerate() {
-                if rgba8[(y * width as usize + x) * 4 + channel] != value {
-                    return Err(unsupported("composite differs from editable layer"));
+                if expected[(y * width as usize + x) * 4 + channel] != value {
+                    return Err(unsupported(
+                        "composite differs from ordered editable layers",
+                    ));
                 }
             }
             Ok(())
         },
     )?;
-    Ok(NativeSingleLayerPsd {
+    let dpi = resolution_dpi(bytes).unwrap_or(72);
+    if dpi == 0 || dpi > 65535 {
+        return Err(unsupported("invalid DPI"));
+    }
+    Ok(NativeRasterPsd {
         width,
         height,
-        dpi: resolution_dpi(bytes).unwrap_or(72),
-        layer_name,
-        rgba8,
+        dpi,
+        layers,
+        composite_rgba8: expected,
+    })
+}
+
+/// Strict normal raster subset. Budget accounts for every full-canvas
+/// editable layer plus the independent composite, before allocation.
+pub fn read_native_raster_psd(bytes: &[u8], rgba_budget: usize) -> Result<NativeRasterPsd> {
+    read_raster_impl(bytes, rgba_budget, 256)
+}
+
+/// Preserve the earlier single-layer contract and its one-layer byte budget.
+pub fn read_native_single_layer_psd(
+    bytes: &[u8],
+    rgba_budget: usize,
+) -> Result<NativeSingleLayerPsd> {
+    let parsed = read_raster_impl(bytes, rgba_budget.saturating_mul(2), 1)?;
+    let [layer] = parsed
+        .layers
+        .try_into()
+        .map_err(|_| unsupported("exactly one editable raster layer required"))?;
+    if !layer.visible || layer.opacity != 255 {
+        return Err(unsupported("hidden or translucent single-layer document"));
+    }
+    Ok(NativeSingleLayerPsd {
+        width: parsed.width,
+        height: parsed.height,
+        dpi: parsed.dpi,
+        layer_name: layer.name,
+        rgba8: layer.rgba8,
     })
 }
 

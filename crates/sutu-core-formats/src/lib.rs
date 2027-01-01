@@ -20,7 +20,10 @@ pub use contracts::{
 };
 pub use error::CoreError;
 #[cfg(not(target_arch = "wasm32"))]
-pub use psd::{read_native_single_layer_psd, NativeSingleLayerPsd};
+pub use psd::{
+    native_raster_composite, read_native_raster_psd, read_native_single_layer_psd,
+    NativeRasterLayer, NativeRasterPsd, NativeSingleLayerPsd,
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

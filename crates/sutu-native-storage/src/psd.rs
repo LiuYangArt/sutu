@@ -247,6 +247,48 @@ pub fn write_new_psd8_document(
         crate::PsdSource::from_written(path, &bytes, byte_budget).map_err(PsdCopyError::Source)?;
     Ok(Psd8SaveAsReceipt { file, source })
 }
+/// Encode the supported normal 8-bit raster subset in verified PSD stack order.
+/// Input layers are bottom to top, with independent full-canvas straight pixels.
+pub fn encode_psd8_raster_document(
+    size: CanvasSize,
+    dpi: u32,
+    layers: &[sutu_core_formats::NativeRasterLayer],
+    byte_budget: usize,
+) -> Result<Vec<u8>, PsdCopyError> {
+    let project = crate::flat_project::ordered_psd8(size, dpi, layers, byte_budget)
+        .map_err(PsdCopyError::Format)?;
+    let bytes =
+        save_project_core_to_bytes(FileFormat::Psd, &project).map_err(PsdCopyError::Format)?;
+    if bytes.len() > byte_budget {
+        return Err(PsdCopyError::Budget);
+    }
+    let check = sutu_core_formats::read_native_raster_psd(&bytes, byte_budget)
+        .map_err(PsdCopyError::Format)?;
+    if check.width != size.width()
+        || check.height != size.height()
+        || check.dpi != dpi
+        || check.layers != layers
+    {
+        return Err(PsdCopyError::Verification);
+    }
+    Ok(bytes)
+}
+/// Declared supported 8-bit raster document Save As; publish only a new path,
+/// never overwrite either the opened source or another process's destination.
+pub fn write_new_psd8_raster_document(
+    path: &Path,
+    size: CanvasSize,
+    dpi: u32,
+    layers: &[sutu_core_formats::NativeRasterLayer],
+    byte_budget: usize,
+) -> Result<Psd8SaveAsReceipt, PsdCopyError> {
+    let bytes = encode_psd8_raster_document(size, dpi, layers, byte_budget)?;
+    let file = publish_new(path, &bytes)?;
+    let source =
+        crate::PsdSource::from_written(path, &bytes, byte_budget).map_err(PsdCopyError::Source)?;
+    Ok(Psd8SaveAsReceipt { file, source })
+}
+
 /// Only an explicit compatibility file, not a durable exact root or Save receipt.
 pub fn write_new_psd_rgba8_copy(
     path: &Path,
@@ -342,5 +384,84 @@ mod tests {
         fs::remove_file(&path).unwrap();
         fs::remove_file(&collision).unwrap();
         fs::remove_dir(&dir).unwrap();
+    }
+}
+#[cfg(test)]
+mod layered_tests {
+    use super::*;
+
+    // Native file order must work with both the strict reader and the existing
+    // independent generic PSD parser, not merely roundtrip its own implementation.
+    #[test]
+    fn layered_native_psd8_roundtrip_order_and_no_clobber() {
+        use sutu_core_formats::{
+            load_project_core_from_bytes, read_native_raster_psd, NativeRasterLayer,
+        };
+        let size = CanvasSize::new(9, 5).unwrap();
+        let n = 9 * 5 * 4;
+        let at = (3 * 9 + 4) * 4;
+        let layer = |name: &str, opacity, visible, color: [u8; 4]| {
+            let mut rgba8 = vec![0; n];
+            rgba8[at..at + 4].copy_from_slice(&color);
+            NativeRasterLayer {
+                name: name.into(),
+                opacity,
+                visible,
+                rgba8,
+            }
+        };
+        let layers = vec![
+            layer("Bottom 红", 255, true, [255, 0, 0, 255]),
+            layer("Upper 蓝", 128, true, [0, 0, 255, 255]),
+            layer("Hidden", 200, false, [0, 255, 0, 255]),
+            layer("Empty", 255, true, [0; 4]),
+        ];
+        let bytes = encode_psd8_raster_document(size, 180, &layers, 65536).unwrap();
+        let parsed = read_native_raster_psd(&bytes, n * 5).unwrap();
+        assert_eq!(parsed.layers, layers);
+        assert_eq!(parsed.dpi, 180);
+        assert_eq!(&parsed.composite_rgba8[at..at + 4], &[127, 0, 128, 255]);
+        assert!(read_native_raster_psd(&bytes, n * 5 - 1).is_err());
+        assert!(sutu_core_formats::read_native_single_layer_psd(&bytes, 65536).is_err());
+        let general = load_project_core_from_bytes(&bytes, Some("layered.psd")).unwrap();
+        assert_eq!(
+            general
+                .layers
+                .iter()
+                .map(|l| l.name.as_str())
+                .collect::<Vec<_>>(),
+            layers.iter().map(|l| l.name.as_str()).collect::<Vec<_>>()
+        );
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir =
+            std::env::temp_dir().join(format!("sutu-raster-psd-{}-{nonce}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("layers.psd");
+        let saved = write_new_psd8_raster_document(&path, size, 180, &layers, 65536).unwrap();
+        saved.source.revalidate_original(65536).unwrap();
+        let opened = crate::open_native_raster_psd(&path, 65536, 65536).unwrap();
+        assert_eq!(opened.layers, layers);
+        assert_eq!(opened.dpi, 180);
+        let original = fs::read(&path).unwrap();
+        assert!(write_new_psd8_raster_document(&path, size, 180, &layers, 65536).is_err());
+        assert_eq!(fs::read(&path).unwrap(), original);
+        fs::remove_file(&path).unwrap();
+        fs::remove_dir(&dir).unwrap();
+        // Wrong record order with a previously verified composite is not editable.
+        let mut project = crate::flat_project::ordered_psd8(size, 180, &layers, 65536).unwrap();
+        project.layers.reverse();
+        let wrong = save_project_core_to_bytes(FileFormat::Psd, &project).unwrap();
+        assert!(read_native_raster_psd(&wrong, 65536).is_err());
+        // Unsupported blend/protection flags must not be interpreted as normal.
+        let position = bytes.windows(8).position(|v| v == b"8BIMnorm").unwrap();
+        let mut protected = bytes.clone();
+        protected[position + 10] |= 1;
+        assert!(read_native_raster_psd(&protected, 65536).is_err());
+        let mut unknown = bytes.clone();
+        unknown[position + 4..position + 8].copy_from_slice(b"mul ");
+        assert!(read_native_raster_psd(&unknown, 65536).is_err());
     }
 }

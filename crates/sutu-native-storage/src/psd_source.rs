@@ -133,6 +133,39 @@ pub fn open_native_single_layer_psd(
     })
 }
 
+/// Strict native editable normal raster PSD read. The caller receives bottom to
+/// top layers, not a flattened image. Unknown semantics fail before GPU import.
+#[derive(Debug)]
+pub struct ImportedRasterPsd {
+    pub source: PsdSource,
+    pub size: CanvasSize,
+    pub dpi: u32,
+    pub layers: Vec<sutu_core_formats::NativeRasterLayer>,
+}
+pub fn open_native_raster_psd(
+    path: &Path,
+    file_budget: usize,
+    rgba_budget: usize,
+) -> Result<ImportedRasterPsd, PsdOpenError> {
+    let bytes = read_regular_file(path, file_budget)?;
+    let parsed = sutu_core_formats::read_native_raster_psd(&bytes, rgba_budget)
+        .map_err(PsdOpenError::Format)?;
+    let size = CanvasSize::new(parsed.width, parsed.height).map_err(|_| PsdOpenError::Budget)?;
+    let source = PsdSource {
+        path: path.to_path_buf(),
+        bytes: bytes.len(),
+        digest: digest(&bytes),
+    };
+    drop(bytes);
+    source.revalidate_original(file_budget)?;
+    Ok(ImportedRasterPsd {
+        source,
+        size,
+        dpi: parsed.dpi,
+        layers: parsed.layers,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

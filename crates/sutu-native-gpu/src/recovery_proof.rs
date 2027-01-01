@@ -192,6 +192,7 @@ pub fn run_gpu_recovery_probe() -> Result<()> {
     }
     println!("PASS exact 8-bit source GPU import: fresh document=9 revision=0 sparse tiles={} RGBA8 exact_bytes={}",opened.tile_count(),imported.len());
     verify_layered_recovery(&gpu, &fresh, budget)?;
+    verify_layered_psd8_conversion(&fresh, budget)?;
     let bytes = second.tiles.values().map(Vec::len).sum::<usize>();
     println!("PASS GPU F16 SQLite recovery adapter={:?} restored_adapter={:?} durable_rev=2 exact_raw_bytes={bytes} tiles={} changed_tiles={} fresh_document=8 old_identity_rejected=true foreign_device_rejected=true continued_rev=3 exact=true async_staging_exact=true capture_ms={capture_ms:.3} checkpoint_ms={checkpoint_ms:.3} delta_ms={delta_ms:.3} read_ms={read_ms:.3} restore_ms={restore_ms:.3} cold_diagnostic_only=true physical_pen=false visible_present=false",gpu.info.name,fresh.info.name,second.tiles.len(),delta.changes.len());
     Ok(())
@@ -325,5 +326,101 @@ fn verify_layered_recovery(gpu: &Executor, fresh: &Executor, budget: RecoveryBud
         return Err("retired layer identity reused".into());
     }
     println!("PASS actual layered F16 SQLite v2 recovery: exact {} tiles {} bytes, same-coordinate layer keys distinct, async tile staging exact, metadata-only delta, new GPU device and continuation exact, retired identity protected",saved.tiles.len(),saved.tiles.values().map(Vec::len).sum::<usize>());
+    Ok(())
+}
+
+fn verify_layered_psd8_conversion(gpu: &Executor, budget: RecoveryBudget) -> Result<()> {
+    use sutu_native_engine::{LayerId, LayerInfo, LayerManifest};
+    let size = CanvasSize::new(17, 9)?;
+    let len = 17 * 9 * 4;
+    let mut a = vec![0; len];
+    let mut b = vec![0; len];
+    let i = (4 * 17 + 6) * 4;
+    a[i..i + 4].copy_from_slice(&[235, 42, 151, 97]);
+    b[i..i + 4].copy_from_slice(&[22, 147, 233, 179]);
+    let top = LayerId::from_raw(2)?;
+    let manifest = LayerManifest {
+        layers: vec![
+            LayerInfo {
+                id: LayerId::BASE,
+                name: "Lower 画稿".into(),
+                opacity: 255,
+                visible: true,
+                locked: false,
+            },
+            LayerInfo {
+                id: top,
+                name: "Hidden".into(),
+                opacity: 113,
+                visible: false,
+                locked: false,
+            },
+        ],
+        active: LayerId::BASE,
+        next_layer: 3,
+    };
+    let rgba = [a.as_slice(), b.as_slice()];
+    let image =
+        crate::recovery::import_rgba8_layered(0, size, manifest.clone(), &rgba, budget, len * 3)?;
+    let root = restore(gpu, &image, 79, budget)?;
+    let capture = capture(gpu, &root, budget)?;
+    let roundtrip = crate::recovery::declared_psd8_layers_rgba8(&capture, budget, len * 3)?;
+    if roundtrip[0].0 != manifest.layers[0]
+        || roundtrip[1].0 != manifest.layers[1]
+        || roundtrip[0].1 != a
+        || roundtrip[1].1 != b
+        || capture.manifest != manifest
+        || capture.tiles != image.tiles
+    {
+        return Err(
+            "declared layered PSD conversion did not preserve independent bytes and metadata"
+                .into(),
+        );
+    }
+    if crate::recovery::import_rgba8_layered(
+        0,
+        size,
+        manifest.clone(),
+        &rgba,
+        RecoveryBudget {
+            max_tiles: 1,
+            max_raw_bytes: budget.max_raw_bytes,
+        },
+        len * 3,
+    )
+    .is_ok()
+        || crate::recovery::import_rgba8_layered(
+            0,
+            size,
+            manifest.clone(),
+            &rgba,
+            budget,
+            len * 3 - 1,
+        )
+        .is_ok()
+        || crate::recovery::declared_psd8_layers_rgba8(&capture, budget, len * 3 - 1).is_ok()
+    {
+        return Err("layered conversion budget was not shared".into());
+    }
+    let mut hidden_rgb = b.clone();
+    hidden_rgb[0] = 5;
+    if crate::recovery::import_rgba8_layered(
+        0,
+        size,
+        manifest.clone(),
+        &[&a, &hidden_rgb],
+        budget,
+        len * 3,
+    )
+    .is_ok()
+    {
+        return Err("hidden RGB on hidden layer silently discarded".into());
+    }
+    let mut locked = capture.clone();
+    locked.manifest.layers[1].locked = true;
+    if crate::recovery::declared_psd8_layers_rgba8(&locked, budget, len * 3).is_ok() {
+        return Err("unsupported PSD layer lock silently discarded".into());
+    }
+    println!("PASS actual layered declared PSD8 conversion: {} RGBA8 bytes each and independent exact F16, visible/opacity/name retained; aggregate budget, hidden RGB and unsupported lock refusal",len);
     Ok(())
 }

@@ -6,6 +6,8 @@ mod psd;
 #[cfg(feature = "psd")]
 pub use psd::*;
 #[cfg(feature = "psd")]
+pub use sutu_core_formats::NativeRasterLayer;
+#[cfg(feature = "psd")]
 mod psd_source;
 #[cfg(feature = "psd")]
 pub use psd_source::*;

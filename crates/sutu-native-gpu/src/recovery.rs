@@ -5,7 +5,7 @@ use crate::{
     executor::{Executor, EDGE},
 };
 use std::collections::BTreeMap;
-use sutu_native_engine::{LayerManifest, LayerTileKey, Snapshot};
+use sutu_native_engine::{LayerId, LayerInfo, LayerManifest, LayerTileKey, Snapshot};
 use sutu_native_storage::recovery::{RecoveryBudget, RecoveryHead, RecoveryImage, TileEncoding};
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -94,6 +94,53 @@ pub fn compatibility_rgba8(
                 .into(),
         );
     }
+    layer_rgba8_validated(image, LayerId::BASE, byte_budget)
+}
+
+/// Cold conversion of the declared 8-bit PSD raster subset. Every layer is
+/// converted independently; never treat the active layer as the document.
+/// Reject locks the known PSD writer cannot faithfully represent.
+pub fn declared_psd8_layers_rgba8(
+    image: &RecoveryImage,
+    budget: RecoveryBudget,
+    byte_budget: usize,
+) -> Result<Vec<(LayerInfo, Vec<u8>)>> {
+    if image.head.encoding != TileEncoding::GpuRgba16fPremultiplied {
+        return Err("declared PSD conversion requires captured F16".into());
+    }
+    image.validate(budget)?;
+    if image
+        .manifest
+        .layers
+        .iter()
+        .any(|v| v.locked || v.name.len() > 255)
+    {
+        return Err("declared PSD writer cannot preserve a layer lock or name; exact native recovery remains available".into());
+    }
+    let size = image.head.size;
+    let len = (size.width() as usize)
+        .checked_mul(size.height() as usize)
+        .and_then(|v| v.checked_mul(4))
+        .ok_or("PSD layer extent overflow")?;
+    if len
+        .checked_mul(image.manifest.layers.len() + 1)
+        .is_none_or(|v| v > byte_budget)
+    {
+        return Err("aggregate PSD raster budget exceeded".into());
+    }
+    image
+        .manifest
+        .layers
+        .iter()
+        .map(|layer| Ok((layer.clone(), layer_rgba8_validated(image, layer.id, len)?)))
+        .collect()
+}
+
+fn layer_rgba8_validated(
+    image: &RecoveryImage,
+    layer: LayerId,
+    byte_budget: usize,
+) -> Result<Vec<u8>> {
     let size = image.head.size;
     let len = (size.width() as usize)
         .checked_mul(size.height() as usize)
@@ -103,7 +150,7 @@ pub fn compatibility_rgba8(
     let mut output = Vec::new();
     output.try_reserve_exact(len)?;
     output.resize(len, 0);
-    for (&key, raw) in &image.tiles {
+    for (&key, raw) in image.tiles.iter().filter(|(key, _)| key.layer == layer) {
         let coord = key.coord;
         let cols = (size.width() - coord.0 * EDGE).min(EDGE);
         let rows = (size.height() - coord.1 * EDGE).min(EDGE);
@@ -216,6 +263,65 @@ pub fn import_rgba8_image(
     if compatibility_rgba8(&image, budget, expected)? != rgba {
         return Err("8-bit source cannot roundtrip through F16".into());
     }
+    Ok(image)
+}
+
+/// Convert ordered explicit RGBA8 layers to one exact F16 recovery root.
+/// Per-layer import uses the existing exhaustive roundtrip guard; the total
+/// budget is shared across all layers rather than reset for each one.
+pub fn import_rgba8_layered(
+    source_document: u64,
+    size: sutu_native_engine::CanvasSize,
+    manifest: LayerManifest,
+    layers: &[&[u8]],
+    budget: RecoveryBudget,
+    byte_budget: usize,
+) -> Result<RecoveryImage> {
+    manifest.validate()?;
+    if manifest.layers.len() != layers.len() {
+        return Err("layer manifest and raster count differ".into());
+    }
+    let len = (size.width() as usize)
+        .checked_mul(size.height() as usize)
+        .and_then(|v| v.checked_mul(4))
+        .ok_or("PSD layer extent overflow")?;
+    if len
+        .checked_mul(layers.len() + 1)
+        .is_none_or(|v| v > byte_budget)
+    {
+        return Err("aggregate PSD layer import budget exceeded".into());
+    }
+    let head = RecoveryHead {
+        document: source_document,
+        revision: 0,
+        size,
+        encoding: TileEncoding::GpuRgba16fPremultiplied,
+    };
+    let mut tiles = BTreeMap::new();
+    for (info, pixels) in manifest.layers.iter().zip(layers) {
+        let remaining = RecoveryBudget {
+            max_tiles: budget.max_tiles.saturating_sub(tiles.len()),
+            max_raw_bytes: budget
+                .max_raw_bytes
+                .saturating_sub(tiles.len() * head.encoding.tile_bytes()),
+        };
+        let image = import_rgba8_image(source_document, size, pixels, remaining, len)?;
+        for (key, raw) in image.tiles {
+            tiles.insert(
+                LayerTileKey {
+                    layer: info.id,
+                    coord: key.coord,
+                },
+                raw,
+            );
+        }
+    }
+    let image = RecoveryImage {
+        head,
+        manifest,
+        tiles,
+    };
+    image.validate(budget)?;
     Ok(image)
 }
 
