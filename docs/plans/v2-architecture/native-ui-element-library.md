@@ -143,3 +143,12 @@
 
 - PanelShell 生命周期验收：普通有效数字编辑的 Enter / 控件间正常失焦仅提交一次；显式切换标签、关闭、隐藏、停靠/拆分、身份或 lease 失效先取消未提交数字 draft 和 held drag，再移除或转移焦点，不能让 teardown 的 blur 意外应用；恢复焦点到可见活动标签或重新打开入口，仍按住 pointer 不穿透画布。原生 PanelShell 落地时对真实 SliderField 增加上述测试。
 - Draft08 隐藏 Edge 在 press、held drag、release 断言无描边，数字编辑和键盘调整有提示，全部 Draft07 回归通过；实际 Slint gallery 同类断言、native-window build 与 strict Clippy 通过。证据 artifacts/v2/native-slint/ui-catalog/draft08/。
+
+## Draft 09 · Panel tabs 连接圆角与 hover（20:02）
+
+- 活动标签和内容区同色连接处用内凹圆弧过渡（逻辑半径与内容圆角共用 token），去掉硬直角；首个活动标签与内容左边缘自然连通无需左侧圆弧，其他活动标签两边均有圆弧。非第一个标签激活时，内容区左上恢复自身圆角。折叠后无内容连接，不绘制内凹角。
+- 未激活标签 hover 显示独立四面圆角的中性灰实心底，底缘与内容区留 5 logical px 空隙；普通状态透明，保持低调文字；活动标签仍与下方内容相连。标签切换、键盘焦点与关闭/折叠行为不变，原生 PanelShell 迁移时使用相同几何规则。
+
+- 标题文字由 15px 调整到 13 logical px，正常字重，保留舒适水平留白和同等点击区。
+
+- Draft09 实际隐藏 Edge 回归验证两种 active tab 的内凹圆弧、首个标签左角、折叠不出圆弧、非活动 hover 四角和底部空隙、实际 13px 字号、400px 宽度及 Draft08 全交互通过；证据 artifacts/v2/native-slint/ui-catalog/draft09/。
