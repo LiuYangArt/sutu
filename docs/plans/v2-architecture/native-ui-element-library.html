@@ -30,7 +30,7 @@
 .gizmo-canvas{background:#efefed;border-radius:5px;box-shadow:inset 0 0 0 1px #c2c6cf;display:block;width:100%;height:auto;max-height:200px}.gizmo-sample{width:100%;max-width:420px;display:grid;gap:9px}.gizmo-frame{fill:none;stroke:#558ef0;stroke-width:2;vector-effect:non-scaling-stroke}.gizmo-guide{fill:none;stroke:#558ef0;stroke-width:1;vector-effect:non-scaling-stroke}.gizmo-handle{fill:rgba(214,233,255,.96);stroke:#5a95e7;stroke-width:1;vector-effect:non-scaling-stroke}.gizmo-tangent{stroke:#80b0f0;stroke-width:1;fill:none;vector-effect:non-scaling-stroke}.gizmo-toolbar{display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:7px;border-radius:6px;background:var(--mica-bg);border:1px solid var(--mica-border)}.gizmo-toolbar .btn{padding-inline:8px}.gizmo-toolbar .field{max-width:54px;min-width:42px;text-align:center}.gizmo-toolbar .gizmo-select{height:28px;background:#11171e;border:1px solid var(--border);border-radius:4px;font-size:11px}.gizmo-label{font:10px var(--mono);color:var(--text-secondary)}.gizmo-status{font-size:11px;color:var(--text-muted);min-height:1em}.anchor-grid{display:grid;grid-template-columns:repeat(3,28px);gap:4px}.anchor-grid button{height:28px;width:28px;padding:0}.anchor-grid button.active,.compact-group .btn.active{background:var(--primary-bg);border-color:var(--primary-border);color:var(--primary-hover)}.compact-group{display:flex;flex-wrap:wrap;gap:3px}.mini-command{display:grid;gap:5px;width:min(100%,300px);background:var(--mica-bg);border:1px solid var(--border);border-radius:8px;padding:7px}.mini-command .field{width:100%}.mini-command .menu-item{width:100%}.mini-command .menu-item[hidden]{display:none!important}.sample-quick{display:grid;gap:8px;min-width:180px;max-width:280px;background:var(--mica-bg);border:1px solid var(--border);border-radius:8px;padding:10px}.sample-quick .brush-grid{grid-template-columns:repeat(3,minmax(48px,1fr));width:100%}.sample-quick .brush-cell{font-size:9px}.gizmo-audit-note{font-size:11px;color:var(--text-secondary);margin:8px 0 0}
 
 
-/* Draft 06 · Yang's solid nested surfaces. Theme colors are editable tokens;
+/* Draft 07 · Yang's solid nested surfaces. Theme colors are editable tokens;
    inner corner = max(0, outer corner - inset), measured in logical pixels. */
 :root{
   --primary:#13e6d0;--primary-hover:#56f3e6;--primary-active:#0fb4a5;--primary-bg:#30635e;--primary-border:#13e6d0;--accent-ink:#182b28;
@@ -99,10 +99,10 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 .grad-mid.color{bottom:35px}
 .grad-mid:hover,.grad-mid.selected{background:var(--primary);border-color:transparent}
 .slider-row[data-slider]{grid-template-columns:55px 24px minmax(0,1fr);gap:7px}
-.slider-row.no-p[data-slider]{grid-template-columns:67px minmax(0,1fr)}
+.slider-row.no-p[data-slider]{grid-template-columns:78px minmax(0,1fr)}
 .float-slider{padding:8px 10px;box-shadow:0 4px 16px #0005}
 .float-slider .slider-row[data-slider]{grid-template-columns:36px minmax(0,1fr)}
-.slider-row label{font-size:13px;color:#eee}
+.slider-row label{font-size:13px;color:#eee;text-align:right}
 .blend-slider{position:relative;display:flex;align-items:center;justify-content:center;height:30px;min-width:0;border-radius:var(--radius-control);background:#303030;overflow:hidden;touch-action:none;cursor:ew-resize;user-select:none}
 .blend-slider::before{content:"";position:absolute;inset:0 auto 0 0;width:var(--pct,0%);background:#535353}
 .blend-slider:hover::before{background:#626262}
@@ -114,7 +114,7 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 .blend-slider.disabled{opacity:.45;cursor:default}
 .blend-slider:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
 .blend-slider.editing{outline:2px solid var(--primary);outline-offset:1px}
-@media(max-width:540px){.slider-row[data-slider]{grid-template-columns:49px 24px minmax(0,1fr)}.slider-row.no-p[data-slider]{grid-template-columns:60px minmax(0,1fr)}.float-slider .slider-row[data-slider]{grid-template-columns:36px minmax(0,1fr)}.grad-track{margin:0 14px}}
+@media(max-width:540px){.slider-row[data-slider]{grid-template-columns:49px 24px minmax(0,1fr)}.slider-row.no-p[data-slider]{grid-template-columns:76px minmax(0,1fr)}.float-slider .slider-row[data-slider]{grid-template-columns:36px minmax(0,1fr)}.grad-track{margin:0 14px}}
 
 
 .preview-ui .slider-row[data-slider]+.slider-row[data-slider]{margin-top:5px}
@@ -125,7 +125,7 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 .toggle-p svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 @media(max-width:540px){.sectitle,.cardhead{flex-wrap:wrap;gap:5px}.sectitle small,.cardhead .id{text-align:left;flex-basis:100%}.sectitle h2{white-space:normal}}
 
-/* Draft 06 · consistent menus and dialogs; actual accent is a configurable theme. */
+/* Draft 07 · consistent menus and dialogs; actual accent is a configurable theme. */
 :root{--menu-radius:var(--radius-control);--menu-inset:4px;--menu-item-radius:calc(var(--menu-radius) - var(--menu-inset));--menu-hover:#414141;--secondary-button:#3d3d3d}
 .select-trigger,.select-menu,.menu-demo,.mini-command,.context-menu{border-radius:var(--menu-radius)}
 .select-menu,.menu-demo,.mini-command,.context-menu{padding:var(--menu-inset);border:0;background:var(--mica-bg)}
@@ -160,6 +160,33 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 .mini-command .menu-item:hover:not(.selected){background:transparent}
 .select-menu:has(.menu-item:hover):not(.keyboard) .menu-item:focus-visible:not(:hover){background:transparent}
 .select-menu.keyboard .menu-item:hover:not(:focus-visible){background:transparent}
+
+/* Draft 07 · shared floating panel shell, connected active tab and page. */
+:root{--panel-content:#2c2c2c;--panel-icon-hover:#414141}
+.panel-example{width:min(100%,340px);min-width:0}
+.panel-group{width:100%;position:relative;overflow:visible}
+.panel-group[hidden],.panel-reopen[hidden],.panel-page[hidden],.panel-group-menu[hidden]{display:none}
+.panel-group .panel-header{height:40px;padding:0;gap:5px;align-items:stretch;font-weight:400;letter-spacing:0}
+.panel-tabs{display:flex;align-items:stretch;gap:2px;min-width:0;flex:1}
+.panel-tab{min-width:0;border:0;background:transparent;color:var(--text-secondary);border-radius:var(--radius-control) var(--radius-control) 0 0;padding:4px 12px;font-size:15px;white-space:nowrap}
+.panel-tab[aria-selected="true"]{color:var(--text-primary);background:var(--panel-content)}
+.panel-tab:not([aria-selected="true"]):hover{color:var(--text-primary);background:var(--panel-icon-hover)}
+.panel-actions{display:flex;align-items:center;gap:2px}
+.panel-group .panel-action{width:30px;height:30px;border:0;border-radius:50%;padding:0;color:var(--text-primary);background:transparent;display:grid;place-items:center}
+.panel-group .panel-action:hover,.panel-group .panel-action:focus-visible,.panel-group .panel-action[aria-expanded="true"]{background:var(--panel-icon-hover)}
+.panel-action svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
+.panel-group .panel-body{padding:10px;min-height:174px;background:var(--panel-content);border-radius:0 var(--radius-control) var(--radius-control) var(--radius-control);gap:10px}
+.panel-page{display:grid;gap:8px}
+.panel-page .list-row{background:#343434;border-radius:var(--radius-control)}
+.panel-page .list-row.active{background:#454545}
+.panel-page .color-square{width:100%;height:105px;border:0;border-radius:var(--radius-control)}
+.panel-page .hue-strip{width:18px;border-radius:5px;background:linear-gradient(to bottom,red,#ff0,#0f0,#0ff,#00f,#f0f,red)}
+.panel-group-menu{position:absolute;right:6px;top:46px;z-index:20;width:150px}
+.panel-group.collapsed .panel-body{display:none}
+.panel-group.collapsed .panel-tab{border-radius:var(--radius-control)}
+.panel-reopen{margin:auto;display:block}
+@media(max-width:540px){.panel-tab{padding:4px 9px;font-size:14px}.panel-group .panel-action{width:28px;height:28px}}
+
 </style>
 </head>
 <body>
@@ -169,7 +196,7 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 <div class="brand"><span class="logo">S</span>Sutu <span class="tag">V2</span></div>
 <div class="nav-label">Element Library</div>
 <nav class="nav"><a class="active" href="#buttons"><b>01</b> 按钮 · Buttons</a><a href="#sliders"><b>02</b> 数值 · Sliders</a><a href="#menus"><b>03</b> 菜单 · Menus</a><a href="#fields"><b>04</b> 输入 · Fields</a><a href="#panels"><b>05</b> 容器 · Panels</a><a href="#colors"><b>06</b> 色彩 · Color</a><a href="#lists"><b>07</b> 列表 · Lists</a><a href="#feedback"><b>08</b> 反馈 · Feedback</a><a href="#canvas"><b>09</b> 画布 · Gizmos</a><a href="#gradient"><b>10</b> 渐变 · Gradient</a><a href="#curves"><b>11</b> 曲线 · Curves</a><a href="#tokens"><b>12</b> 主题 · Tokens</a><a href="#special"><b>13</b> 专项 · Special</a></nav>
-<div class="side-foot">原生 Slint UI 设计参考<br>离线 HTML · 无外部依赖<br>2027-01-01 · Draft 06</div>
+<div class="side-foot">原生 Slint UI 设计参考<br>离线 HTML · 无外部依赖<br>2027-01-01 · Draft 07</div>
 </aside><main class="main">
 <header class="hero"><div><div class="kicker">DESIGN REVIEW / NATIVE SLINT</div><h1>UI Element Library</h1><p class="lead">新版速涂的统一控件库。以现版 Sutu 的视觉规范为参考，按元素族归类；先看控件是否够清晰、紧凑、统一，再搭建正式面板。</p></div><span class="pill"><span class="dot"></span> 可操作的设计草案</span></header>
 <div class="notice"><strong>审阅提示</strong><span>此页是 HTML 视觉原型，不是已完成的 Slint 产品。可直接点击、拖动、改数值，数据仅在本页生效。每个示例都有组件名，告诉我哪个需要调整即可。</span></div>
@@ -200,7 +227,7 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 <article class="card"><div class="cardhead"><h3>Tabs / Checkbox · 选项</h3><span class="id">selection / toggle</span></div><div class="demo stack"><div class="tabs" data-exclusive><button class="tab active">通用</button><button class="tab">画笔</button><button class="tab">快捷键</button><button class="tab">外观</button></div><label class="check"><input type="checkbox" checked> 使用笔压</label><label class="check"><input type="checkbox"> 显示辅助线</label><label class="check"><input type="checkbox" disabled checked> 禁用选项</label><button class="btn" title="这是实际的提示文本">悬停看 Tooltip</button></div><div class="caption">检查选项以文字和状态共同表达，不只靠颜色。</div></article>
 </div></section>
 <section class="sample-section" id="panels"><div class="sectitle"><h2>05 · 容器</h2><small>FloatingPanel / SectionHeader / Dialog</small></div><div class="grid">
-<article class="card"><div class="cardhead"><h3>FloatingPanel · 浮动面板</h3><span class="id">mica / header / close</span></div><div class="demo"><div class="panel"><div class="panel-header"><span>BRUSH SETTINGS</span><button title="关闭示意" aria-label="Close" onclick="this.closest('.panel').classList.toggle('collapsed');this.closest('.panel').querySelector('.panel-body').hidden=!this.closest('.panel').querySelector('.panel-body').hidden">×</button></div><div class="panel-body"><div class="section-header">Shape</div><label class="check"><input type="checkbox" checked> Shape dynamics</label><div class="slider-row no-p" data-slider data-min="0" data-max="100" data-unit="%" data-value="80"><label>Roundness</label><input class="range" aria-label="Roundness" type="range" min="0" max="1000" step="1"><input class="numeric" value="80%" aria-label="Roundness value"></div><div class="section-header">Transfer</div><label class="check"><input type="checkbox"> Opacity dynamics</label></div></div></div><div class="caption">标准标题栏、分组、内边距和关闭按钮。原生拖拽会话不由视觉示例替代。</div></article>
+<article class="card"><div class="cardhead"><h3>FloatingPanel · 浮动面板组</h3><span class="id">connected tabs / menu / close</span></div><div class="demo"><div class="panel-example"><div class="panel panel-group" id="floating-panel-demo"><div class="panel-header"><div class="panel-tabs" role="tablist" aria-label="Floating panels"><button class="panel-tab" role="tab" id="panel-tab-layers" aria-controls="panel-page-layers" aria-selected="true">Layers</button><button class="panel-tab" role="tab" id="panel-tab-color" aria-controls="panel-page-color" aria-selected="false" tabindex="-1">Color</button></div><div class="panel-actions"><button class="panel-action panel-menu-toggle" aria-label="Panel menu" aria-expanded="false" title="面板菜单"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button><button class="panel-action panel-close" aria-label="Close panel" title="关闭面板"><svg viewBox="0 0 24 24"><path d="m5 5 14 14M19 5 5 19"/></svg></button></div></div><div class="panel-body"><div class="panel-page" id="panel-page-layers" role="tabpanel" aria-labelledby="panel-tab-layers"><div class="list-row active"><span>◉</span><span class="thumb"></span><span class="layer-name">Paint</span><span>100%</span></div><div class="list-row"><span>◉</span><span class="thumb white"></span><span class="layer-name">Background</span><span>▣</span></div><div class="slider-row no-p" data-slider data-min="0" data-max="100" data-unit="%" data-value="80"><label>Opacity</label><input class="range" aria-label="Layer opacity sample" type="range" min="0" max="1000" step="1"><input class="numeric" value="80%" aria-label="Layer opacity sample value"></div></div><div class="panel-page" id="panel-page-color" role="tabpanel" aria-labelledby="panel-tab-color" hidden><div class="color-layout"><div class="color-square" style="--h:212"><span class="picker-target"></span></div><div class="hue-strip"></div></div><span>#3979C8 · 色盘示意</span></div></div><div class="menu-demo panel-group-menu" hidden><button class="menu-item panel-collapse">折叠面板</button><button class="menu-item panel-hide">关闭面板组</button></div></div><button class="btn secondary panel-reopen" hidden>重新打开面板组</button></div></div><div class="caption">活动标签与内容区同色且无分割线；面板菜单与关闭在右侧。X 仅悬停出现圆形灰底；可切换标签、折叠/关闭并恢复。真实拖拽与停靠由原生 DockLayout 实现。</div></article>
 <article class="card"><div class="cardhead"><h3>Dialog · 确认弹窗</h3><span class="id">content / actions</span></div><div class="demo"><div class="dialog"><h4>保存当前文档？</h4><p>你有尚未保存的更改。此示例不会保存或修改任何文件。</p><div class="row"><button class="btn secondary">取消</button><button class="btn danger">不保存</button><button class="btn primary">保存</button></div></div></div><div class="caption">明确可撤销/不可撤销选择，不能用相似颜色混淆危险操作。</div></article>
 </div></section>
 <section class="sample-section" id="colors"><div class="sectitle"><h2>06 · 颜色与色板</h2><small>ColorSwatch / HueSlider / SaturationSquare</small></div><div class="grid">
@@ -227,7 +254,7 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 </div><div class="notice" style="margin-top:12px;margin-bottom:0"><strong>后续验收</strong><span>截图中的曲线预览失败 SESSION_INVALID 属于文档 GPU 会话生命周期问题，不是控件视觉问题。原生迁移时单独覆盖 Preview 开关、连续拖动、Cancel/OK、切换文档及面板重连时的会话正确性。</span></div></section>
 <section class="sample-section" id="tokens"><div class="sectitle"><h2>12 · 主题基础</h2><small>Design Tokens</small></div><div class="card full"><div class="cardhead"><h3>现版颜色 · 来自 global.css</h3><span class="id">source of truth</span></div><div class="demo"><div class="token-grid"><div class="token"><span style="background:var(--bg-primary)"></span>Workspace<code>#0f1318</code></div><div class="token"><span style="background:var(--bg-secondary)"></span>Secondary<code>#111a22</code></div><div class="token"><span style="background:var(--mica-bg-solid)"></span>Panel<code>#1e1e23</code></div><div class="token"><span style="background:var(--primary)"></span>Accent<code>#137fec</code></div><div class="token"><span style="background:var(--text-secondary)"></span>Text secondary<code>#9ca3af</code></div><div class="token"><span style="background:var(--danger)"></span>Danger<code>#ef4444</code></div></div></div><div class="caption">圆角基线 4 / 6 / 8 / 10px；边线与表面跟随当前 Sutu。展厅框架布局是预览设计，实际产品控件按原生 token 统一。</div></div></section>
 <section class="sample-section" id="special"><div class="sectitle"><h2>13 · 专项控件与组合</h2><small>AnchorGrid / KeyChordField / LinkedFields</small></div><p class="section-desc">本轮盘点额外发现，通用元素复用，不按工具复制。所有展示仅为独立 UI 审阅，非业务算法。</p><div class="grid"><article class="card"><div class="cardhead"><h3>Canvas Size · 尺寸与锚定</h3><span class="id">LinkedFields / AnchorGrid / SegmentedControl</span></div><div class="demo stack"><div class="row"><div style="display:grid;gap:9px;flex:1;min-width:180px"><div class="gizmo-toolbar"><span class="gizmo-label">W</span><input class="field" value="4096" aria-label="Canvas width"><button class="btn" data-toggle title="宽高比例锁定">🔗</button><span class="gizmo-label">H</span><input class="field" value="3072" aria-label="Canvas height"></div><div class="compact-group" data-exclusive><button class="btn active">Crop / Extend</button><button class="btn">Scale Content</button></div><span class="gizmo-label">Extension fill</span><select class="field" aria-label="Extension fill"><option>Transparent</option><option>White</option><option>Black</option><option>Current background</option></select></div><div class="anchor-grid" data-exclusive><button class="btn" aria-label="Anchor 1">↖</button><button class="btn" aria-label="Anchor 2">↑</button><button class="btn" aria-label="Anchor 3">↗</button><button class="btn" aria-label="Anchor 4">←</button><button class="btn active" aria-label="Anchor 5">●</button><button class="btn" aria-label="Anchor 6">→</button><button class="btn" aria-label="Anchor 7">↙</button><button class="btn" aria-label="Anchor 8">↓</button><button class="btn" aria-label="Anchor 9">↘</button></div></div></div><div class="caption">九宫格是缺漏的独立专用元素；尺寸输入联动、缩放/扩展以及采样算法仍由业务负责。</div></article><article class="card"><div class="cardhead"><h3>Command Palette / Shortcut Recorder</h3><span class="id">SearchableList / KeyChordField</span></div><div class="demo stack"><div class="row"><div class="mini-command" style="flex:1;min-width:170px"><input class="field" placeholder="Search commands…" aria-label="Search preview commands"><button class="menu-item selected">Free Transform <kbd>Ctrl+T</kbd></button><button class="menu-item">Canvas Size <kbd>未绑定</kbd></button><button class="menu-item">Curves <kbd>Ctrl+M</kbd></button></div><div style="display:grid;gap:7px"><span class="label">Shortcut · Record</span><button class="btn" data-audit-key title="Click then press a key chord">Ctrl+Shift+N</button><span class="gizmo-label">Focused only / Esc cancels</span></div></div></div><div class="caption">可搜索命令列表、快捷键录入与冲突状态属于通用输入/列表扩展；正式快捷键由命令注册表统一管理。</div></article></div><p class="gizmo-audit-note">补充候选：虚拟素材网格和缩略图加载状态、图层/历史拖动行与选中状态、诊断 Raw Tablet Pad（单独 Dev Mode）、倾斜/压力响应图、状态/进度与错误恢复。Artboard / AI / Skybox / checkpoint 等插件候选仅复用通用元素，暂不扩大重构范围。</p></section>
-<footer class="foot">SUTU · Native UI design review / Draft 06 · 实心底色 · 同心圆角 · Blender 数值滑条 · Photoshop 渐变标记。颜色仅为主题示例。</footer></main></div>
+<footer class="foot">SUTU · Native UI design review / Draft 07 · 实心底色 · 同心圆角 · Blender 数值滑条 · Photoshop 渐变标记。颜色仅为主题示例。</footer></main></div>
 <script>
 (function(){
 const all=(s,r=document)=>Array.from(r.querySelectorAll(s));
@@ -963,4 +990,21 @@ button.addEventListener('blur',()=>{if(recording){recording=false;button.textCon
 button.addEventListener('keydown',e=>{if(!recording)return;e.preventDefault();e.stopPropagation();if(e.key==='Escape'){button.textContent=original;recording=false;return;}if(['Shift','Control','Alt','Meta'].includes(e.key))return;button.textContent=[e.ctrlKey&&'Ctrl',e.altKey&&'Alt',e.shiftKey&&'Shift',e.metaKey&&'Meta',e.key.length===1?e.key.toUpperCase():e.key].filter(Boolean).join('+');recording=false});
 });
 </script>
+
+<script>
+(function(){
+ const group=document.querySelector('#floating-panel-demo'), example=group.parentElement, tabs=[...group.querySelectorAll('.panel-tab')], menu=group.querySelector('.panel-group-menu'), toggle=group.querySelector('.panel-menu-toggle'), reopen=example.querySelector('.panel-reopen'), collapse=group.querySelector('.panel-collapse');
+ function showMenu(open){menu.hidden=!open;toggle.setAttribute('aria-expanded',String(open));}
+ function select(tab){tabs.forEach(t=>{const active=t===tab;t.setAttribute('aria-selected',String(active));t.tabIndex=active?0:-1;document.getElementById(t.getAttribute('aria-controls')).hidden=!active;});}
+ tabs.forEach((t,i)=>{t.addEventListener('click',()=>{select(t);group.classList.remove('collapsed');collapse.textContent='折叠面板';});t.addEventListener('keydown',e=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(e.key))return;e.preventDefault();const next=e.key==='Home'?0:e.key==='End'?tabs.length-1:(i+(e.key==='ArrowRight'?1:-1)+tabs.length)%tabs.length;select(tabs[next]);tabs[next].focus();});});
+ toggle.addEventListener('click',()=>showMenu(menu.hidden));
+ collapse.addEventListener('click',()=>{group.classList.toggle('collapsed');collapse.textContent=group.classList.contains('collapsed')?'展开面板':'折叠面板';showMenu(false);});
+ function hide(){showMenu(false);group.hidden=true;reopen.hidden=false;reopen.focus();}
+ group.querySelector('.panel-close').addEventListener('click',hide);group.querySelector('.panel-hide').addEventListener('click',hide);
+ reopen.addEventListener('click',()=>{group.hidden=false;reopen.hidden=true;group.classList.remove('collapsed');collapse.textContent='折叠面板';tabs.find(t=>t.getAttribute('aria-selected')==='true').focus();});
+ document.addEventListener('pointerdown',e=>{if(!menu.hidden&&!menu.contains(e.target)&&!toggle.contains(e.target))showMenu(false);});
+ group.addEventListener('keydown',e=>{if(e.key==='Escape'&&!menu.hidden){showMenu(false);toggle.focus();e.preventDefault();}});
+})();
+</script>
+
 </body></html>

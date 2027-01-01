@@ -127,3 +127,12 @@
 - Gradient marker 改真实圆角 SVG 路径，尖顶、肩部与底角小圆弧，保留尖端方向、必要明暗轮廓；中点圆形位置离 ramp 约11 logical px，不贴条边。与 Draft05 同一 marker stable ID/点击添加/拖出整个编辑区删除/至少两个 stop，原曲线与梯度计算不变。
 - Dialog Cancel 不再 ghost，secondary 用与背景明确区分的中性实心灰（当前示例 #3d3d3d / 容器 #242424）；primary/danger 仍分级。真实 Slint新增 ButtonVariant.secondary 并加入共享展厅验证，主题色值仍为可调变量。
 - Draft06 实际隐藏 Edge 验证12条滑条与先前行为、四个统一Select（系统原生控件不可见）、菜单trigger/popup/行R10/10/6、右键与命令面板灰hover、圆角marker与≥8px中点间隙、取消底色、原曲线hash、400px无横溢。证据 artifacts/v2/native-slint/ui-catalog/draft06/。实际 Slint secondary & theme native-window build/strict Clippy/gallery probe通过，尚未实现真正原生菜单/渐变工具。
+
+
+## Draft 07 · 浮动面板与滑条标签（19:56–19:57）
+
+- FloatingPanel/PanelShell：外框实心无描边，标题栏与外框同色。Layers / Color 等可组合标签从左排列；活动页签使用与内容区完全相同的底色，底边直接连通内容，无分割线；非活动页签低对比中性色文字，无持久底色。内圆角仍由外圆角减内边距确定；右侧统一菜单和关闭 X，X 普通状态无底色，只有 hover（键盘焦点可见）才显示圆形灰底，不使用主题激活色。图标、文字和命中区随逻辑 DPI 缩放。
+- SliderRow 左侧标签使用同组固定宽度（或由同组最长标签确定），**文字右对齐**；有压感切换时统一对齐到切换按钮前，无切换则对齐到 slider 前，保留固定间距，数值仍在 slider 内居中。Compact/Regular/HUD 一致，不修改任何滑条算法。
+- HTML 展厅实现标签切换、键盘方向导航、面板菜单折叠/展开与关闭后恢复；保留独立 DockLayout 中的拖动、停靠、组合及拆分合同，暂不冒充原生 Dock 已完成。原生 PanelShell/SliderRow 迁移时引用同一规则。
+
+- Draft07 隐藏 Edge 验证：活动页签与内容同色、非活动透明、X 默认无底色/悬停圆形灰底、方向键切换、菜单折叠/展开、关闭/恢复、全部 12 个 SliderRow 标签右对齐；Draft06 原交互与 400px 宽度回归全通过。证据 artifacts/v2/native-slint/ui-catalog/draft07/。
