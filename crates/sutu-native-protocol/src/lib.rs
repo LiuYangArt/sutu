@@ -42,9 +42,16 @@ pub enum PanelBlendMode {
     PinLight,
     Subtract,
     Divide,
+    HardMix,
+    DarkerColor,
+    LighterColor,
+    Hue,
+    Saturation,
+    Color,
+    Luminosity,
 }
 impl PanelBlendMode {
-    const UI_ORDER: [Self; 19] = [
+    const UI_ORDER: [Self; 26] = [
         Self::Normal,
         Self::Multiply,
         Self::Screen,
@@ -64,6 +71,13 @@ impl PanelBlendMode {
         Self::PinLight,
         Self::Subtract,
         Self::Divide,
+        Self::HardMix,
+        Self::DarkerColor,
+        Self::LighterColor,
+        Self::Hue,
+        Self::Saturation,
+        Self::Color,
+        Self::Luminosity,
     ];
     pub fn ui_index(self) -> i32 {
         Self::UI_ORDER
@@ -323,6 +337,13 @@ mod blend_tests {
             (PanelBlendMode::PinLight, "pin_light"),
             (PanelBlendMode::Subtract, "subtract"),
             (PanelBlendMode::Divide, "divide"),
+            (PanelBlendMode::HardMix, "hard_mix"),
+            (PanelBlendMode::DarkerColor, "darker_color"),
+            (PanelBlendMode::LighterColor, "lighter_color"),
+            (PanelBlendMode::Hue, "hue"),
+            (PanelBlendMode::Saturation, "saturation"),
+            (PanelBlendMode::Color, "color"),
+            (PanelBlendMode::Luminosity, "luminosity"),
         ] {
             assert_eq!(PanelBlendMode::from_ui_index(mode.ui_index()), Some(mode));
             let edit = PanelLayerEdit::Blend { value: mode };
@@ -331,11 +352,11 @@ mod blend_tests {
             assert_eq!(serde_json::from_str::<PanelLayerEdit>(&json).unwrap(), edit);
         }
         assert!(serde_json::from_str::<PanelLayerEdit>(
-            r#"{"operation":"blend","value":"hard_mix"}"#
+            r#"{"operation":"blend","value":"dissolve"}"#
         )
         .is_err());
         assert_eq!(PanelBlendMode::from_ui_index(-1), None);
-        assert_eq!(PanelBlendMode::from_ui_index(19), None);
+        assert_eq!(PanelBlendMode::from_ui_index(26), None);
         let row = serde_json::from_str::<PanelLayer>(
             r#"{"id":1,"display_name":"Paint","opacity":255,"visible":true,"locked":false}"#,
         )

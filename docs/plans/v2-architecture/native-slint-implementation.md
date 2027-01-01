@@ -496,3 +496,10 @@ macOS hosted 53148110040 旧 .sutu fixture 并行创建时同一时钟粒度/同
 - UI 协议 UI_ORDER 收口 index 编解码，稳定 snake_case mode 不改；同一长列表 Select 实际 19项点击/键盘导航、旧10项与滚动门禁保留。独立 actual Slint peer 通过 End/Enter 请求最后的 Divide，真正 RTX5090 hidden Round 绘画/橡皮/resize/关闭恢复 rev5，base 未改，Divide/opacity 与 F16 tile 重开保留。SUTR v6 不再改 schema；源图层像素不变。无真实笔/Present。
 - 证据 artifacts/v2/native-slint/layer-blend-separable-proof-20270102-0651/；默认 workspace 148、storage combined25/legacy6、panel2、strict default/GPU-only/combined/native-window、真实 GPU document/recovery/Slint、ORA no output 通过。后续剩余旧图层模式 Hard Mix/Darker/Lighter Color/Hue/Saturation/Color/Luminosity/Dissolve，尤其不连续阈值必须真实 GPU 与旧算法等价，Dissolve 需绝对文档坐标。
 - 最终 standard 2273 pass / 1 skip / 8 todo，build audit、diff check、ORA 文件拒绝测试、storage final strict均通过。
+
+### Round 66：既有 Hard Mix、整色比较和四种 HSL/Lum 合成
+
+- 迁移 master 已有 Hard Mix / Darker Color / Lighter Color / Hue / Saturation / Color / Luminosity，code19–25。Hard Mix 按既有 vivid-light >=0.5，不用简化替代；整色 RGB 和比较相等时取 backdrop，Hue/Saturation 原 HSL、Color/Luminosity 原 luminance/clip（0.3/0.59/0.11），不修改工作色彩空间、不涉及笔刷颜料混合。原 TS 676 cases（包含等色和、近灰 Hue、色域clip和阈值），CPU f64 <1e-12；实际 RTX5090 177,209,344 F16 channels、140,459,932 exact bits、max0.00048828，25种 nonnormal 实际帧对照 + Normal快路径、不改 layer pixels、两 scratch/preview==commit。首次 WGSL target 保留字编译失败，修正命名后 GPU 全量通过，失败日志保留。
+- 严格 PSD8 新增 hMix/dkCl/lgCl/hue /sat /colr/lum ，原旧 reader mode 对照和精确合成/透明 source roundtrip通过。ORA 仅加合法 svg:hue/saturation/color/luminosity，不能表达 Hard Mix/Darker/Lighter 时拒绝导出，保持既有不创建目标/不改文件边界。旧 .sutu 严格已知26 modes，未知 Dissolve仍暂拒绝，下一轮特处理其文档坐标；SUTR v6不变。
+- 真实 Slint 共用 Select 26项导航与长菜单回归，CPU peer Screen保留；实际 RTX5090 hidden Round Slint End/Enter 选 Luminosity，真实 GPU 画笔和橡皮/关闭/resize、rev5 exact SUTR metadata和 F16，base 未改；物理 Wacom/可见Present仍未验证。证据 artifacts/v2/native-slint/layer-blend-nonseparable-proof-20270102-0656/；workspace148、storage combined25/legacy6、panel2、default/GPU-only/combined/native-window strict、实际GPU document/recovery/UI 通过。无新增第三方依赖。下一步最后既有模式 Dissolve，一定用全局 document pixel XY 的原 hash，而不是 tile local。
+- 最终 standard 2273 passed / 1 skipped / 8 todo，build audit、git diff --check通过。

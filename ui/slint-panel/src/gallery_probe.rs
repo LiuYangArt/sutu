@@ -222,7 +222,7 @@ pub fn run() -> Result<()> {
             return Err(format!("Select expanded mode {index} failed").into());
         }
     }
-    for index in 10..19 {
+    for index in 10..26 {
         tap(w, 190., 508.);
         key(w, Key::Home.into());
         for _ in 0..index {

@@ -163,5 +163,5 @@ pub(super) fn streamed_layer_matches(
 ) -> bool {
     layer.id == active
         && (115..=140).contains(&layer.opacity)
-        && layer.blend == sutu_native_engine::LayerBlend::Divide
+        && layer.blend == sutu_native_engine::LayerBlend::Luminosity
 }

@@ -21,6 +21,13 @@ pub enum LayerBlend {
     PinLight = 16,
     Subtract = 17,
     Divide = 18,
+    HardMix = 19,
+    DarkerColor = 20,
+    LighterColor = 21,
+    Hue = 22,
+    Saturation = 23,
+    Color = 24,
+    Luminosity = 25,
 }
 impl LayerBlend {
     pub const fn code(self) -> u8 {
@@ -47,6 +54,13 @@ impl LayerBlend {
             16 => Some(Self::PinLight),
             17 => Some(Self::Subtract),
             18 => Some(Self::Divide),
+            19 => Some(Self::HardMix),
+            20 => Some(Self::DarkerColor),
+            21 => Some(Self::LighterColor),
+            22 => Some(Self::Hue),
+            23 => Some(Self::Saturation),
+            24 => Some(Self::Color),
+            25 => Some(Self::Luminosity),
             _ => None,
         }
     }
@@ -71,6 +85,13 @@ impl LayerBlend {
             Self::PinLight => "pin-light",
             Self::Subtract => "subtract",
             Self::Divide => "divide",
+            Self::HardMix => "hard-mix",
+            Self::DarkerColor => "darker-color",
+            Self::LighterColor => "lighter-color",
+            Self::Hue => "hue",
+            Self::Saturation => "saturation",
+            Self::Color => "color",
+            Self::Luminosity => "luminosity",
         }
     }
     pub fn parse(value: &str) -> Option<Self> {
@@ -94,6 +115,13 @@ impl LayerBlend {
             "pin-light" => Some(Self::PinLight),
             "subtract" => Some(Self::Subtract),
             "divide" => Some(Self::Divide),
+            "hard-mix" => Some(Self::HardMix),
+            "darker-color" => Some(Self::DarkerColor),
+            "lighter-color" => Some(Self::LighterColor),
+            "hue" => Some(Self::Hue),
+            "saturation" => Some(Self::Saturation),
+            "color" => Some(Self::Color),
+            "luminosity" => Some(Self::Luminosity),
             _ => None,
         }
     }
@@ -131,6 +159,50 @@ impl LayerBlend {
             Self::Subtract => (dst - src).max(0.),
             Self::Divide if src <= 0.0001 => 1.,
             Self::Divide => (dst / src).clamp(0., 1.),
+            Self::HardMix => {
+                if Self::VividLight.blend(dst, src) < 0.5 {
+                    0.
+                } else {
+                    1.
+                }
+            }
+            Self::DarkerColor
+            | Self::LighterColor
+            | Self::Hue
+            | Self::Saturation
+            | Self::Color
+            | Self::Luminosity => unreachable!("nonseparable blend requires a color"),
+        }
+    }
+    fn blend_rgb(self, dst: [f64; 3], src: [f64; 3]) -> [f64; 3] {
+        match self {
+            Self::DarkerColor => {
+                if sum(src) < sum(dst) {
+                    src
+                } else {
+                    dst
+                }
+            }
+            Self::LighterColor => {
+                if sum(src) > sum(dst) {
+                    src
+                } else {
+                    dst
+                }
+            }
+            Self::Hue => {
+                let [_, s, l] = rgb_to_hsl(dst);
+                let [h, _, _] = rgb_to_hsl(src);
+                hsl_to_rgb([h, s, l])
+            }
+            Self::Saturation => {
+                let [h, _, l] = rgb_to_hsl(dst);
+                let [_, s, _] = rgb_to_hsl(src);
+                hsl_to_rgb([h, s, l])
+            }
+            Self::Color => set_lum(src, lum(dst)),
+            Self::Luminosity => set_lum(dst, lum(src)),
+            _ => std::array::from_fn(|i| self.blend(dst[i], src[i])),
         }
     }
 }
@@ -150,6 +222,79 @@ fn color_dodge(dst: f64, src: f64) -> f64 {
     } else {
         (dst / (1. - src).max(0.0001)).min(1.)
     }
+}
+fn sum(c: [f64; 3]) -> f64 {
+    c[0] + c[1] + c[2]
+}
+fn rgb_to_hsl([r, g, b]: [f64; 3]) -> [f64; 3] {
+    let cmax = r.max(g).max(b);
+    let cmin = r.min(g).min(b);
+    let delta = cmax - cmin;
+    let l = (cmax + cmin) * 0.5;
+    if delta <= 0.0001 {
+        return [0., 0., l];
+    }
+    let s = delta / (1. - (2. * l - 1.).abs()).max(0.0001);
+    let h = if cmax == r {
+        (g - b) / delta + if g < b { 6. } else { 0. }
+    } else if cmax == g {
+        (b - r) / delta + 2.
+    } else {
+        (r - g) / delta + 4.
+    };
+    [h / 6., s, l]
+}
+fn hue_to_rgb(p: f64, q: f64, mut t: f64) -> f64 {
+    if t < 0. {
+        t += 1.;
+    }
+    if t > 1. {
+        t -= 1.;
+    }
+    if t < 1. / 6. {
+        p + (q - p) * 6. * t
+    } else if t < 0.5 {
+        q
+    } else if t < 2. / 3. {
+        p + (q - p) * (2. / 3. - t) * 6.
+    } else {
+        p
+    }
+}
+fn hsl_to_rgb([h, s, l]: [f64; 3]) -> [f64; 3] {
+    if s <= 0.0001 {
+        return [l; 3];
+    }
+    let q = if l >= 0.5 {
+        l + s - l * s
+    } else {
+        l * (1. + s)
+    };
+    let p = 2. * l - q;
+    [
+        hue_to_rgb(p, q, h + 1. / 3.),
+        hue_to_rgb(p, q, h),
+        hue_to_rgb(p, q, h - 1. / 3.),
+    ]
+}
+fn lum(c: [f64; 3]) -> f64 {
+    c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11
+}
+fn set_lum(c: [f64; 3], l: f64) -> [f64; 3] {
+    let delta = l - lum(c);
+    let mut out = c.map(|v| v + delta);
+    let l = lum(out);
+    let n = out[0].min(out[1]).min(out[2]);
+    let x = out[0].max(out[1]).max(out[2]);
+    if n < 0. {
+        let denom = (l - n).max(0.0001);
+        out = out.map(|v| l + ((v - l) * l) / denom);
+    }
+    if x > 1. {
+        let denom = (x - l).max(0.0001);
+        out = out.map(|v| l + ((v - l) * (1. - l)) / denom);
+    }
+    out.map(|v| v.clamp(0., 1.))
 }
 /// Straight-color legacy blend applied only in the overlapping coverage.
 /// Input and output are numeric premultiplied working RGB (no extra gamma
@@ -181,15 +326,15 @@ pub fn composite_layer_reference(
     if alpha <= 0.0001 {
         return [0.; 4];
     }
+    let d = std::array::from_fn(|i| straight(dst, i));
+    let s = std::array::from_fn(|i| straight(src, i));
+    let overlap = if da <= 0.5 / 255. {
+        s
+    } else {
+        mode.blend_rgb(d, s)
+    };
     let rgb: [f64; 3] = std::array::from_fn(|i| {
-        let d = straight(dst, i);
-        let s = straight(src, i);
-        let overlap = if da <= 0.5 / 255. {
-            s
-        } else {
-            mode.blend(d, s)
-        };
-        (s * sa * (1. - da) + d * da * (1. - sa) + overlap * sa * da).clamp(0., alpha)
+        (s[i] * sa * (1. - da) + d[i] * da * (1. - sa) + overlap[i] * sa * da).clamp(0., alpha)
     });
     [rgb[0], rgb[1], rgb[2], alpha]
 }
@@ -264,7 +409,7 @@ mod tests {
             }
             count += 1;
         }
-        assert_eq!(count, 380);
+        assert_eq!(count, 676);
         assert_eq!(LayerBlend::parse("unsupported"), None);
     }
 }

@@ -25,6 +25,13 @@ pub(crate) fn panel_blend(mode: LayerBlend) -> PanelBlendMode {
         LayerBlend::PinLight => PanelBlendMode::PinLight,
         LayerBlend::Subtract => PanelBlendMode::Subtract,
         LayerBlend::Divide => PanelBlendMode::Divide,
+        LayerBlend::HardMix => PanelBlendMode::HardMix,
+        LayerBlend::DarkerColor => PanelBlendMode::DarkerColor,
+        LayerBlend::LighterColor => PanelBlendMode::LighterColor,
+        LayerBlend::Hue => PanelBlendMode::Hue,
+        LayerBlend::Saturation => PanelBlendMode::Saturation,
+        LayerBlend::Color => PanelBlendMode::Color,
+        LayerBlend::Luminosity => PanelBlendMode::Luminosity,
     }
 }
 pub(crate) fn engine_blend(mode: PanelBlendMode) -> LayerBlend {
@@ -48,5 +55,12 @@ pub(crate) fn engine_blend(mode: PanelBlendMode) -> LayerBlend {
         PanelBlendMode::PinLight => LayerBlend::PinLight,
         PanelBlendMode::Subtract => LayerBlend::Subtract,
         PanelBlendMode::Divide => LayerBlend::Divide,
+        PanelBlendMode::HardMix => LayerBlend::HardMix,
+        PanelBlendMode::DarkerColor => LayerBlend::DarkerColor,
+        PanelBlendMode::LighterColor => LayerBlend::LighterColor,
+        PanelBlendMode::Hue => LayerBlend::Hue,
+        PanelBlendMode::Saturation => LayerBlend::Saturation,
+        PanelBlendMode::Color => LayerBlend::Color,
+        PanelBlendMode::Luminosity => LayerBlend::Luminosity,
     }
 }

@@ -37,8 +37,14 @@ const cases = [
   [[0.3,0.5,0.7,1], [0.49995,0.5,0.50005,1], 1],
   [[0,0.25,0.6,1], [0.00009,0.0001,0.00011,1], 1],
   [[0.12,0.63,0.92,0.87], [0.18,0.72,0.99,0.56], 0.77],
+  [[1,0,0,1], [0,0,1,1], 128/255],
+  [[0.25,0.5,0.75,1], [0.75,0.25,0.5,1], 1],
+  [[0.2,0.9,0.1,1], [0.1,0.10009,0.10011,1], 1],
+  [[0.4,0.4,0.4,0.8], [0.8,0.05,0.7,0.6], 0.75],
+  [[0.1,0.95,0.35,1], [0.95,0.1,0.15,1], 1],
+  [[0.125,0.5,0.875,1], [0.875,0.5,0.125,1], 1],
 ];
-const modes = ['normal','multiply','screen','overlay','darken','lighten','difference','exclusion','hard-light','soft-light','color-burn','color-dodge','linear-burn','linear-dodge','vivid-light','linear-light','pin-light','subtract','divide'];
+const modes = ['normal','multiply','screen','overlay','darken','lighten','difference','exclusion','hard-light','soft-light','color-burn','color-dodge','linear-burn','linear-dodge','vivid-light','linear-light','pin-light','subtract','divide','hard-mix','darker-color','lighter-color','hue','saturation','color','luminosity'];
 const lines = [
   '# Original layerBlendMath.ts SHA256(LF): '+createHash('sha256').update(source).digest('hex'),
   '# mode dst_straight_RGBA src_straight_RGBA opacity expected_premultiplied_RGBA',

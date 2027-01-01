@@ -94,6 +94,10 @@ fn stack_xml(ora: &NativeRasterOra) -> Result<Vec<u8>> {
                 sutu_core_color::LayerBlend::SoftLight => "svg:soft-light",
                 sutu_core_color::LayerBlend::ColorBurn => "svg:color-burn",
                 sutu_core_color::LayerBlend::ColorDodge => "svg:color-dodge",
+                sutu_core_color::LayerBlend::Hue => "svg:hue",
+                sutu_core_color::LayerBlend::Saturation => "svg:saturation",
+                sutu_core_color::LayerBlend::Color => "svg:color",
+                sutu_core_color::LayerBlend::Luminosity => "svg:luminosity",
                 _ => {
                     return Err(super::unsupported(
                         "layer blend is not expressible in strict ORA",
@@ -246,6 +250,10 @@ mod tests {
             (sutu_core_color::LayerBlend::SoftLight, [255, 0, 0, 255]),
             (sutu_core_color::LayerBlend::ColorBurn, [255, 0, 0, 255]),
             (sutu_core_color::LayerBlend::ColorDodge, [255, 0, 128, 255]),
+            (sutu_core_color::LayerBlend::Hue, [127, 0, 128, 255]),
+            (sutu_core_color::LayerBlend::Saturation, [255, 0, 0, 255]),
+            (sutu_core_color::LayerBlend::Color, [154, 27, 128, 255]),
+            (sutu_core_color::LayerBlend::Luminosity, [174, 0, 0, 255]),
         ] {
             let mut mixed = ora.clone();
             mixed.layers[1].blend = mode;
@@ -272,6 +280,9 @@ mod tests {
             sutu_core_color::LayerBlend::PinLight,
             sutu_core_color::LayerBlend::Subtract,
             sutu_core_color::LayerBlend::Divide,
+            sutu_core_color::LayerBlend::HardMix,
+            sutu_core_color::LayerBlend::DarkerColor,
+            sutu_core_color::LayerBlend::LighterColor,
         ] {
             let mut unsupported = ora.clone();
             unsupported.layers[1].blend = mode;

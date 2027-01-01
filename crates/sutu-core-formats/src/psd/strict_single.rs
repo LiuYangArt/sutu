@@ -200,6 +200,13 @@ fn read_record(bytes: &[u8], p: &mut usize, width: u32, height: u32) -> Result<R
         b"8BIMpLit" => LayerBlend::PinLight,
         b"8BIMfsub" => LayerBlend::Subtract,
         b"8BIMfdiv" => LayerBlend::Divide,
+        b"8BIMhMix" => LayerBlend::HardMix,
+        b"8BIMdkCl" => LayerBlend::DarkerColor,
+        b"8BIMlgCl" => LayerBlend::LighterColor,
+        b"8BIMhue " => LayerBlend::Hue,
+        b"8BIMsat " => LayerBlend::Saturation,
+        b"8BIMcolr" => LayerBlend::Color,
+        b"8BIMlum " => LayerBlend::Luminosity,
         _ => return Err(unsupported("unsupported layer blend mode")),
     };
     if blend[9] != 0 || blend[10] & !0x0a != 0 || blend[11] != 0 {

@@ -286,6 +286,13 @@ fn verify_blended(gpu: &Executor) -> Result<()> {
         (LayerBlend::PinLight, [127, 0, 128, 255]),
         (LayerBlend::Subtract, [255, 0, 0, 255]),
         (LayerBlend::Divide, [255, 128, 0, 255]),
+        (LayerBlend::HardMix, [255, 0, 128, 255]),
+        (LayerBlend::DarkerColor, [255, 0, 0, 255]),
+        (LayerBlend::LighterColor, [255, 0, 0, 255]),
+        (LayerBlend::Hue, [127, 0, 128, 255]),
+        (LayerBlend::Saturation, [255, 0, 0, 255]),
+        (LayerBlend::Color, [154, 27, 128, 255]),
+        (LayerBlend::Luminosity, [174, 0, 0, 255]),
     ] {
         let rev = g.snapshot().revision();
         g.edit_layer(rev, top, LayerEdit::Blend(mode))?;
@@ -390,6 +397,6 @@ fn verify_blended(gpu: &Executor) -> Result<()> {
             return Err("blend restored root or frame differs".into());
         }
     }
-    println!("PASS actual GPU non-normal display: eighteen supported non-normal modes, isolated Screen on transparent not white, two reused scratch tiles, lower-layer preview==commit, history and independent layer bytes, frame bytes={}; if recovery enabled actual v6 checkpoint/restore and interchange metadata verified; no visible Present",commit.len());
+    println!("PASS actual GPU non-normal display: twenty-five supported non-normal modes, isolated Screen on transparent not white, two reused scratch tiles, lower-layer preview==commit, history and independent layer bytes, frame bytes={}; if recovery enabled actual v6 checkpoint/restore and interchange metadata verified; no visible Present",commit.len());
     Ok(())
 }

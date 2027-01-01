@@ -422,7 +422,7 @@ mod layered_tests {
         protected[position + 10] |= 1;
         assert!(read_native_raster_psd(&protected, 65536).is_err());
         let mut unknown = bytes.clone();
-        unknown[position + 4..position + 8].copy_from_slice(b"hMix");
+        unknown[position + 4..position + 8].copy_from_slice(b"diss");
         assert!(read_native_raster_psd(&unknown, 65536).is_err());
     }
     #[test]
@@ -468,6 +468,13 @@ mod layered_tests {
             (LayerBlend::PinLight, [127, 0, 128, 255]),
             (LayerBlend::Subtract, [255, 0, 0, 255]),
             (LayerBlend::Divide, [255, 128, 0, 255]),
+            (LayerBlend::HardMix, [255, 0, 128, 255]),
+            (LayerBlend::DarkerColor, [255, 0, 0, 255]),
+            (LayerBlend::LighterColor, [255, 0, 0, 255]),
+            (LayerBlend::Hue, [127, 0, 128, 255]),
+            (LayerBlend::Saturation, [255, 0, 0, 255]),
+            (LayerBlend::Color, [154, 27, 128, 255]),
+            (LayerBlend::Luminosity, [174, 0, 0, 255]),
         ] {
             let mut mixed = layers.clone();
             mixed[1].blend = mode;
