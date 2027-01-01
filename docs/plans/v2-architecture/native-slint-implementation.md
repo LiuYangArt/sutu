@@ -368,3 +368,9 @@ GitHub [run 53120074425](https://github.com/LiuYangArt/sutu/actions/runs/5312007
 - RTX5090 实际 hidden app 从旧 Sutu writer ORA 导入后连续合成 Pointer 笔触；输出 11814 bytes 的 rev1 ORA，按独立 pinned GPU readback 精确逐层 RGBA8，对照 DPI、锁定、可见性和 opacity；final rev2、saved=None，原源 SHA 不变；恢复 1572864 bytes。旧 PSD layered Save As 同样通过（9437184 bytes）、目标冲突保护原目标和 saved revision。证据 artifacts/v2/native-slint/ora-copy-proof-20270101-2128；126 workspace、ORA source/copy、core strict、GPU compat、PSD storage、default/combined strict Clippy 与 build audit 通过。真实数位板及物理 Present 未测。
 - Hosted shipping writer run 53143833087 编译旧宿主成功，真实保存/partial save/旧 reader pixels/三种 codec assertions 通过，最终 no-sidecar assertion 失败（发生在额外 READ_ONLY SQLite diagnostic 之后，尚不能确认真实 close 时的 sidecar 状态）。本轮只修改测试：在 close 前使用正常 RW 连接检查 codec，记录 close 和 shipped reader 后的 sidecar 长度，失败也归档 synthetic fixture；重跑 hosted 后再判断，原 native import 严格拒绝 sidecars 不放松。
 标准回归 pnpm verify:standard 再跑 2273 pass / 1 skip / 8 todo。
+
+### Round 50：关闭历史低压补点（用户反馈）
+
+- #214 / 7ea2372b（2026-03-10）的输入重构记录：814 个低压 accepted 样本中 36 个未生成 dab，778 可见，session drop/不可见均为0。既有 low-pressure starter/continuation、0.03 visibility floor 是针对历史输入/笔刷衔接的补偿；不应默认继承至原生输入。
+- 实际原生 Round/StaticTip 的 Pointer 与 WinTab 均使用冻结 NoCompensation recipe：无低压专用首点、无额外样本强制 dab、不抬不透明度。保留正常空间/时间采样、真实压力 LUT、正常短 tap/终点和既有 smoothing。旧 DirectReference/Standard/NativeFallback/Guarantee 仅留作历史行为对照，不在产品 UI 加开关。待实体 Wacom 轻压起笔/低压长线/轻扫/短点/抬笔、压力曲线验证以后决定是否彻底删除历史模式；不通过补点掩盖输入丢样。
+- 新单测覆盖 1%–2% 连续压感、未达正常 spacing 不额外出 dab、达 spacing 正常插值、ceiling 保持真实值小于 3%、短 tap 终点正常；旧 10 case renderer oracle 仍通过。127 workspace、default/all combined strict Clippy，RTX5090 Pointer 与 WinTab-mode hidden app synthetic V3 两笔、取消与旧 tail、recover rev2 均过。证据 artifacts/v2/native-slint/native-pressure-policy-proof-20270101-2135。非真实实体板/物理 Present。

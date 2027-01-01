@@ -81,6 +81,8 @@ impl Default for RoundBrushSettings {
 /// that choice in the frozen recipe rather than guessing from pressure.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DabRecoveryMode {
+    /// Native production path: only normal spacing and terminal tap recovery.
+    NoCompensation,
     DirectReference,
     Standard,
     NativeFallback,

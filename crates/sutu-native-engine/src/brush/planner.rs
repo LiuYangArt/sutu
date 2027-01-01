@@ -195,7 +195,10 @@ impl RoundStrokePlanner {
                         step.push(next);
                     }
                 }
-            } else if next.pressure > EPSILON && next.pressure <= LOW_PRESSURE_INITIAL_DAB_MAX {
+            } else if self.recipe.dab_recovery() != DabRecoveryMode::NoCompensation
+                && next.pressure > EPSILON
+                && next.pressure <= LOW_PRESSURE_INITIAL_DAB_MAX
+            {
                 step.push(next);
             }
             next_pipeline_count = next_pipeline_count
@@ -220,7 +223,7 @@ impl RoundStrokePlanner {
         let inject = infos.is_empty()
             && sample.phase != BrushPhase::Up
             && match mode {
-                DabRecoveryMode::DirectReference => false,
+                DabRecoveryMode::NoCompensation | DabRecoveryMode::DirectReference => false,
                 DabRecoveryMode::Standard => sample.pressure > 0. && sample.pressure <= 0.08,
                 DabRecoveryMode::NativeFallback => sample.pressure > 0. && sample.pressure <= 0.2,
                 DabRecoveryMode::Guarantee => sample.pressure > 0.,
@@ -312,6 +315,42 @@ mod tests {
         assert_eq!([first, tail].concat(), expected);
         assert!(prefix.ended());
         assert!(prefix.push(samples[2]).is_err());
+    }
+
+    #[test]
+    fn native_no_compensation_preserves_spacing_transfer_and_short_taps() {
+        let recipe = BrushRecipe::round_v1(RoundBrushSettings::default(), PressureLut::linear())
+            .unwrap()
+            .with_dab_recovery(DabRecoveryMode::NoCompensation);
+        let mut p = RoundStrokePlanner::new(recipe.clone(), 64).unwrap();
+        assert!(p
+            .push(sample(BrushPhase::Down, 10., 0.01, 1000))
+            .unwrap()
+            .is_empty());
+        assert!(p
+            .push(sample(BrushPhase::Move, 11., 0.015, 2000))
+            .unwrap()
+            .is_empty());
+        let dabs = p.push(sample(BrushPhase::Move, 16., 0.02, 3000)).unwrap();
+        assert_eq!(dabs.len(), 1);
+        assert!((dabs[0].position[0] - 15.).abs() < 1e-9);
+        assert!(dabs[0].attributes.ceiling > 0. && dabs[0].attributes.ceiling < 0.03);
+        assert_eq!(dabs[0].attributes, recipe.dab_at(dabs[0].pressure));
+        p.push(sample(BrushPhase::Up, 16., 0., 4000)).unwrap();
+
+        let mut tap = RoundStrokePlanner::new(recipe.clone(), 64).unwrap();
+        assert!(tap
+            .push(sample(BrushPhase::Down, 10., 0.01, 1000))
+            .unwrap()
+            .is_empty());
+        let dabs = tap.push(sample(BrushPhase::Up, 10., 0., 2000)).unwrap();
+        assert_eq!(dabs.len(), 2);
+        assert_eq!(
+            dabs[0].attributes,
+            recipe.dab_at(recipe.pressure_lut().sample(0.01))
+        );
+        assert!(dabs[0].attributes.ceiling < 0.03);
+        assert_eq!(dabs[1].attributes.ceiling, 0.);
     }
 
     #[test]

@@ -42,14 +42,9 @@ impl LiveCanvas {
                 let recipe =
                     BrushRecipe::round_v1(RoundBrushSettings::default(), PressureLut::linear())
                         .expect("valid default round brush")
-                        .with_dab_recovery(match mode.input {
-                            crate::windows_capture::NativeInputBackend::Pointer => {
-                                DabRecoveryMode::Standard
-                            }
-                            crate::windows_capture::NativeInputBackend::WinTab => {
-                                DabRecoveryMode::NativeFallback
-                            }
-                        })
+                        // Issue #214's historical renderer compensation is only
+                        // retained as a comparison oracle, not a production policy.
+                        .with_dab_recovery(DabRecoveryMode::NoCompensation)
                         .with_static_tip(match brush {
                             NativeBrushMode::StaticTip(tip) => Some(tip),
                             _ => None,
