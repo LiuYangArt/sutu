@@ -372,6 +372,17 @@ name = "sutu-native-engine"
 version = "0.1.0"
 
 [[package]]
+name = "sutu-native-host"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sutu-input",
+ "sutu-native-engine",
+ "windows",
+]
+
+[[package]]
 name = "sutu-native-storage"
 version = "0.1.0"
 dependencies = [

@@ -34,3 +34,9 @@
 - `node scripts/v2/native-build-audit.mjs` 检查根 target、无重复 native lock、禁止 Tauri/WebView 构建依赖、跟踪产物与新文件规模；2 GiB 是初期诊断软阈值，不是引擎性能保证。测试与 Clippy 后本机原生 target 初测约 426 MiB，仅为本次原生小范围，不与旧完整产品直接同比。未清理原有旧工程缓存。
 - 输入 crate 的 WinTab 文件 854 行为从候选原样迁移的单文件例外，上限 854；新增生产源码默认 800 行硬上限，不净增长旧大文件。旧 WinTab 代码不作为新原生宿主的性能证据。
 - GitHub Actions 仅新分支触发原生 Rust 工作区 Windows/macOS 自动验证，无发布、签名、不用 self-hosted runner。新 UI 编译单列，不能把全部前端/旧 Tauri 构建带入原生默认任务。
+
+## 第二轮 · 原生宿主与面板命令边界（Windows 本机）
+- `sutu-native-host` 拥有引擎、笔刷配置、V3 捕获会话及面板租约；面板只收发上限 4096 字节的状态/命令 JSON，不接收画布像素。重新连接会撤销旧面板租约，保持原文档身份、未提交会话和历史。旧版本/重复请求/忙态明确拒绝，配置信息在起笔冻结。
+- V3 入站按选定 backend、generation、pointer、device、stroke 与顺序校验；缺序显式撤销当前未提交笔画并要求 fence，绝不把不连续点用直线硬接。其他 backend 或过期 generation 不夺取输入。参考路径超出画布即拒绝；真实原生投影及画笔覆盖边缘策略待实现。现有可合并 Move 的 Electron 原型 packet stream 不进入新路径。
+- Windows `PointerHistory` 只允许在拥有窗口的线程同步调用 GetPointerPenInfoHistory，校验完整数量、上限、笔类型并转成时间正序，保留 pressure 可选值（合法 0 不被当成缺能力）、原始坐标及时钟字段。重叠历史按完整记录去重，不合并不同采样。隐藏 Win32 消息窗口真实分发自定义消息后关闭，未注入系统笔事件。实际 WM_POINTER 历史捕获、WinTab 排他、DPI/跨屏、STA/GPU/Present 尚未实笔验证。该探针不等于可以实际画画。
+- `cargo test --offline --locked --workspace` Windows 57 项通过（新增 4 项会话/UI 命令用例 + 3 项 Win32 测试）；Clippy 严格通过；`cargo run --offline --locked -p sutu-native-host -- --hidden-message-probe` 通过。原生根 lock 75 包，当前单一 target 662.4 MiB（含测试、Clippy、dev probe），仍无 Tauri/Electron/WebView。GitHub 上第一轮 Windows、macOS CI 均成功，第二轮以实际新提交的 CI 为准。后续接真实 Slint 面板、原生画布和 GPU；没有实体笔或显示结论。

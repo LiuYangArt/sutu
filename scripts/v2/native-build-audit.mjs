@@ -14,7 +14,7 @@ if (relative(meta.target_directory) !== 'target') {
 }
 
 const names = new Set(meta.packages.map((p) => p.name));
-const required = ['sutu-input', 'sutu-core-formats', 'sutu-native-engine', 'sutu-native-storage'];
+const required = ['sutu-input', 'sutu-core-formats', 'sutu-native-engine', 'sutu-native-storage', 'sutu-native-host'];
 for (const name of required) {
   if (!names.has(name)) throw new Error('Missing native workspace member: ' + name);
 }

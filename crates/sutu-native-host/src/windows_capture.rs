@@ -1,0 +1,213 @@
+//! Windows-owned message capture boundary. No worker reads OS pointer history.
+use std::{
+    collections::{HashSet, VecDeque},
+    thread::{self, ThreadId},
+};
+use windows::Win32::UI::Input::Pointer::{
+    GetPointerPenInfoHistory, GetPointerType, POINTER_PEN_INFO,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    PEN_FLAG_ERASER, PEN_MASK_PRESSURE, PEN_MASK_ROTATION, PEN_MASK_TILT_X, PEN_MASK_TILT_Y,
+    POINTER_INPUT_TYPE, PT_PEN, WM_POINTERDOWN, WM_POINTERUP, WM_POINTERUPDATE,
+};
+
+mod window;
+pub use window::run_hidden_message_probe;
+
+const MAX_HISTORY: usize = 512;
+const MAX_DEDUP: usize = 2048;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CaptureError {
+    WrongThread,
+    WrongMessage,
+    Native(i32),
+    EmptyHistory,
+    HistoryOverflow,
+    WrongPointer,
+}
+
+/// Values copied from the OS while processing its message. Ticks are raw,
+/// not claimed driver-to-present timing or converted across clock domains.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct RawPen {
+    pub device: isize,
+    pub pointer: u32,
+    pub frame: u32,
+    pub screen_x: i32,
+    pub screen_y: i32,
+    pub raw_screen_x: i32,
+    pub raw_screen_y: i32,
+    pub flags: u32,
+    pub pen_flags: u32,
+    pub pressure: Option<u32>,
+    pub tilt_x: Option<i32>,
+    pub tilt_y: Option<i32>,
+    pub rotation: Option<u32>,
+    pub time_ms: u32,
+    pub performance_ticks: u64,
+}
+
+impl RawPen {
+    pub fn eraser(self) -> bool {
+        self.pen_flags & PEN_FLAG_ERASER != 0
+    }
+
+    fn from_os(info: POINTER_PEN_INFO) -> Self {
+        let p = info.pointerInfo;
+        Self {
+            device: p.sourceDevice.0,
+            pointer: p.pointerId,
+            frame: p.frameId,
+            screen_x: p.ptPixelLocation.x,
+            screen_y: p.ptPixelLocation.y,
+            raw_screen_x: p.ptPixelLocationRaw.x,
+            raw_screen_y: p.ptPixelLocationRaw.y,
+            flags: p.pointerFlags.0,
+            pen_flags: info.penFlags,
+            pressure: (info.penMask & PEN_MASK_PRESSURE != 0).then_some(info.pressure),
+            tilt_x: (info.penMask & PEN_MASK_TILT_X != 0).then_some(info.tiltX),
+            tilt_y: (info.penMask & PEN_MASK_TILT_Y != 0).then_some(info.tiltY),
+            rotation: (info.penMask & PEN_MASK_ROTATION != 0).then_some(info.rotation),
+            time_ms: p.dwTime,
+            performance_ticks: p.PerformanceCount,
+        }
+    }
+}
+
+pub struct PointerHistory {
+    owner: ThreadId,
+}
+
+impl PointerHistory {
+    pub fn on_window_thread() -> Self {
+        Self {
+            owner: thread::current().id(),
+        }
+    }
+
+    /// Call immediately in WM_POINTERDOWN/UPDATE/UP, while the history is
+    /// still valid. No fallback to the latest sample on a failed history read.
+    pub fn copy(&self, message: u32, wparam: usize) -> Result<Option<Vec<RawPen>>, CaptureError> {
+        if self.owner != thread::current().id() {
+            return Err(CaptureError::WrongThread);
+        }
+        if !matches!(message, WM_POINTERDOWN | WM_POINTERUPDATE | WM_POINTERUP) {
+            return Err(CaptureError::WrongMessage);
+        }
+        let id = (wparam & 0xffff) as u32;
+        let mut kind = POINTER_INPUT_TYPE(0);
+        // SAFETY: call on the thread owning the current pointer message; out
+        // parameters remain alive during the synchronous calls.
+        unsafe { GetPointerType(id, &mut kind) }.map_err(|e| CaptureError::Native(e.code().0))?;
+        if kind != PT_PEN {
+            return Ok(None);
+        }
+        let mut count = 0;
+        unsafe { GetPointerPenInfoHistory(id, &mut count, None) }
+            .map_err(|e| CaptureError::Native(e.code().0))?;
+        if count == 0 {
+            return Err(CaptureError::EmptyHistory);
+        }
+        if count as usize > MAX_HISTORY {
+            return Err(CaptureError::HistoryOverflow);
+        }
+        let mut items = vec![POINTER_PEN_INFO::default(); count as usize];
+        unsafe { GetPointerPenInfoHistory(id, &mut count, Some(items.as_mut_ptr())) }
+            .map_err(|e| CaptureError::Native(e.code().0))?;
+        if count == 0 || count as usize > items.len() {
+            return Err(CaptureError::HistoryOverflow);
+        }
+        items.truncate(count as usize);
+        if items
+            .iter()
+            .any(|p| p.pointerInfo.pointerId != id || p.pointerInfo.pointerType != PT_PEN)
+        {
+            return Err(CaptureError::WrongPointer);
+        }
+        let raw = chronological(items.into_iter().map(RawPen::from_os).collect());
+        Ok(Some(raw))
+    }
+}
+
+fn chronological(mut newest_first: Vec<RawPen>) -> Vec<RawPen> {
+    newest_first.reverse();
+    newest_first
+}
+
+/// Deduplicate overlapping history batches without coalescing distinct Move
+/// samples. The capture consumer resets this on any epoch/ownership fence.
+#[derive(Default)]
+pub struct HistoryDedup {
+    seen: HashSet<RawPen>,
+    order: VecDeque<RawPen>,
+}
+
+impl HistoryDedup {
+    pub fn accept(&mut self, chronological: Vec<RawPen>) -> Vec<RawPen> {
+        let mut result = Vec::new();
+        for item in chronological {
+            if self.seen.insert(item) {
+                self.order.push_back(item);
+                result.push(item);
+                if self.order.len() > MAX_DEDUP {
+                    if let Some(old) = self.order.pop_front() {
+                        self.seen.remove(&old);
+                    }
+                }
+            }
+        }
+        result
+    }
+
+    pub fn reset(&mut self) {
+        self.seen.clear();
+        self.order.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn sample(frame: u32, x: i32) -> RawPen {
+        RawPen {
+            device: 1,
+            pointer: 2,
+            frame,
+            screen_x: x,
+            screen_y: 5,
+            raw_screen_x: x,
+            raw_screen_y: 5,
+            flags: 4,
+            pen_flags: 0,
+            pressure: Some(0),
+            tilt_x: None,
+            tilt_y: None,
+            rotation: None,
+            time_ms: frame,
+            performance_ticks: u64::from(frame),
+        }
+    }
+
+    #[test]
+    fn overlapping_history_keeps_every_distinct_point_and_zero_pressure() {
+        let a = sample(11, 2);
+        let b = sample(12, 3);
+        let c = sample(13, 4);
+        let mut dedup = HistoryDedup::default();
+        assert_eq!(dedup.accept(chronological(vec![b, a])), vec![a, b]);
+        assert_eq!(dedup.accept(chronological(vec![c, b])), vec![c]);
+        dedup.reset();
+        assert_eq!(dedup.accept(vec![b]), vec![b]);
+        assert_eq!(a.pressure, Some(0));
+    }
+
+    #[test]
+    fn wrong_thread_cannot_query_os_history() {
+        let capture = PointerHistory::on_window_thread();
+        let result = std::thread::spawn(move || capture.copy(WM_POINTERDOWN, 1))
+            .join()
+            .unwrap();
+        assert_eq!(result, Err(CaptureError::WrongThread));
+    }
+}
