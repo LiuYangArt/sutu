@@ -57,6 +57,11 @@ fn stop_with_pump(worker: &mut GpuWorker) {
 }
 
 pub fn run_hidden_drawable_worker_probe() -> Result<()> {
+    run_hidden_with_pump(pump)
+}
+pub(super) fn run_hidden_with_pump(
+    run: impl FnOnce(HWND, &Context, &mpsc::Receiver<Event>, &mut GpuWorker) -> Result<()>,
+) -> Result<()> {
     let (tx, rx) = mpsc::sync_channel(32);
     let mut ctx = Context {
         capture: PointerHistory::on_window_thread(),
@@ -107,7 +112,7 @@ pub fn run_hidden_drawable_worker_probe() -> Result<()> {
                     PostMessageW(HWND(hwnd_value), GPU_WAKE_MESSAGE, WPARAM(0), LPARAM(0)).is_ok()
                 },
             )?);
-            pump(hwnd, &ctx, &rx, &mut worker.0)
+            run(hwnd, &ctx, &rx, &mut worker.0)
         })();
         let _ = KillTimer(hwnd, 1);
         let _ = DestroyWindow(hwnd);

@@ -18,7 +18,9 @@ pub use adapter::{AdapterError, AdapterStats, CaptureClock, PointerAdapter, Poin
 pub use owner::{PointerOwner, PointerOwnerError};
 pub use window::run_hidden_message_probe;
 #[cfg(feature = "gpu-runtime")]
-pub use window::{run_hidden_drawable_worker_probe, run_hidden_gpu_wake_probe};
+pub use window::{
+    run_hidden_drawable_worker_probe, run_hidden_gpu_wake_probe, run_hidden_live_owner_probe,
+};
 
 const MAX_HISTORY: usize = 512;
 const MAX_DEDUP: usize = 2048;
@@ -238,3 +240,6 @@ mod tests {
 mod surface_probe;
 #[cfg(feature = "gpu-runtime")]
 pub use surface_probe::run_hidden_surface_probe;
+
+#[cfg(all(windows, feature = "gpu-recovery"))]
+pub use window::run_hidden_live_recovery_probe;

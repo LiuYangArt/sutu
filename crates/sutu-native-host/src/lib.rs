@@ -17,3 +17,17 @@ pub use session::{HostError, HostSession};
 
 mod durability;
 pub use durability::{Durability, DurabilityError, DurabilityStatus, RecoveryToken, SaveToken};
+
+#[cfg(all(windows, feature = "gpu-runtime"))]
+mod live_canvas;
+#[cfg(all(windows, feature = "gpu-runtime"))]
+mod live_display;
+#[cfg(all(windows, feature = "gpu-runtime"))]
+pub use live_canvas::LiveCanvas;
+#[cfg(all(windows, feature = "gpu-runtime"))]
+pub use live_display::SubmittedFrame;
+
+#[cfg(all(windows, feature = "gpu-recovery"))]
+mod live_recovery;
+#[cfg(all(windows, feature = "gpu-recovery"))]
+pub use live_recovery::LiveRecovery;

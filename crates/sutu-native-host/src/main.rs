@@ -4,6 +4,14 @@ mod gpu_host_probe;
 mod gpu_recovery_worker_probe;
 mod panel_probe;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(all(windows, feature = "gpu-runtime"))]
+    if std::env::args().nth(1).as_deref() == Some("--hidden-live-owner-probe") {
+        return sutu_native_host::windows_capture::run_hidden_live_owner_probe();
+    }
+    #[cfg(all(windows, feature = "gpu-recovery"))]
+    if std::env::args().nth(1).as_deref() == Some("--hidden-live-recovery-probe") {
+        return sutu_native_host::windows_capture::run_hidden_live_recovery_probe();
+    }
     #[cfg(all(windows, feature = "gpu-recovery"))]
     if std::env::args().nth(1).as_deref() == Some("--gpu-recovery-worker-probe") {
         return gpu_recovery_worker_probe::run();

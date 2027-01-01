@@ -1,0 +1,439 @@
+//! Exercise the same reusable canvas owner intended for a real window, not a
+//! per-frame scripted GPU state machine. Hidden HWND and synthetic raw samples.
+use super::{batch, fixture, lifetime::run_hidden_with_pump, placement, Context, Event, Result};
+use crate::{
+    windows_capture::PointerOwner, CanvasGeometry, HostSession, LiveCanvas, PanelAction,
+    PanelReply, PanelRequest,
+};
+use std::sync::{atomic::Ordering, mpsc::Receiver};
+use sutu_input::types::InputSourceV3;
+use sutu_native_engine::{rasterize_cpu, CanvasSize, Complete, Engine, Limits};
+use sutu_native_gpu::{GpuTile, GpuWorker};
+use windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::*};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Phase {
+    FirstHeld,
+    SecondHeld,
+    Commit,
+    Resize,
+    Undo,
+    Redo,
+}
+struct Reference {
+    cpu: HostSession,
+    input: PointerOwner,
+    admitted: usize,
+}
+impl Reference {
+    fn new() -> Self {
+        let cpu = HostSession::new(
+            Engine::new(7, CanvasSize::new(520, 260).unwrap(), Limits::default()),
+            InputSourceV3::PointerEvent,
+        );
+        Self {
+            input: PointerOwner::new(cpu.generation()),
+            cpu,
+            admitted: 0,
+        }
+    }
+    fn admit(
+        &mut self,
+        live: &mut LiveCanvas,
+        worker: &GpuWorker,
+        epoch: u64,
+        range: std::ops::Range<usize>,
+    ) -> Result<()> {
+        let geometry = live.geometry();
+        let origin = geometry.placement().screen_origin;
+        for (message, mut points) in fixture().into_iter().skip(range.start).take(range.len()) {
+            for p in &mut points {
+                p.screen_x += origin[0] as i32;
+                p.screen_y += origin[1] as i32;
+                p.raw_screen_x += origin[0] as i32;
+                p.raw_screen_y += origin[1] as i32;
+            }
+            let a = live.accept(worker, epoch, batch(message, points.clone()))?;
+            let b = self
+                .input
+                .accept(
+                    &mut self.cpu,
+                    epoch,
+                    batch(message, points),
+                    geometry.input_viewport(),
+                )
+                .map_err(|e| format!("{e:?}"))?;
+            if a != b {
+                return Err("live owner reference input mismatch".into());
+            }
+            self.admitted += a;
+            if let Some(job) = self.cpu.dispatch_next().map_err(|e| format!("{e:?}"))? {
+                if !matches!(
+                    self.cpu
+                        .complete_job(job.ticket(), rasterize_cpu(&job))
+                        .map_err(|e| format!("{e:?}"))?,
+                    Complete::Published(_)
+                ) {
+                    return Err("reference edit failed".into());
+                }
+            }
+        }
+        Ok(())
+    }
+    fn fence(&mut self, epoch: u64) -> Result<()> {
+        self.input
+            .fence_to(&mut self.cpu, epoch)
+            .map_err(|e| format!("{e:?}"))?;
+        Ok(())
+    }
+    fn compare(&self, live: &LiveCanvas, worker: &GpuWorker) -> Result<Vec<u8>> {
+        let actual = worker.readback_for_validation(live.snapshot())?;
+        let expected = self.cpu.snapshot().rgba8(520 * 260 * 4)?;
+        if actual != expected {
+            return Err("live owner GPU/CPU pixels differ".into());
+        }
+        Ok(actual)
+    }
+}
+fn panel_pair(
+    live: &mut LiveCanvas,
+    reference: &mut Reference,
+    worker: &GpuWorker,
+    id: u64,
+    action: PanelAction,
+) -> Result<()> {
+    let gpu_lease = live.attach_panel()?.panel_lease;
+    let cpu_lease = reference
+        .cpu
+        .attach_panel()
+        .map_err(|e| format!("{e:?}"))?
+        .panel_lease;
+    let a = live.panel(
+        worker,
+        PanelRequest {
+            document: 7,
+            panel_lease: gpu_lease,
+            request_id: id,
+            action: action.clone(),
+        },
+    )?;
+    let b = reference.cpu.panel(PanelRequest {
+        document: 7,
+        panel_lease: cpu_lease,
+        request_id: id,
+        action,
+    });
+    if !matches!(a, PanelReply::Accepted { .. }) || !matches!(b, PanelReply::Accepted { .. }) {
+        return Err("panel command rejected".into());
+    }
+    Ok(())
+}
+#[cfg(feature = "gpu-recovery")]
+struct RecoveryScratch(std::path::PathBuf);
+#[cfg(feature = "gpu-recovery")]
+impl Drop for RecoveryScratch {
+    fn drop(&mut self) {
+        for name in [
+            "live.sqlite",
+            "live.sqlite-wal",
+            "live.sqlite-shm",
+            "live.sqlite-journal",
+        ] {
+            let _ = std::fs::remove_file(self.0.join(name));
+        }
+        let _ = std::fs::remove_dir(&self.0);
+    }
+}
+
+#[cfg(feature = "gpu-recovery")]
+struct RecoveryHarness {
+    recovery: crate::LiveRecovery,
+    scratch: RecoveryScratch,
+}
+#[cfg(feature = "gpu-recovery")]
+impl RecoveryHarness {
+    fn create(hwnd: HWND) -> Result<Self> {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        use windows::Win32::Foundation::{LPARAM, WPARAM};
+        let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "sutu-live-recovery-proof-{}-{now}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&dir)?;
+        let scratch = RecoveryScratch(dir);
+        let hwnd_value = hwnd.0;
+        let recovery = crate::LiveRecovery::create(
+            scratch.0.join("live.sqlite"),
+            sutu_native_storage::recovery::RecoveryBudget::default(),
+            move || {
+                unsafe {
+                    PostMessageW(
+                        HWND(hwnd_value),
+                        super::GPU_WAKE_MESSAGE,
+                        WPARAM(0),
+                        LPARAM(0),
+                    )
+                }
+                .is_ok()
+            },
+        )?;
+        Ok(Self { recovery, scratch })
+    }
+    fn verify(mut self, live: &LiveCanvas) -> Result<()> {
+        use std::time::{Duration, Instant};
+        use sutu_native_storage::recovery::{read_recovery, RecoveryBudget, TileEncoding};
+        let state = live.durability();
+        if state.committed != 4 || state.recoverable != Some(4) || state.saved.is_some() {
+            return Err("incorrect live owner recovery indicators".into());
+        }
+        self.recovery.begin_shutdown();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !self.recovery.is_finished() {
+            if Instant::now() > deadline {
+                return Err("recovery shutdown timeout".into());
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let image = read_recovery(
+            &self.scratch.0.join("live.sqlite"),
+            RecoveryBudget::default(),
+        )?
+        .ok_or("missing durable image")?;
+        if image.head.document != 7
+            || image.head.revision != 4
+            || image.head.encoding != TileEncoding::GpuRgba16fPremultiplied
+            || image.tiles.is_empty()
+        {
+            return Err("incorrect restored live owner image".into());
+        }
+        let bytes = image.tiles.values().map(Vec::len).sum::<usize>();
+        println!("PASS live owner durable recovery: committed=4 recoverable=4 saved=None raw_bytes={bytes} tiles={}", image.tiles.len());
+        Ok(())
+    }
+}
+
+fn pump(
+    hwnd: HWND,
+    ctx: &Context,
+    rx: &Receiver<Event>,
+    worker: &mut GpuWorker,
+    recovery_enabled: bool,
+) -> Result<()> {
+    #[cfg(feature = "gpu-recovery")]
+    let mut recovery = None::<RecoveryHarness>;
+    #[cfg(not(feature = "gpu-recovery"))]
+    let _ = recovery_enabled;
+    let mut live = None::<LiveCanvas>;
+    let mut reference = Reference::new();
+    let mut phase = Phase::FirstHeld;
+    let mut held_a = false;
+    let mut held_b = false;
+    loop {
+        let mut msg = MSG::default();
+        if unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 <= 0 {
+            return Err("live owner probe message loop stopped".into());
+        }
+        unsafe {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        if ctx.overflow.load(Ordering::Acquire) {
+            return Err("live owner event overflow".into());
+        }
+        while let Ok(event) = rx.try_recv() {
+            match event {
+                Event::GpuWake => {
+                    if live.is_none() {
+                        if worker.poll_ready()?.is_none() {
+                            return Err("live owner startup wake missing".into());
+                        }
+                        let geom = CanvasGeometry::new(1, placement(hwnd, [0.; 2], 1.)?)
+                            .map_err(|e| format!("{e:?}"))?;
+                        let mut owner = LiveCanvas::new(
+                            Engine::<GpuTile>::new_with_tiles(
+                                7,
+                                CanvasSize::new(520, 260)?,
+                                Limits::default(),
+                            ),
+                            geom,
+                        );
+                        if ctx.epoch.get() != 0 {
+                            owner.fence(worker, ctx.epoch.get())?;
+                            reference.fence(ctx.epoch.get())?;
+                        }
+                        reference.admit(&mut owner, worker, ctx.epoch.get(), 0..2)?;
+                        live = Some(owner);
+                        #[cfg(feature = "gpu-recovery")]
+                        if recovery_enabled {
+                            recovery = Some(RecoveryHarness::create(hwnd)?);
+                        }
+                    } else if let Some(owner) = live.as_mut() {
+                        owner.gpu_wake(worker)?;
+                        #[cfg(feature = "gpu-recovery")]
+                        if let Some(harness) = recovery.as_mut() {
+                            harness.recovery.wake(owner, worker)?;
+                            if let Some(warning) = harness.recovery.warning() {
+                                return Err(format!("live recovery: {warning}").into());
+                            }
+                        }
+                        if let Some(frame) = owner.submitted() {
+                            let current = owner.preview_key();
+                            let state = owner.state();
+                            match phase {
+                                Phase::FirstHeld
+                                    if frame.preview.is_some()
+                                        && frame.preview == current
+                                        && state.doc_revision == 0
+                                        && state.undo == 0 =>
+                                {
+                                    held_a = true;
+                                    reference.admit(owner, worker, ctx.epoch.get(), 2..5)?;
+                                    phase = Phase::SecondHeld;
+                                }
+                                Phase::SecondHeld
+                                    if frame.preview.is_some()
+                                        && frame.preview == current
+                                        && state.doc_revision == 1
+                                        && state.undo == 1 =>
+                                {
+                                    held_b = true;
+                                    reference.admit(owner, worker, ctx.epoch.get(), 5..6)?;
+                                    phase = Phase::Commit;
+                                }
+                                Phase::Commit
+                                    if frame.preview.is_none()
+                                        && frame.revision == 2
+                                        && owner.display_idle() =>
+                                {
+                                    // The explicit diagnostic readback is intentionally exclusive.
+                                    #[cfg(feature = "gpu-recovery")]
+                                    if recovery.as_ref().is_some_and(|h| h.recovery.is_pending()) {
+                                        continue;
+                                    }
+                                    reference.compare(owner, worker)?;
+                                    unsafe {
+                                        SetWindowPos(
+                                            hwnd,
+                                            HWND(0),
+                                            0,
+                                            0,
+                                            320,
+                                            200,
+                                            SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+                                        )?;
+                                    }
+                                    let geom = owner
+                                        .geometry()
+                                        .update(placement(hwnd, [240., 115.], 2.)?)
+                                        .map_err(|e| format!("{e:?}"))?;
+                                    let epoch = ctx.advance_epoch();
+                                    reference.fence(epoch)?;
+                                    owner.geometry_changed(worker, epoch, geom)?;
+                                    phase = Phase::Resize;
+                                }
+                                Phase::Resize
+                                    if frame.geometry == owner.geometry().revision()
+                                        && frame.revision == 2
+                                        && owner.display_idle() =>
+                                {
+                                    panel_pair(
+                                        owner,
+                                        &mut reference,
+                                        worker,
+                                        1,
+                                        PanelAction::Undo {
+                                            expected_doc_revision: 2,
+                                        },
+                                    )?;
+                                    phase = Phase::Undo;
+                                }
+                                Phase::Undo
+                                    if frame.revision == 3
+                                        && frame.preview.is_none()
+                                        && owner.display_idle() =>
+                                {
+                                    // The explicit diagnostic readback is intentionally exclusive.
+                                    #[cfg(feature = "gpu-recovery")]
+                                    if recovery.as_ref().is_some_and(|h| h.recovery.is_pending()) {
+                                        continue;
+                                    }
+                                    reference.compare(owner, worker)?;
+                                    panel_pair(
+                                        owner,
+                                        &mut reference,
+                                        worker,
+                                        2,
+                                        PanelAction::Redo {
+                                            expected_doc_revision: 3,
+                                        },
+                                    )?;
+                                    phase = Phase::Redo;
+                                }
+                                Phase::Redo
+                                    if frame.revision == 4
+                                        && frame.preview.is_none()
+                                        && owner.display_idle() =>
+                                {
+                                    #[cfg(feature = "gpu-recovery")]
+                                    if let Some(harness) = recovery.as_ref() {
+                                        if harness.recovery.is_pending()
+                                            || owner.durability().recoverable != Some(4)
+                                        {
+                                            continue;
+                                        }
+                                    }
+                                    let actual = reference.compare(owner, worker)?;
+                                    #[cfg(feature = "gpu-recovery")]
+                                    if let Some(harness) = recovery.take() {
+                                        harness.verify(owner)?;
+                                    }
+                                    if reference.admitted != 8
+                                        || !held_a
+                                        || !held_b
+                                        || owner.state().undo != 2
+                                        || owner.durability().committed != 4
+                                        || owner.warning().is_some()
+                                    {
+                                        return Err(format!(
+                                            "live owner unexpected state {:?}",
+                                            owner.warning()
+                                        )
+                                        .into());
+                                    }
+                                    println!("PASS reusable LiveCanvas hidden owner: latest held A/B frames submitted=true edit/preview/frame coalescing=true layout_epoch={} undo_redo_revision=4 points={} exact_bytes={} synthetic_input=true physical_pen=false visible_present=false",frame.geometry,reference.admitted,actual.len());
+                                    return Ok(());
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                }
+                Event::Fence(epoch) => {
+                    reference.fence(epoch)?;
+                    if let Some(owner) = live.as_mut() {
+                        owner.fence(worker, epoch)?;
+                    }
+                }
+                Event::Timeout => {
+                    return Err(format!(
+                        "live owner probe watchdog phase {phase:?} state {:?}",
+                        live.as_ref()
+                            .map(|o| (o.state(), o.submitted(), o.warning()))
+                    )
+                    .into())
+                }
+                Event::Pen { .. } | Event::Fault { .. } | Event::Probe => {
+                    return Err("unexpected hidden live owner input".into())
+                }
+            }
+        }
+    }
+}
+pub fn run_hidden_live_owner_probe() -> Result<()> {
+    run_hidden_with_pump(|hwnd, ctx, rx, worker| pump(hwnd, ctx, rx, worker, false))
+}
+#[cfg(feature = "gpu-recovery")]
+pub fn run_hidden_live_recovery_probe() -> Result<()> {
+    run_hidden_with_pump(|hwnd, ctx, rx, worker| pump(hwnd, ctx, rx, worker, true))
+}

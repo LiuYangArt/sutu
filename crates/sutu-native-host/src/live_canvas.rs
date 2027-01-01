@@ -1,0 +1,166 @@
+//! The native window owns one document and input stream. The worker owns GPU
+//! resources and no document mutation. Call on GPU wake, raw batch or layout event.
+use crate::live_display::{LiveDisplay, SubmittedFrame};
+use crate::{
+    windows_capture::{PointerBatch, PointerOwner},
+    CanvasGeometry, Durability, DurabilityStatus, HostSession, HostState, PanelReply, PanelRequest,
+};
+use sutu_input::types::InputSourceV3;
+use sutu_native_engine::{Complete, Engine, EngineError, Snapshot};
+use sutu_native_gpu::{GpuTile, GpuWorker};
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+pub struct LiveCanvas {
+    session: HostSession<GpuTile>,
+    input: PointerOwner,
+    geometry: CanvasGeometry,
+    display: LiveDisplay,
+    durability: Durability,
+    warning: Option<String>,
+}
+impl LiveCanvas {
+    pub fn new(engine: Engine<GpuTile>, geometry: CanvasGeometry) -> Self {
+        let root = engine.snapshot();
+        let session = HostSession::new(engine, InputSourceV3::PointerEvent);
+        Self {
+            input: PointerOwner::new(session.generation()),
+            session,
+            geometry,
+            display: LiveDisplay::default(),
+            durability: Durability::new(root.document(), root.revision()),
+            warning: None,
+        }
+    }
+    pub fn state(&self) -> HostState {
+        self.session.state()
+    }
+    pub fn snapshot(&self) -> Snapshot<GpuTile> {
+        self.session.snapshot()
+    }
+    pub fn preview_key(&self) -> Option<sutu_native_engine::PreviewKey> {
+        self.session.preview_key()
+    }
+    pub fn display_idle(&self) -> bool {
+        self.display.idle()
+    }
+    pub fn geometry(&self) -> CanvasGeometry {
+        self.geometry
+    }
+    pub fn durability(&self) -> DurabilityStatus {
+        self.durability.status()
+    }
+    pub fn submitted(&self) -> Option<SubmittedFrame> {
+        self.display.submitted
+    }
+    pub fn begin_recovery(&mut self, id: u64, revision: u64) -> Result<crate::RecoveryToken> {
+        Ok(self.durability.begin_recovery(id, revision)?)
+    }
+    pub fn recovery_done(
+        &mut self,
+        token: crate::RecoveryToken,
+        durable: Option<(u64, u64)>,
+    ) -> Result<()> {
+        Ok(self.durability.recovery_done(token, durable)?)
+    }
+    pub fn warning(&self) -> Option<&str> {
+        self.warning.as_deref().or(self.display.warning.as_deref())
+    }
+    pub fn attach_panel(&mut self) -> Result<HostState> {
+        self.session
+            .attach_panel()
+            .map_err(|e| format!("{e:?}").into())
+    }
+    pub fn panel(&mut self, worker: &GpuWorker, request: PanelRequest) -> Result<PanelReply> {
+        let before = self.session.snapshot().revision();
+        let reply = self.session.panel(request);
+        let after = self.session.snapshot().revision();
+        if after != before {
+            self.durability.committed(after)?;
+        }
+        self.refresh(worker)?;
+        Ok(reply)
+    }
+    pub fn accept(&mut self, worker: &GpuWorker, epoch: u64, batch: PointerBatch) -> Result<usize> {
+        let n = self
+            .input
+            .accept(
+                &mut self.session,
+                epoch,
+                batch,
+                self.geometry.input_viewport(),
+            )
+            .map_err(|e| format!("{e:?}"))?;
+        self.refresh(worker)?;
+        Ok(n)
+    }
+    pub fn fence(&mut self, worker: &GpuWorker, epoch: u64) -> Result<()> {
+        self.input
+            .fence_to(&mut self.session, epoch)
+            .map_err(|e| format!("{e:?}"))?;
+        self.refresh(worker)
+    }
+    pub fn geometry_changed(
+        &mut self,
+        worker: &GpuWorker,
+        epoch: u64,
+        geometry: CanvasGeometry,
+    ) -> Result<()> {
+        if self.geometry != geometry {
+            if geometry.revision() <= self.geometry.revision() {
+                return Err("non-monotonic canvas geometry".into());
+            }
+            self.geometry = geometry;
+            self.input
+                .fence_to(&mut self.session, epoch)
+                .map_err(|e| format!("{e:?}"))?;
+        }
+        self.refresh(worker)
+    }
+    pub fn redraw(&mut self, worker: &GpuWorker) -> Result<()> {
+        self.display.align(&self.session, self.geometry, worker)?;
+        self.display.redraw(&self.session);
+        self.refresh(worker)
+    }
+    pub fn refresh(&mut self, worker: &GpuWorker) -> Result<()> {
+        // Fine edit always takes priority. The owner can still admit more input.
+        if let Some(job) = self.session.dispatch_next().map_err(|e| format!("{e:?}"))? {
+            let ticket = job.ticket();
+            if let Err(error) = worker.dispatch(job) {
+                let _ = self
+                    .session
+                    .complete_job(ticket, Err(error))
+                    .map_err(|e| format!("{e:?}"))?;
+                return Err(error.into());
+            }
+        }
+        self.display.refresh(&self.session, self.geometry, worker)
+    }
+    /// Multiple completions may be ready on a wake, and a later wake may be
+    /// empty; all accepted document commits remain sequenced by the owner.
+    pub fn gpu_wake(&mut self, worker: &GpuWorker) -> Result<()> {
+        if let Some(edit) = worker.poll()? {
+            match self
+                .session
+                .complete_job(edit.ticket, edit.result)
+                .map_err(|e| format!("{e:?}"))?
+            {
+                Complete::Published(revision) => self.durability.committed(revision)?,
+                Complete::NoChange(_) | Complete::Stale | Complete::Recompute => {}
+                Complete::Failed(EngineError::DeviceLost) => {
+                    return Err(EngineError::DeviceLost.into())
+                }
+                Complete::Failed(error) => {
+                    self.warning = Some(format!("Stroke did not publish: {error:?}"))
+                }
+            }
+        }
+        self.display.align(&self.session, self.geometry, worker)?;
+        if let Some(preview) = worker.poll_preview()? {
+            self.display.preview_done(&self.session, preview)?;
+        }
+        if let Some(frame) = worker.poll_frame()? {
+            self.display.frame_done(frame)?;
+        }
+        self.refresh(worker)
+    }
+}

@@ -16,8 +16,11 @@ const GPU_WAKE_MESSAGE: u32 = WM_APP + 2;
 mod drawable_probe;
 #[cfg(feature = "gpu-runtime")]
 mod worker_probe;
+#[cfg(all(windows, feature = "gpu-recovery"))]
+pub use drawable_probe::run_hidden_live_recovery_probe;
 #[cfg(feature = "gpu-runtime")]
-pub use drawable_probe::run_hidden_drawable_worker_probe;
+pub use drawable_probe::{run_hidden_drawable_worker_probe, run_hidden_live_owner_probe};
+
 #[cfg(feature = "gpu-runtime")]
 pub use worker_probe::run_hidden_gpu_wake_probe;
 

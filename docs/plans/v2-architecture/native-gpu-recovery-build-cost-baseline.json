@@ -1,0 +1,23 @@
+{
+  "commit": "b2e51cdf10a983cd122c032435bcac42db5070a5",
+  "rust": "rustc 1.101.0 (4fe83d837 2026-12-22)\r\nbinary: rustc\r\ncommit-hash: 4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25\r\ncommit-date: 2026-12-22\r\nhost: x86_64-pc-windows-msvc\r\nrelease: 1.101.0\r\nLLVM version: 23.1.8",
+  "cargo": "cargo 1.101.0 (6b5fa4792 2026-12-16)",
+  "profile": "release (core/GPU same root settings; Slint panel its own shipping profile)",
+  "coldMeaning": "fresh compilation target; registry cache may be warm",
+  "variants": [
+    {
+      "variant": "gpu",
+      "coldBuildMs": 98022.1,
+      "warmBuildMs": 164.8,
+      "releaseExecutableBytes": 5170176,
+      "targetCacheBytes": 356925450.0
+    },
+    {
+      "variant": "gpu-recovery",
+      "coldBuildMs": 115366.5,
+      "warmBuildMs": 209.0,
+      "releaseExecutableBytes": 6908928,
+      "targetCacheBytes": 416582749.0
+    }
+  ]
+}

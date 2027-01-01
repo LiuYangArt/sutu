@@ -6,6 +6,7 @@ use crate::{
 use std::collections::BTreeMap;
 use sutu_native_engine::{EngineError, PreviewKey, PreviewWork, Snapshot, TileCoord};
 
+#[derive(Clone)]
 pub struct PreviewFrame {
     key: PreviewKey,
     base: Snapshot<GpuTile>,

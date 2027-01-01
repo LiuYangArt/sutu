@@ -90,3 +90,7 @@
 - Draft 04 HTML 新增 09 画布 Gizmos（Transform、Warp、Spline、选区/吸管、快捷面板静态视觉与基础控件）和 13 专项控件（尺寸锚点/连锁输入、命令列表/快捷键录入示例）。视觉样例不重新实现变形、路径拟合或压感，相比 Draft 03 调色/压感真实 curve helper 不变。
 
 - Draft 04 headless 实测：13 分类、4 个 canvas 操作柄视觉样例、九宫格选择、快捷键录入/Esc、命令过滤/键盘选择与 400px 移动布局无横向溢出、无 page error；Draft 03 原内嵌曲线数学源码逐文本相同。截图 `artifacts/v2/native-slint/ui-catalog/gizmos-draft04.png`、`special-draft04.png`、`gizmos-mobile-draft04.png`。现版 `pnpm verify:standard` 2269 passed / 1 skipped / 8 todo，生产源码未改。
+
+### 笔触长按 Curve Mode 的迁移验收
+
+除图形外，复用现版约 1000ms 的 hold bridge 行为。用 fake clock 和真实输入序列模拟 Up 与 hold 同时到达、raw-history 尾包迟到、重复 hold；Up 先赢时普通笔触恰好一次，hold 被接受先赢时仅 spline session 接管，迟到 Up/尾包不得再次写入 raw stroke history。覆盖 Cancel、Apply、文档/图层过期、移动超半径、同一 Down 不穿透。此项是原生行为迁移合同，不是 HTML 原型已经实现的功能。
