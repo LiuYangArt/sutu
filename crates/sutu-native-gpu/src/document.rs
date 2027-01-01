@@ -9,7 +9,7 @@ use sutu_native_engine::{
 /// Immutable GPU tile reference. Equality is handle identity, not a pixel readback.
 /// Empty zero-pressure/zero-alpha plans can be rejected without GPU work.
 #[derive(Clone)]
-struct GpuTile(Arc<Tile>);
+pub struct GpuTile(Arc<Tile>);
 impl fmt::Debug for GpuTile {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_tuple("GpuTile").field(&self.0.origin()).finish()
@@ -102,7 +102,10 @@ fn plan(job: &Job<GpuTile>) -> Result<Plan, EngineError> {
 
 /// Execution belongs on a worker. Every tile fences before the candidate crosses
 /// the sequencer; no staging read or partial publication is part of this path.
-fn execute(gpu: &Executor, job: &Job<GpuTile>) -> Result<Candidate<GpuTile>, EngineError> {
+pub(crate) fn execute(
+    gpu: &Executor,
+    job: &Job<GpuTile>,
+) -> Result<Candidate<GpuTile>, EngineError> {
     if gpu.is_lost() {
         return Err(EngineError::DeviceLost);
     }
@@ -144,7 +147,7 @@ fn execute(gpu: &Executor, job: &Job<GpuTile>) -> Result<Candidate<GpuTile>, Eng
     Ok(job.candidate(changed))
 }
 
-fn cold_rgba8(
+pub(crate) fn cold_rgba8(
     gpu: &Executor,
     snapshot: &Snapshot<GpuTile>,
 ) -> Result<Vec<u8>, Box<dyn std::error::Error>> {

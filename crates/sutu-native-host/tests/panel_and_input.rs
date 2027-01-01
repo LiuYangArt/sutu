@@ -196,3 +196,46 @@ fn brush_config_is_frozen_for_active_stroke_and_protocol_is_bounded() {
         Err(PanelError::FrameTooLarge)
     );
 }
+
+#[test]
+fn asynchronous_owner_keeps_admitting_input_and_rejects_duplicate_completions() {
+    let mut h = host();
+    let first = h.attach_panel().unwrap();
+    assert_eq!(
+        h.admit_input(0, event(1, Phase::Down, 250., 125.), viewport())
+            .unwrap(),
+        None
+    );
+    assert!(h
+        .admit_input(0, event(2, Phase::Up, 260., 125.), viewport())
+        .unwrap()
+        .is_some());
+    let a = h.dispatch_next().unwrap().unwrap();
+    let mut down = event(3, Phase::Down, 252., 130.);
+    down.stroke_id = 2;
+    let mut up = event(4, Phase::Up, 260., 130.);
+    up.stroke_id = 2;
+    h.admit_input(0, down, viewport()).unwrap();
+    h.admit_input(0, up, viewport()).unwrap();
+    assert!(h.dispatch_next().unwrap().is_none());
+    assert_eq!(h.snapshot().revision(), 0);
+    let panel = h.attach_panel().unwrap();
+    assert_ne!(panel.panel_lease, first.panel_lease);
+    assert!(panel.drawing);
+    assert_eq!(
+        h.complete_job(a.ticket(), rasterize_cpu(&a)).unwrap(),
+        Complete::Published(1)
+    );
+    let b = h.dispatch_next().unwrap().unwrap();
+    assert_eq!(
+        h.complete_job(a.ticket(), rasterize_cpu(&a)).unwrap(),
+        Complete::Stale
+    );
+    assert!(h.dispatch_next().unwrap().is_none());
+    assert_eq!(
+        h.complete_job(b.ticket(), rasterize_cpu(&b)).unwrap(),
+        Complete::Published(2)
+    );
+    assert!(!h.state().drawing);
+    assert_eq!(h.state().undo, 2);
+}

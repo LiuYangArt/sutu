@@ -1,5 +1,11 @@
+#[cfg(all(windows, feature = "gpu-runtime"))]
+mod gpu_host_probe;
 mod panel_probe;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(all(windows, feature = "gpu-runtime"))]
+    if std::env::args().nth(1).as_deref() == Some("--gpu-host-probe") {
+        return gpu_host_probe::run();
+    }
     #[cfg(all(windows, feature = "gpu-runtime"))]
     if std::env::args().nth(1).as_deref() == Some("--gpu-document-probe") {
         return sutu_native_gpu::run_gpu_document_probe();

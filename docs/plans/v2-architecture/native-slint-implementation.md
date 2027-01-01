@@ -81,3 +81,8 @@
 | Slint panel 软件路径 | 5,848,064 B (5.58 MiB) | 150.22 s | 1.679 s | 1067.60 MiB |
 
 数据存档 [native-gpu-build-cost-baseline.json](native-gpu-build-cost-baseline.json)。这是原型的可执行文件（不是安装包、最终产品或进程内存）；Windows 实际 UI native-window 特性未启用。默认 core 无 wgpu；面板不链接 engine/host。用户本机累计 target 3359.3 MiB，超软阈值但与干净 release 结果并非同一指标。首次成本已可复验，后续成本 workflow 手动在依赖/特性发生显著变化时运行，常规 CI Windows 显式检查 GPU 与审计，不重复所有 release 测量，不清用户本机缓存。
+## 第七轮 · V3 宿主异步 GPU worker（Windows RTX 5090）
+
+- `HostSession<TileData>` 复用原 V3 入站、冻结笔刷、版本化面板租约/状态/历史；输入 consumer 仅 admit 结束的笔画，owner 有界队列中一次只 dispatch 一个 immutable Job，GPU worker 单独拥有 device/queue，通过有界通道返回整个候选；owner complete 时确认唯一在途 ticket，旧/重复结果不能夺取新任务。输入不 wait GPU；画布线程不做 readback。CPU `input` 同步方法仅为已有参考与显式 fallback。worker 断连/设备 lost 进入 owner fence 与 GPU 文档冻结，禁止冒用旧笔输入。
+- `cargo run --offline --locked -p sutu-native-host --features gpu-runtime -- --gpu-host-probe` 在 RTX 5090 通过：V3 合成笔画两笔，第一笔在途时仍收第二笔；面板换租约/旧 panel 拒绝、忙态 Undo 拒绝，完成后 GPU 与 CPU 540800 字节完全一致，撤销重做恢复相同结果。显式 cold 验证 readback 走 worker，不进面板/输入接口。证据 `artifacts/v2/native-slint/gpu-host-proof-20270101-061251`。当前仍是合成 V3 入站、轮询 proof harness，非实体笔或真正窗口（未测实际 Present/笔压/延迟），下一步 OS pointer history→V3、原生 GPU surface 和 event-driven 消息泵，不把此探针当成可实际绘画产品。
+- 默认 workspace 原有 61 项回归通过，新增 host 异步 owner 测试（host 合计 8 项）通过，core + GPU/host strict Clippy、构建审计通过。root lock 不变 165，累计 target 3427.9 MiB（仍超软预算）；已记录独立 release 基线，暂无新增依赖。UI HTML Draft 03 保留原 Photoshop 曲线算法与拖出删除；现有 `pnpm verify:standard` 本机通过，2269 passed / 1 skipped / 8 todo，旧生产源码未修改。

@@ -4,7 +4,10 @@ use crate::{
 };
 use std::collections::BTreeMap;
 use sutu_input::types::{InputSourceV3, NativeTabletEventV3};
-use sutu_native_engine::{rasterize_cpu, Complete, Engine, EngineError, Snapshot, Source};
+use sutu_native_engine::{
+    rasterize_cpu, Candidate, Complete, CpuTile, Engine, EngineError, Job, RequestId, Snapshot,
+    Source, Ticket, TileData,
+};
 
 const PANEL_REQUEST_LIMIT: usize = 1024;
 
@@ -17,18 +20,19 @@ pub enum HostError {
 
 /// The host is the only owner of mutable engine and tool state. A panel
 /// replacement changes its lease, not the document identity or history.
-pub struct HostSession {
-    engine: Engine,
+pub struct HostSession<T: TileData = CpuTile> {
+    engine: Engine<T>,
     ingress: Ingress,
     brush: Brush,
     config_revision: u64,
     panel_lease: u64,
     replies: BTreeMap<u64, (PanelRequest, PanelReply)>,
     next_stroke: u64,
+    in_flight: Option<Ticket>,
 }
 
-impl HostSession {
-    pub fn new(engine: Engine, source: InputSourceV3) -> Self {
+impl<T: TileData> HostSession<T> {
+    pub fn new(engine: Engine<T>, source: InputSourceV3) -> Self {
         Self {
             engine,
             ingress: Ingress::new(source, 4096),
@@ -40,6 +44,7 @@ impl HostSession {
             panel_lease: 0,
             replies: BTreeMap::new(),
             next_stroke: 1,
+            in_flight: None,
         }
     }
 
@@ -63,11 +68,11 @@ impl HostSession {
             brush_size: self.brush.diameter,
             undo,
             redo,
-            drawing: self.ingress.active(),
+            drawing: self.ingress.active() || self.engine.queue_len() != 0,
         }
     }
 
-    pub fn snapshot(&self) -> Snapshot {
+    pub fn snapshot(&self) -> Snapshot<T> {
         self.engine.snapshot()
     }
 
@@ -79,14 +84,17 @@ impl HostSession {
         self.ingress.fence().map_err(HostError::Input)
     }
 
-    /// Called by an input consumer after capture, never by the window message
-    /// handler or the panel. The initial executor is the explicit CPU reference.
-    pub fn input(
+    /// Only admission and document sequencing happen on the owner. This never waits
+    /// for an executor, and the OS message callback does not enter this method.
+    pub fn admit_input(
         &mut self,
         generation: u64,
         event: NativeTabletEventV3,
         viewport: Viewport,
-    ) -> Result<Option<Complete>, HostError> {
+    ) -> Result<Option<RequestId>, HostError> {
+        if self.engine.requires_recovery() {
+            return Err(HostError::Engine(EngineError::DeviceLost));
+        }
         let snap = self.engine.snapshot();
         let route = self
             .ingress
@@ -102,10 +110,40 @@ impl HostSession {
         self.engine
             .submit(id, snap.revision(), Source::Human, stroke.stroke)
             .map_err(HostError::Engine)?;
-        let job = self.engine.job(id).map_err(HostError::Engine)?;
-        Ok(Some(
-            self.engine.complete(job.ticket(), rasterize_cpu(&job)),
-        ))
+        Ok(Some(id))
+    }
+
+    /// At most one in-flight job, without blocking the owner or the input pump.
+    pub fn dispatch_next(&mut self) -> Result<Option<Job<T>>, HostError> {
+        if self.in_flight.is_some() {
+            return Ok(None);
+        }
+        let job = self.engine.next_job().map_err(HostError::Engine)?;
+        self.in_flight = job.as_ref().map(Job::ticket);
+        Ok(job)
+    }
+
+    /// The owner receives a device-loss/disconnect event even without a job ticket.
+    pub fn device_lost(&mut self) -> Result<(), HostError> {
+        self.in_flight = None;
+        self.engine.device_lost().map_err(HostError::Engine)?;
+        self.ingress.fence().map_err(HostError::Input)?;
+        Ok(())
+    }
+    pub fn complete_job(
+        &mut self,
+        ticket: Ticket,
+        result: Result<Candidate<T>, EngineError>,
+    ) -> Result<Complete, HostError> {
+        if self.in_flight != Some(ticket) {
+            return Ok(Complete::Stale);
+        }
+        self.in_flight = None;
+        if matches!(result, Err(EngineError::DeviceLost)) {
+            self.device_lost()?;
+            return Ok(Complete::Failed(EngineError::DeviceLost));
+        }
+        Ok(self.engine.complete(ticket, result))
     }
 
     fn reject(&self, error: PanelError) -> PanelReply {
@@ -186,5 +224,24 @@ impl HostSession {
         self.replies
             .insert(request.request_id, (request, reply.clone()));
         reply
+    }
+}
+
+impl HostSession<CpuTile> {
+    /// Synchronous CPU reference convenience for tests and explicit fallback only.
+    pub fn input(
+        &mut self,
+        generation: u64,
+        event: NativeTabletEventV3,
+        viewport: Viewport,
+    ) -> Result<Option<Complete>, HostError> {
+        if self.admit_input(generation, event, viewport)?.is_none() {
+            return Ok(None);
+        }
+        let job = self
+            .dispatch_next()?
+            .ok_or(HostError::Engine(EngineError::Busy))?;
+        let ticket = job.ticket();
+        self.complete_job(ticket, rasterize_cpu(&job)).map(Some)
     }
 }

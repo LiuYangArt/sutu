@@ -180,6 +180,14 @@ impl<T: TileData> Engine<T> {
         Ok(RequestState::Pending)
     }
 
+    /// The host may dispatch the first pending edit; the save barrier remains ordered.
+    pub fn next_job(&self) -> Result<Option<Job<T>>, EngineError> {
+        self.ensure_live()?;
+        match self.queue.front() {
+            Some(Entry::Edit(id)) => self.job(*id).map(Some),
+            _ => Ok(None),
+        }
+    }
     pub fn job(&self, id: RequestId) -> Result<Job<T>, EngineError> {
         self.ensure_live()?;
         let r = self
