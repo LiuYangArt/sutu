@@ -14,3 +14,8 @@ pub use document::{run_gpu_document_probe, GpuTile};
 mod worker;
 #[cfg(all(windows, feature = "runtime"))]
 pub use worker::{GpuCompletion, GpuWorker};
+
+#[cfg(all(windows, feature = "runtime"))]
+mod display;
+#[cfg(all(windows, feature = "runtime"))]
+mod display_proof;

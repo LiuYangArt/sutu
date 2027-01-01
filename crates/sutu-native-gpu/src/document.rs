@@ -10,6 +10,11 @@ use sutu_native_engine::{
 /// Empty zero-pressure/zero-alpha plans can be rejected without GPU work.
 #[derive(Clone)]
 pub struct GpuTile(Arc<Tile>);
+impl GpuTile {
+    pub(crate) fn tile(&self) -> &Tile {
+        self.0.as_ref()
+    }
+}
 impl fmt::Debug for GpuTile {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_tuple("GpuTile").field(&self.0.origin()).finish()
@@ -252,6 +257,7 @@ pub fn run_gpu_document_probe() -> Result<(), Box<dyn std::error::Error>> {
         "second GPU stroke failed",
     )?;
     let final_bytes = cold_rgba8(&gpu, &e.snapshot())?;
+    crate::display_proof::verify(&gpu, &empty, &e.snapshot())?;
     for (i, value) in [a, b].into_iter().enumerate() {
         cpu.submit((i + 1) as u64, i as u64, Source::Human, value)?;
         let job = cpu.job((i + 1) as u64)?;

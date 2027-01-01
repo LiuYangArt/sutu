@@ -22,7 +22,7 @@ impl Wake for ThreadWake {
         self.0.unpark();
     }
 }
-fn await_native<F: Future>(f: F) -> F::Output {
+pub(crate) fn await_native<F: Future>(f: F) -> F::Output {
     let waker = Waker::from(Arc::new(ThreadWake(thread::current())));
     let mut context = Context::from_waker(&waker);
     let mut future = std::pin::pin!(f);
@@ -77,6 +77,9 @@ impl Drop for Tile {
     }
 }
 impl Tile {
+    pub(crate) fn view(&self) -> wgpu::TextureView {
+        self.texture.create_view(&Default::default())
+    }
     pub(crate) fn origin(&self) -> [u32; 2] {
         self.origin
     }
@@ -92,8 +95,8 @@ pub(crate) struct PendingTile {
     submission: wgpu::SubmissionIndex,
 }
 pub(crate) struct Executor {
-    device: wgpu::Device,
-    queue: wgpu::Queue,
+    pub(crate) device: wgpu::Device,
+    pub(crate) queue: wgpu::Queue,
     pipeline: wgpu::ComputePipeline,
     identity: Arc<()>,
     lost: Arc<AtomicBool>,
@@ -211,7 +214,7 @@ impl Executor {
         })
     }
 
-    fn owns(&self, tile: &Tile) -> Result<()> {
+    pub(crate) fn owns(&self, tile: &Tile) -> Result<()> {
         if self.is_lost() || !tile.live() || !Arc::ptr_eq(&tile.device, &self.identity) {
             return Err("stale or foreign GPU device".into());
         }
@@ -311,7 +314,7 @@ impl Executor {
         Ok(pending.tile)
     }
 
-    fn wait(&self, submission: wgpu::SubmissionIndex) -> Result<()> {
+    pub(crate) fn wait(&self, submission: wgpu::SubmissionIndex) -> Result<()> {
         self.device.poll(wgpu::PollType::Wait {
             submission_index: Some(submission),
             timeout: Some(TIMEOUT),
