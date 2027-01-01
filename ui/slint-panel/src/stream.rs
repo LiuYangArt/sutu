@@ -213,9 +213,11 @@ pub(crate) fn round_action(state: &HostState, kind: &str, value: i32) -> Option<
         "opacity" if (0..=100).contains(&value) => RoundBrushEdit::Opacity {
             percent: value as u8,
         },
-        "hardness" if (0..=100).contains(&value) => RoundBrushEdit::Hardness {
-            percent: value as u8,
-        },
+        "hardness" if !current.static_tip && (0..=100).contains(&value) => {
+            RoundBrushEdit::Hardness {
+                percent: value as u8,
+            }
+        }
         "red" | "green" | "blue" if (0..=255).contains(&value) => {
             let mut rgb = current.rgb;
             rgb[match kind {
@@ -474,6 +476,11 @@ pub fn run_live(dev_mode: bool) -> Result<()> {
 fn round_probe_step(panel: &Panel, step: i32) -> bool {
     let v = panel.get_round_brush();
     let w = panel.window();
+    let step = if v.static_tip && step >= 4 {
+        step + 1
+    } else {
+        step
+    };
     match step {
         2 => {
             w.set_size(slint::PhysicalSize::new(300, 984));
@@ -481,6 +488,12 @@ fn round_probe_step(panel: &Panel, step: i32) -> bool {
         }
         3 if v.flow == 80 => super::enter_value(w, 200., 721., "60"),
         4 if v.opacity == 60 => super::enter_value(w, 200., 753., "70"),
+        5 if v.static_tip => {
+            // This field is disabled, so the attempted edit must not
+            // send a request or mutate the value before the spacing gesture.
+            super::enter_value(w, 200., 753., "70");
+            super::enter_value(w, 200., 785., "40");
+        }
         5 if v.hardness == 70 => super::enter_value(w, 200., 785., "40"),
         6 if v.spacing == 40 => super::tap(w, 80., 820.),
         7 if v.pressure_size => super::tap(w, 105., 689.),
@@ -555,14 +568,23 @@ pub fn run_stream_probe(layer_probe: bool) -> Result<()> {
             write_frame(&mut output, &request)?;
         }
     }
-    let last_stage = base_stage + if panel.get_has_round() { 15 } else { 3 };
+    let last_stage = base_stage
+        + if panel.get_has_round() {
+            if panel.get_round_brush().static_tip {
+                14
+            } else {
+                15
+            }
+        } else {
+            3
+        };
     if stage != last_stage || !saw_final {
         return Err(
             format!("live panel stream incomplete: stage={stage} final={saw_final}").into(),
         );
     }
     if panel.get_has_round() {
-        eprintln!("PASS Round Brush actual Slint slider and pressure/color controls: twelve edits including basic smoothing acknowledged");
+        eprintln!("PASS Class A actual Slint slider and pressure/color controls including basic smoothing; static_tip={}",panel.get_round_brush().static_tip);
     }
     panel.hide()?;
     eprintln!("PASS live Slint peer: async state/reply, actual controls, layer_probe={layer_probe}, final rev{final_revision} undo{final_revision}, no visible window");

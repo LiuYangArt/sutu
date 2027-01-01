@@ -1,6 +1,6 @@
 //! Native application fixture inputs and authoritative panel readiness.
 use super::super::worker_probe::{application_fixture, batch};
-use super::{Context, GpuWorker, LiveCanvas, NativeBrushMode, NativeInputBackend, Result};
+use super::{Context, GpuWorker, LiveCanvas, NativeInputBackend, Result};
 use crate::windows_capture::PointerAdapter;
 use sutu_input::types::InputSourceV3;
 pub(super) fn admit_fixture(
@@ -11,12 +11,11 @@ pub(super) fn admit_fixture(
 ) -> Result<()> {
     let origin = live.geometry().placement().screen_origin;
     let mut adapter = PointerAdapter::default();
-    for (message, mut points) in application_fixture(
-        ctx.brush == NativeBrushMode::Round && ctx.backend == NativeInputBackend::WinTab,
-    )
-    .into_iter()
-    .skip(range.start)
-    .take(range.len())
+    for (message, mut points) in
+        application_fixture(ctx.brush.is_class_a() && ctx.backend == NativeInputBackend::WinTab)
+            .into_iter()
+            .skip(range.start)
+            .take(range.len())
     {
         for p in &mut points {
             p.screen_x += origin[0] as i32;
@@ -42,10 +41,10 @@ pub(super) fn admit_fixture(
 pub(super) fn panel_brush_ready(state: &sutu_native_protocol::HostState) -> bool {
     state.brush_size == 100
         && state.round_brush.is_none_or(|s| {
-            state.config_revision == 14
+            state.config_revision == if s.static_tip { 13 } else { 14 }
                 && s.flow_percent == 80
                 && s.opacity_percent == 60
-                && s.hardness_percent == 70
+                && s.hardness_percent == if s.static_tip { 100 } else { 70 }
                 && s.spacing_percent == 40
                 && s.rgb == [180, 60, 30]
                 && s.pressure_size

@@ -46,6 +46,7 @@ fn show_state(panel: &Panel, state: &HostState) {
                 buildup: v.buildup,
                 smoothing_basic: v.smoothing_basic,
                 smoothing_available: v.smoothing_available,
+                static_tip: v.static_tip,
             });
         }
     }

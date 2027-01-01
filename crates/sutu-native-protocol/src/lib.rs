@@ -46,6 +46,8 @@ pub struct RoundBrushState {
     pub smoothing_basic: bool,
     #[serde(default)]
     pub smoothing_available: bool,
+    #[serde(default)]
+    pub static_tip: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

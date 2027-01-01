@@ -83,6 +83,20 @@ if (process.argv.includes('--gpu-psd-copy')) {
   gpuInfo.gpuPsdCopyFeatures = {gpu, db, sharedFormats: true};
 }
 
+if (process.argv.includes('--gpu-brush-assets')) {
+  if (process.platform !== 'win32') throw new Error('GPU brush assets currently Windows only.');
+  const graph = run('cargo', ['tree','--offline','--locked','-p','sutu-native-host','--features','gpu-brush-assets','-e','features']);
+  const gpu = [...new Set([...graph.matchAll(/\bwgpu feature "([^"]+)"/g)].map(m => m[1]))].sort();
+  const db = [...new Set([...graph.matchAll(/\brusqlite feature "([^"]+)"/g)].map(m => m[1]))].sort();
+  const resolved = (features) => run('cargo', ['tree','--offline','--locked','-p','sutu-native-host','--features',features,'-e','normal','--prefix','none','-f','{p} features={f}']);
+  const formatFeatures = (tree) => tree.split(/\r?\n/).filter(line => line.startsWith('sutu-core-formats v')).map(line => line.split(' features=')[1]);
+  if (gpu.join(',') !== 'dx12,std,wgsl' || db.join(',') !== 'bundled,modern_sqlite' || formatFeatures(resolved('gpu-brush-assets')).join(',') !== 'brush-assets' || formatFeatures(resolved('gpu-psd-copy')).some(Boolean)) {
+    throw new Error('Unreviewed GPU brush assets feature graph.');
+  }
+  if (/\b(tauri(?:-[\w-]+)?|webview2(?:-[\w-]+)?|wry) v/m.test(graph)) throw new Error('GPU brush assets acquired legacy host.');
+  gpuInfo.gpuBrushAssetsFeatures = {gpu, db, sharedFormats: true, coldBrushAssets: true, parallelImport: false};
+}
+
 const tracked = run('git', ['ls-files', '-z']).split('\0');
 if (tracked.some((p) => /^(target\/|crates\/sutu-(?:input|native-[^/]+)\/target\/)/.test(p))) {
   throw new Error('Native build output is tracked by Git.');

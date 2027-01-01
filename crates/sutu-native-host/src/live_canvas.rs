@@ -35,7 +35,7 @@ impl LiveCanvas {
         let root = engine.snapshot();
         let mut session = match mode.brush {
             NativeBrushMode::Reference => HostSession::new(engine, mode.input.source()),
-            NativeBrushMode::Round => {
+            brush => {
                 use sutu_native_engine::brush::{
                     BrushRecipe, DabRecoveryMode, PressureLut, RoundBrushSettings,
                 };
@@ -49,6 +49,10 @@ impl LiveCanvas {
                             crate::windows_capture::NativeInputBackend::WinTab => {
                                 DabRecoveryMode::NativeFallback
                             }
+                        })
+                        .with_static_tip(match brush {
+                            NativeBrushMode::StaticTip(tip) => Some(tip),
+                            _ => None,
                         });
                 HostSession::new_round(engine, mode.input.source(), recipe)
             }

@@ -429,8 +429,13 @@ impl HiddenProbe {
             }
             println!("PASS native streamed layer panel: layer addition+opacity via actual Slint commands, then 2 GPU strokes on selected layer; base untouched, durable rev4");
         }
-        if owner.mode.brush == NativeBrushMode::Round {
-            println!("PASS actual native Round V1 application used the selected brush path; immutable GPU owner and recovery final revision {final_revision}; synthetic input");
+        if owner.mode.brush.is_class_a() {
+            if owner.live.state().round_brush.is_none_or(|v| {
+                v.static_tip != matches!(owner.mode.brush, NativeBrushMode::StaticTip(_))
+            }) {
+                return Err("native Class A brush state disagrees with selected tip".into());
+            }
+            println!("PASS actual native Class A application used the selected brush path; immutable GPU owner and recovery final revision {final_revision}; synthetic input");
         }
         if self.retired_wintab.is_some() {
             println!("PASS WinTab-mode HWND: V3 stream wake, held prefix canceled, stale tail/outside contact ignored, two fresh GPU strokes; no actual tablet context");
@@ -555,6 +560,25 @@ pub(super) fn run_hidden_round(
         },
     )
 }
+#[cfg(feature = "gpu-brush-assets")]
+pub(super) fn run_hidden_static_tip(
+    tip: sutu_native_engine::brush::StaticTip,
+    launch: Option<PanelLaunch>,
+    input: NativeInputBackend,
+) -> Result<()> {
+    run_hidden_with_mode(
+        launch,
+        false,
+        false,
+        false,
+        false,
+        false,
+        NativePaintMode {
+            input,
+            brush: NativeBrushMode::StaticTip(tip),
+        },
+    )
+}
 #[cfg(feature = "gpu-psd-copy")]
 pub(super) fn run_hidden_round_psd8(layered: bool) -> Result<()> {
     run_hidden_with_mode(
@@ -650,7 +674,8 @@ fn run_hidden_with_mode(
             b"external target",
         )?;
     }
-    let configured_round = launch.is_some() && mode.brush == NativeBrushMode::Round;
+    let configured_round = launch.is_some() && mode.brush.is_class_a();
+    let static_tip = matches!(mode.brush, NativeBrushMode::StaticTip(_));
     let layer_probe = launch.as_ref().is_some_and(|v| v.layer_probe);
     let result = run(
         path.clone(),
@@ -662,7 +687,7 @@ fn run_hidden_with_mode(
         #[cfg(not(feature = "gpu-psd-copy"))]
         None,
         save_target,
-        mode,
+        mode.clone(),
     )
     .and_then(|()| {
         if let Some((source, original)) = source {
@@ -698,7 +723,7 @@ fn run_hidden_with_mode(
         if layer_probe && (image.manifest.layers.len()!=2 || image.tiles.keys().any(|key|key.layer!=image.manifest.active)) {
             return Err("streamed layer recovery lost selected layer or modified base".into());
         }
-        if mode.brush == NativeBrushMode::Round && !open_enabled {
+        if mode.brush.is_class_a() && !open_enabled {
             let mut ink = false;
             for data in image.tiles.values(){
                 for pixel in data.as_chunks::<8>().0 {
@@ -726,7 +751,7 @@ fn run_hidden_with_mode(
             if configured_round {
                 println!("PASS round recovery ink uses configured RGB 180/60/30 in premultiplied F16, RGB × alpha tolerance 0.0015, authoritative nonzero coverage");
             } else {
-                println!("PASS round recovery ink contains default black premultiplied F16 pixels and nonzero coverage");
+                println!("PASS Class A recovery ink contains default black premultiplied F16 pixels and nonzero coverage; static_tip={static_tip}");
             }
         }
         println!(

@@ -105,7 +105,7 @@ impl Application {
             )
         };
         let initial = engine.snapshot();
-        let live = LiveCanvas::with_mode(engine, geom, has_source, mode);
+        let live = LiveCanvas::with_mode(engine, geom, has_source, mode.clone());
         let hwnd_value = hwnd.0;
         let recovery = LiveRecovery::create(path, RecoveryBudget::default(), move || {
             unsafe { PostMessageW(HWND(hwnd_value), WAKE, WPARAM(0), LPARAM(0)) }.is_ok()
@@ -212,6 +212,7 @@ impl Application {
         let brush = match self.mode.brush {
             NativeBrushMode::Reference => "Reference",
             NativeBrushMode::Round => "Round V1",
+            NativeBrushMode::StaticTip(_) => "Static tip V1",
         };
         let mut next =
             format!("Sutu Native Canvas prototype | {input} | {brush} | {status} {warning}");
@@ -564,7 +565,7 @@ fn run_loop(
                                     root,
                                     NativePaintMode {
                                         input: ctx.backend,
-                                        brush: ctx.brush,
+                                        brush: ctx.brush.clone(),
                                     },
                                     restored.clone(),
                                 ),

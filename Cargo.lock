@@ -986,6 +986,7 @@ name = "sutu-native-host"
 version = "0.1.0"
 dependencies = [
  "serde_json",
+ "sutu-core-formats",
  "sutu-input",
  "sutu-native-engine",
  "sutu-native-gpu",

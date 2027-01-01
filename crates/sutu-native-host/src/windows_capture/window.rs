@@ -231,6 +231,9 @@ pub use application::{
     run_native_paint_new_psd8, run_native_paint_open_psd, run_native_paint_with_export,
 };
 
+#[cfg(feature = "gpu-brush-assets")]
+pub use application::run_hidden_native_static_tip_probe;
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,9 +1,51 @@
+#[cfg(all(windows, feature = "gpu-brush-assets"))]
+mod abr_tip;
 #[cfg(all(windows, feature = "gpu-runtime"))]
 mod gpu_host_probe;
 #[cfg(all(windows, feature = "gpu-recovery"))]
 mod gpu_recovery_worker_probe;
 mod panel_probe;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(all(windows, feature = "gpu-brush-assets"))]
+    if matches!(
+        std::env::args().nth(1).as_deref(),
+        Some(
+            "--list-abr-tips"
+                | "--hidden-native-abr-tip-probe"
+                | "--hidden-native-abr-wintab-tip-probe"
+        )
+    ) {
+        let mut args = std::env::args_os().skip(1);
+        let action = args.next().ok_or("missing ABR action")?;
+        let path = std::path::PathBuf::from(args.next().ok_or("missing absolute ABR path")?);
+        if action == "--list-abr-tips" {
+            if args.next().is_some() {
+                return Err("unexpected ABR list argument".into());
+            }
+            return abr_tip::list(&path);
+        }
+        let index = args
+            .next()
+            .and_then(|v| v.to_str().and_then(|s| s.parse().ok()))
+            .ok_or("expected static tip index")?;
+        let panel = args.next().map(std::path::PathBuf::from);
+        if args.next().is_some() {
+            return Err("unexpected ABR probe argument".into());
+        }
+        let input = if action == "--hidden-native-abr-wintab-tip-probe" {
+            if panel.is_some() {
+                return Err("synthetic WinTab ABR probe does not use a panel".into());
+            }
+            sutu_native_host::windows_capture::NativeInputBackend::WinTab
+        } else {
+            sutu_native_host::windows_capture::NativeInputBackend::Pointer
+        };
+        return sutu_native_host::windows_capture::run_hidden_native_static_tip_probe(
+            abr_tip::select(&path, index)?,
+            panel,
+            input,
+        );
+    }
     #[cfg(all(windows, feature = "gpu-psd-copy"))]
     if std::env::args().nth(1).as_deref() == Some("--hidden-live-psd-copy-probe") {
         return sutu_native_host::windows_capture::run_hidden_live_psd_copy_probe();
@@ -73,6 +115,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         Some("wintab") => NativeInputBackend::WinTab,
                         _ => return Err("expected --input-backend pointer or wintab".into()),
                     });
+                }
+                #[cfg(feature = "gpu-brush-assets")]
+                Some("--tip-abr") if brush.is_none() => {
+                    let path =
+                        std::path::PathBuf::from(args.next().ok_or("expected absolute ABR path")?);
+                    let index = args
+                        .next()
+                        .and_then(|v| v.to_str().and_then(|s| s.parse().ok()))
+                        .ok_or("expected static tip index")?;
+                    brush = Some(NativeBrushMode::StaticTip(abr_tip::select(&path, index)?));
                 }
                 Some("--brush") if brush.is_none() => {
                     brush = Some(match args.next().as_deref().and_then(|v| v.to_str()) {

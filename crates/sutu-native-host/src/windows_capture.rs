@@ -28,13 +28,19 @@ pub enum NativeInputBackend {
     Pointer,
     WinTab,
 }
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub enum NativeBrushMode {
     #[default]
     Reference,
     Round,
+    StaticTip(sutu_native_engine::brush::StaticTip),
 }
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+impl NativeBrushMode {
+    pub fn is_class_a(&self) -> bool {
+        !matches!(self, Self::Reference)
+    }
+}
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct NativePaintMode {
     pub input: NativeInputBackend,
     pub brush: NativeBrushMode,
@@ -327,6 +333,9 @@ pub use window::{
     run_hidden_native_save_as_probe, run_hidden_native_save_collision_probe,
     run_native_paint_new_psd8, run_native_paint_open_psd, run_native_paint_with_export,
 };
+
+#[cfg(feature = "gpu-brush-assets")]
+pub use window::run_hidden_native_static_tip_probe;
 
 #[cfg(test)]
 mod tests {

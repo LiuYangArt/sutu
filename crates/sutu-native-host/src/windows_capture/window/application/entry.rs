@@ -267,3 +267,21 @@ pub fn run_native_paint_recover(
 pub fn run_hidden_native_recovery_open_probe() -> Result<()> {
     super::recovery_open_probe::run()
 }
+
+#[cfg(feature = "gpu-brush-assets")]
+pub fn run_hidden_native_static_tip_probe(
+    tip: sutu_native_engine::brush::StaticTip,
+    panel: Option<PathBuf>,
+    input: NativeInputBackend,
+) -> Result<()> {
+    probe::run_hidden_static_tip(
+        tip,
+        panel.map(|path| PanelLaunch {
+            path,
+            dev_mode: false,
+            probe: true,
+            layer_probe: true,
+        }),
+        input,
+    )
+}

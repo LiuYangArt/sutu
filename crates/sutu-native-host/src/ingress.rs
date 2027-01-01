@@ -34,6 +34,7 @@ impl Brush {
             buildup: s.buildup,
             smoothing_basic: recipe.basic_smoothing_scale().is_some(),
             smoothing_available,
+            static_tip: recipe.static_tip().is_some(),
         })
     }
 
@@ -64,7 +65,12 @@ impl Brush {
             RoundBrushEdit::Spacing { percent } => settings.spacing = f64::from(percent) / 100.,
             RoundBrushEdit::Flow { percent } => settings.flow = f64::from(percent) / 100.,
             RoundBrushEdit::Opacity { percent } => settings.opacity = f64::from(percent) / 100.,
-            RoundBrushEdit::Hardness { percent } => settings.hardness = f64::from(percent) / 100.,
+            RoundBrushEdit::Hardness { percent } => {
+                if recipe.static_tip().is_some() {
+                    return Err(EngineError::InvalidStroke);
+                }
+                settings.hardness = f64::from(percent) / 100.;
+            }
             RoundBrushEdit::Color { rgb } => settings.color = rgb,
             RoundBrushEdit::PressureSize { enabled } => settings.pressure_size = enabled,
             RoundBrushEdit::PressureFlow { enabled } => settings.pressure_flow = enabled,

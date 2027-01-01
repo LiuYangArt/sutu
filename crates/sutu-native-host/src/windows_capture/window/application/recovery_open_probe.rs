@@ -114,7 +114,7 @@ pub(super) fn run() -> Result<()> {
             None,
             Some(StartupSource::Recovery(source.clone())),
             None,
-            mode,
+            mode.clone(),
         )
         .is_ok()
             || std::fs::read(&occupied)? != b"external file"

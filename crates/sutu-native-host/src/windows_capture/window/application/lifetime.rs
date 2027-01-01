@@ -339,7 +339,7 @@ pub(super) fn run(
     let mut ctx = Context {
         capture: PointerHistory::on_window_thread(),
         backend,
-        brush: mode.brush,
+        brush: mode.brush.clone(),
         wintab: OnceCell::new(),
         hidden,
         tx,

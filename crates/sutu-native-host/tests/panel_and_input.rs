@@ -1209,6 +1209,7 @@ fn round_panel_edits_are_versioned_and_preserve_frozen_recipe_and_lut() {
             buildup: false,
             smoothing_basic: false,
             smoothing_available: false,
+            static_tip: false,
         })
     );
     let lease = initial.panel_lease;
@@ -1250,6 +1251,7 @@ fn round_panel_edits_are_versioned_and_preserve_frozen_recipe_and_lut() {
         buildup: true,
         smoothing_basic: false,
         smoothing_available: false,
+        static_tip: false,
     };
     assert_eq!(h.state().round_brush, Some(expected));
     assert!(matches!(
@@ -1459,4 +1461,57 @@ fn pointer_basic_smoothing_is_frozen_by_recipe_and_logical_geometry() {
             ..
         }
     ));
+}
+
+#[test]
+fn static_tip_panel_state_disables_hardness_and_preserves_frozen_asset() {
+    use sutu_native_engine::brush::{
+        BrushRecipe, PressureLut, RoundBrushSettings, StaticTip, TipTexture,
+    };
+    use sutu_native_protocol::RoundBrushEdit as Edit;
+    let asset = TipTexture::new(5, 3, vec![255; 15]).unwrap();
+    let recipe = BrushRecipe::round_v1(RoundBrushSettings::default(), PressureLut::linear())
+        .unwrap()
+        .with_static_tip(Some(StaticTip::new(asset.clone(), 0.5, 0.2).unwrap()));
+    let mut host = HostSession::new_round(
+        Engine::new(7, CanvasSize::new(520, 260).unwrap(), Limits::default()),
+        Backend::WinTab,
+        recipe,
+    );
+    let state = host.attach_panel().unwrap();
+    assert!(state.round_brush.unwrap().static_tip);
+    host.admit_input(0, event(1, Phase::Down, 100., 100.), viewport())
+        .unwrap();
+    let edit = |id, edit| {
+        req(
+            state.panel_lease,
+            id,
+            PanelAction::EditRoundBrush {
+                expected_config_revision: 0,
+                edit,
+            },
+        )
+    };
+    assert!(matches!(
+        host.panel(edit(1, Edit::Hardness { percent: 50 })),
+        PanelReply::Rejected { .. }
+    ));
+    assert_eq!(host.state().config_revision, 0);
+    assert!(matches!(
+        host.panel(edit(2, Edit::Flow { percent: 50 })),
+        PanelReply::Accepted { .. }
+    ));
+    assert_eq!(host.state().config_revision, 1);
+    let held = host.preview_work().unwrap().unwrap();
+    let held = held.stroke().round().unwrap().recipe();
+    assert_eq!(held.settings().flow, 1.);
+    assert!(held.static_tip().unwrap().texture().same_asset(&asset));
+    host.fence().unwrap();
+    let mut fresh = event(2, Phase::Down, 20., 20.);
+    fresh.stroke_id = 2;
+    host.admit_input(1, fresh, viewport()).unwrap();
+    let held = host.preview_work().unwrap().unwrap();
+    let held = held.stroke().round().unwrap().recipe();
+    assert_eq!(held.settings().flow, 0.5);
+    assert!(held.static_tip().unwrap().texture().same_asset(&asset));
 }
