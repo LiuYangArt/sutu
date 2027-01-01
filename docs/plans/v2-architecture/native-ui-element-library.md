@@ -152,3 +152,10 @@
 - 标题文字由 15px 调整到 13 logical px，正常字重，保留舒适水平留白和同等点击区。
 
 - Draft09 实际隐藏 Edge 回归验证两种 active tab 的内凹圆弧、首个标签左角、折叠不出圆弧、非活动 hover 四角和底部空隙、实际 13px 字号、400px 宽度及 Draft08 全交互通过；证据 artifacts/v2/native-slint/ui-catalog/draft09/。
+
+## Draft 10 · 有限范围数值统一可编辑 SliderField（20:10）
+
+- 明确上下限且通常微调的数值（opacity/location/flow/hardness/spacing/angle、曲线 input/output、压感 0–1 等）统一用共享 SliderField：点击直接输入，拖动时显示 draft、松手唯一提交，不另造独立输入框和数值算法。文本、ID、跨很大范围以精确输入为主的画布宽高仍使用 Field；保留合法范围与键盘输入。
+- 渐变两轨位置和透明度、图像与压感曲线坐标复用同一 HTML SliderField，支持整数/小数步进，值随选中 marker/控制点实时同步；另一轨及中点选中时 stop 数值禁用。外部值/identity/disabled 变动先取消 draft，避免向错误 marker/点提交；业务校验决定最终坐标，保留现有曲线数学、端点规则、拖出删除逻辑。真实原生阶段沿这一合同迁移，当前仅 HTML 专用工具 UI。
+
+- Draft10 实际隐藏 Edge 19 个共享滑条；已验证渐变透明度键入/拖动预览与释放提交/Escape、位置移动和 inactive/midpoint 禁用、曲线坐标精确输入与另一轴保持、压感 0.01 键盘步进、删除点后禁用、原曲线 source hash 及此前交互、400px 宽度；截图证据 artifacts/v2/native-slint/ui-catalog/draft10/。
