@@ -1,8 +1,12 @@
 //! Explicit new target Save As for a declared 8-bit document.
 //! The underlying file worker is shared with compatibility exports, but only
 //! this owner-level matching receipt can establish the document save target.
-use super::{Application, GpuWorker, PathBuf, Result};
+use super::{
+    save_picker::{PickerTicket, SavePicker},
+    Application, Context, GpuWorker, PathBuf, RecoveryBudget, Result, HWND, LPARAM, WAKE, WPARAM,
+};
 use crate::{CopyToken, SaveToken};
+use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_KEYDOWN};
 pub(super) struct SaveAs {
     pub target: PathBuf,
     pending: Option<(SaveToken, CopyToken)>,
@@ -16,10 +20,23 @@ impl SaveAs {
     }
 }
 impl Application {
-    pub(super) fn request_save_as(&mut self, gpu: &GpuWorker) -> Result<()> {
-        if !self.started || !self.close.admits_input() || self.live.state().drawing {
+    pub(super) fn request_save_as(&mut self, hwnd: HWND, gpu: &GpuWorker) -> Result<()> {
+        if !self.admits_edit() || self.live.capture_held() || self.live.state().drawing {
             self.copy_status = Some("Finish the current stroke before Save As".into());
             return Ok(());
+        }
+        if self.save_as.is_none() {
+            return Ok(());
+        }
+        if self.copy.is_none() {
+            let hwnd_value = hwnd.0;
+            self.copy = Some(crate::LivePsdCopy::start(
+                RecoveryBudget::default(),
+                128 * 1024 * 1024,
+                move || {
+                    unsafe { PostMessageW(HWND(hwnd_value), WAKE, WPARAM(0), LPARAM(0)) }.is_ok()
+                },
+            )?);
         }
         let (Some(save), Some(copy)) = (&mut self.save_as, &mut self.copy) else {
             return Ok(());
@@ -99,5 +116,140 @@ impl Application {
             }
         }
         Ok(())
+    }
+}
+
+impl Application {
+    pub(super) fn request_runtime_picker(
+        &mut self,
+        hwnd: HWND,
+        ctx: &Context,
+        gpu: &GpuWorker,
+    ) -> Result<()> {
+        if !self.admits_edit()
+            || self.live.capture_held()
+            || self.live.state().drawing
+            || self.live.durability().save_pending
+            || self.copy_pending()
+        {
+            self.copy_status =
+                Some("Finish the current input or file operation before Save As".into());
+            return Ok(());
+        }
+        if self.live.snapshot().profile().format() != sutu_native_engine::DocumentFormat::Psd8 {
+            self.copy_status =
+                Some("Only declared PSD8 documents can be saved as PSD without conversion".into());
+            return Ok(());
+        }
+        // Hidden diagnostic passes the preselected fresh target through the
+        // actual worker/receipt gate, never shows a dialog or uses system input.
+        let simulated = if ctx.hidden {
+            Some(
+                self.save_as
+                    .as_ref()
+                    .ok_or("missing hidden picker fixture")?
+                    .target
+                    .clone(),
+            )
+        } else {
+            None
+        };
+        self.live.fence(gpu, ctx.bump())?;
+        ctx.set_input(false);
+        if self.panel.is_some() {
+            self.live.attach_panel()?;
+        }
+        let ticket = PickerTicket::from_status(self.live.durability());
+        let hwnd_value = hwnd.0;
+        let picker = SavePicker::start(
+            ticket,
+            move || {
+                let choice = match simulated {
+                    Some(target) => Ok(Some(target)),
+                    None => super::launch::pick_runtime_psd(HWND(hwnd_value)),
+                };
+                choice
+                    .and_then(|choice| {
+                        if let Some(target) = choice.as_ref() {
+                            super::launch::validate_new_psd(target)?;
+                        }
+                        Ok(choice)
+                    })
+                    .map_err(|err| err.to_string())
+            },
+            move || {
+                let _ = super::lifetime::post(HWND(hwnd_value), WAKE, 0);
+            },
+        );
+        match picker {
+            Ok(picker) => {
+                self.save_picker = Some(picker);
+                self.copy_status = None;
+            }
+            Err(error) => {
+                ctx.set_input(self.admits_edit());
+                self.copy_status = Some(error.to_string());
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn finish_runtime_picker(
+        &mut self,
+        hwnd: HWND,
+        ctx: &Context,
+        gpu: &GpuWorker,
+    ) -> Result<()> {
+        let Some(picker) = self.save_picker.as_mut() else {
+            return Ok(());
+        };
+        let Some(result) = picker.poll() else {
+            return Ok(());
+        };
+        let ticket = picker.ticket;
+        self.save_picker = None;
+        if self.panel.is_some() {
+            self.live.attach_panel()?;
+        }
+        if !self.admits_edit() {
+            self.copy_status = Some("Save As retired because the document is closing".into());
+            return Ok(());
+        }
+        self.live.fence(gpu, ctx.bump())?;
+        self.ensure_wintab_available(ctx, gpu)?;
+        ctx.set_input(self.admits_edit());
+        if !ticket.matches(self.live.durability()) || self.live.state().drawing {
+            self.copy_status = Some("Document changed; select a new Save As target again".into());
+            return Ok(());
+        }
+        let target = match result {
+            Ok(Some(target)) => target,
+            Ok(None) => {
+                self.copy_status = Some("Save As cancelled".into());
+                return Ok(());
+            }
+            Err(error) => {
+                self.copy_status = Some(error);
+                return Ok(());
+            }
+        };
+        self.save_as = Some(SaveAs::new(target));
+        if ctx.hidden {
+            println!(
+                "PASS runtime picker result accepted for current document and committed revision"
+            );
+        }
+        self.request_save_as(hwnd, gpu)
+    }
+}
+
+pub(super) fn post_probe_save(hwnd: HWND, runtime: bool) -> Result<()> {
+    if runtime {
+        super::lifetime::post(hwnd, super::lifetime::PICK_SAVE_AS_PROBE, 0)?;
+        // A repeated local request while the first chooser is active cannot
+        // create another worker or retarget the first file transaction.
+        super::lifetime::post(hwnd, super::lifetime::PICK_SAVE_AS_PROBE, 0)
+    } else {
+        super::lifetime::post(hwnd, WM_KEYDOWN, super::lifetime::SAVE_AS)
     }
 }

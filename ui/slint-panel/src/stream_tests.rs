@@ -320,3 +320,92 @@ fn achromatic_foreground_remembers_hue_across_popover_reopen() {
     assert!(rx.try_recv().is_err());
     panel.hide().unwrap();
 }
+
+#[test]
+fn modal_lease_renewal_retires_held_identity_and_late_reply() {
+    slint::platform::set_platform(Box::new(crate::Offscreen)).unwrap();
+    let panel = Panel::new().unwrap();
+    let mut client = Client::default();
+    let old = state(2);
+    client
+        .apply(
+            &panel,
+            PanelUpdate::State {
+                state: old.clone(),
+                accepting_commands: true,
+            },
+        )
+        .unwrap();
+    let old_token = panel.get_brush_state_token();
+    let (tx, rx) = mpsc::sync_channel(1);
+    client.submit(
+        &panel,
+        &tx,
+        PanelAction::Undo {
+            expected_doc_revision: 2,
+        },
+    );
+    let pending = rx.recv().unwrap();
+    assert_eq!(pending.panel_lease, 1);
+    let mut modal = old.clone();
+    modal.panel_lease = 2;
+    client
+        .apply(
+            &panel,
+            PanelUpdate::State {
+                state: modal.clone(),
+                accepting_commands: false,
+            },
+        )
+        .unwrap();
+    assert_ne!(old_token, panel.get_brush_state_token());
+    assert!(!client.accepting);
+    client.submit(
+        &panel,
+        &tx,
+        PanelAction::Undo {
+            expected_doc_revision: 2,
+        },
+    );
+    assert!(rx.try_recv().is_err());
+    let mut resumed = modal;
+    resumed.panel_lease = 3;
+    client
+        .apply(
+            &panel,
+            PanelUpdate::State {
+                state: resumed.clone(),
+                accepting_commands: true,
+            },
+        )
+        .unwrap();
+    client
+        .apply(
+            &panel,
+            PanelUpdate::Reply {
+                request_id: pending.request_id,
+                reply: PanelReply::Accepted { state: old },
+            },
+        )
+        .unwrap();
+    assert_eq!(client.state.as_ref().unwrap().panel_lease, 3);
+    assert!(client.accepting && client.pending.is_none());
+    client.submit(
+        &panel,
+        &tx,
+        PanelAction::Undo {
+            expected_doc_revision: 2,
+        },
+    );
+    assert_eq!(rx.recv().unwrap().panel_lease, 3);
+    // A regressed state is an error even when the document is the same.
+    assert!(client
+        .apply(
+            &panel,
+            PanelUpdate::State {
+                state: state(2),
+                accepting_commands: true
+            }
+        )
+        .is_err());
+}

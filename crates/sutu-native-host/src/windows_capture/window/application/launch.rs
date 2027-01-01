@@ -45,7 +45,7 @@ fn validate_source(path: &Path) -> Result<()> {
     }
     Ok(())
 }
-fn validate_new_psd(path: &Path) -> Result<()> {
+pub(super) fn validate_new_psd(path: &Path) -> Result<()> {
     if !path.is_absolute() || !is_extension(path, "psd") || !path.parent().is_some_and(Path::is_dir)
     {
         return Err("Select a new PSD file in an existing folder".into());
@@ -81,14 +81,10 @@ fn choose_plan(
         }
     };
     if is_extension(&source, "psd") {
-        let Some(target) = pick(Intent::SaveAsPsd)? else {
-            return Ok(None);
-        };
-        // Existing source, including links/aliases, cannot be a new target.
-        validate_new_psd(&target)?;
+        // Save As is now a runtime user action, not a prerequisite for Open.
         return Ok(Some(Plan {
             source: Some(StartupSource::Psd(source)),
-            target: Some(target),
+            target: None,
         }));
     }
     #[cfg(feature = "gpu-ora-import")]
@@ -133,6 +129,14 @@ fn decode_dialog(accepted: bool, extended_error: u32, buffer: &[u16]) -> Result<
 }
 
 fn pick_file(intent: Intent) -> Result<Option<PathBuf>> {
+    pick_with_owner(intent, HWND(0))
+}
+
+pub(super) fn pick_runtime_psd(hwnd: HWND) -> Result<Option<PathBuf>> {
+    pick_with_owner(Intent::SaveAsPsd, hwnd)
+}
+
+fn pick_with_owner(intent: Intent, owner: HWND) -> Result<Option<PathBuf>> {
     let open = intent == Intent::Open;
     let filter = if open {
         open_filter()
@@ -149,6 +153,7 @@ fn pick_file(intent: Intent) -> Result<Option<PathBuf>> {
     };
     let mut info = OPENFILENAMEW {
         lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
+        hwndOwner: owner,
         lpstrFilter: PCWSTR(filter.as_ptr()),
         nFilterIndex: 1,
         lpstrFile: PWSTR(file.as_mut_ptr()),
@@ -272,7 +277,6 @@ pub fn run_native_launch(panel: PathBuf, dev_mode: bool, input: NativeInputBacke
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::VecDeque;
 
     struct Scratch(PathBuf);
     impl Scratch {
@@ -314,27 +318,15 @@ mod tests {
         .unwrap();
         assert!(new.source.is_none());
         assert_eq!(new.target.as_ref(), Some(&target));
-        let mut cancelled = VecDeque::from([Some(source.clone()), None]);
-        assert!(
-            choose_plan(Choice::Open, |_| Ok(cancelled.pop_front().unwrap()))
-                .unwrap()
-                .is_none()
-        );
-        let mut collision = VecDeque::from([Some(source.clone()), Some(source.clone())]);
-        assert!(choose_plan(Choice::Open, |_| Ok(collision.pop_front().unwrap())).is_err());
-        let mut steps = VecDeque::from([
-            (Intent::Open, Some(source.clone())),
-            (Intent::SaveAsPsd, Some(target.clone())),
-        ]);
         let open = choose_plan(Choice::Open, |intent| {
-            let (expected, path) = steps.pop_front().unwrap();
-            assert_eq!(intent, expected);
-            Ok(path)
+            assert_eq!(intent, Intent::Open);
+            Ok(Some(source.clone()))
         })
         .unwrap()
         .unwrap();
         assert!(matches!(open.source, Some(StartupSource::Psd(p)) if p == source));
-        assert_eq!(open.target, Some(target.clone()));
+        assert!(open.target.is_none());
+        assert!(validate_new_psd(&source).is_err());
         assert!(!target.exists());
         assert_eq!(std::fs::read(&source).unwrap(), b"original");
         let recovery = scratch.0.join("saved.sutr");
@@ -396,10 +388,16 @@ mod tests {
         .unwrap();
         assert!(!target.exists());
         let recovery = recovery_path(&scratch.0, 42, 23).unwrap();
+        let panel = std::env::var_os("SUTU_NATIVE_PICKER_PANEL").map(|path| PanelLaunch {
+            path: path.into(),
+            dev_mode: false,
+            probe: true,
+            layer_probe: false,
+        });
         run(
             recovery.clone(),
             true,
-            None,
+            panel,
             None,
             plan.source,
             plan.target,

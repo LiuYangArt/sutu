@@ -56,7 +56,9 @@ pub(super) const CANCEL: usize = 27;
 #[cfg(feature = "gpu-psd-copy")]
 pub(super) const EXPORT_COPY: usize = 0x77;
 #[cfg(feature = "gpu-psd-copy")]
-pub(super) const SAVE_AS: usize = 0x78; // prototype F8; not a production shortcut registration
+pub(super) const SAVE_AS: usize = 0x78; // diagnostic F9 preselected target
+#[cfg(feature = "gpu-psd-copy")]
+pub(super) const PICK_SAVE_AS_PROBE: u32 = WM_APP + 23;
 
 pub(super) enum Event {
     Wake,
@@ -76,6 +78,8 @@ pub(super) enum Event {
     ExportCopy,
     #[cfg(feature = "gpu-psd-copy")]
     SaveAs,
+    #[cfg(feature = "gpu-psd-copy")]
+    PickSaveAs(u64),
     Fault(String),
     Timeout,
 }
@@ -280,6 +284,18 @@ unsafe extern "system" fn procedure(
                 ctx.deliver(Event::SaveAs);
                 return LRESULT(0);
             }
+            #[cfg(feature = "gpu-psd-copy")]
+            PICK_SAVE_AS_PROBE if ctx.hidden => {
+                ctx.deliver(Event::PickSaveAs(ctx.epoch.get()));
+                return LRESULT(0);
+            }
+            #[cfg(feature = "gpu-psd-copy")]
+            WM_KEYDOWN if save_as_key(wparam, lparam, key_modifiers()) => {
+                if ctx.input.get() {
+                    ctx.deliver(Event::PickSaveAs(ctx.epoch.get()));
+                }
+                return LRESULT(0);
+            }
             WM_KEYDOWN if wparam.0 == CANCEL => {
                 ctx.deliver(Event::Cancel);
                 return LRESULT(0);
@@ -394,7 +410,7 @@ pub(super) fn pan_key_pressed() -> bool {
 }
 
 fn canvas_key(wparam: WPARAM, lparam: LPARAM) -> Option<crate::CanvasCommand> {
-    use crate::{CanvasCommand, CanvasKey, KeyModifiers};
+    use crate::{CanvasCommand, CanvasKey};
     let key = match wparam.0 {
         0x42 => CanvasKey::B,
         0x44 => CanvasKey::D,
@@ -404,19 +420,27 @@ fn canvas_key(wparam: WPARAM, lparam: LPARAM) -> Option<crate::CanvasCommand> {
         0x2E => CanvasKey::Delete,
         _ => return None,
     };
+    CanvasCommand::resolve(key, key_modifiers(), lparam.0 & (1 << 30) != 0)
+}
+fn key_modifiers() -> crate::KeyModifiers {
     let down = |v: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY| unsafe {
         GetKeyState(i32::from(v.0)) < 0
     };
-    CanvasCommand::resolve(
-        key,
-        KeyModifiers {
-            control: down(VK_CONTROL),
-            shift: down(VK_SHIFT),
-            alt: down(VK_MENU),
-            system: down(VK_LWIN) || down(VK_RWIN),
-        },
-        lparam.0 & (1 << 30) != 0,
-    )
+    crate::KeyModifiers {
+        control: down(VK_CONTROL),
+        shift: down(VK_SHIFT),
+        alt: down(VK_MENU),
+        system: down(VK_LWIN) || down(VK_RWIN),
+    }
+}
+#[cfg(feature = "gpu-psd-copy")]
+fn save_as_key(wparam: WPARAM, lparam: LPARAM, mods: crate::KeyModifiers) -> bool {
+    wparam.0 == 0x53
+        && lparam.0 & (1 << 30) == 0
+        && mods.control
+        && mods.shift
+        && !mods.alt
+        && !mods.system
 }
 
 /// Windows rejects posting reserved WM_POINTERWHEEL messages. Exercise the
@@ -638,6 +662,39 @@ pub(super) fn run(
 #[cfg(test)]
 mod wheel_tests {
     use super::*;
+    #[cfg(feature = "gpu-psd-copy")]
+    #[test]
+    fn save_as_requires_exact_nonrepeat_ctrl_shift_s() {
+        let mods = crate::KeyModifiers {
+            control: true,
+            shift: true,
+            ..Default::default()
+        };
+        assert!(save_as_key(WPARAM(0x53), LPARAM(0), mods));
+        assert!(!save_as_key(WPARAM(0x53), LPARAM(1 << 30), mods));
+        assert!(!save_as_key(
+            WPARAM(0x53),
+            LPARAM(0),
+            crate::KeyModifiers {
+                shift: false,
+                ..mods
+            }
+        ));
+        assert!(!save_as_key(
+            WPARAM(0x53),
+            LPARAM(0),
+            crate::KeyModifiers { alt: true, ..mods }
+        ));
+        assert!(!save_as_key(
+            WPARAM(0x53),
+            LPARAM(0),
+            crate::KeyModifiers {
+                system: true,
+                ..mods
+            }
+        ));
+        assert!(!save_as_key(WPARAM(0x42), LPARAM(0), mods));
+    }
     #[test]
     fn signed_wheel_fields_preserve_negative_monitor_coordinates() {
         let x = -1234i16 as u16;

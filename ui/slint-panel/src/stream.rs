@@ -41,7 +41,7 @@ impl Client {
             } => {
                 if self.state.as_ref().is_some_and(|old| {
                     old.document != state.document
-                        || old.panel_lease != state.panel_lease
+                        || old.panel_lease > state.panel_lease
                         || old.doc_revision > state.doc_revision
                         || old.config_revision > state.config_revision
                         || old.layer_view_revision > state.layer_view_revision
@@ -62,19 +62,30 @@ impl Client {
                         (state, format!("Command rejected: {error:?}"))
                     }
                 };
-                if self.state.as_ref().is_none_or(|old| {
-                    old.document != state.document || old.panel_lease != state.panel_lease
-                }) {
-                    return Err("reply session changed unexpectedly".into());
+                if self
+                    .state
+                    .as_ref()
+                    .is_none_or(|old| old.document != state.document)
+                {
+                    return Err("reply document changed unexpectedly".into());
                 }
-                // An idempotent reply can be older than a streamed state.
+                // The owner may renew the same peer's admission lease at a
+                // modal boundary. A delayed old reply may settle its request
+                // ID but must never replace newer identity or UI state.
                 if self.state.as_ref().is_some_and(|old| {
-                    old.document == state.document
-                        && old.panel_lease == state.panel_lease
+                    old.panel_lease <= state.panel_lease
                         && old.doc_revision <= state.doc_revision
                         && old.config_revision <= state.config_revision
                         && old.layer_view_revision <= state.layer_view_revision
                 }) {
+                    if self
+                        .state
+                        .as_ref()
+                        .is_some_and(|old| old.panel_lease < state.panel_lease)
+                    {
+                        // Only a State update authorizes a new lease to edit.
+                        self.accepting = false;
+                    }
                     self.state = Some(state);
                 }
                 panel.set_status_text(status.into());

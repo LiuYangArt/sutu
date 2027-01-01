@@ -36,6 +36,8 @@ mod probe;
 mod probe_input;
 #[cfg(feature = "gpu-psd-copy")]
 mod save_as;
+#[cfg(feature = "gpu-psd-copy")]
+mod save_picker;
 mod wintab;
 use lifetime::{placement, title, Context, Event, PANEL_WAKE, WAKE};
 use panel_bridge::{PanelBridge, PanelLaunch};
@@ -65,6 +67,8 @@ struct Application {
     opened: Option<OpenedMeta>,
     #[cfg(feature = "gpu-psd-copy")]
     save_as: Option<save_as::SaveAs>,
+    #[cfg(feature = "gpu-psd-copy")]
+    save_picker: Option<save_picker::SavePicker>,
 }
 impl Application {
     fn create(
@@ -142,9 +146,11 @@ impl Application {
             opened,
             #[cfg(feature = "gpu-psd-copy")]
             save_as: save,
+            #[cfg(feature = "gpu-psd-copy")]
+            save_picker: None,
         };
         #[cfg(feature = "gpu-psd-copy")]
-        if export.is_some() || save_target.is_some() {
+        if export.is_some() {
             let hwnd_value = hwnd.0;
             app.copy = Some(crate::LivePsdCopy::start(
                 RecoveryBudget::default(),
@@ -287,27 +293,55 @@ impl Application {
             };
             next.push_str(" | ");
             next.push_str(&detail);
-            if let Some(warning) = &self.copy_status {
-                next.push_str(" | ");
-                next.push_str(warning);
-            }
+        }
+        #[cfg(feature = "gpu-psd-copy")]
+        if let Some(warning) = &self.copy_status {
+            next.push_str(" | ");
+            next.push_str(warning);
         }
 
+        #[cfg(feature = "gpu-psd-copy")]
+        if self.copy.is_none() && self.save_as.is_some() {
+            next.push_str(" | F9: Save As preselected new PSD");
+        }
+        #[cfg(feature = "gpu-psd-copy")]
+        if self.live.snapshot().profile().format() == sutu_native_engine::DocumentFormat::Psd8 {
+            next.push_str(" | Ctrl+Shift+S: choose new PSD");
+        }
+        #[cfg(feature = "gpu-psd-copy")]
+        if self.file_picker_pending() {
+            next.push_str(" | Choosing a new PSD target (input paused)");
+        }
         if self.last_title != next {
             title(hwnd, &next)?;
             self.last_title = next;
         }
         Ok(())
     }
+    fn file_picker_pending(&self) -> bool {
+        #[cfg(feature = "gpu-psd-copy")]
+        {
+            self.save_picker.is_some()
+        }
+        #[cfg(not(feature = "gpu-psd-copy"))]
+        {
+            false
+        }
+    }
+    fn admits_edit(&self) -> bool {
+        self.started
+            && self.frozen.is_none()
+            && self.close.admits_input()
+            && !self.file_picker_pending()
+    }
     fn publish_panel(&mut self) {
+        let admits = self.admits_edit();
         if let Some(panel) = self.panel.as_mut() {
-            panel.publish(
-                self.live.state(),
-                self.started && self.frozen.is_none() && self.close.admits_input(),
-            );
+            panel.publish(self.live.state(), admits);
         }
     }
     fn panel_wake(&mut self, gpu: &GpuWorker) -> Result<()> {
+        let admits = self.admits_edit();
         let Some(panel) = self.panel.as_mut() else {
             return Ok(());
         };
@@ -316,7 +350,7 @@ impl Application {
                 break;
             };
             let id = request.request_id;
-            let reply = if self.started && self.frozen.is_none() && self.close.admits_input() {
+            let reply = if admits {
                 self.live.panel(gpu, request)?
             } else {
                 self.live.reject_panel_while_closed(request)
@@ -331,7 +365,7 @@ impl Application {
     }
     #[cfg(feature = "gpu-psd-copy")]
     fn request_copy(&mut self, gpu: &GpuWorker) -> Result<()> {
-        if !self.started || !self.close.admits_input() || self.live.state().drawing {
+        if !self.admits_edit() || self.live.state().drawing {
             self.copy_status = Some("Finish the current stroke before exporting".into());
             return Ok(());
         }
@@ -375,14 +409,22 @@ impl Application {
         }
         self.update_title(hwnd)?;
         self.publish_panel();
-        Ok(matches!(self.close.state(), CloseState::Ready { .. }) && !self.copy_pending())
+        Ok(matches!(self.close.state(), CloseState::Ready { .. })
+            && !self.copy_pending()
+            && !self.file_picker_pending())
     }
     fn event(&mut self, event: Event, hwnd: HWND, ctx: &Context, gpu: &GpuWorker) -> Result<bool> {
         if self.frozen.is_some() {
             match event {
                 Event::PanelWake => self.panel_wake(gpu)?,
                 Event::Close => self.frozen_close = true,
-                Event::Confirm if self.frozen_close => return Ok(true),
+                #[cfg(feature = "gpu-psd-copy")]
+                Event::Wake if self.file_picker_pending() => {
+                    self.finish_runtime_picker(hwnd, ctx, gpu)?
+                }
+                Event::Confirm if self.frozen_close && !self.file_picker_pending() => {
+                    return Ok(true)
+                }
                 Event::Cancel => self.frozen_close = false,
                 _ => {}
             }
@@ -396,7 +438,21 @@ impl Application {
             #[cfg(feature = "gpu-psd-copy")]
             Event::ExportCopy => self.request_copy(gpu)?,
             #[cfg(feature = "gpu-psd-copy")]
-            Event::SaveAs => self.request_save_as(gpu)?,
+            Event::SaveAs => {
+                if ctx.backend == NativeInputBackend::WinTab {
+                    self.wintab_wake(hwnd, ctx, gpu)?;
+                }
+                self.request_save_as(hwnd, gpu)?;
+            }
+            #[cfg(feature = "gpu-psd-copy")]
+            Event::PickSaveAs(epoch) if epoch == ctx.epoch.get() => {
+                if ctx.backend == NativeInputBackend::WinTab {
+                    self.wintab_wake(hwnd, ctx, gpu)?;
+                }
+                self.request_runtime_picker(hwnd, ctx, gpu)?;
+            }
+            #[cfg(feature = "gpu-psd-copy")]
+            Event::PickSaveAs(_) => {}
             Event::Wake => {
                 self.live.gpu_wake(gpu)?;
                 #[cfg(feature = "gpu-psd-copy")]
@@ -405,6 +461,8 @@ impl Application {
                 }
                 #[cfg(feature = "gpu-psd-copy")]
                 self.finish_save_as()?;
+                #[cfg(feature = "gpu-psd-copy")]
+                self.finish_runtime_picker(hwnd, ctx, gpu)?;
                 self.recovery.poll(&mut self.live, gpu)?;
                 if !self.started && self.restored.is_some() && self.recovery.warning().is_some() {
                     return Err(format!(
@@ -423,7 +481,7 @@ impl Application {
                     ctx.set_input(self.close.admits_input());
                 }
             }
-            Event::Pen(epoch, batch) if self.started && self.close.admits_input() => {
+            Event::Pen(epoch, batch) if self.admits_edit() => {
                 if let Err(error) = self.live.accept(gpu, epoch, batch) {
                     use crate::{windows_capture::PointerOwnerError, HostError};
                     match error.downcast_ref::<PointerOwnerError>() {
@@ -440,17 +498,13 @@ impl Application {
                 }
             }
             Event::Pen(..) => {}
-            Event::Command(epoch, command)
-                if self.started && self.close.admits_input() && epoch == ctx.epoch.get() =>
-            {
+            Event::Command(epoch, command) if self.admits_edit() && epoch == ctx.epoch.get() => {
                 if let Some(error) = self.live.local_command(gpu, command)? {
                     self.capture_warning = Some(format!("Canvas command rejected: {error:?}"));
                 }
             }
             Event::Command(..) => {}
-            Event::Wheel(epoch, point, delta)
-                if self.started && self.close.admits_input() && epoch == ctx.epoch.get() =>
-            {
+            Event::Wheel(epoch, point, delta) if self.admits_edit() && epoch == ctx.epoch.get() => {
                 // In WinTab mode the wake is asynchronous. Admit any queued
                 // packets first so a held contact cannot be mistaken for idle.
                 if ctx.backend == NativeInputBackend::WinTab {
@@ -467,9 +521,7 @@ impl Application {
                 }
             }
             Event::Wheel(..) => {}
-            Event::PanModifier(epoch, held)
-                if self.started && self.close.admits_input() && epoch == ctx.epoch.get() =>
-            {
+            Event::PanModifier(epoch, held) if self.admits_edit() && epoch == ctx.epoch.get() => {
                 // Native WinTab may have asynchronous, not-yet-admitted
                 // packets across the modifier edge. If not currently held,
                 // retire that ambiguous old tail rather than paint by mistake.
@@ -514,7 +566,7 @@ impl Application {
                     }
                     self.live.fence(gpu, ctx.bump())?;
                     self.ensure_wintab_available(ctx, gpu)?;
-                    ctx.set_input(self.started);
+                    ctx.set_input(self.admits_edit());
                 } else if self.live.selection_drag_active() || self.live.pan_active() {
                     self.live.fence(gpu, ctx.bump())?;
                 }

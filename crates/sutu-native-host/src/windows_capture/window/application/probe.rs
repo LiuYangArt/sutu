@@ -286,7 +286,7 @@ impl HiddenProbe {
                     gpu,
                     &owner.live.snapshot(),
                 )?);
-                post(hwnd, WM_KEYDOWN, super::lifetime::SAVE_AS)?;
+                super::save_as::post_probe_save(hwnd, owner.mode.brush.is_class_a())?;
                 self.phase = Probe::CopyRequested;
             }
             (Probe::Cancelled, CloseState::Open) if has_export => {
