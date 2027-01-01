@@ -8,6 +8,9 @@ on:
       - "crates/sutu-native-protocol/**"
       - "crates/sutu-native-host/**"
       - "scripts/v2/native-panel-proof.ps1"
+      - "scripts/v2/native-build-audit.mjs"
+      - "Cargo.toml"
+      - "Cargo.lock"
       - ".github/workflows/native-slint-panel.yml"
   workflow_dispatch:
 
@@ -34,4 +37,7 @@ jobs:
         run: ./scripts/v2/native-panel-proof.ps1
       - shell: pwsh
         run: cargo clippy --locked --manifest-path ui/slint-panel/Cargo.toml --target-dir target -- -D warnings
+      # Panel/host builds cover a subset; warm the default tree before offline audit.
+      - shell: pwsh
+        run: cargo tree --locked --workspace --edges normal --prefix none | Out-Null
       - run: node scripts/v2/native-build-audit.mjs --panel
