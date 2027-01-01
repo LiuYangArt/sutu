@@ -110,7 +110,9 @@ impl Engine<CpuTile> {
     pub fn new(document: u64, size: CanvasSize, limits: Limits) -> Self {
         Self::new_with_tiles(document, size, limits)
     }
-    /// CPU reference topology first; GPU activation is gated on actual layered composition and storage.
+}
+impl<T: TileData> Engine<T> {
+    /// Layer operation on the unique owner. Native product UI must gate this on layered storage support.
     pub fn add_raster_layer(&mut self, name: String) -> Result<LayerId, EngineError> {
         self.ensure_live()?;
         if !self.queue.is_empty() {
@@ -134,7 +136,7 @@ impl Engine<CpuTile> {
         self.next_layer = next;
         Ok(id)
     }
-    /// CPU reference topology/metadata transaction. Reject a stale revision or
+    /// Topology/metadata transaction. Reject a stale revision or
     /// outstanding work rather than retargeting any admitted stroke.
     pub fn edit_layer(
         &mut self,
@@ -203,7 +205,7 @@ impl Engine<CpuTile> {
         self.publish_layer_root(Arc::new(layers))?;
         Ok(true)
     }
-    fn publish_layer_root(&mut self, root: LayerRoot<CpuTile>) -> Result<(), EngineError> {
+    fn publish_layer_root(&mut self, root: LayerRoot<T>) -> Result<(), EngineError> {
         let revision = self
             .current
             .revision
@@ -224,8 +226,6 @@ impl Engine<CpuTile> {
         self.current = self.current.for_layer(layer)?;
         Ok(())
     }
-}
-impl<T: TileData> Engine<T> {
     pub fn new_with_tiles(document: u64, size: CanvasSize, limits: Limits) -> Self {
         Self {
             current: Snapshot::empty(document, size),
@@ -244,7 +244,7 @@ impl<T: TileData> Engine<T> {
     /// Restore into a new owner session, not a replacement of a live document.
     /// History and pending tickets are not made up from recovered pixels.
     pub fn from_recovered_root(root: Snapshot<T>, limits: Limits) -> Result<Self, EngineError> {
-        if T::DEVICE_OWNED && root.layer_count() != 1 {
+        if T::DEVICE_OWNED && !root.is_plain_single_layer() {
             return Err(EngineError::UnsupportedLayeredDocument);
         }
         if root.total_tile_count() > limits.max_tiles {

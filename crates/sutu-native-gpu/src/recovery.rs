@@ -17,6 +17,9 @@ pub(crate) fn capture(
     if gpu.is_lost() {
         return Err("lost GPU recovery source".into());
     }
+    if !root.is_plain_single_layer() {
+        return Err("legacy recovery cannot preserve layered document or metadata".into());
+    }
     let head = RecoveryHead {
         document: root.document(),
         revision: root.revision(),

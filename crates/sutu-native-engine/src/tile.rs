@@ -140,6 +140,28 @@ impl<T: TileData> Snapshot<T> {
     pub fn size(&self) -> CanvasSize {
         self.size
     }
+    pub fn layer_tiles(
+        &self,
+        id: LayerId,
+    ) -> Result<impl Iterator<Item = (TileCoord, &T)>, EngineError> {
+        let layer = self
+            .layers
+            .iter()
+            .find(|v| v.info.id == id)
+            .ok_or(EngineError::InvalidLayer)?;
+        Ok(layer.tiles.iter().map(|(&coord, tile)| (coord, tile)))
+    }
+    pub fn visible_tiles(&self) -> impl Iterator<Item = (TileCoord, &T, u8)> {
+        self.layers
+            .iter()
+            .filter(|v| v.info.visible && v.info.opacity != 0)
+            .flat_map(|layer| {
+                layer
+                    .tiles
+                    .iter()
+                    .map(move |(&coord, tile)| (coord, tile, layer.info.opacity))
+            })
+    }
     pub fn tile_count(&self) -> usize {
         self.target_tiles().len()
     }

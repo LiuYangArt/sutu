@@ -3,7 +3,7 @@ struct Params {
     document_origin: vec2<f32>,
     target_size: vec2<f32>,
     zoom: f32,
-    _pad: f32,
+    opacity: f32,
 }
 @group(0) @binding(0) var source: texture_2d<f32>;
 @group(0) @binding(1) var<uniform> params: Params;
@@ -23,5 +23,5 @@ fn vs(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
 fn fs(@builtin(position) screen: vec4<f32>) -> @location(0) vec4<f32> {
     let document = screen.xy / params.zoom + params.document_origin;
     let local = vec2<i32>(floor(document - params.tile_origin));
-    return textureLoad(source, clamp(local, vec2<i32>(0), vec2<i32>(255)), 0);
+    return textureLoad(source, clamp(local, vec2<i32>(0), vec2<i32>(255)), 0) * params.opacity;
 }

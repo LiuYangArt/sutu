@@ -182,6 +182,15 @@ pub(crate) fn cold_rgba8(
     gpu: &Executor,
     snapshot: &Snapshot<GpuTile>,
 ) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    if !snapshot.is_plain_single_layer() {
+        return Err("legacy cold readback cannot represent layered document".into());
+    }
+    cold_layer_rgba8(gpu, snapshot)
+}
+pub(crate) fn cold_layer_rgba8(
+    gpu: &Executor,
+    snapshot: &Snapshot<GpuTile>,
+) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     let size = snapshot.size();
     let len = (size.width() as usize)
         .checked_mul(size.height() as usize)
@@ -285,6 +294,7 @@ pub fn run_gpu_document_probe() -> Result<(), Box<dyn std::error::Error>> {
     let final_bytes = cold_rgba8(&gpu, &e.snapshot())?;
     crate::display_proof::verify(&gpu, &empty, &e.snapshot())?;
     crate::preview_proof::verify(&gpu)?;
+    crate::layer_display_proof::verify(&gpu)?;
     for (i, value) in [a, b].into_iter().enumerate() {
         cpu.submit((i + 1) as u64, i as u64, Source::Human, value)?;
         let job = cpu.job((i + 1) as u64)?;

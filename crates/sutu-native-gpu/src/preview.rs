@@ -19,11 +19,26 @@ impl PreviewFrame {
     pub(crate) fn base(&self) -> &Snapshot<GpuTile> {
         &self.base
     }
-    pub(crate) fn tiles(&self) -> impl Iterator<Item = (TileCoord, &GpuTile)> {
+    /// Replace only the target layer and keep its exact stack position.
+    /// Appending the preview after the topmost layer would paint through it.
+    pub(crate) fn visible_tiles(&self) -> impl Iterator<Item = (TileCoord, &GpuTile, u8)> {
         self.base
-            .tiles()
-            .filter(|(coord, _)| !self.tiles.contains_key(coord))
-            .chain(self.tiles.iter().map(|(&coord, tile)| (coord, tile)))
+            .layer_info()
+            .filter(|info| info.visible && info.opacity != 0)
+            .flat_map(move |info| {
+                let target = info.id == self.base.layer_id();
+                self.base
+                    .layer_tiles(info.id)
+                    .expect("layer belongs to immutable root")
+                    .filter(move |(coord, _)| !target || !self.tiles.contains_key(coord))
+                    .chain(
+                        self.tiles
+                            .iter()
+                            .filter(move |_| target)
+                            .map(|(&coord, tile)| (coord, tile)),
+                    )
+                    .map(move |(coord, tile)| (coord, tile, info.opacity))
+            })
     }
 }
 pub(crate) fn execute_preview(

@@ -1,4 +1,4 @@
-//! One-layer display from immutable GPU document roots, independent of panel UI.
+//! Ordered normal-layer display from immutable GPU document roots, independent of panel UI.
 //! The reference slice uses nearest sampling and premultiplied RGBA; no ICC,
 //! final product sampling, or physical display timing is claimed.
 use crate::preview::PreviewFrame;
@@ -90,7 +90,7 @@ impl DisplayRenderer {
         let pipeline = gpu
             .device
             .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("Sutu display one layer"),
+                label: Some("Sutu display normal layers"),
                 layout: None,
                 vertex: wgpu::VertexState {
                     module: &shader,
@@ -146,7 +146,7 @@ impl DisplayRenderer {
         if !self.admits(snapshot, view.geometry_revision) {
             return Err("stale display root".into());
         }
-        self.encode_tiles(gpu, snapshot.tiles(), view, target, clear)
+        self.encode_tiles(gpu, snapshot.visible_tiles(), view, target, clear)
     }
 
     pub(crate) fn encode_preview(
@@ -158,16 +158,19 @@ impl DisplayRenderer {
         target: &wgpu::TextureView,
         clear: wgpu::Color,
     ) -> Result<(wgpu::CommandBuffer, usize)> {
-        if !self.admits(preview.base(), view.geometry_revision) || preview.key() != expected {
+        if !self.admits(preview.base(), view.geometry_revision)
+            || preview.key() != expected
+            || preview.base().layer_id() != expected.layer
+        {
             return Err("stale display preview".into());
         }
-        self.encode_tiles(gpu, preview.tiles(), view, target, clear)
+        self.encode_tiles(gpu, preview.visible_tiles(), view, target, clear)
     }
 
     fn encode_tiles<'a>(
         &self,
         gpu: &Executor,
-        tiles: impl Iterator<Item = (TileCoord, &'a GpuTile)>,
+        tiles: impl Iterator<Item = (TileCoord, &'a GpuTile, u8)>,
         view: RenderView,
         target: &wgpu::TextureView,
         clear: wgpu::Color,
@@ -177,7 +180,7 @@ impl DisplayRenderer {
         }
         view.validate(gpu)?;
         let mut groups = Vec::new();
-        for (i, (coord, tile)) in tiles.enumerate() {
+        for (i, (coord, tile, opacity)) in tiles.enumerate() {
             if i >= 4096 {
                 return Err("display tile budget exceeded".into());
             }
@@ -194,7 +197,7 @@ impl DisplayRenderer {
                 view.extent[0] as f32,
                 view.extent[1] as f32,
                 view.zoom,
-                0.0,
+                f32::from(opacity) / 255.0,
             ]
             .into_iter()
             .flat_map(f32::to_le_bytes)

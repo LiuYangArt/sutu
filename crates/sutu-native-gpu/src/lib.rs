@@ -19,6 +19,8 @@ pub use worker::{GpuCompletion, GpuPreviewCompletion, GpuWorker};
 mod display;
 #[cfg(all(windows, feature = "runtime"))]
 mod display_proof;
+#[cfg(all(windows, feature = "runtime"))]
+mod layer_display_proof;
 
 #[cfg(all(windows, feature = "runtime"))]
 mod surface;

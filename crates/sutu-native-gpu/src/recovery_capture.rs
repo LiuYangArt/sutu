@@ -52,6 +52,9 @@ impl CaptureTask {
         }
         let key = request.key();
         let root = request.root;
+        if !root.is_plain_single_layer() {
+            return Err("legacy recovery capture cannot preserve layers or metadata".into());
+        }
         let head = RecoveryHead {
             document: root.document(),
             revision: root.revision(),
