@@ -53,3 +53,9 @@
 - Draft 03 将现版两个 TS 源模块通过 TypeScript transpile 直接内联（scripts/v2/refresh-native-ui-curve-reference.mjs），离线展厅 RGB/压感均调用同一个真实 buildSingleChannelCurvePath 与命中/范围 helper，不另造算法。HTML 的拖动新增实际 36px 规则；真实 GPU LUT/压感输入与 Slint 行为仍需后续原生验证。
 - Curves SESSION_INVALID 回归：在 A 文档排入预览后切到 B 或更换 panel lease 再完成，禁止 A 的结果影响 B 的画布/历史或静默重新开启到错误目标；新 B session 正常后才验收。截图不证明旧问题具体原因，先用该独立失败用例定位。
 - 本轮 HTML 实测：截图点 (50,172) 的 2048 点 SVG 路径与现版源码生成字符串完全一致；256 项 LUT 中 168 项达到 255 的顶部裁平。验证 34px 未删、38px 删除、继续保持按下不会新建点、端点不删、重新 Down 和 Delete 键；现版相关 curvesRenderer、CurvesPanel 和 PressureCurveEditor 三组 36 项测试通过。原生实现仍需同一 LUT 和真实输入/预览验收。
+
+## 第四轮审阅：Submenu 安全三角形（2027-01-01）
+
+- 用户参考 [Akash 的 Safe Triangle 演示](https://x.com/a1x45h/status/2115805964725367180)；当前 AppMenu 的 `onMouseEnter/onMouseLeave` 立即开关子菜单，`AppMenu.css` 用 `right:-8px; width:12px` 伪元素桥接，不能保护从 Open Recent 斜向子菜单后半段经过 Restore Checkpoint 等兄弟项的轨迹。新 UI 不使用菜单视觉重叠或扩大不可见命中区来绕过此问题。
+- 共用 Menu / MenuItem 实现采用动态安全三角形（参考 [Floating UI safePolygon](https://floating-ui.com/docs/usehover#safepolygon)，仅借鉴交互，不引入 React 或外部运行库）：由指针最后位于激活父项的位置和实际已布局子菜单靠近父项一侧的两角形成；鼠标向目标移动且在三角形内时保持原子菜单与高亮，禁止路过兄弟项自动切换；离开三角形、反向或停止后恢复普通 hover。建议初始小间距 4–6 逻辑像素、短上限约 250–350ms（需交互验收，不是确定参数）。点击、键盘导航、Esc、屏外关闭不受延时限制。靠右屏边时翻转向左并重新计算几何；不得覆盖父菜单、鼠标点击或画布输入路由。
+- 原生验证覆盖斜向上下穿越兄弟项、直接纵向切换、停顿/撤回、空/长子菜单、左开及 DPI/缩放、Esc/键盘/笔作为离散点击输入。安全区不是真实控件和全局遮罩，仅影响菜单 hover 切换。避免引入每帧轮询、画布线程或自定义绘画相关依赖。Dev Mode 展厅与实际菜单共享这一交互；现版 Tauri 暂不改。
