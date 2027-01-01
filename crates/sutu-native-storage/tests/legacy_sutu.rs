@@ -272,3 +272,52 @@ fn old_partial_tile_padding_is_clipped_like_legacy_reader_not_a_lossy_flatten() 
     );
     assert_eq!(layer.len(), 520 * 260 * 4);
 }
+
+#[test]
+#[ignore = "requires the isolated shipping-writer fixture"]
+fn shipping_writer_fixture_matches_legacy_reader() {
+    let dir = PathBuf::from(std::env::var_os("SUTU_LEGACY_WRITER_PROOF_DIR").unwrap());
+    let source = dir.join("shipping-writer.sutu");
+    let before = std::fs::read(&source).unwrap();
+    let expected: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.join("expected.json")).unwrap()).unwrap();
+    assert_eq!(digest(&before), expected["sha256"].as_str().unwrap());
+    let list = list_canvases(&source, LegacyBudget::default()).unwrap();
+    assert_eq!(list.len(), 1);
+    let canvas = extract_canvas(
+        &source,
+        expected["item"].as_str().unwrap(),
+        LegacyBudget::default(),
+    )
+    .unwrap();
+    assert_eq!(canvas.source_commit, expected["commit"].as_str().unwrap());
+    assert_eq!(
+        u64::from(canvas.size.width()),
+        expected["width"].as_u64().unwrap()
+    );
+    assert_eq!(
+        u64::from(canvas.size.height()),
+        expected["height"].as_u64().unwrap()
+    );
+    assert_eq!(u64::from(canvas.dpi), expected["dpi"].as_u64().unwrap());
+    let layers = expected["layers"].as_array().unwrap();
+    assert_eq!(canvas.layers.len(), layers.len());
+    for (i, (actual, old)) in canvas.layers.iter().zip(layers).enumerate() {
+        assert_eq!(actual.id, old["id"].as_str().unwrap());
+        assert_eq!(actual.name, old["name"].as_str().unwrap());
+        assert_eq!(actual.visible, old["visible"].as_bool().unwrap());
+        assert_eq!(actual.locked, old["locked"].as_bool().unwrap());
+        assert_eq!(actual.opacity, old["opacity"].as_f64().unwrap());
+        assert_eq!(actual.blend_mode, old["blendMode"].as_str().unwrap());
+        assert_eq!(actual.is_background, old["background"].as_bool());
+        assert_eq!(
+            actual.rgba8,
+            std::fs::read(dir.join(format!("layer-{i}.rgba"))).unwrap()
+        );
+    }
+    canvas.native_manifest().unwrap();
+    assert_eq!(std::fs::read(&source).unwrap(), before);
+    for suffix in ["-wal", "-shm", "-journal"] {
+        assert!(!PathBuf::from(format!("{}{suffix}", source.display())).exists());
+    }
+}

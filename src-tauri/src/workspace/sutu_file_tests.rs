@@ -1168,3 +1168,155 @@ fn ipc_field_names_match_the_frontend_contract() {
     .expect("load result should serialize");
     assert_eq!(loaded.get("commitId"), Some(&serde_json::json!("commit_1")));
 }
+
+/// Hosted-only cross-generation fixture. Use the shipping writer, reader and
+/// session-close API, never a hand-authored database or native writer.
+#[test]
+#[ignore = "explicit isolated legacy writer compatibility proof"]
+fn export_shipping_writer_compatibility_fixture() {
+    let dir = std::path::PathBuf::from(std::env::var_os("SUTU_LEGACY_WRITER_PROOF_DIR").unwrap());
+    assert!(dir.is_absolute());
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("shipping-writer.sutu");
+    assert!(!path.exists());
+    let path_text = path.to_str().unwrap().to_owned();
+    let mut board = sample_board_json();
+    board["items"][0]["documentSize"] = serde_json::json!({"width":520,"height":260,"dpi":180});
+    let mut project = sample_project(1);
+    project.width = 520;
+    project.height = 260;
+    project.dpi = 180;
+    project.thumbnail_png_bytes = None;
+    project.flattened_png_bytes = None;
+    project.layers[0].id = "base".to_owned();
+    project.layers[0].name = "Locked base".to_owned();
+    project.layers[0].locked = true;
+    project.layers[0].offset_x = 3;
+    project.layers[0].offset_y = 4;
+    let mut active = sample_project(2).layers.remove(0);
+    active.id = "paint".to_owned();
+    active.name = "Paint".to_owned();
+    active.offset_x = 20;
+    active.offset_y = 20;
+    project.layers.push(active);
+    let save = |project: ProjectDataCore, session_id, tiles| {
+        save_sutu_board(SutuBoardSaveRequest {
+            path: path_text.clone(),
+            board: board.clone(),
+            previews: HashMap::new(),
+            managed_snapshots: HashMap::from([("item_a".to_owned(), project)]),
+            dirty_tiles_by_item: HashMap::new(),
+            dirty_tile_payloads_by_item: HashMap::from([(
+                "item_a".to_owned(),
+                HashMap::from([("paint".to_owned(), tiles)]),
+            )]),
+            managed_snapshot_write_mode: SutuWriteMode::Dirty,
+            preview_write_mode: SutuWriteMode::None,
+            session_id,
+            dirty_item_ids: vec!["item_a".to_owned()],
+            dirty_preview_item_ids: vec![],
+            layer_pixels_complete: false,
+        })
+        .unwrap()
+    };
+    let first = save(project.clone(), None, vec![]);
+    let session = first.session.unwrap().session_id.unwrap();
+    for layer in &mut project.layers {
+        layer.layer_png_bytes = None;
+    }
+    let tile = |x, y, raw: Vec<u8>| SutuDirtyTileRasterPayload {
+        x,
+        y,
+        rgba_bytes: compress_prepend_size(&raw),
+        rgba_base64: None,
+        rgba_byte_length: None,
+        rgba_codec: "raw_rgba_lz4".to_owned(),
+    };
+    let mut raw = vec![0u8; 256 * 256 * 4];
+    raw[..4].copy_from_slice(&[15, 93, 210, 127]);
+    raw[4..8].copy_from_slice(&[250, 1, 12, 255]);
+    save(
+        project.clone(),
+        Some(session.clone()),
+        vec![tile(1, 0, raw)],
+    );
+    let last = save(
+        project,
+        Some(session.clone()),
+        vec![
+            tile(0, 0, vec![0; 256 * 256 * 4]),
+            tile(2, 1, make_solid_tile_rgba(11, 22, 33, 255)),
+        ],
+    );
+    let commit = last.session.unwrap().active_commit_id.unwrap();
+    assert!(super::super::sutu_sessions::close_sutu_session(
+        &path_text,
+        &session,
+        unix_timestamp_ms()
+    )
+    .unwrap());
+    let old = load_sutu_canvas_snapshot(&path_text, "item_a")
+        .unwrap()
+        .unwrap();
+    assert_eq!((old.width, old.height, old.dpi), (520, 260, 180));
+    assert_eq!(old.layers.len(), 2);
+    for (i, layer) in old.layers.iter().enumerate() {
+        let mut pixels = vec![0u8; old.width as usize * old.height as usize * 4];
+        if let Some(png) = &layer.layer_png_bytes {
+            let image = image::load_from_memory_with_format(png, ImageFormat::Png)
+                .unwrap()
+                .to_rgba8();
+            for (x, y, pixel) in image.enumerate_pixels() {
+                let px = i64::from(layer.offset_x) + i64::from(x);
+                let py = i64::from(layer.offset_y) + i64::from(y);
+                if px >= 0 && py >= 0 && px < i64::from(old.width) && py < i64::from(old.height) {
+                    let at = (py as usize * old.width as usize + px as usize) * 4;
+                    pixels[at..at + 4].copy_from_slice(&pixel.0);
+                }
+            }
+        }
+        if i == 1 {
+            assert_eq!(
+                &pixels[(20 * 520 + 20) * 4..(20 * 520 + 20) * 4 + 4],
+                &[0; 4]
+            );
+            assert_eq!(&pixels[256 * 4..256 * 4 + 4], &[15, 93, 210, 127]);
+            assert_eq!(
+                &pixels[(259 * 520 + 519) * 4..(259 * 520 + 519) * 4 + 4],
+                &[11, 22, 33, 255]
+            );
+        }
+        let mut out = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(dir.join(format!("layer-{i}.rgba")))
+            .unwrap();
+        std::io::Write::write_all(&mut out, &pixels).unwrap();
+    }
+    // This certifies that all three actual writer record types are present.
+    let connection =
+        rusqlite::Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap();
+    let (raw, solid, null): (i64, i64, i64) = connection.query_row(
+        "SELECT (SELECT count(*) FROM tile_blobs WHERE codec='raw_rgba_zstd'), (SELECT count(*) FROM tile_blobs WHERE codec='solid_rgba'), (SELECT count(*) FROM layer_tile_heads WHERE blob_id IS NULL)", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+    ).unwrap();
+    assert!(raw > 0 && solid > 0 && null > 0);
+    drop(connection);
+    for suffix in ["-wal", "-shm", "-journal"] {
+        assert!(!std::path::PathBuf::from(format!("{path_text}{suffix}")).exists());
+    }
+    let expected = serde_json::json!({
+        "item":"item_a","width":old.width,"height":old.height,"dpi":old.dpi,
+        "commit":commit,"sha256":hex_encode(Sha256::digest(fs::read(&path).unwrap())),
+        "layers":old.layers.iter().map(|l| serde_json::json!({
+            "id":l.id,"name":l.name,"visible":l.visible,"locked":l.locked,"opacity":l.opacity,
+            "blendMode":l.blend_mode,"background":l.is_background
+        })).collect::<Vec<_>>()
+    });
+    let mut out = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(dir.join("expected.json"))
+        .unwrap();
+    serde_json::to_writer_pretty(&mut out, &expected).unwrap();
+}

@@ -4,17 +4,22 @@ on:
   push:
     branches: ["v2/native-slint"]
   workflow_dispatch:
+    inputs:
+      legacy_writer_proof:
+        description: 'Run isolated shipping .sutu writer compatibility fixture'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: native-slint-${{ github.ref }}
+  group: native-slint-${{ github.ref }}-${{ inputs.legacy_writer_proof || false }}
   cancel-in-progress: true
 
 jobs:
   rust:
-    if: github.ref == 'refs/heads/v2/native-slint'
+    if: github.ref == 'refs/heads/v2/native-slint' && !inputs.legacy_writer_proof
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -55,3 +60,28 @@ jobs:
       - run: node scripts/v2/native-build-audit.mjs --recovery --legacy-sutu
       - if: runner.os == 'Windows'
         run: node scripts/v2/native-build-audit.mjs --gpu --gpu-recovery --gpu-psd-copy --gpu-brush-assets --gpu-legacy-sutu
+
+  legacy-writer-proof:
+    if: github.ref == 'refs/heads/v2/native-slint' && inputs.legacy_writer_proof
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Generate fixture with shipping writer, reader and session close
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Path dist -Force | Out-Null
+          Set-Content -LiteralPath dist/index.html -Value '<!doctype html><title>Fixture-only test</title>'
+          $env:SUTU_LEGACY_WRITER_PROOF_DIR = Join-Path $env:RUNNER_TEMP 'sutu-legacy-writer-proof'
+          cargo test --locked --manifest-path src-tauri/Cargo.toml --target-dir (Join-Path $env:RUNNER_TEMP 'legacy-writer-target') --lib export_shipping_writer_compatibility_fixture -- --ignored --nocapture
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p sutu-native-storage --no-default-features --features legacy-sutu --target-dir (Join-Path $env:RUNNER_TEMP 'native-reader-target') --test legacy_sutu shipping_writer_fixture_matches_legacy_reader -- --ignored --nocapture
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: legacy-shipping-writer-proof
+          path: ${{ runner.temp }}/sutu-legacy-writer-proof
+          retention-days: 14
