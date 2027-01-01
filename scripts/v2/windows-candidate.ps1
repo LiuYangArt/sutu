@@ -42,6 +42,7 @@ foreach ($key in @('SUTU_WORKSPACE_DB_PATH', 'WEBVIEW2_USER_DATA_FOLDER')) {
     $blocked = Start-Process $exe -Environment @{ $key = "$env:TEMP\reject-me" } -PassThru
     if (!$blocked.WaitForExit(10000) -or $blocked.ExitCode -ne 78) { throw "Override accepted: $key" }
 }
+Write-Host "Hosted session interactive=$([Environment]::UserInteractive)"
 $app = Start-Process $exe -PassThru
 try {
     for ($i = 0; $i -lt 90; $i++) {
@@ -53,6 +54,7 @@ try {
     if ($i -eq 90) {
         throw "Isolation unverified: workspace=$(Test-Path $workspace), WebView=$(Test-Path $web), window=$($app.MainWindowHandle)"
     }
+    Write-Host "Candidate ready pid=$($app.Id) hwnd=$($app.MainWindowHandle) responding=$($app.Responding)"
     if (!$app.CloseMainWindow()) { throw 'Window refused close request' }
     if (!$app.WaitForExit(30000)) { throw 'Close timed out' }
     if ($app.ExitCode -ne 0) {
@@ -60,6 +62,7 @@ try {
     }
 } finally {
     Get-ChildItem "$env:APPDATA\$id" -Filter 'candidate-*.txt' -Name
+    Write-Host "Exited=$($app.HasExited) DB=$(Test-Path "$workspace\workspace.db") WAL=$(Test-Path "$workspace\workspace.db-wal")"
     if (!$app.HasExited) { $app.Kill() }
 }
 Assert-NoProductionWrites

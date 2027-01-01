@@ -315,10 +315,7 @@ pub fn is_available() -> bool {
     match std::env::var("SUTU_BRIDGE_ENABLE_SHM") {
         Ok(value) => {
             let normalized = value.trim().to_ascii_lowercase();
-            if normalized == "0" || normalized == "false" || normalized == "no" {
-                return false;
-            }
-            true
+            !matches!(normalized.as_str(), "0" | "false" | "no")
         }
         Err(_) => true,
     }

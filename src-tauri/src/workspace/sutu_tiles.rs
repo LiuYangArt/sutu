@@ -256,7 +256,7 @@ fn build_tile_blob_record(tile_rgba: &[u8]) -> Result<Option<SutuTileBlobRecord>
 
     let first_pixel = [tile_rgba[0], tile_rgba[1], tile_rgba[2], tile_rgba[3]];
     let is_solid_color = tile_rgba
-        .chunks_exact(4)
+        .chunks_exact(first_pixel.len())
         .all(|pixel| pixel == first_pixel.as_slice());
     let content_hash = hash_bytes(tile_rgba);
 

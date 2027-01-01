@@ -2,8 +2,8 @@
 name = "sutu-input"
 version = "0.1.0"
 edition = "2021"
+rust-version.workspace = true
 publish = false
-rust-version = "1.75"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

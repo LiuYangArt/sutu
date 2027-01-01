@@ -642,11 +642,9 @@ fn quality_gate_passed(reference: &QualitySignature, candidate: &QualitySignatur
     }
 
     let aspect_ratio_deviation = (candidate.aspect_ratio - reference.aspect_ratio).abs();
-    if aspect_ratio_deviation > QUALITY_ASPECT_RATIO_DEVIATION_LIMIT {
-        return false;
-    }
-
-    true
+    // Preserve the original rejection rule: only an ordered value above the limit fails.
+    aspect_ratio_deviation.partial_cmp(&QUALITY_ASPECT_RATIO_DEVIATION_LIMIT)
+        != Some(std::cmp::Ordering::Greater)
 }
 
 fn quality_distance(reference: &QualitySignature, candidate: &QualitySignature) -> f32 {
@@ -913,6 +911,30 @@ mod tests {
             complexity.segment_count as usize <= LOD2_SEGMENT_LIMIT,
             "LOD2 segment count should respect hard limit"
         );
+    }
+
+    #[test]
+    fn aspect_gate_preserves_unordered_and_limit_behavior() {
+        let reference = QualitySignature {
+            area: 1.0,
+            center_x: 0.0,
+            center_y: 0.0,
+            aspect_ratio: 0.0,
+        };
+        let limit = QUALITY_ASPECT_RATIO_DEVIATION_LIMIT;
+        for (aspect_ratio, accepted) in [
+            (f32::NAN, true),
+            (limit, true),
+            (-limit, true),
+            (f32::from_bits(limit.to_bits() + 1), false),
+            (f32::INFINITY, false),
+        ] {
+            let candidate = QualitySignature {
+                aspect_ratio,
+                ..reference
+            };
+            assert_eq!(quality_gate_passed(&reference, &candidate), accepted);
+        }
     }
 
     #[test]

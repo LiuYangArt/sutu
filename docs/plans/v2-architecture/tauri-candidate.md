@@ -2,11 +2,13 @@
 
 从 master cabceb01 单独提取 21b1f39 的生产功能，首个源码提交 bd7f99f6。保留默认 Tauri、V3 输入、共享格式和 WASM、文档事务与历史、草稿恢复、受控本地图像置入、颜色与面板。保留原有笔输入基线依赖的离线证据校验，排除 Electron、双宿主采集、外部画板协议和 R24 以后的实验。根 Cargo.lock 锁定工作区，产物仍在 src-tauri/target。测试宿主仅由 phase0-probe 构建，正式构建不启用。
 
+共享 Cargo 工作区声明 Rust 1.87，匹配锁定的 zune-jpeg 依赖下限与整数 is_multiple_of API。未在 1.87 实编。Mac 使用 1.93.1，Windows 托管 stable 首轮为 1.100.1。保留 -D warnings 和 ABR 浮点无序比较语义。ICC 表长度由已校验的条目数乘 12 得到。
+
 ## Mac 复验
 
 - pnpm install --frozen-lockfile 后运行 pnpm exec tauri build --no-bundle。默认发布构建成功，不启动正式资料目录。
 - pnpm verify:v2 通过 452 项。pnpm verify:strict 通过 2477 项（含 2 项候选诊断测试），跳过 2 项，待写 8 项。pnpm test:e2e:nightly 通过 9 项。
-- pnpm v2:formats 通过 42 项，pnpm v2:abr 通过。cargo test --locked -p sutu-input --lib 通过 31 项。cargo test --locked -p sutu --lib 通过 105 项，忽略 1 项。
+- pnpm v2:formats 通过 43 项，pnpm v2:abr 通过。cargo test --locked -p sutu-input --lib 通过 31 项。cargo test --locked -p sutu --lib 通过 105 项，忽略 1 项。
 - node scripts/v2/acceptance.mjs --functional 在干净的 bd7f99f6 上通过六步，含生成色卡、逐次授权、像素撤销重做、图层恢复、软打样和设备故障注入。结果写入 artifacts/v2/functional-*/summary.json。注入不能证明真实设备失效恢复。
 
 ## Windows 验收条件

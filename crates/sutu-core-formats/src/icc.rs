@@ -26,7 +26,7 @@ fn validate(data: &[u8]) -> Result<(), CoreError> {
         return Err(invalid());
     }
     let end = 132 + count * 12;
-    for tag in data[132..end].chunks_exact(12) {
+    for tag in data[132..end].chunks(12) {
         // Some encoders pack adjacent text tags without padding. Only retain opaque, bounded data.
         let offset = number(&tag[4..])?;
         let len = number(&tag[8..])?;

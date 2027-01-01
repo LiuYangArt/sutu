@@ -3,6 +3,9 @@ resolver = "2"
 members = ["src-tauri", "crates/sutu-core-formats", "crates/sutu-abr-wasm", "crates/sutu-formats-wasm", "crates/sutu-input"]
 default-members = ["src-tauri"]
 
+[workspace.package]
+rust-version = "1.87"
+
 [profile.release]
 panic = "abort"
 codegen-units = 1
