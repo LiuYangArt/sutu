@@ -2,10 +2,17 @@ use crate::{
     document::{cold_rgba8, execute, GpuTile},
     executor::Executor,
     preview::{execute_preview, PreviewFrame},
+    surface::SurfaceOutput,
+    worker_frame::{FrameRequest, GpuFrameCompletion},
 };
 use std::{
     cell::Cell,
+    num::NonZeroIsize,
     sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc,
+    },
     thread::{self, JoinHandle},
     time::Duration,
 };
@@ -17,6 +24,7 @@ type Result<T> = std::result::Result<T, EngineError>;
 enum Command {
     Render(Job<GpuTile>),
     Preview(PreviewWork<GpuTile>),
+    Frame(FrameRequest),
     // Deliberate cold validation path. No panel or live input calls this.
     Readback(
         Snapshot<GpuTile>,
@@ -40,6 +48,11 @@ pub struct GpuWorker {
     tx: Option<SyncSender<Command>>,
     rx: Receiver<GpuCompletion>,
     preview_rx: Receiver<GpuPreviewCompletion>,
+    frame_rx: Receiver<GpuFrameCompletion>,
+    ready: Option<Receiver<std::result::Result<(), String>>>,
+    frame_epoch: Arc<AtomicU64>,
+    frame_pending: Cell<bool>,
+    last_frame_epoch: Cell<u64>,
     edit_pending: Cell<bool>,
     preview_pending: Cell<bool>,
     handle: Option<JoinHandle<()>>,
@@ -52,23 +65,63 @@ impl GpuWorker {
     pub fn start_with_wakeup(
         wakeup: impl Fn() -> bool + Send + 'static,
     ) -> std::result::Result<Self, Box<dyn std::error::Error>> {
-        // Reserve one queued edit and one preview; previews cannot consume the edit slot.
-        let (tx, jobs) = mpsc::sync_channel(2);
+        let mut worker = Self::spawn(None, wakeup)?;
+        worker
+            .ready
+            .take()
+            .ok_or("missing worker init")?
+            .recv_timeout(TIMEOUT)??;
+        Ok(worker)
+    }
+
+    /// Starts without waiting for DXGI configuration. The owning window thread
+    /// must continue pumping messages until readiness and during shutdown.
+    /// # Safety
+    /// The HWND must remain valid and owned until the worker has fully stopped.
+    /// Call begin_shutdown then keep pumping until is_finished before destroying it.
+    pub unsafe fn start_surface_async(
+        hwnd: NonZeroIsize,
+        extent: [u32; 2],
+        wakeup: impl Fn() -> bool + Send + 'static,
+    ) -> std::result::Result<Self, Box<dyn std::error::Error>> {
+        Self::spawn(Some((hwnd, extent)), wakeup)
+    }
+
+    fn spawn(
+        surface_window: Option<(NonZeroIsize, [u32; 2])>,
+        wakeup: impl Fn() -> bool + Send + 'static,
+    ) -> std::result::Result<Self, Box<dyn std::error::Error>> {
+        // Reserve one queued edit, preview and display; none may consume another slot.
+        let (tx, jobs) = mpsc::sync_channel(3);
+        let (frame_results, frame_rx) = mpsc::sync_channel(1);
+        let frame_epoch = Arc::new(AtomicU64::new(0));
+        let latest = frame_epoch.clone();
         let (preview_results, preview_rx) = mpsc::sync_channel(1);
         let (results, rx) = mpsc::sync_channel(1);
         let (init, ready) = mpsc::sync_channel(1);
         let handle = thread::Builder::new()
             .name("sutu-gpu-worker".into())
             .spawn(move || {
-                let gpu = match Executor::new() {
-                    Ok(gpu) => {
-                        if init.send(Ok::<_, String>(())).is_err() {
+                let asynchronous = surface_window.is_some();
+                let connected = if let Some((hwnd, extent)) = surface_window {
+                    // SAFETY: start_surface_async requires owner keep HWND alive.
+                    unsafe { SurfaceOutput::connect(hwnd, extent) }
+                        .map(|(gpu, surface)| (gpu, Some(surface)))
+                } else {
+                    Executor::new().map(|gpu| (gpu, None))
+                };
+                let (gpu, mut surface) = match connected {
+                    Ok(pair) => {
+                        if init.send(Ok::<_, String>(())).is_err() || (asynchronous && !wakeup()) {
                             return;
                         }
-                        gpu
+                        pair
                     }
                     Err(error) => {
                         let _ = init.send(Err(error.to_string()));
+                        if asynchronous {
+                            let _ = wakeup();
+                        }
                         return;
                     }
                 };
@@ -95,6 +148,17 @@ impl GpuWorker {
                                 break;
                             }
                         }
+                        Command::Frame(request) => {
+                            let epoch = request.epoch;
+                            let result = request.execute(&gpu, surface.as_mut(), &latest);
+                            if frame_results
+                                .try_send(GpuFrameCompletion { epoch, result })
+                                .is_err()
+                                || !wakeup()
+                            {
+                                break;
+                            }
+                        }
                         Command::Readback(snapshot, reply) => {
                             let _ =
                                 reply.send(cold_rgba8(&gpu, &snapshot).map_err(|e| e.to_string()));
@@ -102,15 +166,77 @@ impl GpuWorker {
                     }
                 }
             })?;
-        ready.recv_timeout(TIMEOUT)??;
+
         Ok(Self {
             tx: Some(tx),
             rx,
             preview_rx,
+            frame_rx,
+            ready: Some(ready),
+            frame_epoch,
+            frame_pending: Cell::new(false),
+            last_frame_epoch: Cell::new(0),
             edit_pending: Cell::new(false),
             preview_pending: Cell::new(false),
             handle: Some(handle),
         })
+    }
+
+    pub fn poll_ready(&mut self) -> std::result::Result<Option<()>, String> {
+        let Some(ready) = self.ready.as_ref() else {
+            return Ok(None);
+        };
+        match ready.try_recv() {
+            Ok(result) => {
+                self.ready.take();
+                result.map(Some)
+            }
+            Err(TryRecvError::Empty) => Ok(None),
+            Err(TryRecvError::Disconnected) => Err("GPU startup disconnected".into()),
+        }
+    }
+    /// Owner invalidates queued (not already submitted) earlier frames before
+    /// replacing the display request, independent of the worker queue.
+    pub fn reserve_frame_epoch(&self) -> Result<u64> {
+        let next = self
+            .frame_epoch
+            .load(Ordering::Acquire)
+            .checked_add(1)
+            .ok_or(EngineError::IdentityExhausted)?;
+        self.frame_epoch.store(next, Ordering::Release);
+        Ok(next)
+    }
+    pub fn dispatch_frame(&self, request: FrameRequest) -> Result<()> {
+        if self.frame_pending.get() {
+            return Err(EngineError::Busy);
+        }
+        if request.epoch <= self.last_frame_epoch.get()
+            || request.epoch > self.frame_epoch.load(Ordering::Acquire)
+        {
+            return Err(EngineError::RevisionConflict);
+        }
+        let epoch = request.epoch;
+        self.send(Command::Frame(request))?;
+        self.last_frame_epoch.set(epoch);
+        self.frame_pending.set(true);
+        Ok(())
+    }
+    pub fn poll_frame(&self) -> Result<Option<GpuFrameCompletion>> {
+        match self.frame_rx.try_recv() {
+            Ok(value) => {
+                self.frame_pending.set(false);
+                Ok(Some(value))
+            }
+            Err(TryRecvError::Empty) => Ok(None),
+            Err(TryRecvError::Disconnected) => Err(EngineError::DeviceLost),
+        }
+    }
+    pub fn begin_shutdown(&mut self) {
+        let _ = self.reserve_frame_epoch();
+        self.tx.take();
+    }
+    pub fn is_finished(&self) -> bool {
+        self.handle.as_ref().is_none_or(JoinHandle::is_finished)
     }
 
     pub fn dispatch(&self, job: Job<GpuTile>) -> Result<()> {
@@ -161,7 +287,7 @@ impl GpuWorker {
         &self,
         snapshot: Snapshot<GpuTile>,
     ) -> std::result::Result<Vec<u8>, Box<dyn std::error::Error>> {
-        if self.edit_pending.get() || self.preview_pending.get() {
+        if self.edit_pending.get() || self.preview_pending.get() || self.frame_pending.get() {
             return Err("worker has pending GPU results".into());
         }
         let (send, receive) = mpsc::sync_channel(1);

@@ -12,7 +12,7 @@ use wgpu::util::DeviceExt;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct RenderView {
+pub struct RenderView {
     pub geometry_revision: u64,
     pub extent: [u32; 2],
     pub document_origin: [f32; 2],

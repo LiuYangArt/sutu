@@ -4,14 +4,16 @@ use crate::{
     display::{DisplayRenderer, FrameIdentity, RenderView},
     document::GpuTile,
     executor::{await_native, Executor},
+    preview::PreviewFrame,
 };
 use std::num::NonZeroIsize;
-use sutu_native_engine::Snapshot;
+use sutu_native_engine::{PreviewKey, Snapshot};
 use wgpu::rwh::{RawDisplayHandle, RawWindowHandle, Win32WindowHandle, WindowsDisplayHandle};
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum FrameOutcome {
+pub enum FrameOutcome {
+    Stale,
     Submitted { draws: usize, suboptimal: bool },
     Suspended,
     Occluded,
@@ -122,10 +124,30 @@ impl<'w> SurfaceOutput<'w> {
         origin: [f32; 2],
         zoom: f32,
     ) -> Result<FrameOutcome> {
+        let view = RenderView {
+            geometry_revision,
+            extent: [self.config.width, self.config.height],
+            document_origin: origin,
+            zoom,
+        };
+        self.draw_frame(gpu, root, None, view, || true)
+    }
+
+    pub(crate) fn draw_frame(
+        &mut self,
+        gpu: &Executor,
+        root: &Snapshot<GpuTile>,
+        preview: Option<(&PreviewFrame, PreviewKey)>,
+        view: RenderView,
+        is_current: impl Fn() -> bool,
+    ) -> Result<FrameOutcome> {
         if gpu.is_lost() {
             return Err("GPU device lost".into());
         }
-        if !self.renderer.admits(root, geometry_revision) {
+        if !is_current() {
+            return Ok(FrameOutcome::Stale);
+        }
+        if !self.renderer.admits(root, view.geometry_revision) {
             return Err("stale surface root".into());
         }
         if self.suspended {
@@ -149,15 +171,16 @@ impl<'w> SurfaceOutput<'w> {
             Acquire::Validation => return Err("surface acquire validation error".into()),
         };
         let target = frame.texture.create_view(&Default::default());
-        let view = RenderView {
-            geometry_revision,
-            extent,
-            document_origin: origin,
-            zoom,
-        };
-        let (commands, draws) =
+        let (commands, draws) = if let Some((frame, key)) = preview {
             self.renderer
-                .encode(gpu, root, view, &target, wgpu::Color::WHITE)?;
+                .encode_preview(gpu, frame, key, view, &target, wgpu::Color::WHITE)?
+        } else {
+            self.renderer
+                .encode(gpu, root, view, &target, wgpu::Color::WHITE)?
+        };
+        if !is_current() {
+            return Ok(FrameOutcome::Stale);
+        }
         gpu.queue.submit([commands]);
         gpu.queue.present(frame);
         self.reconfigure = suboptimal;

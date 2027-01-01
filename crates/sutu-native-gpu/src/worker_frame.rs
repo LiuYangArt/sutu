@@ -1,0 +1,56 @@
+//! Owner-issued display request. A preview is not a transaction candidate.
+use crate::{
+    display::RenderView,
+    document::GpuTile,
+    executor::Executor,
+    preview::PreviewFrame,
+    surface::{FrameOutcome, SurfaceOutput},
+};
+use std::sync::atomic::{AtomicU64, Ordering};
+use sutu_native_engine::{PreviewKey, Snapshot};
+pub enum FrameContent {
+    Committed(Snapshot<GpuTile>),
+    Preview {
+        frame: PreviewFrame,
+        expected: PreviewKey,
+    },
+}
+pub struct FrameRequest {
+    pub epoch: u64,
+    pub view: RenderView,
+    pub content: FrameContent,
+}
+pub struct GpuFrameCompletion {
+    pub epoch: u64,
+    pub result: Result<FrameOutcome, String>,
+}
+impl FrameRequest {
+    pub(crate) fn execute(
+        &self,
+        gpu: &Executor,
+        surface: Option<&mut SurfaceOutput<'_>>,
+        latest: &AtomicU64,
+    ) -> Result<FrameOutcome, String> {
+        let current = || latest.load(Ordering::Acquire) == self.epoch;
+        if !current() {
+            return Ok(FrameOutcome::Stale);
+        }
+        let surface = surface.ok_or("worker has no drawable surface")?;
+        let (root, preview) = match &self.content {
+            FrameContent::Committed(root) => (root, None),
+            FrameContent::Preview { frame, expected } => {
+                if frame.key() != *expected {
+                    return Err("preview key differs from owner".into());
+                }
+                (frame.base(), Some((frame, *expected)))
+            }
+        };
+        surface.expect(root, self.view.geometry_revision);
+        surface
+            .resize(gpu, self.view.extent)
+            .map_err(|e| e.to_string())?;
+        surface
+            .draw_frame(gpu, root, preview, self.view, current)
+            .map_err(|e| e.to_string())
+    }
+}

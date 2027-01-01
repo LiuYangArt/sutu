@@ -34,3 +34,12 @@ pub use preview::PreviewFrame;
 
 #[cfg(all(windows, feature = "runtime"))]
 mod preview_proof;
+
+#[cfg(all(windows, feature = "runtime"))]
+mod worker_frame;
+#[cfg(all(windows, feature = "runtime"))]
+pub use display::RenderView;
+#[cfg(all(windows, feature = "runtime"))]
+pub use surface::FrameOutcome;
+#[cfg(all(windows, feature = "runtime"))]
+pub use worker_frame::{FrameContent, FrameRequest, GpuFrameCompletion};

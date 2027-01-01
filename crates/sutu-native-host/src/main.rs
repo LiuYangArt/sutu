@@ -3,6 +3,10 @@ mod gpu_host_probe;
 mod panel_probe;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(all(windows, feature = "gpu-runtime"))]
+    if std::env::args().nth(1).as_deref() == Some("--hidden-drawable-worker-probe") {
+        return sutu_native_host::windows_capture::run_hidden_drawable_worker_probe();
+    }
+    #[cfg(all(windows, feature = "gpu-runtime"))]
     if std::env::args().nth(1).as_deref() == Some("--hidden-surface-probe") {
         return sutu_native_host::windows_capture::run_hidden_surface_probe();
     }

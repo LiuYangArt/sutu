@@ -52,7 +52,7 @@ fn raw(frame: u32, flags: u32, x: i32, y: i32, p: Option<u32>) -> RawPen {
         performance_ticks: u64::from(frame) * 1000,
     }
 }
-fn fixture() -> Vec<(u32, Vec<RawPen>)> {
+pub(super) fn fixture() -> Vec<(u32, Vec<RawPen>)> {
     let a = raw(1, D, 244, 125, Some(1024));
     let b = raw(2, M, 255, 125, Some(512));
     let c = raw(3, M, 261, 125, Some(1024));
@@ -70,7 +70,7 @@ fn fixture() -> Vec<(u32, Vec<RawPen>)> {
         (WM_POINTERUP, vec![g, h]),
     ]
 }
-fn batch(message: u32, points: Vec<RawPen>) -> PointerBatch {
+pub(super) fn batch(message: u32, points: Vec<RawPen>) -> PointerBatch {
     PointerBatch {
         message,
         points,

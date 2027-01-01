@@ -13,7 +13,11 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 const PROBE_MESSAGE: u32 = WM_APP + 1;
 const GPU_WAKE_MESSAGE: u32 = WM_APP + 2;
 #[cfg(feature = "gpu-runtime")]
+mod drawable_probe;
+#[cfg(feature = "gpu-runtime")]
 mod worker_probe;
+#[cfg(feature = "gpu-runtime")]
+pub use drawable_probe::run_hidden_drawable_worker_probe;
 #[cfg(feature = "gpu-runtime")]
 pub use worker_probe::run_hidden_gpu_wake_probe;
 

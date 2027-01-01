@@ -16,9 +16,9 @@ mod owner;
 mod window;
 pub use adapter::{AdapterError, AdapterStats, CaptureClock, PointerAdapter, PointerBatch};
 pub use owner::{PointerOwner, PointerOwnerError};
-#[cfg(feature = "gpu-runtime")]
-pub use window::run_hidden_gpu_wake_probe;
 pub use window::run_hidden_message_probe;
+#[cfg(feature = "gpu-runtime")]
+pub use window::{run_hidden_drawable_worker_probe, run_hidden_gpu_wake_probe};
 
 const MAX_HISTORY: usize = 512;
 const MAX_DEDUP: usize = 2048;
