@@ -136,3 +136,10 @@
 - HTML 展厅实现标签切换、键盘方向导航、面板菜单折叠/展开与关闭后恢复；保留独立 DockLayout 中的拖动、停靠、组合及拆分合同，暂不冒充原生 Dock 已完成。原生 PanelShell/SliderRow 迁移时引用同一规则。
 
 - Draft07 隐藏 Edge 验证：活动页签与内容同色、非活动透明、X 默认无底色/悬停圆形灰底、方向键切换、菜单折叠/展开、关闭/恢复、全部 12 个 SliderRow 标签右对齐；Draft06 原交互与 400px 宽度回归全通过。证据 artifacts/v2/native-slint/ui-catalog/draft07/。
+
+## Draft 08 · 滑条拖动不描边（19:59）
+
+- SliderField 鼠标按下、相对拖动及松开后的鼠标焦点不显示外框，只更新填充和居中数值；数字编辑仍显示焦点提示，通过键盘导航或调整时保留可见焦点。拖拽中断、Escape、禁用、值/身份变化仍沿既定事务模型；不改变值映射、拖拽阈值和提交时机。HTML 和共享 Slint 一致。
+
+- PanelShell 生命周期验收：普通有效数字编辑的 Enter / 控件间正常失焦仅提交一次；显式切换标签、关闭、隐藏、停靠/拆分、身份或 lease 失效先取消未提交数字 draft 和 held drag，再移除或转移焦点，不能让 teardown 的 blur 意外应用；恢复焦点到可见活动标签或重新打开入口，仍按住 pointer 不穿透画布。原生 PanelShell 落地时对真实 SliderField 增加上述测试。
+- Draft08 隐藏 Edge 在 press、held drag、release 断言无描边，数字编辑和键盘调整有提示，全部 Draft07 回归通过；实际 Slint gallery 同类断言、native-window build 与 strict Clippy 通过。证据 artifacts/v2/native-slint/ui-catalog/draft08/。

@@ -58,6 +58,7 @@ export component ElementGallery inherits Window {
     out property <int> brush-preview: brush.shown;
     out property <bool> brush-dragging: brush.dragging;
     out property <bool> brush-editing: brush.editing;
+    out property <bool> brush-focus-outline: brush.focus-outline;
     public pure function brush-value(t: float) -> int { return brush.value-for(t); }
     public pure function brush-progress(v: int) -> float { return brush.progress-for(v); }
     Text { x:14px; y:10px; color:SutuTheme.text; font-size:18px; text:"Button · shared"; }

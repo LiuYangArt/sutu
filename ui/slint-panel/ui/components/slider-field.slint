@@ -18,6 +18,8 @@ export component SliderField inherits Rectangle {
     out property <bool> editing;
     out property <int> shown: root.dragging ? root.draft : root.value;
     private property <bool> held;
+    private property <bool> pointer-focus;
+    out property <bool> focus-outline: root.enabled && !root.held && (number.has-focus || (slider-focus.has-focus && !root.pointer-focus));
     private property <length> start-x;
     private property <float> start-progress;
     private property <int> draft;
@@ -78,7 +80,7 @@ export component SliderField inherits Rectangle {
     forward-focus: slider-focus;
 
     border-radius: SutuTheme.radius;
-    border-width: (slider-focus.has-focus || number.has-focus) && root.enabled ? 1px : 0px;
+    border-width: root.focus-outline ? 1px : 0px;
     border-color: SutuTheme.accent;
     background: !root.enabled ? SutuTheme.field : touch.has-hover && !root.editing ? SutuTheme.hover : SutuTheme.field;
     clip: true;
@@ -117,6 +119,7 @@ export component SliderField inherits Rectangle {
             if event.kind == PointerEventKind.cancel {
                 root.cancel-session();
             } else if event.button == PointerEventButton.left && event.kind == PointerEventKind.down {
+                root.pointer-focus = true;
                 slider-focus.focus();
                 root.held = true;
                 root.dragging = false;
@@ -140,10 +143,11 @@ export component SliderField inherits Rectangle {
     slider-focus := FocusScope {
         width:0px; height:0px;
         enabled:root.enabled;
-        changed has-focus => { if !self.has-focus && root.held { root.cancel-session(); } }
+        changed has-focus => { if !self.has-focus { root.pointer-focus = false; if root.held { root.cancel-session(); } } }
         key-pressed(event) => {
             if event.text == Key.Escape && root.held { root.cancel-session(); return accept; }
             if !root.enabled || root.held || root.editing { return reject; }
+            root.pointer-focus = false;
             if event.text == Key.Return || event.text == " " { root.begin-edit(); return accept; }
             if event.text == Key.RightArrow || event.text == Key.UpArrow { root.committed(min(root.maximum, root.value + 1)); return accept; }
             if event.text == Key.LeftArrow || event.text == Key.DownArrow { root.committed(max(root.minimum, root.value - 1)); return accept; }

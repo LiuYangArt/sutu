@@ -49,6 +49,7 @@ pub fn run() -> Result<()> {
     // Draft changes with a drag and no commit until release.
     pointer(w, 140., 120., Some(true));
     if gallery.get_brush_dragging()
+        || gallery.get_brush_focus_outline()
         || gallery.get_brush_preview() != 100
         || gallery.get_commits() != 0
     {
@@ -56,6 +57,7 @@ pub fn run() -> Result<()> {
     }
     pointer(w, 240., 120., None);
     if !gallery.get_brush_dragging()
+        || gallery.get_brush_focus_outline()
         || gallery.get_brush_preview() <= 100
         || gallery.get_brush_size() != 100
         || gallery.get_commits() != 0
@@ -64,7 +66,10 @@ pub fn run() -> Result<()> {
     }
     pointer(w, 390., 120., None);
     pointer(w, 390., 120., Some(false));
-    if gallery.get_brush_size() != 5000 || gallery.get_commits() != 1 {
+    if gallery.get_brush_size() != 5000
+        || gallery.get_commits() != 1
+        || gallery.get_brush_focus_outline()
+    {
         return Err("outside release did not commit clamped maximum once".into());
     }
     pointer(w, 35., 120., Some(true));
@@ -90,6 +95,7 @@ pub fn run() -> Result<()> {
     if gallery.get_brush_size() != 5000
         || gallery.get_commits() != 1
         || !gallery.get_brush_editing()
+        || !gallery.get_brush_focus_outline()
     {
         return Err("single click should enter numeric edit without changing value".into());
     }
@@ -123,7 +129,10 @@ pub fn run() -> Result<()> {
     }
     key(w, Key::Return.into());
     key(w, Key::RightArrow.into());
-    if gallery.get_brush_size() != 101 || gallery.get_commits() != 5 {
+    if gallery.get_brush_size() != 101
+        || gallery.get_commits() != 5
+        || !gallery.get_brush_focus_outline()
+    {
         return Err("slider keyboard step failed".into());
     }
     // Editing with an external model update must discard the old draft.
