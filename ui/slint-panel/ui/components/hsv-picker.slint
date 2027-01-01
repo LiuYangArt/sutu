@@ -1,0 +1,190 @@
+import { SutuTheme } from "theme.slint";
+
+// Existing Sutu destination RGB picker: hue rail plus saturation/value square.
+// The remembered hue is UI-only when RGB is achromatic; the host owns RGB.
+export component SutuHSVPicker inherits Rectangle {
+    in property <int> rgb;
+    in property <string> identity;
+    in property <bool> enabled:true;
+    out property <bool> dragging: root.held != 0;
+    out property <int> preview-rgb: root.rgb-for(root.hue,root.saturation,root.value);
+    callback committed(int);
+    in-out property <float> hue:0;
+    private property <float> saturation:0;
+    private property <float> value:0;
+    private property <float> prior-hue;
+    private property <string> pressed-identity;
+    private property <int> held:0; // 1 SV, 2 hue
+    private property <int> focus-axis:1;
+    private property <length> square-width:root.width - 32px;
+    private property <length> square-height:root.height - 28px;
+    background:SutuTheme.panel; border-radius:SutuTheme.radius;
+    forward-focus:picker-focus;
+    pure function channel(n:float,h:float,s:float,v:float)->int {
+        let k=mod(n + h/60,6);
+        return round(255*(v - v*s*max(0,min(min(k,4 - k),1))));
+    }
+    public pure function rgb-for(h:float,s:float,v:float)->int {
+        return root.channel(5,h,s,v)*65536 + root.channel(3,h,s,v)*256 + root.channel(1,h,s,v);
+    }
+    pure function packed-color(p:int)->color {
+        return Colors.rgb(floor(p/65536),mod(floor(p/256),256),mod(p,256));
+    }
+    function sync-authoritative() {
+        let r=floor(root.rgb/65536)/255;
+        let g=mod(floor(root.rgb/256),256)/255;
+        let b=mod(root.rgb,256)/255;
+        let high=max(max(r,g),b);
+        let low=min(min(r,g),b);
+        let d=high - low;
+        root.value=high;
+        root.saturation=high==0 ? 0 : d/high;
+        if d>0 {
+            root.hue=60*(high==r ? (g - b)/d+(g<b?6:0) : high==g ? (b - r)/d+2 : (r - g)/d+4);
+        }
+    }
+    function cancel() {
+        if root.held!=0 {root.hue=root.prior-hue;}
+        root.held=0;
+        root.sync-authoritative();
+    }
+    function begin(axis:int) {
+        if root.enabled {
+            root.prior-hue=root.hue;
+            root.pressed-identity=root.identity;
+            root.held=axis;root.focus-axis=axis;
+            picker-focus.focus();
+        }
+    }
+    function finish() {
+        if root.held!=0 {
+            let next=root.preview-rgb;
+            let valid=root.enabled && root.pressed-identity==root.identity;
+            root.held=0;
+            if valid {
+                if root.rgb != next {root.committed(next);}
+            } else {root.hue=root.prior-hue; root.sync-authoritative();}
+        }
+    }
+    function square-at(x:length,y:length) {
+        if root.held==1 {
+            root.saturation=(x/max(1px,root.square-width)).clamp(0,1);
+            root.value=1-(y/max(1px,root.square-height)).clamp(0,1);
+        }
+    }
+    function hue-at(y:length) {
+        if root.held==2 {root.hue=360*(y/max(1px,root.square-height)).clamp(0,1);}
+    }
+    init => {root.sync-authoritative();}
+    changed rgb => {root.cancel();}
+    changed identity => {root.cancel();}
+    changed enabled => {if !root.enabled {root.cancel();}}
+    Rectangle {
+        x:0;y:0;width:root.square-width;height:root.square-height;
+        border-radius:SutuTheme.small-radius;clip:true;
+        background:@linear-gradient(90deg,#ffffff,root.packed-color(root.rgb-for(root.hue,1,1)));
+        Rectangle {
+            background:@linear-gradient(180deg,#00000000,#000000);
+        }
+        Rectangle {
+            width:12px;height:12px;border-radius:6px;
+            x:(root.saturation*parent.width - 6px).clamp(0px,max(0px,parent.width - 12px));
+            y:((1-root.value)*parent.height - 6px).clamp(0px,max(0px,parent.height - 12px));
+            border-width:2px;border-color:#ffffff;background:root.packed-color(root.preview-rgb);
+        }
+        square-touch:=TouchArea {
+            x:0;y:0;width:parent.width;height:parent.height;enabled:root.enabled;
+            pointer-event(event)=>{
+                if event.kind==PointerEventKind.cancel {root.cancel();}
+                else if event.button==PointerEventButton.left && event.kind==PointerEventKind.down {root.begin(1);root.square-at(self.mouse-x,self.mouse-y);}
+                else if event.button==PointerEventButton.left && event.kind==PointerEventKind.up && root.held==1 {root.square-at(self.mouse-x,self.mouse-y);root.finish();}
+            }
+            moved=>{root.square-at(self.mouse-x,self.mouse-y);}
+        }
+    }
+    Rectangle {
+        x:root.width - 24px;y:0;width:24px;height:root.square-height;
+        border-radius:SutuTheme.small-radius;clip:true;
+        background:@linear-gradient(180deg,#ff0000 0%,#ffff00 16.6667%,#00ff00 33.3333%,#00ffff 50%,#0000ff 66.6667%,#ff00ff 83.3333%,#ff0000 100%);
+        Rectangle {
+            x:0;width:parent.width;height:8px;border-radius:4px;
+            y:(parent.height*root.hue/360 - 4px).clamp(0px,max(0px,parent.height - 8px));
+            background:#00000025;border-width:2px;border-color:#ffffff;
+        }
+        hue-touch:=TouchArea {
+            x:0;y:0;width:parent.width;height:parent.height;enabled:root.enabled;
+            pointer-event(event)=>{
+                if event.kind==PointerEventKind.cancel {root.cancel();}
+                else if event.button==PointerEventButton.left && event.kind==PointerEventKind.down {root.begin(2);root.hue-at(self.mouse-y);}
+                else if event.button==PointerEventButton.left && event.kind==PointerEventKind.up && root.held==2 {root.hue-at(self.mouse-y);root.finish();}
+            }
+            moved=>{root.hue-at(self.mouse-y);}
+        }
+    }
+    Rectangle {x:0;y:root.height - 22px;width:24px;height:22px;border-radius:SutuTheme.small-radius;background:root.packed-color(root.preview-rgb);}
+    Text {x:32px;y:root.height - 22px;height:22px;color:SutuTheme.text;vertical-alignment:center;font-size:13px;text:"RGB "+floor(root.preview-rgb/65536)+" / "+mod(floor(root.preview-rgb/256),256)+" / "+mod(root.preview-rgb,256);}
+    picker-focus:=FocusScope {
+        x:0;y:0;width:0px;height:0px;enabled:root.enabled;
+        changed has-focus=>{if !self.has-focus && root.held!=0 {root.cancel();}}
+        key-pressed(event)=>{
+            if event.text==Key.Escape && root.held!=0 {root.cancel();return accept;}
+            if !root.enabled || root.held!=0 {return reject;}
+            if event.text==Key.LeftArrow || event.text==Key.RightArrow || event.text==Key.UpArrow || event.text==Key.DownArrow {
+                if root.focus-axis==2 {
+                    root.hue=(root.hue+ (event.text==Key.DownArrow||event.text==Key.RightArrow?1:-1)).clamp(0,360);
+                } else {
+                    root.saturation=(root.saturation+(event.text==Key.LeftArrow?-0.01:event.text==Key.RightArrow?0.01:0)).clamp(0,1);
+                    root.value=(root.value+(event.text==Key.DownArrow?-0.01:event.text==Key.UpArrow?0.01:0)).clamp(0,1);
+                }
+                if root.preview-rgb!=root.rgb {root.committed(root.preview-rgb);}
+                return accept;
+            }
+            reject
+        }
+    }
+}
+
+// An anchored swatch uses the same picker as the Dev Mode gallery; pixels
+// and HSV drafts never enter the document engine.
+export component SutuColorPopover inherits Rectangle {
+    in property <int> rgb;
+    in property <string> identity;
+    in property <bool> enabled:true;
+    callback committed(int);
+    private property <string> pressed-identity;
+    private property <float> remembered-hue:0;
+    background:Colors.rgb(floor(root.rgb/65536),mod(floor(root.rgb/256),256),mod(root.rgb,256));
+    border-radius:SutuTheme.small-radius;
+    accessible-role:button;
+    accessible-label:"Foreground color";
+    accessible-enabled:root.enabled;
+    accessible-action-default=>{if root.enabled {popup.show();}}
+    forward-focus:trigger-focus;
+    trigger:=TouchArea {
+        x:0;y:0;width:root.width;height:root.height;enabled:root.enabled;
+        pointer-event(event)=>{if event.kind==PointerEventKind.down&&event.button==PointerEventButton.left {root.pressed-identity=root.identity;trigger-focus.focus();}}
+        clicked=>{if root.enabled&&root.pressed-identity==root.identity {popup.show();}}
+    }
+    trigger-focus:=FocusScope {
+        x:0;y:0;width:0px;height:0px;enabled:root.enabled;
+        key-pressed(event)=>{if root.enabled&&(event.text==Key.Return||event.text==" ") {popup.show();return accept;} reject}
+    }
+    popup:=PopupWindow {
+        x:root.width - 260px;y:-214px - 4px;width:260px;height:214px;
+        close-policy:close-on-click-outside;
+        forward-focus:popup-focus;
+        popup-focus:=FocusScope {
+            width:parent.width;height:parent.height;
+            forward-focus:picker;
+            key-pressed(event)=>{if event.text==Key.Escape {popup.close();return accept;} reject}
+            Rectangle {
+                background:SutuTheme.panel;border-radius:SutuTheme.shell-radius;
+                picker:=SutuHSVPicker {
+                    x:6px;y:6px;width:parent.width - 12px;height:parent.height - 12px;
+                    rgb:root.rgb;identity:root.identity;enabled:root.enabled;hue<=>root.remembered-hue;
+                    committed(v)=>{root.committed(v);}
+                }
+            }
+        }
+    }
+}

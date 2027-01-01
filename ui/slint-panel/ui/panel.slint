@@ -2,6 +2,7 @@ import { SutuTheme } from "components/theme.slint";
 import { SutuButton, ButtonVariant } from "components/button.slint";
 import { SliderField } from "components/slider-field.slint";
 import { SutuSelect } from "components/select.slint";
+import { SutuHSVPicker } from "components/hsv-picker.slint";
 import { LayerPanel, LayerRow } from "components/layer-panel.slint";
 import { RoundBrushControls, RoundBrushView } from "components/round-brush-controls.slint";
 export { LayerRow, RoundBrushView }
@@ -66,12 +67,18 @@ export component Panel inherits Window {
 }
 export component ElementGallery inherits Window {
     title:"Sutu · UI Element Library (Dev Mode)";
-    width: 360px; height: 684px;
+    width: 360px; height: 914px;
     background:SutuTheme.canvas;
     in-out property <int> brush-size:100;
     in-out property <int> sample-opacity:50;
     in-out property <int> sample-blend:0;
     in-out property <int> long-choice:17;
+    in-out property <int> sample-color:16711680;
+    in property <string> color-token:"gallery-hsv";
+    in property <bool> color-enabled:true;
+    out property <int> preview-color: hsv-picker.preview-rgb;
+    out property <int> color-commits;
+    public pure function hsv-color(h:float,s:float,v:float)->int {return hsv-picker.rgb-for(h,s,v);}
     out property <int> long-first-row: long-select.first-visible-row;
     out property <int> long-commits;
     in property <bool> layer-controls-enabled:true;
@@ -111,5 +118,11 @@ export component ElementGallery inherits Window {
         options:["01 · Sample","02 · Sample","03 · Sample","04 · Sample","05 · Sample","06 · Sample","07 · Sample","08 · Sample","09 · Sample","10 · Sample","11 · Sample","12 · Sample","13 · Sample","14 · Sample","15 · Sample","16 · Sample","17 · Sample","18 · Sample","19 · Sample","20 · Sample","21 · Sample","22 · Sample","23 · Sample","24 · Sample"];
         current-index:root.long-choice;
         committed(v)=>{root.long-choice=v;root.long-commits += 1;}
+    }
+    Text {x:14px;y:680px;color:SutuTheme.secondary;font-size:14px;text:"HSV · shared foreground picker";}
+    hsv-picker:=SutuHSVPicker {
+        x:14px;y:704px;width:330px;height:198px;
+        rgb:root.sample-color;identity:root.color-token;enabled:root.color-enabled;
+        committed(v)=>{root.sample-color=v;root.color-commits+=1;}
     }
 }

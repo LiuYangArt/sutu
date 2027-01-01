@@ -24,7 +24,7 @@ pub fn run() -> Result<()> {
     let gallery = ElementGallery::new()?;
     gallery
         .window()
-        .set_size(slint::PhysicalSize::new(360, 684));
+        .set_size(slint::PhysicalSize::new(360, 914));
     gallery.show()?;
     let w = gallery.window();
     for (x, expected) in [(0., 1), (0.25, 51), (0.5, 100), (0.75, 966), (1., 5000)] {
@@ -314,6 +314,134 @@ pub fn run() -> Result<()> {
     if gallery.get_long_choice() != 0 || gallery.get_long_commits() != 4 {
         return Err("Home/Enter did not commit first row".into());
     }
+    // Actual shared HSV picker, using the legacy HSVA formula and no document.
+    for (h, s, v, expected) in [
+        (0., 1., 1., 0xff0000),
+        (60., 1., 1., 0xffff00),
+        (120., 1., 1., 0x00ff00),
+        (180., 1., 1., 0x00ffff),
+        (240., 1., 1., 0x0000ff),
+        (300., 1., 1., 0xff00ff),
+        (360., 1., 1., 0xff0000),
+        (210., 0.5, 0.6, 0x4d7399),
+        (120., 0., 1., 0xffffff),
+        (240., 1., 0., 0),
+    ] {
+        let actual = gallery.invoke_hsv_color(h, s, v);
+        if actual != expected {
+            return Err(
+                format!("HSV legacy sample {h}/{s}/{v}: {actual:06x} != {expected:06x}").into(),
+            );
+        }
+    }
+    let image = w.take_snapshot()?;
+    let rgb = |x: usize, y: usize| {
+        let p = image.as_slice()[y * image.width() as usize + x];
+        [p.r, p.g, p.b]
+    };
+    let white = rgb(18, 708);
+    let red = rgb(306, 708);
+    let black = rgb(180, 869);
+    let cyan = rgb(332, 789);
+    if white.iter().any(|v| *v < 225)
+        || red[0] < 225
+        || red[1] > 30
+        || red[2] > 30
+        || black.iter().any(|v| *v > 25)
+        || cyan[0] > 30
+        || cyan[1] < 225
+        || cyan[2] < 225
+    {
+        return Err(format!(
+            "HSV rendered gradient orientation incorrect: {white:?} {red:?} {black:?} {cyan:?}"
+        )
+        .into());
+    }
+    pointer(w, 332., 789., Some(true));
+    if gallery.get_sample_color() != 0xff0000
+        || gallery.get_preview_color() != 0x00ffff
+        || gallery.get_color_commits() != 0
+    {
+        return Err(format!(
+            "Hue draft leaked or wrong: {:06x}",
+            gallery.get_preview_color()
+        )
+        .into());
+    }
+    pointer(w, 332., 789., Some(false));
+    if gallery.get_sample_color() != 0x00ffff || gallery.get_color_commits() != 1 {
+        return Err("Hue release RGB failed".into());
+    }
+    pointer(w, 110., 750., Some(true));
+    pointer(w, 5., 690., None);
+    pointer(w, 5., 690., Some(false));
+    if gallery.get_sample_color() != 0xffffff || gallery.get_color_commits() != 2 {
+        return Err("SV outside release did not clamp to white".into());
+    }
+    // Achromatic colors must remember hue even if changing hue is not an RGB change.
+    tap(w, 332., 817.3333);
+    if gallery.get_sample_color() != 0xffffff || gallery.get_color_commits() != 2 {
+        return Err("gray hue update changed committed RGB".into());
+    }
+    pointer(w, 110., 750., Some(true));
+    pointer(w, 340., 690., None);
+    pointer(w, 340., 690., Some(false));
+    if gallery.get_sample_color() != 0x0000ff || gallery.get_color_commits() != 3 {
+        return Err(format!(
+            "achromatic hue memory lost: {:06x}",
+            gallery.get_sample_color()
+        )
+        .into());
+    }
+    pointer(w, 110., 750., Some(true));
+    pointer(w, 100., 790., None);
+    key(w, Key::Escape.into());
+    pointer(w, 100., 790., Some(false));
+    if gallery.get_sample_color() != 0x0000ff || gallery.get_color_commits() != 3 {
+        return Err("HSV Escape committed a draft".into());
+    }
+    pointer(w, 110., 750., Some(true));
+    gallery.set_color_token("retired".into());
+    slint::platform::update_timers_and_animations();
+    pointer(w, 340., 690., Some(false));
+    if gallery.get_sample_color() != 0x0000ff || gallery.get_color_commits() != 3 {
+        return Err("HSV retired identity committed a draft".into());
+    }
+    // Match the old ColorPanel's external gray swatch behavior and keep
+    // quantized RGB out of a live draft, even on pointer exit and reentry.
+    gallery.set_sample_color(0x00ff00);
+    slint::platform::update_timers_and_animations();
+    gallery.set_sample_color(0x808080);
+    slint::platform::update_timers_and_animations();
+    pointer(w, 200., 788.6667, Some(true));
+    pointer(w, 350., 788.6667, None);
+    pointer(w, 350., 788.6667, Some(false));
+    if gallery.get_sample_color() != 0x008000 || gallery.get_color_commits() != 4 {
+        return Err(format!(
+            "external gray swatch lost remembered green hue: {:06x}",
+            gallery.get_sample_color()
+        )
+        .into());
+    }
+    pointer(w, 190., 789., Some(true));
+    for x in [190.1, 190.2, 190.3, 190.4] {
+        pointer(w, x, 789., None);
+        if gallery.get_sample_color() != 0x008000 || gallery.get_color_commits() != 4 {
+            return Err("quantized feedback committed during slow HSV drag".into());
+        }
+    }
+    pointer(w, 350., 690., None); // out of square
+    pointer(w, 200., 750., None); // back into square
+    let expected = gallery.invoke_hsv_color(120., (200. - 14.) / 298., 1. - (750. - 704.) / 170.);
+    pointer(w, 200., 750., Some(false));
+    if gallery.get_sample_color() != expected || gallery.get_color_commits() != 5 {
+        return Err("HSV out/reentry or release lost the final captured sample".into());
+    }
+    gallery.set_color_enabled(false);
+    tap(w, 332., 789.);
+    if gallery.get_color_commits() != 5 {
+        return Err("disabled HSV committed".into());
+    }
     gallery.hide()?;
 
     let panel = Panel::new()?;
@@ -332,6 +460,6 @@ pub fn run() -> Result<()> {
         return Err("Dev library entry did not activate".into());
     }
     panel.hide()?;
-    println!("PASS shared Slint gallery: button variants, disabled, nonlinear map, drag outside release, Escape/disable cancel, numeric commit, Select mouse/keyboard/Escape/outside, single neutral hover, long Select wheel/scrollbar/keyboard/stale held row, Dev Mode gate; no document writes");
+    println!("PASS shared Slint gallery: button variants, disabled, nonlinear map, drag outside release, Escape/disable cancel, numeric commit, Select mouse/keyboard/Escape/outside, single neutral hover, long Select wheel/scrollbar/keyboard/stale held row, HSV gradients/legacy math/gesture/gray hue memory, Dev Mode gate; no document writes");
     Ok(())
 }

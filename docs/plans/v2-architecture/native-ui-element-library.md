@@ -172,3 +172,8 @@
 - Round65：产品图层下拉现有19种模式，复用长列表与单灰 hover，键盘可以从首项导航并揭示末项，真实 Slint End/Enter 选择 Divide 走既有 owner，未新增颜料混合。
 
 - Round67：旧产品27种既有图层混合模式均可在共享 Select 中访问，长列表支持实际 Dev Mode/生产同控件导航。后续正式面板可按原 Photoshop 式分组优化顺序与分隔线；仍不表示颜料混合功能已实现。
+
+## 实际 Slint HSVColorPicker · Round68
+
+- 原 ColorPanel 默认 HSV 方块与垂直 hue rail 现由共享 SutuHSVPicker 实现，Dev Mode gallery 与 RoundBrush 的前景色 swatch popover 共用；采用原 colorUtils 的 HSVA→RGB 公式、左白右色/上亮下黑、0到360色相、RGB 预览。按下与拖动只更新本地连续 HSV draft，不把已量化 RGB 反馈扰动拖动；松开一次完整 RGB 版本化命令，Escape/焦点/身份或 disabled 取消。外部灰与关闭/重开弹窗时保留最后 hue；不声称已完成完整 ColorPanel、背景色/Hex、历史收藏、独立可停靠面板或 #255 感知色盘。不同色盘今后沿同一 RGB owner 接口，#256 颜料混色仍待选方案。
+- 实际 software-rendered Slint 颜色像素验证梯度方向，原 TS 10 个 HSV→HEX 样本逐个一致；灰色状态换 hue 不发无效命令、popup 关闭重开 blue 记忆、绿→外部 #808080→饱和返回 #008000、慢速跨重复字节、拖动出控件后再进入及松手、禁用/Escape/旧身份均真实 offscreen 通过。真实 GPU 窗口流程从 swatch 点开、SV 拖动得 red180 再沿原数值行得到 RGB180/60/30，配置 revision 数不增加；两笔/橡皮/SQLite 重开回归通过，仍是合成输入；真人 Wacom 笔离开再进入/手感最终单列验收。

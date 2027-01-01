@@ -512,3 +512,9 @@ macOS hosted 53148110040 旧 .sutu fixture 并行创建时同一时钟粒度/同
 - 实际 Slint共用 Select 27项导航/键盘/滚轮，真实 hidden Round peer 选择 Dissolve，GPU笔/橡皮6856 pixels/关闭/resize/SQLite重开rev5，base untouched，独立 mode、opacity、F16 tile 524288 bytes; 物理笔/可见Present未测。旧产品现有27种 blend mode 全部完成该严格子集的原生纵向验证，不涉及 #256 颜料混合。证据 artifacts/v2/native-slint/layer-blend-dissolve-proof-20270102-0701/。
 - 默认 workspace 149（新增 dissolve oracle）、storage combined26 unit/legacy6/两项专用 fixture ignored、panel2、strict default/GPU-only/combined/native-window、实际 GPU document/recovery/Slint 通过。下一阶段继续其他关键工具与 UI，旧文件完整兼容及真人绘制/可见 Present 尚不够验收。
 - 最终 standard 2273 passed / 1 skipped / 8 todo，build audit/diff check通过，GitHub 仅原生分支。
+
+### Round 68：原默认 HSV 拾色 UI 接现有单写者 RGB
+
+- 共享 SutuHSVPicker / SutuColorPopover 接产品 RoundBrush 前景 swatch 与 Dev Mode 展厅同组件；HSV 局部连续 draft、旧 colorUtils.ts HSVA→RGB 映射（10样本逐个真值一致）、真实 Slint 色相和 SV 渐变像素方向、灰色最后 hue 记忆含外部灰和弹窗重开、慢速量化拖动/出控件重入/松手、Escape、禁用或身份失效取消。仅 release 提交完整 RGB 一次，未改现有 brush recipe/文档色彩模型；按既有 RoundBrushEdit::Color 和 config revision owner，UI 不进入热路径。不提前上 #255 新模型或 #256 pigment，FG/BG、Hex、色板与 dock 尚未实现。
+- 实际 product swatch popup 实测单 RGB [0,255,255] request/expected_config_revision 7 和 achromatic hue 重开选择 blue 不多发请求；实际 RTX5090 hidden Round Slint peer 将之前第一条 RGB 数值行替换成真实 HSV swatch/拖动 red180（后续 G/B 数值60/30，原13+配置序列不增加），两笔 GPU/Dissolve、橡皮6856 affected pixels、持久 F16 RGB×alpha 检查与独立恢复 rev5 通过。旧主版本代码不变，物理 Wacom/Present 尚未测。
+- 证据 artifacts/v2/native-slint/hsv-picker-proof-20270102-0707/；workspace149、panel4 pass、default/native-window strict、standard 2273 pass / 1 skip / 8 todo，native build audit/diff check 通过，无新增第三方依赖。后续推进真正可操作的原生文件选择、其他工具、完整 Color/Layers 独立面板和 Dock。

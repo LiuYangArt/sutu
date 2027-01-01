@@ -1,6 +1,7 @@
 import { SutuTheme } from "theme.slint";
 import { SutuButton, ButtonVariant } from "button.slint";
 import { SliderField } from "slider-field.slint";
+import { SutuColorPopover } from "hsv-picker.slint";
 
 export struct RoundBrushView {
     spacing:int, flow:int, opacity:int, hardness:int,
@@ -56,7 +57,7 @@ export component RoundBrushControls inherits Rectangle {
         identity:root.identity+"/erase";enabled:root.enabled;
         activated=>{root.edit("transparent-erase",root.state.transparent-erase?0:1);}
     }
-    Rectangle {x:root.width - 32px;y:6px;width:24px;height:20px;border-radius:SutuTheme.small-radius;background:Colors.rgb(root.state.red,root.state.green,root.state.blue);}
+    SutuColorPopover {x:root.width - 32px;y:6px;width:24px;height:20px;rgb:root.state.red*65536 + root.state.green*256 + root.state.blue;identity:root.identity+"/color";enabled:root.enabled;committed(v)=>{root.edit("rgb",v);}}
     RoundSliderRow {x:6px;y:32px;width:root.width - 12px;height:30px;label:"Flow";value:root.state.flow;identity:root.identity+"/flow";enabled:root.enabled;pressure-available:true;pressure-enabled:root.state.pressure-flow;committed(v)=>{root.edit("flow",v);}pressure-toggled(v)=>{root.edit("pressure-flow",v?1:0);}}
     RoundSliderRow {x:6px;y:64px;width:root.width - 12px;height:30px;label:"Opacity";value:root.state.opacity;identity:root.identity+"/opacity";enabled:root.enabled;pressure-available:true;pressure-enabled:root.state.pressure-opacity;committed(v)=>{root.edit("opacity",v);}pressure-toggled(v)=>{root.edit("pressure-opacity",v?1:0);}}
     RoundSliderRow {x:6px;y:96px;width:root.width - 12px;height:30px;label:"Hardness";value:root.state.hardness;identity:root.identity+"/hardness";enabled:root.enabled&&!root.state.static-tip;committed(v)=>{root.edit("hardness",v);}}

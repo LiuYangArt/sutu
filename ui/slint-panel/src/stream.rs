@@ -235,6 +235,9 @@ pub(crate) fn round_action(state: &HostState, kind: &str, value: i32) -> Option<
                 percent: value as u8,
             }
         }
+        "rgb" if (0..=0xffffff).contains(&value) => RoundBrushEdit::Color {
+            rgb: [(value >> 16) as u8, (value >> 8) as u8, value as u8],
+        },
         "red" | "green" | "blue" if (0..=255).contains(&value) => {
             let mut rgb = current.rgb;
             rgb[match kind {
@@ -522,7 +525,15 @@ fn round_probe_step(panel: &Panel, step: i32) -> bool {
         7 if v.pressure_size => super::tap(w, 105., 725.),
         8 if v.pressure_flow => super::tap(w, 105., 757.),
         9 if !v.pressure_opacity => super::tap(w, 215., 856.),
-        10 if v.buildup => super::enter_value(w, 200., 892., "180"),
+        10 if v.buildup && [v.red, v.green, v.blue] == [0, 0, 0] => {
+            // Actual shared HSV swatch picker: red hue, S=1, V=180/255.
+            // One RGB command replaces the former Red slider edit.
+            super::tap(w, 266., 694.);
+            super::drag_value(w, 150., 523.1765, 245.);
+            let text: slint::SharedString = slint::platform::Key::Escape.into();
+            w.dispatch_event(slint::platform::WindowEvent::KeyPressed { text: text.clone() });
+            w.dispatch_event(slint::platform::WindowEvent::KeyReleased { text });
+        }
         11 if v.red == 180 => super::enter_value(w, 200., 924., "60"),
         12 if v.green == 60 => super::enter_value(w, 200., 956., "30"),
         13 if v.blue == 30 && v.smoothing_available => super::tap(w, 200., 989.),
@@ -636,7 +647,7 @@ pub fn run_stream_probe(layer_probe: bool) -> Result<()> {
         );
     }
     if panel.get_has_round() {
-        eprintln!("PASS Class A actual Slint slider and pressure/color controls including basic smoothing and transparent erase toggle; static_tip={}",panel.get_round_brush().static_tip);
+        eprintln!("PASS Class A actual Slint slider, pressure, HSV swatch and RGB controls including basic smoothing and transparent erase toggle; static_tip={}",panel.get_round_brush().static_tip);
     }
     panel.hide()?;
     eprintln!("PASS live Slint peer: async state/reply, actual controls, layer_probe={layer_probe}, final rev{final_revision} undo{final_revision}, no visible window");

@@ -193,3 +193,130 @@ fn coalesced_inbox_keeps_reply_order_and_only_one_scheduled_wake() {
         .is_err());
     assert_eq!(inbox.take().len(), 16);
 }
+
+#[test]
+fn actual_foreground_color_popover_emits_one_versioned_rgb_edit() {
+    use slint::platform::PointerEventButton;
+    use sutu_native_protocol::RoundBrushState;
+    slint::platform::set_platform(Box::new(crate::Offscreen)).unwrap();
+    let panel = Panel::new().unwrap();
+    panel.window().set_size(slint::PhysicalSize::new(300, 1056));
+    panel.show().unwrap();
+    let model = Arc::new(Mutex::new(Client::default()));
+    let (tx, rx) = mpsc::sync_channel(1);
+    setup(&panel, model.clone(), tx);
+    let mut initial = state(0);
+    initial.config_revision = 7;
+    initial.round_brush = Some(RoundBrushState {
+        spacing_percent: 10,
+        flow_percent: 100,
+        opacity_percent: 100,
+        hardness_percent: 100,
+        rgb: [255, 0, 0],
+        pressure_size: true,
+        pressure_flow: false,
+        pressure_opacity: false,
+        buildup: false,
+        transparent_erase: false,
+        smoothing_basic: false,
+        smoothing_available: true,
+        static_tip: false,
+    });
+    model
+        .lock()
+        .unwrap()
+        .apply(
+            &panel,
+            PanelUpdate::State {
+                state: initial,
+                accepting_commands: true,
+            },
+        )
+        .unwrap();
+    let w = panel.window();
+    crate::tap(w, 266., 694.);
+    let p = slint::LogicalPosition::new(260., 559.);
+    w.dispatch_event(slint::platform::WindowEvent::PointerMoved { position: p });
+    w.dispatch_event(slint::platform::WindowEvent::PointerPressed {
+        position: p,
+        button: PointerEventButton::Left,
+    });
+    assert!(rx.try_recv().is_err());
+    w.dispatch_event(slint::platform::WindowEvent::PointerReleased {
+        position: p,
+        button: PointerEventButton::Left,
+    });
+    let request = rx
+        .try_recv()
+        .expect("actual color picker must send RGB once on release");
+    assert_eq!(
+        request.action,
+        PanelAction::EditRoundBrush {
+            expected_config_revision: 7,
+            edit: RoundBrushEdit::Color { rgb: [0, 255, 255] }
+        }
+    );
+    assert!(rx.try_recv().is_err());
+    assert!(panel.get_command_pending());
+    panel.hide().unwrap();
+}
+
+#[test]
+fn achromatic_foreground_remembers_hue_across_popover_reopen() {
+    use sutu_native_protocol::RoundBrushState;
+    slint::platform::set_platform(Box::new(crate::Offscreen)).unwrap();
+    let panel = Panel::new().unwrap();
+    panel.window().set_size(slint::PhysicalSize::new(300, 1056));
+    panel.show().unwrap();
+    let model = Arc::new(Mutex::new(Client::default()));
+    let (tx, rx) = mpsc::sync_channel(1);
+    setup(&panel, model.clone(), tx);
+    let mut initial = state(0);
+    initial.round_brush = Some(RoundBrushState {
+        spacing_percent: 10,
+        flow_percent: 100,
+        opacity_percent: 100,
+        hardness_percent: 100,
+        rgb: [255; 3],
+        pressure_size: true,
+        pressure_flow: false,
+        pressure_opacity: false,
+        buildup: false,
+        transparent_erase: false,
+        smoothing_basic: false,
+        smoothing_available: true,
+        static_tip: false,
+    });
+    model
+        .lock()
+        .unwrap()
+        .apply(
+            &panel,
+            PanelUpdate::State {
+                state: initial,
+                accepting_commands: true,
+            },
+        )
+        .unwrap();
+    let w = panel.window();
+    crate::tap(w, 266., 694.);
+    crate::tap(w, 260., 588.); // hue 240 in a white color
+    assert!(rx.try_recv().is_err());
+    let text: slint::SharedString = slint::platform::Key::Escape.into();
+    w.dispatch_event(slint::platform::WindowEvent::KeyPressed { text: text.clone() });
+    w.dispatch_event(slint::platform::WindowEvent::KeyReleased { text });
+    crate::tap(w, 266., 694.);
+    crate::drag_value(w, 150., 472., 245.); // S=1, V=1
+    let request = rx
+        .try_recv()
+        .expect("reopened picker should still contain blue hue");
+    assert_eq!(
+        request.action,
+        PanelAction::EditRoundBrush {
+            expected_config_revision: 0,
+            edit: RoundBrushEdit::Color { rgb: [0, 0, 255] }
+        }
+    );
+    assert!(rx.try_recv().is_err());
+    panel.hide().unwrap();
+}
