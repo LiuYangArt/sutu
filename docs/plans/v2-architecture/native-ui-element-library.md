@@ -105,3 +105,12 @@
 
 - 原版 `src/components/LayerPanel/LayerPanelItem.tsx` 与 `LayerPanel/index.tsx` 的 Ctrl/Cmd+primary 有两个不可合并的行为：**缩略图命中、且无 Shift/Alt** 从对应 LayerId 的 alpha 载入画布选区（停止 row action）；**行正文命中** 为图层多选 toggle。普通选择不写像素历史，Shift 范围按完整显示顺序与稳定 anchor LayerId，不按持久化数组或当前 fetched page。当前 native LayerPanel 仅提供普通行选择/单层属性编辑；未完成多选/alpha-selection 不允许 modifier click 退化成普通单选，也不显示尚未可用的 thumbnail alpha action。
 - 两页及层序变化夹具：Ctrl/Cmd+正文只作用于该行；Ctrl/Cmd+缩略图只投递该 LayerId 的 alpha-selection intent；Shift 跨页以完整显示顺序稳定 anchor 解析。按下后回收/换页/重排/lease 变化或 doc/view revision 改变时取消旧输入，不能作用于新占位者；held stroke 不因 UI 选择/页重连而重定向。共享 Button/Slider 与 thumbnail 展示，但域 action 分开。
+
+## Draft 05 · 2027-01-01 19:29 用户图稿反馈（新 UI 合同）
+
+- 主题颜色本来可调，青色只是图稿示例，不把具体色值当产品硬约束。采用中性实心背景层级，删除纯装饰描边（普通按钮/数字框/面板/下拉/列表都优先底色区分）。仅保留有语义的轮廓，例如键盘焦点、渐变 marker 的明暗可读性、画布 gizmo/选区、直方图坐标网格。主按钮、选中 toggle 用主题 accent，danger 用 danger token；文字颜色随对比度调整。
+- 圆角按包含关系计算同心：R_inner = max(0, R_outer - inset)。Draft 示例外壳16 logical px，6px内边距，对应子控件10px，子控件再内嵌4px则6px。不是所有元素一律同 radius；对紧贴外角的元素按实际边距算，DPI统一由逻辑坐标转换。
+- 文本/数字框不显示浏览器原生上下 spinner（键盘数字编辑和明确快捷键仍可用）；Select popup 的当前已选项不另铺色，只有当前 hover（键盘焦点等价）一项高亮，触发器显示已选值，关闭后恢复。不同于有持久选中语义的图层或 toggle。
+- SliderField 统一成 Blender 式整条实心进度填充 + 居中数值/单位，取消独立右侧数值框和细轨圆形 knob。单击进入数字编辑、不改数值；按下移动超过小阈值（示例4 logical px）进入相对拖拽，冻结起点数值/映射，实时 preview 不写业务，松开唯一 commit；边界 clamp，Escape/失焦捕获取消、禁用、值/identity/lease变化撤销旧 draft；Enter或完成编辑失焦提交，Escape恢复值。普通线性/原尺寸非线性映射保持，右键 brush-size HUD仍按激活值所在位置对齐初始 cursor，见 #250。
+- GradientRamp 参照用户画稿与 Photoshop：上轨 opacity marker 黑=100% 不透明度、白=0%，中间值按反向灰度；下轨 marker 为实际颜色。marker尖端朝向渐变条，透明预览显示棋盘；中点圆形小标记与 stop 区别清楚。上/下空白轨**单击**添加对应 stop（从现有梯度取样起点）；拖动 marker 横向移动，越过**整个渐变设置 UI block**外边界即删除并终止该拖拽，不在迟到 up 重新新增。沿原 gradient store 保证每轨至少两个 stop，满足数量时端点也可删，位置排序按 stable ID；中点只修改插值，不当 stop 删除。仅高亮当前选中的 stop/中点，另轨数值行禁用；用户可切换激活轨。保持生产现有 gradient 插值/色彩空间与原 curve 数学，HTML只是可交互视觉原型。
+- Draft05 HTML 实际隐藏 Edge 浏览器验证12个 Blender slider 的单击编辑、相对拖拽 release commit、Escape、spinner消失、Select仅hover、opacity黑/白、上下轨单击新增/越出 block删除、原 curve reference hash 保持及 400px 手机宽度无横溢。截图与脚本证据 artifacts/v2/native-slint/ui-catalog/draft05/。原生实际 Slint Button/SliderField 将按此合同更新；Gradient/Select尚待真实迁移，不把HTML当产品完成。
