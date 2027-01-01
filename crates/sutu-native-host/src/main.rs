@@ -6,6 +6,41 @@ mod gpu_host_probe;
 mod gpu_recovery_worker_probe;
 mod panel_probe;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(all(windows, feature = "gpu-psd-copy"))]
+    if std::env::args().nth(1).as_deref() == Some("--native-launch") {
+        use sutu_native_host::windows_capture::NativeInputBackend;
+        let mut args = std::env::args_os().skip(2);
+        let mut panel = None;
+        let mut input = None;
+        let mut dev_mode = false;
+        while let Some(flag) = args.next() {
+            match flag.to_str() {
+                Some("--panel") if panel.is_none() => {
+                    panel = Some(std::path::PathBuf::from(
+                        args.next().ok_or("expected panel executable")?,
+                    ));
+                }
+                Some("--dev-mode") if !dev_mode => dev_mode = true,
+                Some("--input-backend") if input.is_none() => {
+                    input = Some(match args.next().as_deref().and_then(|arg| arg.to_str()) {
+                        Some("pointer") => NativeInputBackend::Pointer,
+                        Some("wintab") => NativeInputBackend::WinTab,
+                        _ => return Err("expected --input-backend pointer or wintab".into()),
+                    });
+                }
+                _ => return Err("unknown or duplicate native-launch option".into()),
+            }
+        }
+        let panel = match panel {
+            Some(path) => std::fs::canonicalize(path)?,
+            None => std::env::current_exe()?.with_file_name("sutu-native-panel.exe"),
+        };
+        return sutu_native_host::windows_capture::run_native_launch(
+            panel,
+            dev_mode,
+            input.unwrap_or_default(),
+        );
+    }
     #[cfg(all(windows, feature = "gpu-ora-import"))]
     if std::env::args().nth(1).as_deref() == Some("--hidden-native-ora-probe") {
         let mut args = std::env::args_os().skip(2);

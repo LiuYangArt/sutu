@@ -1,0 +1,447 @@
+//! Startup-only native chooser. No document, GPU or tablet context is
+//! alive while the shell dialogs are open. The selected path is not written
+//! until the existing single-owner file transaction explicitly accepts Save.
+use super::{lifetime::run, startup::StartupSource, NativePaintMode, PanelLaunch, PathBuf, Result};
+use crate::windows_capture::{NativeBrushMode, NativeInputBackend};
+use std::{
+    ffi::OsString,
+    os::windows::ffi::OsStringExt,
+    path::Path,
+    time::{SystemTime, UNIX_EPOCH},
+};
+use windows::{
+    core::{w, PCWSTR, PWSTR},
+    Win32::{
+        Foundation::HWND,
+        UI::{Controls::Dialogs::*, WindowsAndMessaging::*},
+    },
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Intent {
+    Open,
+    NewPsd,
+    SaveAsPsd,
+}
+
+enum Choice {
+    New,
+    Open,
+}
+struct Plan {
+    source: Option<StartupSource>,
+    target: Option<PathBuf>,
+}
+
+fn is_extension(path: &Path, extension: &str) -> bool {
+    path.extension()
+        .and_then(|x| x.to_str())
+        .is_some_and(|x| x.eq_ignore_ascii_case(extension))
+}
+
+fn validate_source(path: &Path) -> Result<()> {
+    if !path.is_absolute() || !path.is_file() {
+        return Err("Select an existing absolute source file".into());
+    }
+    Ok(())
+}
+fn validate_new_psd(path: &Path) -> Result<()> {
+    if !path.is_absolute() || !is_extension(path, "psd") || !path.parent().is_some_and(Path::is_dir)
+    {
+        return Err("Select a new PSD file in an existing folder".into());
+    }
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => Err("The target already exists; select a different new PSD".into()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.into()),
+    }
+}
+
+fn choose_plan(
+    choice: Choice,
+    mut pick: impl FnMut(Intent) -> Result<Option<PathBuf>>,
+) -> Result<Option<Plan>> {
+    let source = match choice {
+        Choice::New => {
+            let Some(target) = pick(Intent::NewPsd)? else {
+                return Ok(None);
+            };
+            validate_new_psd(&target)?;
+            return Ok(Some(Plan {
+                source: None,
+                target: Some(target),
+            }));
+        }
+        Choice::Open => {
+            let Some(source) = pick(Intent::Open)? else {
+                return Ok(None);
+            };
+            validate_source(&source)?;
+            source
+        }
+    };
+    if is_extension(&source, "psd") {
+        let Some(target) = pick(Intent::SaveAsPsd)? else {
+            return Ok(None);
+        };
+        // Existing source, including links/aliases, cannot be a new target.
+        validate_new_psd(&target)?;
+        return Ok(Some(Plan {
+            source: Some(StartupSource::Psd(source)),
+            target: Some(target),
+        }));
+    }
+    #[cfg(feature = "gpu-ora-import")]
+    if is_extension(&source, "ora") {
+        return Ok(Some(Plan {
+            source: Some(StartupSource::Ora(source)),
+            target: None,
+        }));
+    }
+    if is_extension(&source, "sqlite") || is_extension(&source, "sutr") {
+        return Ok(Some(Plan {
+            source: Some(StartupSource::Recovery(source)),
+            target: None,
+        }));
+    }
+    Err("Unsupported source extension; only the enabled strict native readers are available".into())
+}
+
+fn open_filter() -> Vec<u16> {
+    #[cfg(feature = "gpu-ora-import")]
+    let filter = "Supported documents (*.psd;*.ora;*.sqlite;*.sutr)\0*.psd;*.ora;*.sqlite;*.sutr\0PSD (*.psd)\0*.psd\0OpenRaster (*.ora)\0*.ora\0Sutu native recovery (*.sqlite;*.sutr)\0*.sqlite;*.sutr\0\0";
+    #[cfg(not(feature = "gpu-ora-import"))]
+    let filter = "Supported documents (*.psd;*.sqlite;*.sutr)\0*.psd;*.sqlite;*.sutr\0PSD (*.psd)\0*.psd\0Sutu native recovery (*.sqlite;*.sutr)\0*.sqlite;*.sutr\0\0";
+    filter.encode_utf16().collect()
+}
+fn decode_dialog(accepted: bool, extended_error: u32, buffer: &[u16]) -> Result<Option<PathBuf>> {
+    if !accepted {
+        return if extended_error == 0 {
+            Ok(None)
+        } else {
+            Err(format!("Native file dialog failed (0x{extended_error:08x})").into())
+        };
+    }
+    let end = buffer
+        .iter()
+        .position(|c| *c == 0)
+        .ok_or("Unterminated file dialog path")?;
+    if end == 0 {
+        return Err("Empty file dialog path".into());
+    }
+    Ok(Some(PathBuf::from(OsString::from_wide(&buffer[..end]))))
+}
+
+fn pick_file(intent: Intent) -> Result<Option<PathBuf>> {
+    let open = intent == Intent::Open;
+    let filter = if open {
+        open_filter()
+    } else {
+        "Photoshop 8-bit document (*.psd)\0*.psd\0\0"
+            .encode_utf16()
+            .collect()
+    };
+    let mut file = vec![0u16; 32768];
+    let title = match intent {
+        Intent::Open => w!("Open a supported document (source retained)"),
+        Intent::NewPsd => w!("Choose a new PSD target; no file is saved yet"),
+        Intent::SaveAsPsd => w!("Choose a different new PSD target; original is protected"),
+    };
+    let mut info = OPENFILENAMEW {
+        lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
+        lpstrFilter: PCWSTR(filter.as_ptr()),
+        nFilterIndex: 1,
+        lpstrFile: PWSTR(file.as_mut_ptr()),
+        nMaxFile: file.len() as u32,
+        lpstrTitle: title,
+        lpstrDefExt: if open { PCWSTR::null() } else { w!("psd") },
+        Flags: OFN_EXPLORER
+            | OFN_NOCHANGEDIR
+            | OFN_DONTADDTORECENT
+            | OFN_HIDEREADONLY
+            | OFN_PATHMUSTEXIST
+            | if open {
+                OFN_FILEMUSTEXIST
+            } else {
+                OFN_NOTESTFILECREATE
+            },
+        ..Default::default()
+    };
+    // All pointers borrow live fixed-size buffers. No hook or user data, no
+    // multiselect. The final no-clobber checks are in the existing file owner.
+    let accepted = unsafe {
+        if open {
+            GetOpenFileNameW(&mut info)
+        } else {
+            GetSaveFileNameW(&mut info)
+        }
+    }
+    .as_bool();
+    let error = if accepted {
+        0
+    } else {
+        unsafe { CommDlgExtendedError() }.0
+    };
+    decode_dialog(accepted, error, &file)
+}
+
+fn recovery_path(root: &Path, stamp: u128, pid: u32) -> Result<PathBuf> {
+    if !root.is_absolute() || !root.is_dir() {
+        return Err("Expected an existing absolute LocalAppData folder".into());
+    }
+    let folder = root.join("SutuNative").join("Recovery");
+    std::fs::create_dir_all(&folder)?;
+    for sequence in 0..100u8 {
+        let target = folder.join(format!("session-{stamp}-{pid}-{sequence}.sqlite"));
+        match sutu_native_storage::recovery::RecoveryWriter::validate_new_path(&target) {
+            Ok(()) => return Ok(target),
+            Err(sutu_native_storage::recovery::RecoveryError::Conflict) => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Err("Could not select a fresh internal recovery path".into())
+}
+
+/// Explicit GUI launch; the diagnostic CLI remains unchanged. Cancel before
+/// startup returns without creating any recovery file or acquiring a tablet.
+pub fn run_native_launch(panel: PathBuf, dev_mode: bool, input: NativeInputBackend) -> Result<()> {
+    if !panel.is_file() {
+        return Err("Build the native Slint panel and provide its executable".into());
+    }
+    super::lifetime::ensure_per_monitor_dpi()?;
+    let choice = unsafe {
+        MessageBoxW(
+            HWND(0),
+            w!("Yes: New 1024 × 768 PSD (8-bit)\nNo: Open existing document\nCancel: Exit\n\nSource documents are retained. PSD Save As only writes a new file."),
+            w!("Sutu Native · New or Open"),
+            MB_YESNOCANCEL | MB_ICONQUESTION,
+        )
+    };
+    let choice = match choice {
+        IDYES => Choice::New,
+        IDNO => Choice::Open,
+        IDCANCEL => return Ok(()),
+        _ => return Err("Native launch choice failed".into()),
+    };
+    let plan = match choose_plan(choice, pick_file) {
+        Ok(value) => value,
+        Err(error) => {
+            let message: Vec<u16> = error.to_string().encode_utf16().chain([0]).collect();
+            unsafe {
+                MessageBoxW(
+                    HWND(0),
+                    PCWSTR(message.as_ptr()),
+                    w!("Sutu Native · Cannot open"),
+                    MB_OK | MB_ICONERROR,
+                );
+            }
+            return Err(error);
+        }
+    };
+    let Some(plan) = plan else {
+        return Ok(());
+    };
+    let appdata = std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA is unavailable")?;
+    let path = recovery_path(
+        Path::new(&appdata),
+        SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos(),
+        std::process::id(),
+    )?;
+    println!("Internal recovery: {}", path.display());
+    // No additional GPU/readback path: use the same verified source/target
+    // and independent durable recovery owner as the diagnostic entrypoints.
+    run(
+        path,
+        false,
+        Some(PanelLaunch {
+            path: panel,
+            dev_mode,
+            probe: false,
+            layer_probe: false,
+        }),
+        None,
+        plan.source,
+        plan.target,
+        NativePaintMode {
+            input,
+            brush: NativeBrushMode::Round,
+        },
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::VecDeque;
+
+    struct Scratch(PathBuf);
+    impl Scratch {
+        fn new() -> Self {
+            let path = std::env::temp_dir().join(format!(
+                "sutu-launch-plan-{}-{}",
+                std::process::id(),
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+            std::fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+    }
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            // Unique test-owned path, never a user-supplied directory.
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    #[test]
+    fn new_open_cancel_invalid_and_protected_target() {
+        let scratch = Scratch::new();
+        let source = scratch.0.join("原稿.PSD");
+        let target = scratch.0.join("副本.psd");
+        std::fs::write(&source, b"original").unwrap();
+        assert!(choose_plan(Choice::New, |_| Ok(None)).unwrap().is_none());
+        assert!(choose_plan(Choice::Open, |_| Ok(None)).unwrap().is_none());
+        assert!(choose_plan(Choice::New, |_| Ok(Some(source.clone()))).is_err());
+        assert!(choose_plan(Choice::New, |_| Ok(Some(PathBuf::from("relative.psd")))).is_err());
+        assert!(choose_plan(Choice::New, |_| Ok(Some(scratch.0.join("wrong.png")))).is_err());
+        let new = choose_plan(Choice::New, |intent| {
+            assert_eq!(intent, Intent::NewPsd);
+            Ok(Some(target.clone()))
+        })
+        .unwrap()
+        .unwrap();
+        assert!(new.source.is_none());
+        assert_eq!(new.target.as_ref(), Some(&target));
+        let mut cancelled = VecDeque::from([Some(source.clone()), None]);
+        assert!(
+            choose_plan(Choice::Open, |_| Ok(cancelled.pop_front().unwrap()))
+                .unwrap()
+                .is_none()
+        );
+        let mut collision = VecDeque::from([Some(source.clone()), Some(source.clone())]);
+        assert!(choose_plan(Choice::Open, |_| Ok(collision.pop_front().unwrap())).is_err());
+        let mut steps = VecDeque::from([
+            (Intent::Open, Some(source.clone())),
+            (Intent::SaveAsPsd, Some(target.clone())),
+        ]);
+        let open = choose_plan(Choice::Open, |intent| {
+            let (expected, path) = steps.pop_front().unwrap();
+            assert_eq!(intent, expected);
+            Ok(path)
+        })
+        .unwrap()
+        .unwrap();
+        assert!(matches!(open.source, Some(StartupSource::Psd(p)) if p == source));
+        assert_eq!(open.target, Some(target.clone()));
+        assert!(!target.exists());
+        assert_eq!(std::fs::read(&source).unwrap(), b"original");
+        let recovery = scratch.0.join("saved.sutr");
+        std::fs::write(&recovery, b"source").unwrap();
+        let plan = choose_plan(Choice::Open, |intent| {
+            assert_eq!(intent, Intent::Open);
+            Ok(Some(recovery.clone()))
+        })
+        .unwrap()
+        .unwrap();
+        assert!(matches!(plan.source, Some(StartupSource::Recovery(p)) if p == recovery));
+        assert!(plan.target.is_none());
+        let unknown = scratch.0.join("old.sutu");
+        std::fs::write(&unknown, b"unknown").unwrap();
+        assert!(choose_plan(Choice::Open, |_| Ok(Some(unknown.clone()))).is_err());
+    }
+    #[test]
+    fn utf16_dialog_results_distinguish_cancel_from_failure() {
+        assert!(decode_dialog(false, 0, &[]).unwrap().is_none());
+        assert!(decode_dialog(false, 1, &[]).is_err());
+        assert!(decode_dialog(true, 0, &[0]).is_err());
+        assert!(decode_dialog(true, 0, &[65]).is_err());
+        let value = "C:\\画\\新.psd";
+        let buffer: Vec<_> = value.encode_utf16().chain([0, 0]).collect();
+        assert_eq!(
+            decode_dialog(true, 0, &buffer).unwrap(),
+            Some(PathBuf::from(value))
+        );
+        assert!(open_filter().ends_with(&[0, 0]));
+    }
+    #[cfg(feature = "gpu-ora-import")]
+    #[test]
+    fn ora_is_an_unsaved_independent_source_without_a_psd_target() {
+        let scratch = Scratch::new();
+        let source = scratch.0.join("open.ora");
+        std::fs::write(&source, b"fixture").unwrap();
+        let plan = choose_plan(Choice::Open, |intent| {
+            assert_eq!(intent, Intent::Open);
+            Ok(Some(source.clone()))
+        })
+        .unwrap()
+        .unwrap();
+        assert!(matches!(plan.source, Some(StartupSource::Ora(p)) if p == source));
+        assert!(plan.target.is_none());
+        assert_eq!(std::fs::read(source).unwrap(), b"fixture");
+    }
+
+    // Explicit real GPU diagnostic, with the startup plan and hidden HWND.
+    #[test]
+    #[ignore = "requires a native GPU and hidden HWND"]
+    fn gpu_new_psd_from_picker_plan() {
+        let scratch = Scratch::new();
+        let target = scratch.0.join("new.psd");
+        let plan = choose_plan(Choice::New, |intent| {
+            assert_eq!(intent, Intent::NewPsd);
+            Ok(Some(target.clone()))
+        })
+        .unwrap()
+        .unwrap();
+        assert!(!target.exists());
+        let recovery = recovery_path(&scratch.0, 42, 23).unwrap();
+        run(
+            recovery.clone(),
+            true,
+            None,
+            None,
+            plan.source,
+            plan.target,
+            NativePaintMode {
+                input: NativeInputBackend::Pointer,
+                brush: NativeBrushMode::Round,
+            },
+        )
+        .unwrap();
+        let psd = sutu_native_storage::open_native_raster_psd(
+            &target,
+            32 * 1024 * 1024,
+            32 * 1024 * 1024,
+        )
+        .unwrap();
+        assert_eq!(psd.dpi, 72);
+        assert_eq!(psd.layers.len(), 1);
+        assert!(psd.layers[0].rgba8.iter().any(|&b| b != 0));
+        let image = sutu_native_storage::recovery::read_recovery(
+            &recovery,
+            sutu_native_storage::recovery::RecoveryBudget::default(),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(image.head.revision, 2);
+        assert!(!image.tiles.is_empty());
+    }
+    #[test]
+    fn recovery_path_skips_existing_file_and_sidecar_without_writing_target() {
+        let scratch = Scratch::new();
+        let first = recovery_path(&scratch.0, 17, 23).unwrap();
+        assert!(!first.exists());
+        std::fs::write(&first, b"original").unwrap();
+        let second = recovery_path(&scratch.0, 17, 23).unwrap();
+        let mut sidecar = second.as_os_str().to_os_string();
+        sidecar.push("-wal");
+        std::fs::write(&sidecar, b"sidecar").unwrap();
+        let third = recovery_path(&scratch.0, 17, 23).unwrap();
+        assert_ne!(first, second);
+        assert_ne!(second, third);
+        assert!(!third.exists());
+        assert_eq!(std::fs::read(&first).unwrap(), b"original");
+        assert_eq!(std::fs::read(&sidecar).unwrap(), b"sidecar");
+    }
+}

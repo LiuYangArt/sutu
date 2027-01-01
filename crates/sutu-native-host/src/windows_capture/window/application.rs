@@ -17,8 +17,12 @@ use windows::Win32::{
 };
 #[cfg(feature = "gpu-psd-copy")]
 mod import;
+#[cfg(feature = "gpu-psd-copy")]
+mod launch;
 #[cfg(feature = "gpu-legacy-sutu")]
 mod legacy_import;
+#[cfg(feature = "gpu-psd-copy")]
+pub use launch::run_native_launch;
 mod lifetime;
 #[cfg(feature = "gpu-ora-import")]
 mod ora_import;

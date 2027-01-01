@@ -35,8 +35,8 @@ use windows::{
         System::LibraryLoader::GetModuleHandleW,
         UI::{
             HiDpi::{
-                GetDpiForWindow, SetProcessDpiAwarenessContext,
-                DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+                AreDpiAwarenessContextsEqual, GetDpiForWindow, GetThreadDpiAwarenessContext,
+                SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
             },
             Input::{
                 KeyboardAndMouse::{
@@ -123,6 +123,23 @@ impl Context {
             self.set_input(false);
         }
     }
+}
+
+/// Establish the single physical-pixel DPI contract before any native window
+/// (including a file chooser) is created. An already-correct context is
+/// accepted, but a conflicting DPI context is not silently ignored.
+pub(super) fn ensure_per_monitor_dpi() -> Result<()> {
+    unsafe {
+        if !AreDpiAwarenessContextsEqual(
+            GetThreadDpiAwarenessContext(),
+            DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+        )
+        .as_bool()
+        {
+            SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)?;
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn placement(hwnd: HWND) -> Result<CanvasPlacement> {
@@ -451,8 +468,8 @@ pub(super) fn run(
         stopping: Cell::new(false),
         overflow: Arc::new(AtomicBool::new(false)),
     };
+    ensure_per_monitor_dpi()?;
     unsafe {
-        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)?;
         if backend == NativeInputBackend::Pointer {
             EnableMouseInPointer(true)?;
         }
