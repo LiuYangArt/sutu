@@ -35,6 +35,12 @@ pub struct GpuWorker {
 }
 impl GpuWorker {
     pub fn start() -> std::result::Result<Self, Box<dyn std::error::Error>> {
+        Self::start_with_wakeup(|| true)
+    }
+    /// The host supplies an event-loop wakeup; its callback performs no GPU or document work.
+    pub fn start_with_wakeup(
+        wakeup: impl Fn() -> bool + Send + 'static,
+    ) -> std::result::Result<Self, Box<dyn std::error::Error>> {
         let (tx, jobs) = mpsc::sync_channel(1);
         let (results, rx) = mpsc::sync_channel(1);
         let (init, ready) = mpsc::sync_channel(1);
@@ -59,7 +65,9 @@ impl GpuWorker {
                             let ticket = job.ticket();
                             let result = execute(&gpu, &job);
                             // A dead or stalled consumer must not silently lose a completion.
-                            if results.try_send(GpuCompletion { ticket, result }).is_err() {
+                            if results.try_send(GpuCompletion { ticket, result }).is_err()
+                                || !wakeup()
+                            {
                                 break;
                             }
                         }

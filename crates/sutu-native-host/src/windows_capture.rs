@@ -11,7 +11,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
     POINTER_INPUT_TYPE, PT_PEN, WM_POINTERDOWN, WM_POINTERUP, WM_POINTERUPDATE,
 };
 
+mod adapter;
+mod owner;
 mod window;
+pub use adapter::{AdapterError, AdapterStats, CaptureClock, PointerAdapter, PointerBatch};
+pub use owner::{PointerOwner, PointerOwnerError};
+#[cfg(feature = "gpu-runtime")]
+pub use window::run_hidden_gpu_wake_probe;
 pub use window::run_hidden_message_probe;
 
 const MAX_HISTORY: usize = 512;
@@ -25,6 +31,7 @@ pub enum CaptureError {
     EmptyHistory,
     HistoryOverflow,
     WrongPointer,
+    Clock,
 }
 
 /// Values copied from the OS while processing its message. Ticks are raw,
@@ -88,6 +95,21 @@ impl PointerHistory {
 
     /// Call immediately in WM_POINTERDOWN/UPDATE/UP, while the history is
     /// still valid. No fallback to the latest sample on a failed history read.
+    pub fn copy_batch(
+        &self,
+        message: u32,
+        wparam: usize,
+    ) -> Result<Option<PointerBatch>, CaptureError> {
+        let Some(points) = self.copy(message, wparam)? else {
+            return Ok(None);
+        };
+        let clock = CaptureClock::sample().map_err(|_| CaptureError::Clock)?;
+        Ok(Some(PointerBatch {
+            message,
+            clock,
+            points,
+        }))
+    }
     pub fn copy(&self, message: u32, wparam: usize) -> Result<Option<Vec<RawPen>>, CaptureError> {
         if self.owner != thread::current().id() {
             return Err(CaptureError::WrongThread);
@@ -115,7 +137,7 @@ impl PointerHistory {
         let mut items = vec![POINTER_PEN_INFO::default(); count as usize];
         unsafe { GetPointerPenInfoHistory(id, &mut count, Some(items.as_mut_ptr())) }
             .map_err(|e| CaptureError::Native(e.code().0))?;
-        if count == 0 || count as usize > items.len() {
+        if count == 0 || count as usize != items.len() {
             return Err(CaptureError::HistoryOverflow);
         }
         items.truncate(count as usize);

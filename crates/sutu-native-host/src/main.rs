@@ -3,6 +3,10 @@ mod gpu_host_probe;
 mod panel_probe;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(all(windows, feature = "gpu-runtime"))]
+    if std::env::args().nth(1).as_deref() == Some("--hidden-gpu-wake-probe") {
+        return sutu_native_host::windows_capture::run_hidden_gpu_wake_probe();
+    }
+    #[cfg(all(windows, feature = "gpu-runtime"))]
     if std::env::args().nth(1).as_deref() == Some("--gpu-host-probe") {
         return gpu_host_probe::run();
     }

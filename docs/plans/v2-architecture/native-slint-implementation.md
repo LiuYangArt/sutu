@@ -89,3 +89,9 @@
 ## 后续色彩功能边界
 
 色盘模型增强 [#255](https://github.com/LiuYangArt/sutu/issues/255) 为独立 P3，不影响默认 HSV 或工作色彩空间。颜料混合 [#256](https://github.com/LiuYangArt/sutu/issues/256) 在笔刷配方、GPU 混色 kernel 与 Class C 携色反馈处预留，保持图层合成/普通 RGBA16F 文档不变；[候选与接口设计](native-pigment-mixing.md)。
+
+## 第八轮 · Windows Ink 历史适配与事件唤醒
+
+- Window-owning `PointerHistory` 立即拷贝完整 `GetPointerPenInfoHistory`，数量不一致明确报错；先反转再完整记录去重，生成 `PointerBatch`（原始 screen/raw 坐标、设备/指针、flags、pressure mask、tilt/rotation、双时钟及 epoch）。`PointerAdapter` 在捕获后 consumer 将同一身份的最新原生 Down/Move/Up 转成 V3，原生 pressure 为 0–1024（见 [Microsoft POINTER_PEN_INFO](https://learn.microsoft.com/en-us/windows/win32/api/winuser/ns-winuser-pointer_pen_info)），0 合法；真实 contact 缺压力不伪造，Up/Hover 缺压力保留 None，实际橡皮擦/反笔暂拒绝而非画出普通笔。QPC sample 时间优先，dwTime fallback 用采集时刻的 tick/QPC 校准；经微秒同值单调修正计数，不声称 driver timestamp 或真实延迟。
+- 捕获错误、focus/DPI/capture change、队列溢出推进 epoch。`PointerOwner` 统一 fence `HostSession` 和适配器；旧 epoch、缺 Down/Up、取消、跨设备、时钟异常不连接中断笔画。Fence 后历史 UPDATE 中的旧 Down/Move 无法开启新笔，必须新 WM_POINTERDOWN。原生窗口 callback 仅拷贝并 try_send，不读文档/等待 GPU；owner 接收 GPU worker 的私有 PostMessageW 唤醒（无轮询）。探针使用 message-only HWND，超时 watchdog 保证退出，不打开可见窗口或注入 OS 笔事件。
+- RTX 5090 + 真实 Win32 `GetMessageW/DispatchMessageW/PostMessageW` 消息泵：`cargo run --offline --locked -p sutu-native-host --features gpu-runtime -- --hidden-gpu-wake-probe` 使用 8 个去重 raw-history fixture、两笔有序提交、2 个实际完成消息，GPU/CPU 540800 RGBA8 字节一致。Windows host 17 测试（12 unit/5 integration），新增 9 项覆盖历史、时钟、pressure、epoch、缺失边和溢出；默认 workspace 71 项通过。默认与 GPU host/worker strict Clippy 及审计通过，root lock 165，累计 target 3508.1 MiB。证据 `artifacts/v2/native-slint/native-wake-proof-20270101-062832`；测试源码已拆到独立文件。实际硬件 WM_POINTER/WinTab 采样、数位板 DPI/倾角、同窗、GPU surface/Present 仍未测；下一步 GPU 原生合成面与显式 swap chain 连接，不将 message-only probe 计作实际显示。

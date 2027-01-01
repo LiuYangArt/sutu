@@ -1,5 +1,6 @@
 //! Isolated hidden Win32 dispatch probe. No system input is injected.
-use super::{CaptureError, PointerHistory, RawPen};
+use super::{CaptureError, PointerBatch, PointerHistory};
+use std::cell::Cell;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     mpsc::{self, SyncSender},
@@ -10,26 +11,43 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const PROBE_MESSAGE: u32 = WM_APP + 1;
+const GPU_WAKE_MESSAGE: u32 = WM_APP + 2;
+#[cfg(feature = "gpu-runtime")]
+mod worker_probe;
+#[cfg(feature = "gpu-runtime")]
+pub use worker_probe::run_hidden_gpu_wake_probe;
 
 #[derive(Debug)]
 enum Event {
     Probe,
-    Pen(Vec<RawPen>),
-    Fence,
-    Fault(CaptureError),
+    GpuWake,
+    Timeout,
+    Pen { epoch: u64, batch: PointerBatch },
+    Fence(u64),
+    Fault { epoch: u64, error: CaptureError },
 }
 
 struct Context {
     capture: PointerHistory,
     tx: SyncSender<Event>,
     overflow: AtomicBool,
+    epoch: Cell<u64>,
 }
 
 impl Context {
+    fn advance_epoch(&self) -> u64 {
+        if let Some(next) = self.epoch.get().checked_add(1) {
+            self.epoch.set(next);
+        } else {
+            self.overflow.store(true, Ordering::Release);
+        }
+        self.epoch.get()
+    }
     fn deliver(&self, event: Event) {
         if self.tx.try_send(event).is_err() {
             // Never drop a packet silently; the consumer must fence this stream.
             self.overflow.store(true, Ordering::Release);
+            self.advance_epoch();
         }
     }
 }
@@ -49,15 +67,29 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
             WM_POINTERDOWN | WM_POINTERUPDATE | WM_POINTERUP => {
                 // This is before fetching another message, and never blocks
                 // for a document/GPU/UI operation.
-                match ctx.capture.copy(msg, w.0) {
-                    Ok(Some(points)) => ctx.deliver(Event::Pen(points)),
+                match ctx.capture.copy_batch(msg, w.0) {
+                    Ok(Some(batch)) => ctx.deliver(Event::Pen {
+                        epoch: ctx.epoch.get(),
+                        batch,
+                    }),
                     Ok(None) => {}
-                    Err(error) => ctx.deliver(Event::Fault(error)),
+                    Err(error) => {
+                        let epoch = ctx.advance_epoch();
+                        ctx.deliver(Event::Fault { epoch, error });
+                    }
                 }
                 return LRESULT(0);
             }
             WM_POINTERCAPTURECHANGED | WM_KILLFOCUS | WM_DPICHANGED => {
-                ctx.deliver(Event::Fence);
+                ctx.deliver(Event::Fence(ctx.advance_epoch()));
+            }
+            GPU_WAKE_MESSAGE => {
+                ctx.deliver(Event::GpuWake);
+                return LRESULT(0);
+            }
+            WM_TIMER => {
+                ctx.deliver(Event::Timeout);
+                return LRESULT(0);
             }
             PROBE_MESSAGE => {
                 ctx.deliver(Event::Probe);
@@ -88,6 +120,7 @@ pub fn run_hidden_message_probe() -> Result<(), String> {
         capture: PointerHistory::on_window_thread(),
         tx,
         overflow: AtomicBool::new(false),
+        epoch: Cell::new(0),
     };
     unsafe {
         let instance = GetModuleHandleW(None).map_err(|e| e.to_string())?;
@@ -146,11 +179,19 @@ pub fn run_hidden_message_probe() -> Result<(), String> {
     while let Ok(event) = rx.try_recv() {
         match event {
             Event::Probe => probes += 1,
-            Event::Pen(points) => {
-                return Err(format!("unexpected pen data: {} packets", points.len()))
+            Event::GpuWake | Event::Timeout => return Err("unexpected GPU/timer event".into()),
+            Event::Pen { epoch, batch } => {
+                return Err(format!(
+                    "unexpected pen data in epoch {epoch}: {} packets",
+                    batch.points.len()
+                ))
             }
-            Event::Fault(error) => return Err(format!("capture fault: {error:?}")),
-            Event::Fence => {}
+            Event::Fault { epoch, error } => {
+                return Err(format!("capture fault in epoch {epoch}: {error:?}"))
+            }
+            Event::Fence(epoch) => {
+                let _ = epoch;
+            }
         }
     }
     if ctx.overflow.load(Ordering::Acquire) || probes != 1 {
@@ -168,5 +209,22 @@ mod tests {
             .join()
             .unwrap()
             .unwrap();
+    }
+    #[test]
+    fn queue_overflow_advances_epoch_for_the_owner_to_fence() {
+        let (tx, rx) = mpsc::sync_channel(1);
+        let ctx = Context {
+            capture: PointerHistory::on_window_thread(),
+            tx,
+            overflow: AtomicBool::new(false),
+            epoch: Cell::new(0),
+        };
+        ctx.deliver(Event::Probe);
+        ctx.deliver(Event::Probe);
+        assert!(ctx.overflow.load(Ordering::Acquire));
+        assert_eq!(ctx.epoch.get(), 1);
+        assert!(matches!(rx.try_recv(), Ok(Event::Probe)));
+        ctx.deliver(Event::Fence(ctx.advance_epoch()));
+        assert!(matches!(rx.try_recv(), Ok(Event::Fence(2))));
     }
 }
