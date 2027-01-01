@@ -66,3 +66,27 @@
 - 建议轻量 DockLayout：描述左右停靠区、水平/垂直 split 比例、tab group + active tab、collapsed / floating / hidden；布局变更以 Move / Split / Group / Collapse / Float / Hide / Reset 等明确事件作用于单一状态模型。独立布局配置版本化、启动恢复和非法/缺失 panel ID 的默认回退，不写入绘画文档或 Undo 历史，不产生第二份面板业务状态。隐藏/重新挂载后当前文档、色值、图层选择与笔刷状态不丢失。
 - 第一版在主窗口同窗完成：标题栏拖动、目标边缘预览、上下组合或标签组合、分隔条调整、折叠、显示/隐藏、同窗悬浮、恢复默认布局。跨 OS 窗口与多显示器停靠以后单独验证，不为 Dock 引入其他 UI 框架。Slint 使用已有布局和 pointer 事件（[布局](https://docs.slint.dev/latest/docs/slint/guide/language/coding/positioning-and-layouts/)、[自定义控件](https://docs.slint.dev/latest/docs/slint/guide/development/custom-controls/)），不先做万能窗口管理器。
 - 仅改 UI 布局及带 layout version、DPI 的热区/视口；调整面板不得重建文档、清理 GPU 权威瓦片、阻塞笔采样或产生绘画历史。拖动从 Down 到 Up/Cancel 始终由 UI session 拥有；布局改变/面板关闭/失焦时 fence，仍按住的 pointer 不得穿透画布。原生验收包括组合/拆分/折叠/停靠、取消拖拽、保存恢复、小窗口和 DPI、绘画时布局变更、无额外笔画/画布像素不变。Dev Mode 展厅引用同一 PanelShell 与 Dock 组件。
+
+## 第六轮审阅：全工具 UI 查漏，画布 Gizmo 和专项控件（2027-01-01）
+
+用户要求补齐 Free Transform/Warp、笔触长按 Curve Mode 等，并检查其余遗漏。源码盘点覆盖 src/stores/tool/schema.ts 的 brush/eraser/fan-brush/dodge/burn/eyedropper/gradient/transform/move/select/lasso/texture-lasso/zoom，以及 CanvasSurface、Toolbar 子工具、各业务面板、设置、命令和库。不是所有功能都做成独立 UI 元素：把现有相同外观/交互归并；复杂绘画行为由宿主/领域算法拥有。下表是查漏后的原生展示/实现清单，不代表当前已实现。
+
+| 元素族 / 组合 | 源码依据 | 建议库边界 |
+|---|---|---|
+| TransformFrame / TransformHandle / PivotMarker | Canvas/TransformOverlay.tsx、transformHitTest.ts、Toolbar/TransformToolbar.tsx、freeTransform/useFreeTransformSessionController.ts | 蓝色边框 2px、8px 角/边柄、pivot、旋转命中及 cursor；X/Y/W/H/Angle、比例锁、局部 Undo/Redo、Apply/Cancel 用已有普通控件。移动/旋转/缩放/目标冻结、变换矩阵、GPU preview/commit 及局部历史独立于 UI |
+| WarpMeshGuide / TangentHandle | Canvas/TransformOverlay.tsx、transformMath.ts、warpSurface.ts、warpMesh.ts、warpRasterizer.ts | 曲面边界、1/3 与 2/3 网格、角点/切线线段、平滑/折点状态、warp 模式切换；复用 frame 与圆形 handle 外观，不造新曲面算法、不将 debug soft-field 作为正式控件 |
+| SplinePathOverlay / SplineAnchor / TangentLink / ToolActionBar | Canvas/StrokeSplineOverlay.tsx、strokeSplineOverlayUtils.ts、splineStroke/splineAnchorEditing.ts、LassoSplineAnchorContextMenu.tsx、useCanvasSplineSession.tsx、useCanvasLassoSplineSession.tsx | 笔触与 Lasso 共用 frame、节点（端点/turn/support）视觉、命中区别、切线柄、拖拽/节点菜单、闭合、圆/多边形转换、转笔触、提交/取消。调色 CurveGraph 的显示 token 可共享，但 natural spline 色彩曲线与几何 Bézier/笔触拟合数学各自保留。现版支持条件/节点删除约束不变 |
+| HoldProgress / ActiveToolSession（行为，不是通用动画） | splineStroke/holdDetector.ts、useLastStrokeHoldBridge.ts、useLastStrokeSplineSession.ts | 笔刷/橡皮静止 held 触发，当前桥接默认约 1000ms，使用物理抖动半径与冻结输入。长按触发后一段 pointer 必须终止原笔会话，再进入 spline session；不能有双重笔画、取消时误提交或同一 Down 穿透。若未来提示长按进度，提示为只读 HUD，不修改触发阈值 |
+| SelectionOutline / MaskPreview / FeatherField | Canvas/SelectionOverlay.tsx、SelectionContextMenu.tsx、SelectionFeatherDialog.tsx、Toolbar/SelectionToolbar.tsx、TextureLassoToolbar.tsx、stores/selection.ts | 蚂蚁线/可切换、填充预览、羽化对话框、选择形状、lasso 结果模式/纹理约束、布尔模式状态；像素遮罩和布尔算法不进 UI 库。Texture picker 复用 AssetGrid |
+| BrushCursor / EyedropperSampleRing / PanZoomHUD / TilingFrame | Canvas/canvasUi/CanvasSurface.tsx、Toolbar/EyedropperToolbar.tsx、ZoomToolOptions.tsx | 笔刷大小/椭圆角度与压力视觉、吸管环/取样尺寸、视口 zoom/canvas 导引。只读 HUD 透明命中，不抢笔输入；实际采样、色彩管理、渲染纹理不进 Slint |
+| AnchoredPopover / QuickPanel / AssetPicker | Canvas/BrushQuickPanel.tsx、ColorQuickPanel.tsx、BrushPanel/VirtualizedTipGrid.tsx、BrushLibrary、PatternLibrary、Toolbar/ToolTexturePicker.tsx、FanBrushTexturePicker.tsx、GradientToolbar.tsx | 统一弹出锚定、屏边翻转、关闭、输入归属、分组与 recent/favorite、已选缩略图网格/虚拟化、空/加载/失败。ColorQuickPanel 已直接使用 ColorPanel，原生亦同源；资产 ID 与导入工作由业务维护 |
+| ToolPropertyRow / SegmentedControl / PreviewSelect | Toolbar/BrushToolbar.tsx、FanBrushToolbar.tsx、ToneOptions.tsx、GradientToolbar.tsx、SelectionToolbar.tsx、TransformToolbar.tsx、EyedropperToolbar.tsx、ZoomToolOptions.tsx、BrushPanel/settings | brush/eraser/fan/tone/渐变/移动/变换/选区/套索/缩放属性组合使用共享数值框、Slider、压力开关、图标分段、预览下拉；不同 brush math/工具参数只是 schema，不复制控件。Brush 直尺模式同样为 option/toggle |
+| LinkedSizeFields / AnchorGrid / ResampleSelector | CanvasSizePanel/CanvasSizePanel.tsx、NewFilePanel/NewFilePanel.tsx、Toolbar/TransformToolbar.tsx | 宽高比锁/联动和单位、裁切/扩展与缩放模式，3×3 anchor 九宫格是专用元素；填充、resample、尺寸运算留文档层 |
+| SearchableList / KeyChordField / KeyboardConflictState | CommandPalette/index.tsx、SettingsPanel/ShortcutKeysSettings.tsx、commands/registry.ts | 搜索、键盘导航、快捷键展示/录入/冲突、确认/重置；共用菜单行和 Field，注册与平台标签继续统一；焦点/Cancel 不触发画布快捷键 |
+| AssetRow / ReorderHandle / ProgressState / DiagnosticPad | LayerPanelItem.tsx、LayerPanelPortals.tsx、HistoryPanel、BrushLibrary、PatternLibrary、QuickExportPanel、AppExitOverlay、SettingsPanel/RawTabletInputPad.tsx、DebugPanel | 图层/历史/资源列表拖动及可见/锁定状态；进度、忙态、错误/重试与确认退出防丢失；诊断 pad 与开发调试单独 Dev Mode，不纳入生产绘画路径 |
+
+- **Canvas Gizmo 层与普通 Slint 元素库并列。** 共享颜色/圆角/字号、固定屏幕 px 命中尺寸、焦点态，但操作柄、选区和光标实际由原生宿主 top overlay 画；不要让 Slint 直接消费笔点；实时变形是 GPU/文档会话而不是 UI 动画。各工具共享 CanvasGeometry revision/DPI、Down→Up/Cancel 单属捕获、鼠标/笔命中、模态键盘路由与独立工具局部历史；同一 held pointer 在切换工具/取消/窗口重连时不可开始新笔画。显示/命中一致、DPI/zoom/平移、Esc/Enter、拖拽超出、若当前文档/图层变化则过期会话拒绝，作为迁移门禁。
+- Artboard、AI、天空盒、Checkpoint 为之前的独立插件评估候选；保留已有公共控件和最小专业接口，不因为这次盘点而把潜在插件强行搬进核心 UI。旧版 Tauri 不改。
+- Draft 04 HTML 新增 09 画布 Gizmos（Transform、Warp、Spline、选区/吸管、快捷面板静态视觉与基础控件）和 13 专项控件（尺寸锚点/连锁输入、命令列表/快捷键录入示例）。视觉样例不重新实现变形、路径拟合或压感，相比 Draft 03 调色/压感真实 curve helper 不变。
+
+- Draft 04 headless 实测：13 分类、4 个 canvas 操作柄视觉样例、九宫格选择、快捷键录入/Esc、命令过滤/键盘选择与 400px 移动布局无横向溢出、无 page error；Draft 03 原内嵌曲线数学源码逐文本相同。截图 `artifacts/v2/native-slint/ui-catalog/gizmos-draft04.png`、`special-draft04.png`、`gizmos-mobile-draft04.png`。现版 `pnpm verify:standard` 2269 passed / 1 skipped / 8 todo，生产源码未改。
