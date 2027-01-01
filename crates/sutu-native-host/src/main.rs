@@ -1,4 +1,15 @@
+mod panel_probe;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if std::env::args().nth(1).as_deref() == Some("--panel-probe") {
+        let path = std::env::args_os()
+            .nth(2)
+            .ok_or("expected independent panel executable")?;
+        let replacement = std::env::args_os().nth(3).unwrap_or_else(|| path.clone());
+        return panel_probe::run(
+            std::path::Path::new(&path),
+            std::path::Path::new(&replacement),
+        );
+    }
     #[cfg(windows)]
     if std::env::args().nth(1).as_deref() == Some("--hidden-message-probe") {
         sutu_native_host::windows_capture::run_hidden_message_probe()
@@ -6,5 +17,5 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("native Win32 message dispatch: passed (no physical pen)");
         return Ok(());
     }
-    Err("Only --hidden-message-probe is supported in this native milestone".into())
+    Err("Use --hidden-message-probe or --panel-probe <panel executable>".into())
 }

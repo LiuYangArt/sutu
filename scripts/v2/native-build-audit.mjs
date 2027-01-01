@@ -14,7 +14,7 @@ if (relative(meta.target_directory) !== 'target') {
 }
 
 const names = new Set(meta.packages.map((p) => p.name));
-const required = ['sutu-input', 'sutu-core-formats', 'sutu-native-engine', 'sutu-native-storage', 'sutu-native-host'];
+const required = ['sutu-input', 'sutu-core-formats', 'sutu-native-engine', 'sutu-native-storage', 'sutu-native-host', 'sutu-native-protocol'];
 for (const name of required) {
   if (!names.has(name)) throw new Error('Missing native workspace member: ' + name);
 }
@@ -67,12 +67,30 @@ for (const pkg of meta.packages.filter((p) => p.name === 'sutu-input' || p.name.
   });
 }
 
+const panelInfo = {};
+if (process.argv.includes('--panel')) {
+  const panelRoot = path.join(root, 'ui/slint-panel');
+  const panelMeta = JSON.parse(execFileSync('cargo', ['metadata','--offline','--locked','--no-deps','--format-version','1'], { cwd: panelRoot, encoding: 'utf8' }));
+  if (relative(panelMeta.target_directory) !== 'target') throw new Error('Slint must use the shared target directory.');
+  const uiTree = run('cargo', ['tree','--offline','--locked','--manifest-path','ui/slint-panel/Cargo.toml','--edges','normal','--prefix','none']);
+  if (/^\s*(sutu-native-(?:engine|host|storage)|sutu-input|sutu-core-formats|tauri(?:-[\w-]+)?|webview2(?:-[\w-]+)?|wry) v/m.test(uiTree)) {
+    throw new Error('Slint UI has acquired a document engine or legacy runtime dependency.');
+  }
+  panelInfo.panelLockPackageCount = (readFileSync(path.join(panelRoot,'Cargo.lock'),'utf8').match(/^\[\[package\]\]/gm) ?? []).length;
+  panelInfo.panelHasEngineDependency = false;
+  panelInfo.panelTarget = relative(panelMeta.target_directory);
+  walk(path.join(panelRoot,'src'), p => {
+    if (p.endsWith('.rs') && readFileSync(p,'utf8').split(/\r?\n/).length > 800) throw new Error('Oversize panel file: ' + relative(p));
+  });
+}
+
 const target = meta.target_directory;
 const targetBytes = size(target);
 const budget = Number(process.env.SUTU_NATIVE_TARGET_WARN_MIB ?? '2048') * 1024 * 1024;
 if (targetBytes > budget) console.warn('Native target exceeds the current review threshold; inspect before adding dependencies.');
 const lock = readFileSync(path.join(root, 'Cargo.lock'), 'utf8');
 console.log(JSON.stringify({
+  ...panelInfo,
   workspace: required,
   lockPackageCount: (lock.match(/^\[\[package\]\]/gm) ?? []).length,
   targetMiB: Math.round(targetBytes / 1024 / 1024 * 10) / 10,

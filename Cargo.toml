@@ -1,8 +1,8 @@
 [workspace]
 resolver = "2"
-members = ["crates/sutu-input", "crates/sutu-core-formats", "crates/sutu-native-engine", "crates/sutu-native-storage", "crates/sutu-native-host"]
-default-members = ["crates/sutu-input", "crates/sutu-core-formats", "crates/sutu-native-engine", "crates/sutu-native-storage", "crates/sutu-native-host"]
-exclude = ["src-tauri", "crates/sutu-abr-wasm", "crates/sutu-formats-wasm", "tests/v2-preflight/slint-ui"]
+members = ["crates/sutu-input", "crates/sutu-core-formats", "crates/sutu-native-engine", "crates/sutu-native-storage", "crates/sutu-native-host", "crates/sutu-native-protocol"]
+default-members = ["crates/sutu-input", "crates/sutu-core-formats", "crates/sutu-native-engine", "crates/sutu-native-storage", "crates/sutu-native-host", "crates/sutu-native-protocol"]
+exclude = ["src-tauri", "crates/sutu-abr-wasm", "crates/sutu-formats-wasm", "tests/v2-preflight/slint-ui", "ui/slint-panel"]
 
 [workspace.package]
 rust-version = "1.88"

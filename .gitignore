@@ -116,3 +116,4 @@ temp/
 
 # Single native Cargo workspace output
 /target/
+/ui/**/target/

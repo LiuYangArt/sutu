@@ -1,0 +1,134 @@
+//! Independent panel binary. Its only document access is the command protocol.
+use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
+use slint::platform::{Platform, PlatformError, PointerEventButton, WindowAdapter, WindowEvent};
+use slint::{ComponentHandle, LogicalPosition};
+use std::{
+    cell::{Cell, RefCell},
+    io,
+    rc::Rc,
+};
+use sutu_native_protocol::{
+    read_frame, write_frame, HostState, PanelAction, PanelReply, PanelRequest,
+};
+slint::include_modules!();
+
+struct Offscreen;
+impl Platform for Offscreen {
+    fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, PlatformError> {
+        Ok(MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer))
+    }
+}
+
+fn show_state(panel: &Panel, state: &HostState) {
+    panel.set_brush_size(i32::from(state.brush_size));
+    panel.set_revision(state.doc_revision.to_string().into());
+    panel.set_drawing(state.drawing);
+    panel.set_undo_count(state.undo as i32);
+    panel.set_redo_count(state.redo as i32);
+}
+
+fn tap(panel: &Panel, x: f32, y: f32) {
+    let position = LogicalPosition::new(x, y);
+    let button = PointerEventButton::Left;
+    for event in [
+        WindowEvent::PointerMoved { position },
+        WindowEvent::PointerPressed { position, button },
+        WindowEvent::PointerReleased { position, button },
+    ] {
+        panel.window().dispatch_event(event);
+    }
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mode = std::env::args().nth(1).ok_or("start through host")?;
+    if !matches!(mode.as_str(), "--probe-first" | "--probe-second") {
+        return Err("only offscreen probes currently supported".into());
+    }
+    slint::platform::set_platform(Box::new(Offscreen))?;
+    let initial = read_frame::<HostState>(&mut io::stdin().lock())?.ok_or("missing host state")?;
+    let state = Rc::new(RefCell::new(initial));
+    let request = Rc::new(Cell::new(1u64));
+    let error = Rc::new(RefCell::new(None::<String>));
+    let panel = Panel::new()?;
+    panel.set_build_label(
+        option_env!("SUTU_NATIVE_PANEL_GENERATION")
+            .unwrap_or("A")
+            .into(),
+    );
+    show_state(&panel, &state.borrow());
+    let weak = panel.as_weak();
+    let local = state.clone();
+    let err = error.clone();
+    panel.on_command(move |command| {
+        let result = (|| -> Result<(), Box<dyn std::error::Error>> {
+            let old = local.borrow().clone();
+            let action = match command.as_str() {
+                "plus" => PanelAction::SetBrushSize {
+                    expected_config_revision: old.config_revision,
+                    diameter: old.brush_size.checked_add(8).ok_or("brush overflow")?,
+                },
+                "undo" => PanelAction::Undo {
+                    expected_doc_revision: old.doc_revision,
+                },
+                "redo" => PanelAction::Redo {
+                    expected_doc_revision: old.doc_revision,
+                },
+                _ => return Err("unknown button".into()),
+            };
+            let id = request.get();
+            request.set(id.checked_add(1).ok_or("request overflow")?);
+            write_frame(
+                &mut io::stdout().lock(),
+                &PanelRequest {
+                    panel_lease: old.panel_lease,
+                    request_id: id,
+                    document: old.document,
+                    action,
+                },
+            )?;
+            let reply =
+                read_frame::<PanelReply>(&mut io::stdin().lock())?.ok_or("host disconnected")?;
+            match reply {
+                PanelReply::Accepted { state } => {
+                    show_state(&weak.upgrade().ok_or("panel gone")?, &state);
+                    *local.borrow_mut() = state;
+                }
+                PanelReply::Rejected { error, .. } => {
+                    return Err(format!("host rejected: {error:?}").into())
+                }
+            }
+            Ok(())
+        })();
+        if let Err(failure) = result {
+            *err.borrow_mut() = Some(failure.to_string());
+        }
+    });
+    panel.window().set_size(slint::PhysicalSize::new(300, 180));
+    panel.show()?;
+    if mode == "--probe-first" {
+        if !panel.get_drawing() || panel.get_brush_size() != 16 {
+            return Err("initial in-flight state not restored".into());
+        }
+        tap(&panel, 225., 57.);
+        if panel.get_brush_size() != 24 || !panel.get_drawing() {
+            return Err("brush command or active stroke state failed".into());
+        }
+    } else {
+        if panel.get_drawing() || panel.get_undo_count() != 1 || panel.get_revision() != "1" {
+            return Err("replacement did not restore committed host state".into());
+        }
+        tap(&panel, 75., 139.);
+        if panel.get_revision() != "2" || panel.get_redo_count() != 1 {
+            return Err("undo failed".into());
+        }
+        tap(&panel, 225., 139.);
+        if panel.get_revision() != "3" || panel.get_undo_count() != 1 {
+            return Err("redo failed".into());
+        }
+    }
+    if let Some(failure) = error.borrow().as_ref() {
+        return Err(failure.clone().into());
+    }
+    panel.hide()?;
+    Ok(())
+}

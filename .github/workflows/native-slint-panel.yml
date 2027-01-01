@@ -1,0 +1,37 @@
+name: Native Slint panel verification
+
+on:
+  push:
+    branches: ["v2/native-slint"]
+    paths:
+      - "ui/slint-panel/**"
+      - "crates/sutu-native-protocol/**"
+      - "crates/sutu-native-host/**"
+      - "scripts/v2/native-panel-proof.ps1"
+      - ".github/workflows/native-slint-panel.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-panel-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  panel:
+    if: github.ref == 'refs/heads/v2/native-slint'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+      - shell: pwsh
+        run: ./scripts/v2/native-panel-proof.ps1
+      - shell: pwsh
+        run: cargo clippy --locked --manifest-path ui/slint-panel/Cargo.toml --target-dir target -- -D warnings
+      - run: node scripts/v2/native-build-audit.mjs --panel

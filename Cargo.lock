@@ -375,11 +375,19 @@ version = "0.1.0"
 name = "sutu-native-host"
 version = "0.1.0"
 dependencies = [
- "serde",
  "serde_json",
  "sutu-input",
  "sutu-native-engine",
+ "sutu-native-protocol",
  "windows",
+]
+
+[[package]]
+name = "sutu-native-protocol"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

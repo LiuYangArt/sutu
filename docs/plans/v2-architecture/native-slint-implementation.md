@@ -20,7 +20,7 @@
 
 ## Rust 编译产物治理
 
-复用旧候选根 workspace 的单目标目录、共享 lock、开发期精简调试信息、依赖不产调试符号、发布 strip/LTO 思路。新的根 workspace 只包含 Rust 原生模块及共享库，默认构建不包含 Tauri、Electron、WASM 或 Slint 试验。旧宿主和隔离试验 retain 各自入口，不迁移其锁或生成产物。原生生产代码只使用根 `Cargo.lock` 与 `target/`，不为每个子 crate 建立 target。Release 保留 `opt-level=3` 作为性能基线，需测量体积与笔刷吞吐后再决定更小的优化级别。默认编译只选择用到的依赖、图像特性与 Windows API；没有需要时不引入框架。开发模式 line tables、依赖 debug=0、测试 debug=0，发布 LTO、strip。缓存与产物不入 Git；不自动删除用户已有旧构建缓存。依赖或发布体积变化有实测报告再调整预算。
+复用旧候选根 workspace 的单目标目录、共享 lock、开发期精简调试信息、依赖不产调试符号、发布 strip/LTO 思路。新的根 workspace 只包含 Rust 原生模块及共享库，默认构建不包含 Tauri、Electron、WASM 或 Slint 试验。旧宿主和隔离试验 retain 各自入口，不迁移其锁或生成产物。原生 Rust 核心只使用根 `Cargo.lock`；独立 Slint 面板因独立依赖图与最低 Rust 版本，保留自身锁文件，但二者共享根 `target/`，不为每个子 crate 建立 target。Release 保留 `opt-level=3` 作为性能基线，需测量体积与笔刷吞吐后再决定更小的优化级别。默认编译只选择用到的依赖、图像特性与 Windows API；没有需要时不引入框架。开发模式 line tables、依赖 debug=0、测试 debug=0，发布 LTO、strip。缓存与产物不入 Git；不自动删除用户已有旧构建缓存。依赖或发布体积变化有实测报告再调整预算。
 
 ## 当前阶段
 
@@ -40,3 +40,9 @@
 - V3 入站按选定 backend、generation、pointer、device、stroke 与顺序校验；缺序显式撤销当前未提交笔画并要求 fence，绝不把不连续点用直线硬接。其他 backend 或过期 generation 不夺取输入。参考路径超出画布即拒绝；真实原生投影及画笔覆盖边缘策略待实现。现有可合并 Move 的 Electron 原型 packet stream 不进入新路径。
 - Windows `PointerHistory` 只允许在拥有窗口的线程同步调用 GetPointerPenInfoHistory，校验完整数量、上限、笔类型并转成时间正序，保留 pressure 可选值（合法 0 不被当成缺能力）、原始坐标及时钟字段。重叠历史按完整记录去重，不合并不同采样。隐藏 Win32 消息窗口真实分发自定义消息后关闭，未注入系统笔事件。实际 WM_POINTER 历史捕获、WinTab 排他、DPI/跨屏、STA/GPU/Present 尚未实笔验证。该探针不等于可以实际画画。
 - `cargo test --offline --locked --workspace` Windows 57 项通过（新增 4 项会话/UI 命令用例 + 3 项 Win32 测试）；Clippy 严格通过；`cargo run --offline --locked -p sutu-native-host -- --hidden-message-probe` 通过。原生根 lock 75 包，当前单一 target 662.4 MiB（含测试、Clippy、dev probe），仍无 Tauri/Electron/WebView。GitHub 上第一轮 Windows、macOS CI 均成功，第二轮以实际新提交的 CI 为准。后续接真实 Slint 面板、原生画布和 GPU；没有实体笔或显示结论。
+
+## 第三轮 · 独立 Slint 面板与构建预算（Windows 本机）
+
+- `sutu-native-protocol` 单独封装版本化命令/状态及 4096 字节有界消息；面板只依赖协议，不链接绘画、文档、输入或旧宿主。Slint 1.19.1 最低 Rust 1.95，与核心 1.88 的锁独立；二者使用根 target。面板默认仅软件渲染与离屏验证，窗口和预览为显式功能，不拉入默认核心构建。
+- `scripts/v2/native-panel-proof.ps1 -Offline` 对实际 Slint 二进制 A/B 进行更换，同一宿主进程及文档保持，断开面板期间完成笔画，重连后撤销、重做共 540800 字节 RGBA 对照通过。第二次独立编译 1582.9 ms，宿主 SHA256 与修改时间不变，两个面板哈希不同。证据位于 `artifacts/v2/native-slint/panel-proof-*/summary.json`（忽略生成物，不提交二进制）。这是离屏软件验证，非真实同窗或实际 UI 热布局回归；真实数位板和 Present 未测。
+- Windows 原生 58 项测试通过，核心与面板分别严格 Clippy 通过；第二轮 GitHub CI Windows/macOS 通过（53089014099）。`node scripts/v2/native-build-audit.mjs --panel` 验证锁与 target 边界、旧宿主和 UI 引擎依赖禁入。根锁 76 包；面板锁 524 包含可选/跨平台项，并非全部实际编译。合计开发 target 2360.3 MiB，已超过 2048 MiB 软预算；其中 deps 1635.4 MiB、build 392.0 MiB、incremental 295.4 MiB。此为测试+Clippy+两种面板编译缓存，不是发布包。继续逐阶段实测增长、记录核心/面板 profile 和依赖；不抬高阈值掩盖超标、不自动清除旧工程缓存。发布体积、GPU 吞吐、实体笔及 Present 未测。

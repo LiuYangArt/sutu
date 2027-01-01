@@ -1,0 +1,30 @@
+[package]
+name = "sutu-native-panel"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+publish = false
+
+[dependencies]
+sutu-native-protocol = { path = "../../crates/sutu-native-protocol" }
+slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-18", "renderer-software"] }
+
+[build-dependencies]
+slint-build = "=1.19.1"
+
+[features]
+default = []
+native-window = ["slint/backend-winit"]
+live-preview = ["slint/live-preview"]
+
+[workspace]
+
+[profile.dev]
+# Same shared target; do not recompile Rust document/host for UI changes.
+debug = 0
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
