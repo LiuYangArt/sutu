@@ -32,6 +32,11 @@ jobs:
       - if: matrix.task == 'regression'
         run: pnpm verify:v2
       - if: matrix.task == 'regression'
+        name: Keep debug dependencies in the isolated fixture target
+        run: '"CARGO_TARGET_DIR=$PWD\artifacts\v2\tauri\target" >> $env:GITHUB_ENV'
+      - if: matrix.task == 'regression'
+        run: cargo clippy --locked -p sutu-input --lib -- -D warnings
+      - if: matrix.task == 'regression'
         run: cargo check --locked --manifest-path src-tauri/Cargo.toml --lib
       - if: matrix.task == 'regression'
         run: cargo test --locked -p sutu-input -p sutu-core-formats -p sutu --lib
@@ -39,6 +44,10 @@ jobs:
         run: pnpm v2:abr
       - if: matrix.task == 'regression'
         run: pnpm verify:strict
+      - if: matrix.task == 'regression'
+        run: pnpm v2:patch:build
+      - if: matrix.task == 'regression'
+        run: node scripts/v2/reopen-pixels.mjs
       - if: matrix.task == 'portable'
         run: ./scripts/v2/windows-candidate.ps1
       - if: matrix.task == 'portable'

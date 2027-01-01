@@ -541,7 +541,7 @@ impl TabletBackend for WinTabBackend {
                     }
                 }
                 loop_count += 1;
-                if loop_count % 20 == 0 {
+                if loop_count.is_multiple_of(20) {
                     let current_dpi = unsafe { GetDpiForWindow(hwnd_val) };
                     if current_dpi != 0 {
                         dpi = current_dpi;
@@ -550,7 +550,7 @@ impl TabletBackend for WinTabBackend {
 
                 // Periodically re-enable context to prevent it from being disabled
                 // This is a workaround for WinTab context being disabled by other apps
-                if loop_count % CONTEXT_REENABLE_INTERVAL_LOOPS == 0 {
+                if loop_count.is_multiple_of(CONTEXT_REENABLE_INTERVAL_LOOPS) {
                     let enabled = unsafe { wt_enable(context_ptr, 1) };
                     let top = unsafe { wt_overlap(context_ptr, 1) };
                     if let Some(s) = &stream {

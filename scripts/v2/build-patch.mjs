@@ -27,7 +27,7 @@ const windows = [
   {
     ...config.app.windows[0],
     title: 'Sutu isolated test fixture',
-    visible: false,
+    visible: process.platform === 'win32' && process.env.RUNNER_ENVIRONMENT === 'github-hosted',
     ...(process.platform === 'darwin' ? { backgroundThrottling: 'disabled' } : {}),
   },
 ];

@@ -441,6 +441,15 @@ async function start() {
       const active = await getCanvasLayerPng(layer.id, 'recovery');
       const live = await decode(active.bytes);
       const recovered = await decode(layer.layerPngBytes);
+      if (args.overflow) {
+        const expected = new Uint8Array(256 * 256 * 4);
+        for (let i = 0; i < expected.length; i += 4) expected.set([20, 100, 200, 255], i);
+        for (let i = 0; i < 9; i++) expected.set([128 + i, 17, 18, 255], (73 * 256 + 40 + i) * 4);
+        if (expected.length !== live.length || recovered.length !== live.length)
+          throw Error('RESTART_SIZE');
+        const drift = expected.findIndex((value, i) => live[i] !== value);
+        if (drift !== -1) throw Error('RESTART_PATTERN_' + drift);
+      }
       const mismatch = live.findIndex((v, i) => v !== recovered[i]);
       if (mismatch !== -1) throw Error('PIXEL_DRIFT_' + mismatch);
       const stack = history.getState().undoStack;
