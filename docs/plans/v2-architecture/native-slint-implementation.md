@@ -52,3 +52,6 @@
 - `brush-assets` 明确控制编译，默认核心路径不主动编译 UUID、SHA2、Rayon；`parallel-import` 独立可选。锁文件包含所有跨平台/可选包增至 111，不能等同默认编译数。包含 Slint 与本次专项编译在内的共享 target 2547.2 MiB，增长约 186.9 MiB，软阈值继续告警（不抬预算）。
 - `cargo test --offline --locked -p sutu-core-formats --features brush-assets --lib` 44 通过、0 失败、2 明确忽略（仓库未提供 tahraart.abr、lingybrush.abr）。仓库跟踪 `liuyang_paintbrushes.abr`、`202002.abr` 与 `test_patterns.pat` 实测：ABR 内 13 个纹理全部 RGBA 解码；独立 PAT 13 个纹理路径/字节一致；双笔尖资源及重复导入映射测试通过。新默认原生 workspace 58 项仍通过，brush-assets + parallel-import 严格 Clippy 通过。CI 新增专项回归，默认核心依然独立。
 - 仅为解析与资源规划层复用，并未接入新 GPU 笔刷、生产资产库的持久化或真实笔触；不宣称兼容任意不可信外部文件。真实板、GPU 与 Present 未测。
+## UI 元素库（设计已确定，实施待 UI 阶段）
+
+复用现版 UI 归类后先建统一 Slint 元素库，实现正式面板与 Dev Mode 菜单中的 UI Element Library 展厅共同引用同一元素、主题及交互。具体分类、隔离、验收见 [原生 UI 元素库](native-ui-element-library.md)。不改变当前 GPU / 事务阶段的顺序。

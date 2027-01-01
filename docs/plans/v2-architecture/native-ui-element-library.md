@@ -1,0 +1,37 @@
+# Sutu 原生 UI 元素库与 Dev Mode 展厅
+
+2027-01-01：新版 Rust + Slint UI 首先归纳现有 Sutu 的控件和样式，再由面板组合统一控件。不要每迁一个面板就重新实现按钮、滑条或交互。此文为实施设计与首轮源码盘点，不宣称 UI 已迁移。
+
+## 分类原则
+
+- 区分设计变量（颜色、字体、圆角、尺寸、间距、描边、层级）、通用元素、特定业务组合。以现有 `src/styles/global.css` 和 `docs/ui-guidelines.md` 为迁移参考，在 Slint 库中产生唯一原生 token 来源；不在各面板重复写常量，不保留两套需要人工同步的原生主题。
+- 同样的外观和行为应有同一个实现。不同用途使用可读名称及明确变体（例如 `Button` 的 primary/secondary/danger，`Slider` 的 compact/regular），而不是 Button1、Button2 各自复制一份。不先造大量没有现有需求的变体。
+- 控件负责样式、输入/焦点状态、基本交互和可访问性；应用面板只声明属性、组合布局、订阅事件与发出宿主命令。通用元素不读画布、全局 brush store、文件或 GPU；专用色盘、图层行、笔刷缩略图由普通元素与业务数据构成。保持绘画宿主独立；不要引入 WebView 或新 UI 框架。
+
+## 首轮现有元素归类
+
+| 元素族（暂定名） | 当前源码参照 | 归并方向 |
+|---|---|---|
+| Button / IconButton / ToggleButton | `src/components/SidePanel/LeftToolbar.tsx`、`src/components/BrushPanel/BrushPanelComponents.tsx` 的 P toggle、`src/components/Toolbar/BrushToolbar.tsx` | 文本/图标、工具选中、普通/强调/危险；hover、pressed、selected、disabled、focus；图标统一资源和 18px 工具栏基准 |
+| Slider / NumericField / SliderRow | `Toolbar/BrushToolbar.tsx` Size、Flow、Opacity；`Toolbar/EditableNumericValue.tsx`；`BrushPanel/BrushPanelComponents.tsx` 的 SliderRow；`LayerPanel/index.tsx` opacity | 共用数值、范围、步进、线性/非线性映射、单位、编辑、禁用、拖拽开始/更新/提交/取消；compact 与 regular 是布局变体，可选压感 toggle；不复制数值解析或映射算法 |
+| Select / Menu / MenuItem | `Toolbar/ToolbarSelect.tsx`、`Toolbar/AppMenu.tsx`、`Canvas/SelectionContextMenu.tsx`、BrushPanel SelectRow | 同一菜单项选中、禁用、子菜单、键盘导航与 Esc 关闭；下拉表与弹出菜单语义分开 |
+| FloatingPanel / PanelHeader / ScrollArea / Dialog | `UI/FloatingPanel/index.tsx`、`ConfirmUnsavedChangesDialog/ConfirmUnsavedChangesDialog.tsx`、`UI/PanelLayer.tsx`、`UI/ToastLayer.tsx` | 统一标题栏、关闭、焦点、遮罩、滚动与拖拽；遵守当前浮动面板默认无最小化规范 |
+| ColorSwatch / HueSlider / SaturationSquare | `ColorPanel/index.tsx`、`ColorPanel/VerticalHueSlider.tsx`、`ColorPanel/SaturationSquare.tsx` | 共享焦点、拖拽、尺寸和颜色格式，独特的颜色映射允许专用实现 |
+| ListRow / Thumbnail / SectionHeader | `LayerPanel/index.tsx`、`BrushPanel/VirtualizedTipGrid.tsx`、`BrushPanel/BrushPresetThumbnail.tsx`、`HistoryPanel` | 选中、图标、缩略图、分组、虚拟列表；图层/历史/笔刷的领域操作不塞进通用行 |
+| Field / Tabs / Checkbox / Tooltip / Divider / Toast | `SettingsPanel`、`NewFilePanel`、`UI/ToastLayer.tsx`、`Toolbar/AppMenu.tsx` 等 | 待逐面板实际比对后确定变体，仅在有真实使用点时加入库 |
+
+上表是起点；完整迁移前逐面板核对具体视觉和行为，去除同义重复，补齐漏项。不把所有面板或绘画工具本身强行变成一个万能控件。
+
+## Dev Mode → UI Element Library
+
+- 在新版应用菜单仅当 Dev Mode 开启时提供 `UI Element Library`（中文可用 `UI 元素库`），打开独立 Slint 展厅/面板，不进入文档历史、不影响未保存画布。展示页面一定引用与正式 UI 完全相同的组件，不允许展示专用的复制版。关闭 Dev Mode 时隐藏入口，不暴露生产调试路由；不需要新网页或独立框架。
+- 页面按元素族分组，显示名称、用途、可用变体和选中/悬停/按下/焦点/禁用等状态示例。真实交互可操作，尤其滑条数值点击编辑、键盘、边界、单位、非线性、拖离控件仍连续。用本地假状态和回调，不写真实文档、用户偏好或 GPU。提供可复制的最小 Slint 使用示例（如果已经有真实组件接口）；没有对应实现的项目标待迁移，不展示伪完成示例。
+- `brush.size` 的常规 toolbar、Brush 面板与未来右键画布下方尺寸 slider 使用同一控件和同一数值映射（尺寸/范围、非线性、单位）。右键交互的锚定位置/捕获由原生画布宿主负责，滑条显示不能抢走绘画输入，单一配置提交所有者；两者通过现有独立 UI/宿主协议协调。不得用 Slint overlay 渲染画布或要求绘画热路径等待面板。
+- 同一个 UI 库应支持 DPI 与缩放、深色主题和现有 Mica 风格的可移植等效，平台差异先记证据。图标来源与许可证沿用项目规范。按 `docs/standards/pointer-drag-session-model.md` 的会话规则迁移，适配 Slint/原生捕获；不自造每个 slider 的拖动状态机。
+
+## 实施顺序与验收
+
+1. 按实际现版 toolbar、Brush、Layer、Color、菜单/浮动面板逐项盘点，定出最少真变体和 token，先实现 2–3 个高频元素（Button/IconButton、Slider+NumericField）。
+2. 建原生 `ui/slint-panel/ui/components/` 及同库展厅引用；Dev Mode 菜单与展厅入口接真实原生 UI，先验证 demo 使用同一组件定义。现有离屏 `panel.slint` 仅宿主隔离试验，不当成完整产品。
+3. 真实迁移 Brush toolbar 等面板后再逐个扩充库；新功能优先引用现有元素，确需新元素时先加入库与展厅。把样式与行为回归放在库里，禁止新增同义手写控件和面板直接硬编码主题。尺寸/布局差异允许面板组合，不强制同尺寸。
+4. 验证展厅独立显示；组件状态和边界、键盘、失焦、禁用 mid-drag、数位板连续拖拽；真机前先跑离屏与协议自动测试，手动窗口/实笔只在自动完成后由用户验收。确保修改 UI 元素只重编面板，不重编 GPU/绘画宿主，Dev Mode 不增加正式 UI 的依赖或二进制无必要体积。所有控件共享同一实现时再记录完成。
