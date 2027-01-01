@@ -393,3 +393,5 @@ GitHub [run 53120074425](https://github.com/LiuYangArt/sutu/actions/runs/5312007
 - 相同 Slint 圆笔/实际 Erase 测试复跑仍 8846 pixels reduced、durable rev4；default、GPU-only、combined strict Clippy 与 audit 通过。下一步实现像素 selection 作为文档状态而非 layer active session selection（v2.3），冻结 selection revision 与实际 target、矩形 drag 的独立 pointer owner/overlay、Delete 调上述事务；结合隐藏真实 input 证据、不改变已有 brush/pan 才能往后扩展。压力补偿审计补充正常 Down 首 dab/短 tap 末点去重的候选，不新增补偿策略或改旧算法。
 
 132 workspace / pnpm verify:standard 2273 pass / 1 skip / 8 todo，已复跑。
+
+macOS hosted 53148110040 旧 .sutu fixture 并行创建时同一时钟粒度/同一 PID 的临时目录冲突（AlreadyExists），非解码错误。测试名附 atomic nonce、仍 create_dir 拒绝已存在，不改变生产路径；Windows legacy feature 5 passed/1 isolated proof ignored、strict Clippy 通过；跨平台 CI 复测待结果。

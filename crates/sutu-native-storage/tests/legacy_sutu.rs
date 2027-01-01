@@ -6,10 +6,12 @@ use sha2::{Digest, Sha256};
 use std::{
     io::Cursor,
     path::PathBuf,
+    sync::atomic::{AtomicUsize, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
 use sutu_native_storage::legacy_sutu::{extract_canvas, list_canvases, LegacyBudget};
 const TILE: usize = 256 * 256 * 4;
+static NEXT_FIXTURE: AtomicUsize = AtomicUsize::new(0);
 
 struct Fixture {
     dir: PathBuf,
@@ -35,7 +37,10 @@ impl Fixture {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let dir = std::env::temp_dir().join(format!("sutu legacy #{}-{n}", std::process::id()));
+        // Some platform clocks have coarser resolution than parallel test startup.
+        let id = NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed);
+        let dir =
+            std::env::temp_dir().join(format!("sutu legacy #{}-{n}-{id}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
         let file = dir.join("旧画稿.sutu");
         let c = Connection::open(&file).unwrap();
