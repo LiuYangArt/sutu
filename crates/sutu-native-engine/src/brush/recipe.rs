@@ -1,0 +1,244 @@
+//! Versioned Class A round-brush parameter contract. It deliberately
+//! excludes textures, jitter, smoothing and feedback until their own parity
+//! tests exist. All renderer values originate in this immutable recipe.
+use crate::EngineError;
+use std::sync::Arc;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ColorMixModel {
+    RgbV1,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PressureLut(Arc<[f32]>);
+
+impl PressureLut {
+    pub fn linear() -> Self {
+        Self((0..=1024).map(|i| i as f32 / 1024.).collect())
+    }
+    /// Preserve the Float32 samples of the existing Sutu pressure curve;
+    /// do not replace a user curve by a preset or re-fit another spline.
+    pub fn from_samples(samples: Vec<f32>) -> Result<Self, EngineError> {
+        if !(2..=2048).contains(&samples.len())
+            || samples
+                .iter()
+                .any(|v| !v.is_finite() || !(0. ..=1.).contains(v))
+        {
+            return Err(EngineError::InvalidStroke);
+        }
+        Ok(Self(samples.into()))
+    }
+    pub fn sample(&self, raw: f64) -> f64 {
+        if !raw.is_finite() {
+            return 0.;
+        }
+        let pos = raw.clamp(0., 1.) * (self.0.len() - 1) as f64;
+        let lo = pos.floor() as usize;
+        let hi = (lo + 1).min(self.0.len() - 1);
+        let a = f64::from(self.0[lo]);
+        let b = f64::from(self.0[hi]);
+        (a + (b - a) * (pos - lo as f64)).clamp(0., 1.)
+    }
+    pub fn samples(&self) -> &[f32] {
+        &self.0
+    }
+}
+
+/// The old UI distinguishes flow per dab, opacity of the completed stroke,
+/// and pressure-controlled dab alpha ceiling. They are not interchangeable.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RoundBrushSettings {
+    pub size_px: f64,
+    pub spacing: f64,
+    pub flow: f64,
+    pub opacity: f64,
+    pub hardness: f64,
+    pub color: [u8; 3],
+    pub pressure_size: bool,
+    pub pressure_flow: bool,
+    pub pressure_opacity: bool,
+    pub buildup: bool,
+}
+impl Default for RoundBrushSettings {
+    fn default() -> Self {
+        // src/stores/tool.ts, unchanged default round RGB control semantics.
+        Self {
+            size_px: 20.,
+            spacing: 0.25,
+            flow: 1.,
+            opacity: 1.,
+            hardness: 1.,
+            color: [0; 3],
+            pressure_size: false,
+            pressure_flow: false,
+            pressure_opacity: true,
+            buildup: false,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BrushRecipe {
+    settings: RoundBrushSettings,
+    pressure: PressureLut,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DabAttributes {
+    pub radius: f64,
+    pub hardness: f64,
+    pub flow: f64,
+    pub ceiling: f64,
+}
+
+impl BrushRecipe {
+    pub fn round_v1(
+        settings: RoundBrushSettings,
+        pressure: PressureLut,
+    ) -> Result<Self, EngineError> {
+        if ![
+            settings.size_px,
+            settings.spacing,
+            settings.flow,
+            settings.opacity,
+            settings.hardness,
+        ]
+        .into_iter()
+        .all(f64::is_finite)
+            || !(1. ..=512.).contains(&settings.size_px)
+            || !(0.01..=10.).contains(&settings.spacing)
+            || [settings.flow, settings.opacity, settings.hardness]
+                .into_iter()
+                .any(|x| !(0. ..=1.).contains(&x))
+        {
+            return Err(EngineError::InvalidStroke);
+        }
+        Ok(Self { settings, pressure })
+    }
+    pub fn version(&self) -> u16 {
+        1
+    }
+    pub fn mix_model(&self) -> ColorMixModel {
+        ColorMixModel::RgbV1
+    }
+    pub fn settings(&self) -> RoundBrushSettings {
+        self.settings
+    }
+    pub fn pressure_lut(&self) -> &PressureLut {
+        &self.pressure
+    }
+    fn controlled_size(&self, mapped_pressure: f64) -> f64 {
+        if self.settings.pressure_size {
+            (self.settings.size_px * mapped_pressure).max(0.05)
+        } else {
+            self.settings.size_px
+        }
+    }
+    /// Matches computeControlledSize/computeTipDimensions for a round tip.
+    pub fn spacing_at(&self, mapped_pressure: f64) -> f64 {
+        (self
+            .controlled_size(if mapped_pressure.is_finite() {
+                mapped_pressure.clamp(0., 1.)
+            } else {
+                0.
+            })
+            .max(1.)
+            * self.settings.spacing)
+            .max(0.5)
+    }
+    /// A mapped, interpolated pressure value (not a second LUT application).
+    /// Subpixel size turns into a 1 px dab with squared coverage, as in
+    /// resolveRenderableDabSizeAndOpacity.
+    pub fn dab_at(&self, mapped_pressure: f64) -> DabAttributes {
+        let p = if mapped_pressure.is_finite() {
+            mapped_pressure.clamp(0., 1.)
+        } else {
+            0.
+        };
+        let size = self.controlled_size(p);
+        let subpixel = if size >= 1. {
+            1.
+        } else {
+            size.max(0.01).powi(2)
+        };
+        let opacity = if self.settings.opacity <= 1e-6 {
+            0.
+        } else if self.settings.pressure_opacity {
+            p
+        } else {
+            1.
+        };
+        DabAttributes {
+            radius: size.max(1.) * 0.5,
+            hardness: self.settings.hardness,
+            flow: self.settings.flow * if self.settings.pressure_flow { p } else { 1. },
+            ceiling: opacity * subpixel,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn old_round_default_controls_and_frozen_custom_lut() {
+        let custom = PressureLut::from_samples(vec![0., 0.25, 1.]).unwrap();
+        assert_eq!(custom.sample(0.25), 0.125);
+        assert_eq!(custom.sample(0.75), 0.625);
+        let mut settings = RoundBrushSettings::default();
+        let recipe = BrushRecipe::round_v1(settings, custom).unwrap();
+        settings.size_px = 100.;
+        settings.opacity = 0.4;
+        assert_eq!(recipe.version(), 1);
+        assert_eq!(recipe.mix_model(), ColorMixModel::RgbV1);
+        assert_eq!(recipe.spacing_at(0.125), 5.);
+        assert_eq!(
+            recipe.dab_at(0.125),
+            DabAttributes {
+                radius: 10.,
+                hardness: 1.,
+                flow: 1.,
+                ceiling: 0.125
+            }
+        );
+        assert_eq!(recipe.settings().size_px, 20.);
+        assert_eq!(recipe.settings().opacity, 1.);
+        let edited = BrushRecipe::round_v1(settings, PressureLut::linear()).unwrap();
+        assert_eq!(edited.settings().opacity, 0.4);
+        assert_eq!(edited.dab_at(0.5).ceiling, 0.5);
+    }
+
+    #[test]
+    fn pressure_size_and_flow_subpixel_coverage_dont_change_stroke_opacity() {
+        let recipe = BrushRecipe::round_v1(
+            RoundBrushSettings {
+                size_px: 10.,
+                spacing: 0.25,
+                flow: 0.8,
+                opacity: 0.3,
+                pressure_size: true,
+                pressure_flow: true,
+                pressure_opacity: true,
+                ..RoundBrushSettings::default()
+            },
+            PressureLut::linear(),
+        )
+        .unwrap();
+        assert_eq!(recipe.spacing_at(0.05), 0.5);
+        let dab = recipe.dab_at(0.05);
+        assert_eq!(dab.radius, 0.5);
+        assert!((dab.flow - 0.04).abs() < 1e-12);
+        assert!((dab.ceiling - 0.0125).abs() < 1e-12);
+        assert_eq!(recipe.settings().opacity, 0.3);
+        assert_eq!(recipe.spacing_at(1.), 2.5);
+        assert!(PressureLut::from_samples(vec![0., f32::NAN]).is_err());
+        assert!(BrushRecipe::round_v1(
+            RoundBrushSettings {
+                spacing: 0.,
+                ..RoundBrushSettings::default()
+            },
+            PressureLut::linear()
+        )
+        .is_err());
+    }
+}

@@ -1,6 +1,7 @@
 //! Native headless document slice, independent of desktop and panel runtimes.
 //! The CPU reference uses RGBA8; it is not the production GPU renderer.
 
+pub mod brush;
 mod engine;
 mod layer;
 pub use layer::{LayerEdit, LayerId, LayerInfo, LayerManifest, LayerTileKey};
