@@ -1,0 +1,254 @@
+use super::*;
+use std::{
+    fs,
+    path::PathBuf,
+    process::Command,
+    sync::atomic::{AtomicUsize, Ordering},
+};
+static NEXT: AtomicUsize = AtomicUsize::new(0);
+struct Scratch(PathBuf);
+impl Scratch {
+    fn new() -> Self {
+        let dir = std::env::temp_dir().join(format!(
+            "sutu-native-recovery-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&dir).unwrap();
+        Self(dir)
+    }
+    fn db(&self) -> PathBuf {
+        self.0.join("recovery.sqlite")
+    }
+}
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        for name in [
+            "recovery.sqlite",
+            "recovery.sqlite-wal",
+            "recovery.sqlite-shm",
+            "recovery.sqlite-journal",
+        ] {
+            let _ = fs::remove_file(self.0.join(name));
+        }
+        let _ = fs::remove_dir(&self.0);
+    }
+}
+fn image(revision: u64, marker: u8, encoding: TileEncoding) -> RecoveryImage {
+    let head = RecoveryHead {
+        document: 7,
+        revision,
+        size: CanvasSize::new(520, 260).unwrap(),
+        encoding,
+    };
+    let mut tile = vec![0; encoding.tile_bytes()];
+    // Exact bytes in a complete non-edge tile. F16 proof uses an arbitrary
+    // finite little-endian half-float channel pattern, never an RGBA8 conversion.
+    tile[..encoding.pixel_bytes()].fill(marker);
+    RecoveryImage {
+        head,
+        tiles: BTreeMap::from([(TileCoord(0, 0), tile)]),
+    }
+}
+#[test]
+fn durable_exact_rgba16f_delta_atomic_and_single_writer() {
+    let scratch = Scratch::new();
+    let path = scratch.db();
+    let budget = RecoveryBudget::default();
+    let mut writer = RecoveryWriter::create(&path, budget).unwrap();
+    let before = image(7, 0x38, TileEncoding::GpuRgba16fPremultiplied);
+    assert_eq!(writer.checkpoint(None, &before).unwrap(), before.head);
+    assert_eq!(writer.load().unwrap(), Some(before.clone()));
+    assert!(
+        RecoveryWriter::open(&path, budget).is_err(),
+        "second writer was admitted"
+    );
+    let mut after = image(8, 0x3c, TileEncoding::GpuRgba16fPremultiplied);
+    let bytes = after.tiles.remove(&TileCoord(0, 0)).unwrap();
+    after.tiles.insert(TileCoord(1, 0), bytes);
+    let delta = RecoveryDelta::between(&before, &after, budget).unwrap();
+    assert!(delta.changes.get(&TileCoord(0, 0)).unwrap().is_none());
+    assert!(writer
+        .append_inner(&delta, || Err(RecoveryError::Invalid))
+        .is_err());
+    assert_eq!(writer.load().unwrap(), Some(before));
+    assert_eq!(writer.append(&delta).unwrap(), after.head);
+    assert!(matches!(
+        writer.append(&delta),
+        Err(RecoveryError::Conflict)
+    ));
+    drop(writer);
+    assert_eq!(read_recovery(&path, budget).unwrap(), Some(after.clone()));
+    let mut reopened = RecoveryWriter::open(&path, budget).unwrap();
+    assert_eq!(reopened.load().unwrap(), Some(after));
+}
+
+#[test]
+fn invalid_delta_gap_or_edge_padding_never_changes_head() {
+    let scratch = Scratch::new();
+    let path = scratch.db();
+    let budget = RecoveryBudget::default();
+    let before = image(1, 0x30, TileEncoding::ReferenceRgba8);
+    let mut writer = RecoveryWriter::create(&path, budget).unwrap();
+    writer.checkpoint(None, &before).unwrap();
+    let mut after = image(3, 0x36, TileEncoding::ReferenceRgba8);
+    assert!(RecoveryDelta::between(&before, &after, budget).is_err());
+    after.head.revision = 2;
+    let mut delta = RecoveryDelta::between(&before, &after, budget).unwrap();
+    delta.changes.insert(
+        TileCoord(2, 1),
+        Some(vec![1; after.head.encoding.tile_bytes()]),
+    );
+    assert!(matches!(writer.append(&delta), Err(RecoveryError::Invalid)));
+    assert_eq!(writer.load().unwrap(), Some(before));
+}
+
+#[test]
+fn incompatible_db_not_rewritten_and_corruption_detected() {
+    let scratch = Scratch::new();
+    let path = scratch.db();
+    let budget = RecoveryBudget::default();
+    let conn = Connection::open(&path).unwrap();
+    conn.execute_batch("CREATE TABLE legacy(payload TEXT); INSERT INTO legacy VALUES('keep');")
+        .unwrap();
+    drop(conn);
+    let original = fs::read(&path).unwrap();
+    assert!(matches!(
+        RecoveryWriter::open(&path, budget),
+        Err(RecoveryError::Unsupported)
+    ));
+    assert!(RecoveryWriter::create(&path, budget).is_err());
+    assert_eq!(fs::read(&path).unwrap(), original);
+    fs::remove_file(&path).unwrap();
+    let mut writer = RecoveryWriter::create(&path, budget).unwrap();
+    writer
+        .checkpoint(None, &image(1, 0x38, TileEncoding::ReferenceRgba8))
+        .unwrap();
+    drop(writer);
+    let conn = connection(&path, false).unwrap();
+    conn.execute("UPDATE recovery_tile SET digest=zeroblob(32)", [])
+        .unwrap();
+    drop(conn);
+    assert!(matches!(
+        read_recovery(&path, budget),
+        Err(RecoveryError::Corrupt)
+    ));
+}
+
+#[test]
+fn crash_child() {
+    let Ok(path) = std::env::var("SUTU_RECOVERY_TEST_CRASH_PATH") else {
+        return;
+    };
+    let path = PathBuf::from(path);
+    let parent = path.parent().unwrap();
+    assert_eq!(path.file_name().unwrap(), "recovery.sqlite");
+    assert!(
+        parent.starts_with(std::env::temp_dir())
+            && parent
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("sutu-native-recovery-")
+    );
+    let budget = RecoveryBudget::default();
+    let mut writer = RecoveryWriter::open(&path, budget).unwrap();
+    let before = writer.load().unwrap().unwrap();
+    let after = image(before.head.revision + 1, 0x3c, before.head.encoding);
+    let delta = RecoveryDelta::between(&before, &after, budget).unwrap();
+    // Simulated abrupt process termination (no destructor, not power loss).
+    let _ = writer.append_inner(&delta, || std::process::exit(73));
+    panic!("fault injection did not terminate the child");
+}
+#[test]
+fn abrupt_process_exit_between_tiles_and_head_recovers_previous_version() {
+    let scratch = Scratch::new();
+    let path = scratch.db();
+    let budget = RecoveryBudget::default();
+    let before = image(5, 0x38, TileEncoding::GpuRgba16fPremultiplied);
+    let mut writer = RecoveryWriter::create(&path, budget).unwrap();
+    writer.checkpoint(None, &before).unwrap();
+    drop(writer);
+    let status = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "recovery::sqlite::tests::crash_child",
+            "--nocapture",
+        ])
+        .env("SUTU_RECOVERY_TEST_CRASH_PATH", &path)
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(73));
+    // Recovery may need a write-capable connection to discard an abandoned WAL.
+    let mut writer = RecoveryWriter::open(&path, budget).unwrap();
+    assert_eq!(writer.load().unwrap(), Some(before.clone()));
+    let after = image(6, 0x3c, TileEncoding::GpuRgba16fPremultiplied);
+    writer
+        .append(&RecoveryDelta::between(&before, &after, budget).unwrap())
+        .unwrap();
+    drop(writer);
+    assert_eq!(read_recovery(&path, budget).unwrap(), Some(after));
+}
+
+#[test]
+fn cpu_checkpoint_delta_undo_redo_restore_under_new_document_identity() {
+    use sutu_native_engine::{rasterize_cpu, Complete, Engine, Limits, Point, Source, Stroke};
+    let scratch = Scratch::new();
+    let path = scratch.db();
+    let budget = RecoveryBudget::default();
+    let mut e = Engine::new(7, CanvasSize::new(520, 260).unwrap(), Limits::default());
+    e.submit(
+        1,
+        0,
+        Source::Human,
+        Stroke {
+            color: [40, 80, 200, 255],
+            diameter: 12,
+            points: vec![
+                Point {
+                    x: 250,
+                    y: 250,
+                    pressure: u16::MAX,
+                },
+                Point {
+                    x: 266,
+                    y: 257,
+                    pressure: u16::MAX,
+                },
+            ],
+        },
+    )
+    .unwrap();
+    let job = e.job(1).unwrap();
+    assert_eq!(
+        e.complete(job.ticket(), rasterize_cpu(&job)),
+        Complete::Published(1)
+    );
+    let painted = RecoveryImage::from_cpu(&e.snapshot(), budget).unwrap();
+    let before = e.snapshot().rgba8(520 * 260 * 4).unwrap();
+    assert!(painted.tiles.len() >= 2);
+    let mut writer = RecoveryWriter::create(&path, budget).unwrap();
+    writer.checkpoint(None, &painted).unwrap();
+    e.undo().unwrap();
+    let empty = RecoveryImage::from_cpu(&e.snapshot(), budget).unwrap();
+    writer
+        .append(&RecoveryDelta::between(&painted, &empty, budget).unwrap())
+        .unwrap();
+    assert!(writer.load().unwrap().unwrap().tiles.is_empty());
+    e.redo().unwrap();
+    let redone = RecoveryImage::from_cpu(&e.snapshot(), budget).unwrap();
+    writer
+        .append(&RecoveryDelta::between(&empty, &redone, budget).unwrap())
+        .unwrap();
+    drop(writer);
+    let recovered = read_recovery(&path, budget).unwrap().unwrap();
+    assert_eq!(recovered.head.revision, 3);
+    assert!(recovered.restore_cpu(7, budget).is_err());
+    let root = recovered.restore_cpu(8, budget).unwrap();
+    assert_eq!(root.document(), 8);
+    assert_eq!(root.revision(), 3);
+    assert_eq!(root.rgba8(520 * 260 * 4).unwrap(), before);
+    assert!(image(4, 0x38, TileEncoding::GpuRgba16fPremultiplied)
+        .restore_cpu(8, budget)
+        .is_err());
+}

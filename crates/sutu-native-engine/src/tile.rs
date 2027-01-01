@@ -88,6 +88,39 @@ impl<T: TileData> Snapshot<T> {
 
 impl Snapshot<CpuTile> {
     /// Load a new session from a bounded, already decoded RGBA8 image.
+    /// Restore sparse CPU reference tiles into a fresh document session while
+    /// retaining the known durable revision. This is not a GPU precision path.
+    pub fn from_recovered_cpu_tiles(
+        document: u64,
+        revision: u64,
+        size: CanvasSize,
+        tiles: BTreeMap<TileCoord, CpuTile>,
+        max_tiles: usize,
+    ) -> Result<Self, EngineError> {
+        if tiles.len() > max_tiles {
+            return Err(EngineError::BudgetExceeded);
+        }
+        let edge = TILE_EDGE as usize;
+        let stride = edge * 4;
+        for (&coord, tile) in &tiles {
+            if !coord.valid(size) || !tile.valid_for(coord) {
+                return Err(EngineError::InvalidCandidate);
+            }
+            let rows = (size.height() as usize - coord.1 as usize * edge).min(edge);
+            let cols = (size.width() as usize - coord.0 as usize * edge).min(edge);
+            for (y, row) in tile.chunks_exact(stride).enumerate() {
+                let active = if y < rows { cols * 4 } else { 0 };
+                if row[active..].iter().any(|&b| b != 0) {
+                    return Err(EngineError::InvalidCandidate);
+                }
+            }
+        }
+        let mut root = Self::empty(document, size);
+        root.tiles = root.apply(tiles, max_tiles)?;
+        root.revision = revision;
+        Ok(root)
+    }
+
     pub fn from_rgba8(
         document: u64,
         size: CanvasSize,

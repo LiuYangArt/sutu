@@ -30,12 +30,14 @@ jobs:
           node-version: '22'
       - run: cargo test --locked --workspace
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo test --locked -p sutu-native-storage --features recovery
+      - run: cargo clippy --locked -p sutu-native-storage --features recovery --all-targets -- -D warnings
       - run: cargo test --locked -p sutu-core-formats --features brush-assets
       - run: cargo clippy --locked -p sutu-core-formats --features brush-assets,parallel-import --all-targets -- -D warnings
       - if: runner.os == 'Windows'
         run: cargo clippy --locked -p sutu-native-gpu --features runtime --all-targets -- -D warnings
       - if: runner.os == 'Windows'
         run: cargo clippy --locked -p sutu-native-host --features gpu-runtime --all-targets -- -D warnings
-      - run: node scripts/v2/native-build-audit.mjs
+      - run: node scripts/v2/native-build-audit.mjs --recovery
       - if: runner.os == 'Windows'
         run: node scripts/v2/native-build-audit.mjs --gpu

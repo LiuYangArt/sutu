@@ -34,6 +34,20 @@ if (/^\s*(tauri(?:-[\w-]+)?|webview2(?:-[\w-]+)?|wry|sutu-abr-wasm|sutu-formats-
 if (/^\s*wgpu(?:-[\w-]+)? v/m.test(depTree)) {
   throw new Error('Default native workspace unexpectedly compiles the GPU runtime.');
 }
+if (/^\s*(rusqlite|libsqlite3-sys) v/m.test(depTree)) {
+  throw new Error('Default native workspace unexpectedly compiles the recovery database.');
+}
+const recoveryInfo = {};
+if (process.argv.includes('--recovery')) {
+  const graph = run('cargo', ['tree', '--offline', '--locked', '-p', 'sutu-native-storage', '--features', 'recovery', '-e', 'features']);
+  const features = [...new Set([...graph.matchAll(/\brusqlite feature "([^"]+)"/g)].map(m => m[1]))].sort();
+  if (features.join(',') !== 'bundled,modern_sqlite' || !graph.includes('rusqlite v0.31.0')) {
+    throw new Error('Unreviewed recovery dependency/features: ' + features.join(','));
+  }
+  recoveryInfo.recoveryFeatures = features;
+  recoveryInfo.defaultRecovery = false;
+}
+
 const gpuInfo = {};
 if (process.argv.includes('--gpu')) {
   if (process.platform !== 'win32') throw new Error('Native GPU runtime is currently Windows only.');
@@ -105,7 +119,7 @@ if (targetBytes > budget) console.warn('Native target exceeds the current review
 const lock = readFileSync(path.join(root, 'Cargo.lock'), 'utf8');
 console.log(JSON.stringify({
   ...panelInfo,
-  ...gpuInfo,
+  ...gpuInfo, ...recoveryInfo,
   workspace: required,
   lockPackageCount: (lock.match(/^\[\[package\]\]/gm) ?? []).length,
   targetMiB: Math.round(targetBytes / 1024 / 1024 * 10) / 10,

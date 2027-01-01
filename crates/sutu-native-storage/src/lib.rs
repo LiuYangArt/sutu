@@ -164,3 +164,6 @@ pub fn write_new_ora(
     file.sync_all()?;
     Ok(())
 }
+
+#[cfg(feature = "recovery")]
+pub mod recovery;
