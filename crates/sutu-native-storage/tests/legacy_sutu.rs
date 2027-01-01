@@ -346,6 +346,15 @@ fn supported_legacy_layer_blend_exactly_maps_and_unknown_modes_remain_rejected()
         ("exclusion", LayerBlend::Exclusion),
         ("hard-light", LayerBlend::HardLight),
         ("soft-light", LayerBlend::SoftLight),
+        ("color-burn", LayerBlend::ColorBurn),
+        ("color-dodge", LayerBlend::ColorDodge),
+        ("linear-burn", LayerBlend::LinearBurn),
+        ("linear-dodge", LayerBlend::LinearDodge),
+        ("vivid-light", LayerBlend::VividLight),
+        ("linear-light", LayerBlend::LinearLight),
+        ("pin-light", LayerBlend::PinLight),
+        ("subtract", LayerBlend::Subtract),
+        ("divide", LayerBlend::Divide),
     ] {
         f.edit(&format!(
             "UPDATE canvas_layers SET blend_mode='{value}' WHERE layer_order=1"

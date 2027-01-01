@@ -33,6 +33,47 @@ pub enum PanelBlendMode {
     Exclusion,
     HardLight,
     SoftLight,
+    ColorBurn,
+    ColorDodge,
+    LinearBurn,
+    LinearDodge,
+    VividLight,
+    LinearLight,
+    PinLight,
+    Subtract,
+    Divide,
+}
+impl PanelBlendMode {
+    const UI_ORDER: [Self; 19] = [
+        Self::Normal,
+        Self::Multiply,
+        Self::Screen,
+        Self::Overlay,
+        Self::Darken,
+        Self::Lighten,
+        Self::Difference,
+        Self::Exclusion,
+        Self::HardLight,
+        Self::SoftLight,
+        Self::ColorBurn,
+        Self::ColorDodge,
+        Self::LinearBurn,
+        Self::LinearDodge,
+        Self::VividLight,
+        Self::LinearLight,
+        Self::PinLight,
+        Self::Subtract,
+        Self::Divide,
+    ];
+    pub fn ui_index(self) -> i32 {
+        Self::UI_ORDER
+            .iter()
+            .position(|m| *m == self)
+            .expect("every mode is selectable") as i32
+    }
+    pub fn from_ui_index(value: i32) -> Option<Self> {
+        Self::UI_ORDER.get(usize::try_from(value).ok()?).copied()
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -273,7 +314,17 @@ mod blend_tests {
             (PanelBlendMode::Exclusion, "exclusion"),
             (PanelBlendMode::HardLight, "hard_light"),
             (PanelBlendMode::SoftLight, "soft_light"),
+            (PanelBlendMode::ColorBurn, "color_burn"),
+            (PanelBlendMode::ColorDodge, "color_dodge"),
+            (PanelBlendMode::LinearBurn, "linear_burn"),
+            (PanelBlendMode::LinearDodge, "linear_dodge"),
+            (PanelBlendMode::VividLight, "vivid_light"),
+            (PanelBlendMode::LinearLight, "linear_light"),
+            (PanelBlendMode::PinLight, "pin_light"),
+            (PanelBlendMode::Subtract, "subtract"),
+            (PanelBlendMode::Divide, "divide"),
         ] {
+            assert_eq!(PanelBlendMode::from_ui_index(mode.ui_index()), Some(mode));
             let edit = PanelLayerEdit::Blend { value: mode };
             let json = serde_json::to_string(&edit).unwrap();
             assert_eq!(json, format!(r#"{{"operation":"blend","value":"{name}"}}"#));
@@ -283,6 +334,8 @@ mod blend_tests {
             r#"{"operation":"blend","value":"hard_mix"}"#
         )
         .is_err());
+        assert_eq!(PanelBlendMode::from_ui_index(-1), None);
+        assert_eq!(PanelBlendMode::from_ui_index(19), None);
         let row = serde_json::from_str::<PanelLayer>(
             r#"{"id":1,"display_name":"Paint","opacity":255,"visible":true,"locked":false}"#,
         )

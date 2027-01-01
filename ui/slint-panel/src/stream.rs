@@ -320,19 +320,7 @@ pub(crate) fn layer_action(
                     }
                 }
                 "blend" if layer == state.active_layer => PanelLayerEdit::Blend {
-                    value: match value {
-                        0 => PanelBlendMode::Normal,
-                        1 => PanelBlendMode::Multiply,
-                        2 => PanelBlendMode::Screen,
-                        3 => PanelBlendMode::Overlay,
-                        4 => PanelBlendMode::Darken,
-                        5 => PanelBlendMode::Lighten,
-                        6 => PanelBlendMode::Difference,
-                        7 => PanelBlendMode::Exclusion,
-                        8 => PanelBlendMode::HardLight,
-                        9 => PanelBlendMode::SoftLight,
-                        _ => return None,
-                    },
+                    value: PanelBlendMode::from_ui_index(value)?,
                 },
                 "move-up" if layer == state.active_layer && index + 1 < state.layer_count => {
                     PanelLayerEdit::MoveTo { index: index + 1 }
@@ -582,14 +570,24 @@ pub fn run_stream_probe(layer_probe: bool) -> Result<()> {
             && (45..=55).contains(&panel.get_active_layer_opacity())
         {
             super::tap(panel.window(), 150., 564.);
-            super::tap(panel.window(), 150., 528.);
+            for key in [slint::platform::Key::End, slint::platform::Key::Return] {
+                let text: slint::SharedString = key.into();
+                panel
+                    .window()
+                    .dispatch_event(slint::platform::WindowEvent::KeyPressed {
+                        text: text.clone(),
+                    });
+                panel
+                    .window()
+                    .dispatch_event(slint::platform::WindowEvent::KeyReleased { text });
+            }
             stage = 3;
         } else if ready
             && stage == base_stage
             && matches!(panel.get_brush_size(), 16 | 20)
             && (!layer_probe
                 || ((45..=55).contains(&panel.get_active_layer_opacity())
-                    && panel.get_active_layer_blend() == 9))
+                    && panel.get_active_layer_blend() == 18))
         {
             super::tap(panel.window(), 225., 57.);
             stage = base_stage + 1;

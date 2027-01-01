@@ -222,6 +222,17 @@ pub fn run() -> Result<()> {
             return Err(format!("Select expanded mode {index} failed").into());
         }
     }
+    for index in 10..19 {
+        tap(w, 190., 508.);
+        key(w, Key::Home.into());
+        for _ in 0..index {
+            key(w, Key::DownArrow.into());
+        }
+        key(w, Key::Return.into());
+        if gallery.get_sample_blend() != index {
+            return Err(format!("Select extended mode {index} failed").into());
+        }
+    }
     // Long dropdown opens with current selection in the visible viewport.
     tap(w, 190., 656.);
     if gallery.get_long_first_row() != 12 || gallery.get_long_choice() != 17 {

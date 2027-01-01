@@ -488,3 +488,11 @@ macOS hosted 53148110040 旧 .sutu fixture 并行创建时同一时钟粒度/同
 - Engine↔PanelBlendMode 的显式双向映射收口现有 panel.rs 边界，session.rs 保持 owner 单入口及文件规模硬上限，不增加依赖、不改变已有协议或绘画算法。真实 Slint CPU peer 与 RTX5090 hidden Round/SQLite rev5 Soft Light 回归通过，未测物理 Wacom/可见 Present。
 - 证据 artifacts/v2/native-slint/long-select-proof-20270102-0650/。下一轮按旧 master 实际公式补部分现有图层模式，ORA 不可表示的模式导出拒绝（不隐式变 Normal），与延后 #256 颜料混色无关。
 - 默认 workspace 148、panel tests2、default/combined strict/native-window build、standard 2273 passed / 1 skipped / 8 todo、build audit 均通过。
+
+### Round 65：九种既有通道图层混合公式与严格 ORA 不可表示拒绝
+
+- master 旧 layerBlendMath.ts 确认 Color Burn / Color Dodge / Linear Burn / Linear Dodge / Vivid Light / Linear Light / Pin Light / Subtract / Divide 都是现有图层模式；保持旧端点约定（burn white backdrop 保持白、src<=0.0001 / dodge src>=0.9999 / divide src<=0.0001），新增稳定 code10–18，不涉及 #256 笔刷颜料混合。原 TS 380 cases，阈值/边界/透明与 opacity，CPU f64 <1e-12；实际 RTX5090 99,614,720 F16 channels、77,427,575 exact bits、max0.00048828，immutable/partial/alias/origin/scratch budget，18种非Normal实际 DisplayRenderer 对照、Normal快路径无 scratch、lower prefix==commit；同一计算/显示 owner，不引入依赖。
+- PSD8 追加既有 idiv/div /lbrn/lddg/vLit/lLit/pLit/fsub/fdiv keys，19种旧模式的 strict editable + composite 与旧 reader 对照通过，旧 .sutu 十九种读取映射、源不改。ORA 仅添加标准 svg:color-burn/color-dodge；其余七种不可表示，不做旧 ORA writer 那样的隐式 Normal 降级。预先 stack XML 检查拒绝，实际不可表示的隐藏 Divide 层导出不创建目标、不动已存在文件，其余合法 ORA roundtrip 精确。
+- UI 协议 UI_ORDER 收口 index 编解码，稳定 snake_case mode 不改；同一长列表 Select 实际 19项点击/键盘导航、旧10项与滚动门禁保留。独立 actual Slint peer 通过 End/Enter 请求最后的 Divide，真正 RTX5090 hidden Round 绘画/橡皮/resize/关闭恢复 rev5，base 未改，Divide/opacity 与 F16 tile 重开保留。SUTR v6 不再改 schema；源图层像素不变。无真实笔/Present。
+- 证据 artifacts/v2/native-slint/layer-blend-separable-proof-20270102-0651/；默认 workspace 148、storage combined25/legacy6、panel2、strict default/GPU-only/combined/native-window、真实 GPU document/recovery/Slint、ORA no output 通过。后续剩余旧图层模式 Hard Mix/Darker/Lighter Color/Hue/Saturation/Color/Luminosity/Dissolve，尤其不连续阈值必须真实 GPU 与旧算法等价，Dissolve 需绝对文档坐标。
+- 最终 standard 2273 pass / 1 skip / 8 todo，build audit、diff check、ORA 文件拒绝测试、storage final strict均通过。

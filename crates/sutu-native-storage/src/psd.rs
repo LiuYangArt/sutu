@@ -459,6 +459,15 @@ mod layered_tests {
             (LayerBlend::Exclusion, [255, 0, 128, 255]),
             (LayerBlend::HardLight, [127, 0, 128, 255]),
             (LayerBlend::SoftLight, [255, 0, 0, 255]),
+            (LayerBlend::ColorBurn, [255, 0, 0, 255]),
+            (LayerBlend::ColorDodge, [255, 0, 128, 255]),
+            (LayerBlend::LinearBurn, [127, 0, 0, 255]),
+            (LayerBlend::LinearDodge, [255, 0, 128, 255]),
+            (LayerBlend::VividLight, [255, 0, 128, 255]),
+            (LayerBlend::LinearLight, [127, 0, 128, 255]),
+            (LayerBlend::PinLight, [127, 0, 128, 255]),
+            (LayerBlend::Subtract, [255, 0, 0, 255]),
+            (LayerBlend::Divide, [255, 128, 0, 255]),
         ] {
             let mut mixed = layers.clone();
             mixed[1].blend = mode;

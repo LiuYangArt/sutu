@@ -214,6 +214,8 @@ fn layer(e: &BytesStart<'_>) -> Result<Layer> {
         "svg:exclusion" => LayerBlend::Exclusion,
         "svg:hard-light" => LayerBlend::HardLight,
         "svg:soft-light" => LayerBlend::SoftLight,
+        "svg:color-burn" => LayerBlend::ColorBurn,
+        "svg:color-dodge" => LayerBlend::ColorDodge,
         _ => return Err(unsupported("layer blend mode")),
     };
     if extension(&mut a, "type", "raster")? != "raster"

@@ -1,6 +1,6 @@
 # 原生图层混合：真值、GPU 合成与兼容边界
 
-状态（Round 63）：十种现有图层模式已接原生 GPU display/preview、版本化 layer command、undo/redo、SUTR v6、严格 PSD8/ORA 读写及旧 .sutu 只读 import；实际共享 Slint Select 已开放。v3/v4/v5 只读复制、不原地迁移，其他模式仍显式拒绝。以下保留设计与验证路径。
+状态（Round 65）：十九种现有图层模式已接原生 GPU display/preview、版本化 layer command、undo/redo、SUTR v6、严格 PSD8 读写、ORA 可表示子集及旧 .sutu 只读 import；实际共享 Slint Select 已开放。v3/v4/v5 只读复制、不原地迁移，其他模式仍显式拒绝。以下保留设计与验证路径。
 
 ## 语义
 
@@ -12,6 +12,6 @@
 - 非 Normal 不能以白色 swapchain clear 当 backdrop：例如透明背景上的 Screen 会错误变白。按文档 tile coord 将可见 layer 的 premultiplied RGBA16F 自底→顶合成于 transparent scratch，再把合成结果显示到最终 surface/背景。Opacity 只在 layer blend 时应用一次；selection outline 在显示后独立叠加。
 - 第一阶段 GPU kernel 只读 immutable dst/src, 写独立 RGBA16F 目标，复用既有 wgpu、同 device/resource budget，验证完整 tiles、边界/outside、透明 fallback 与旧 CPU oracle；仅证据冷路径可读回。production 路径不做 gpu.wait/readback，每个 tile 使用有界 ping-pong scratch，避免全画布分配。后续 FrameRequest 通过共享 layer stack iterator 给 committed/preview 同步保留 target layer 的准确顺序；dirty tile/revision/预览 key 必须淘汰过期 frame，缓存预算可控。
 - Normal/Multiply/Screen/Overlay 四个先作为封闭 enum 与稳定 string；不擅自引入其他 Legacy blend 或未知模式 fallback。先验证实际 GPU，随后在一次完整纵向切片中开放 LayerInfo/LayerEdit/Slint、undo/redo、版本化持久化、旧 reader/PSD/ORA 精确映射。SUTR 当前 v4，新增持久字段要新 schema/digest，旧 v3/v4 只读兼容，绝不原地改旧文件。旧格式不可表达或暂不支持的图层模式继续显式拒绝，不伪装成 Normal；保存/PSD/ORA 兼容必须同时保留 layer metadata，独立 flattened export 使用同 compositor。
-- 原生 .sutu/ORA/PSD reader 的严格 gate 支持 Normal/Multiply/Screen/Overlay/Darken/Lighten/Difference/Exclusion/Hard Light/Soft Light，未知模式及其他原来拒绝的文件语义仍拒绝。PSD/ORA 不是全文件格式兼容。
+- 原生 .sutu/ORA/PSD reader 的严格 gate 支持已验证的十九种原有图层模式（ORA 仅可表示的 SVG 子集，其他明确拒绝导出），未知模式及其他原来拒绝的文件语义仍拒绝。PSD/ORA 不是全文件格式兼容。
 
 证据：scripts/v2/native-layer-blend-fixture.mjs 直接运行原 TS oracle；crates/sutu-core-color/tests/fixtures/layer-blend-v1.tsv 含原 TS 规范化 LF SHA256；Rust sutu-core-color/src/lib.rs 无新增第三方依赖。

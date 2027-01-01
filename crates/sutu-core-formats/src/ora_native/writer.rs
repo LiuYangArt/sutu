@@ -92,6 +92,13 @@ fn stack_xml(ora: &NativeRasterOra) -> Result<Vec<u8>> {
                 sutu_core_color::LayerBlend::Exclusion => "svg:exclusion",
                 sutu_core_color::LayerBlend::HardLight => "svg:hard-light",
                 sutu_core_color::LayerBlend::SoftLight => "svg:soft-light",
+                sutu_core_color::LayerBlend::ColorBurn => "svg:color-burn",
+                sutu_core_color::LayerBlend::ColorDodge => "svg:color-dodge",
+                _ => {
+                    return Err(super::unsupported(
+                        "layer blend is not expressible in strict ORA",
+                    ))
+                }
             },
         ));
         layer.push_attribute(("sutu:id", id.as_str()));
@@ -138,6 +145,7 @@ pub fn write_native_raster_ora(
     {
         return Err(budget());
     }
+    let stack = stack_xml(ora)?;
     let composite = composite_raster_rgba8(
         len,
         ora.layers
@@ -155,7 +163,7 @@ pub fn write_native_raster_ora(
     zip.start_file("mimetype", opt).map_err(zip_error)?;
     zip.write_all(b"image/openraster").map_err(xml_error)?;
     zip.start_file("stack.xml", opt).map_err(zip_error)?;
-    zip.write_all(&stack_xml(ora)?).map_err(xml_error)?;
+    zip.write_all(&stack).map_err(xml_error)?;
     for (i, l) in ora.layers.iter().enumerate() {
         zip.start_file(format!("data/layer-{i}.png"), opt)
             .map_err(zip_error)?;
@@ -236,6 +244,8 @@ mod tests {
             (sutu_core_color::LayerBlend::Exclusion, [255, 0, 128, 255]),
             (sutu_core_color::LayerBlend::HardLight, [127, 0, 128, 255]),
             (sutu_core_color::LayerBlend::SoftLight, [255, 0, 0, 255]),
+            (sutu_core_color::LayerBlend::ColorBurn, [255, 0, 0, 255]),
+            (sutu_core_color::LayerBlend::ColorDodge, [255, 0, 128, 255]),
         ] {
             let mut mixed = ora.clone();
             mixed.layers[1].blend = mode;
@@ -253,6 +263,19 @@ mod tests {
                 .into_rgba8();
             assert_eq!(&pixels.as_raw()[..4], &expected);
             assert_eq!(&pixels.as_raw()[4..8], &[0, 20, 30, 64]);
+        }
+        for mode in [
+            sutu_core_color::LayerBlend::LinearBurn,
+            sutu_core_color::LayerBlend::LinearDodge,
+            sutu_core_color::LayerBlend::VividLight,
+            sutu_core_color::LayerBlend::LinearLight,
+            sutu_core_color::LayerBlend::PinLight,
+            sutu_core_color::LayerBlend::Subtract,
+            sutu_core_color::LayerBlend::Divide,
+        ] {
+            let mut unsupported = ora.clone();
+            unsupported.layers[1].blend = mode;
+            assert!(write_native_raster_ora(&unsupported, 1 << 20, 1 << 20).is_err());
         }
         assert!(write_native_raster_ora(&ora, 16, 1 << 20).is_err());
         assert!(write_native_raster_ora(&ora, 1 << 20, 16).is_err());

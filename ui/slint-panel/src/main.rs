@@ -100,18 +100,7 @@ fn show_state(panel: &Panel, state: &HostState) {
         panel.set_active_layer_opacity(active.map_or(100, |i| {
             (i32::from(state.layer_rows[i].opacity) * 100 + 127) / 255
         }));
-        panel.set_active_layer_blend(active.map_or(0, |i| match state.layer_rows[i].blend {
-            sutu_native_protocol::PanelBlendMode::Normal => 0,
-            sutu_native_protocol::PanelBlendMode::Multiply => 1,
-            sutu_native_protocol::PanelBlendMode::Screen => 2,
-            sutu_native_protocol::PanelBlendMode::Overlay => 3,
-            sutu_native_protocol::PanelBlendMode::Darken => 4,
-            sutu_native_protocol::PanelBlendMode::Lighten => 5,
-            sutu_native_protocol::PanelBlendMode::Difference => 6,
-            sutu_native_protocol::PanelBlendMode::Exclusion => 7,
-            sutu_native_protocol::PanelBlendMode::HardLight => 8,
-            sutu_native_protocol::PanelBlendMode::SoftLight => 9,
-        }));
+        panel.set_active_layer_blend(active.map_or(0, |i| state.layer_rows[i].blend.ui_index()));
         panel.set_layer_rows(ModelRc::new(VecModel::from(rows)));
         panel.set_layer_state_token(token.into());
     }

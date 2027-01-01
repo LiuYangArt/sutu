@@ -12,6 +12,15 @@ pub enum LayerBlend {
     Exclusion = 7,
     HardLight = 8,
     SoftLight = 9,
+    ColorBurn = 10,
+    ColorDodge = 11,
+    LinearBurn = 12,
+    LinearDodge = 13,
+    VividLight = 14,
+    LinearLight = 15,
+    PinLight = 16,
+    Subtract = 17,
+    Divide = 18,
 }
 impl LayerBlend {
     pub const fn code(self) -> u8 {
@@ -29,6 +38,15 @@ impl LayerBlend {
             7 => Some(Self::Exclusion),
             8 => Some(Self::HardLight),
             9 => Some(Self::SoftLight),
+            10 => Some(Self::ColorBurn),
+            11 => Some(Self::ColorDodge),
+            12 => Some(Self::LinearBurn),
+            13 => Some(Self::LinearDodge),
+            14 => Some(Self::VividLight),
+            15 => Some(Self::LinearLight),
+            16 => Some(Self::PinLight),
+            17 => Some(Self::Subtract),
+            18 => Some(Self::Divide),
             _ => None,
         }
     }
@@ -44,6 +62,15 @@ impl LayerBlend {
             Self::Exclusion => "exclusion",
             Self::HardLight => "hard-light",
             Self::SoftLight => "soft-light",
+            Self::ColorBurn => "color-burn",
+            Self::ColorDodge => "color-dodge",
+            Self::LinearBurn => "linear-burn",
+            Self::LinearDodge => "linear-dodge",
+            Self::VividLight => "vivid-light",
+            Self::LinearLight => "linear-light",
+            Self::PinLight => "pin-light",
+            Self::Subtract => "subtract",
+            Self::Divide => "divide",
         }
     }
     pub fn parse(value: &str) -> Option<Self> {
@@ -58,6 +85,15 @@ impl LayerBlend {
             "exclusion" => Some(Self::Exclusion),
             "hard-light" => Some(Self::HardLight),
             "soft-light" => Some(Self::SoftLight),
+            "color-burn" => Some(Self::ColorBurn),
+            "color-dodge" => Some(Self::ColorDodge),
+            "linear-burn" => Some(Self::LinearBurn),
+            "linear-dodge" => Some(Self::LinearDodge),
+            "vivid-light" => Some(Self::VividLight),
+            "linear-light" => Some(Self::LinearLight),
+            "pin-light" => Some(Self::PinLight),
+            "subtract" => Some(Self::Subtract),
+            "divide" => Some(Self::Divide),
             _ => None,
         }
     }
@@ -83,7 +119,36 @@ impl LayerBlend {
                 };
                 dst + (2. * src - 1.) * (g - dst)
             }
+            Self::ColorBurn => color_burn(dst, src),
+            Self::ColorDodge => color_dodge(dst, src),
+            Self::LinearBurn => (dst + src - 1.).clamp(0., 1.),
+            Self::LinearDodge => (dst + src).clamp(0., 1.),
+            Self::VividLight if src <= 0.5 => color_burn(dst, 2. * src),
+            Self::VividLight => color_dodge(dst, 2. * (src - 0.5)),
+            Self::LinearLight => (dst + 2. * src - 1.).clamp(0., 1.),
+            Self::PinLight if src <= 0.5 => dst.min(2. * src),
+            Self::PinLight => dst.max(2. * src - 1.),
+            Self::Subtract => (dst - src).max(0.),
+            Self::Divide if src <= 0.0001 => 1.,
+            Self::Divide => (dst / src).clamp(0., 1.),
         }
+    }
+}
+// Legacy Photoshop-aligned endpoint conventions from layerBlendMath.ts.
+fn color_burn(dst: f64, src: f64) -> f64 {
+    if dst >= 0.9999 {
+        1.
+    } else if src <= 0.0001 {
+        0.
+    } else {
+        (1. - (1. - dst) / src).max(0.)
+    }
+}
+fn color_dodge(dst: f64, src: f64) -> f64 {
+    if src >= 0.9999 {
+        1.
+    } else {
+        (dst / (1. - src).max(0.0001)).min(1.)
     }
 }
 /// Straight-color legacy blend applied only in the overlapping coverage.
@@ -199,7 +264,7 @@ mod tests {
             }
             count += 1;
         }
-        assert_eq!(count, 150);
+        assert_eq!(count, 380);
         assert_eq!(LayerBlend::parse("unsupported"), None);
     }
 }

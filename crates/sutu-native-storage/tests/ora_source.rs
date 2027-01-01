@@ -152,6 +152,20 @@ fn quantized_ora_copy_roundtrips_and_cannot_clobber() {
     let absent = dir.join("budget.ora");
     assert!(sutu_native_storage::write_new_ora_raster_copy(&absent, &ora, 64, 1 << 20).is_err());
     assert!(!absent.exists());
+    // A mode without an ORA representation must never be exported as
+    // Normal, even when the offending layer is currently hidden.
+    let mut unsupported = ora.clone();
+    unsupported.layers[1].blend = sutu_native_engine::LayerBlend::Divide;
+    let absent_mode = dir.join("unsupported.ora");
+    assert!(sutu_native_storage::write_new_ora_raster_copy(
+        &absent_mode,
+        &unsupported,
+        1 << 20,
+        1 << 20
+    )
+    .is_err());
+    assert!(!absent_mode.exists());
+    assert_eq!(fs::read(&target).unwrap(), bytes);
     fs::remove_file(&target).unwrap();
     fs::remove_dir(&dir).unwrap();
 }

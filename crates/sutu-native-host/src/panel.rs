@@ -16,6 +16,15 @@ pub(crate) fn panel_blend(mode: LayerBlend) -> PanelBlendMode {
         LayerBlend::Exclusion => PanelBlendMode::Exclusion,
         LayerBlend::HardLight => PanelBlendMode::HardLight,
         LayerBlend::SoftLight => PanelBlendMode::SoftLight,
+        LayerBlend::ColorBurn => PanelBlendMode::ColorBurn,
+        LayerBlend::ColorDodge => PanelBlendMode::ColorDodge,
+        LayerBlend::LinearBurn => PanelBlendMode::LinearBurn,
+        LayerBlend::LinearDodge => PanelBlendMode::LinearDodge,
+        LayerBlend::VividLight => PanelBlendMode::VividLight,
+        LayerBlend::LinearLight => PanelBlendMode::LinearLight,
+        LayerBlend::PinLight => PanelBlendMode::PinLight,
+        LayerBlend::Subtract => PanelBlendMode::Subtract,
+        LayerBlend::Divide => PanelBlendMode::Divide,
     }
 }
 pub(crate) fn engine_blend(mode: PanelBlendMode) -> LayerBlend {
@@ -30,5 +39,14 @@ pub(crate) fn engine_blend(mode: PanelBlendMode) -> LayerBlend {
         PanelBlendMode::Exclusion => LayerBlend::Exclusion,
         PanelBlendMode::HardLight => LayerBlend::HardLight,
         PanelBlendMode::SoftLight => LayerBlend::SoftLight,
+        PanelBlendMode::ColorBurn => LayerBlend::ColorBurn,
+        PanelBlendMode::ColorDodge => LayerBlend::ColorDodge,
+        PanelBlendMode::LinearBurn => LayerBlend::LinearBurn,
+        PanelBlendMode::LinearDodge => LayerBlend::LinearDodge,
+        PanelBlendMode::VividLight => LayerBlend::VividLight,
+        PanelBlendMode::LinearLight => LayerBlend::LinearLight,
+        PanelBlendMode::PinLight => LayerBlend::PinLight,
+        PanelBlendMode::Subtract => LayerBlend::Subtract,
+        PanelBlendMode::Divide => LayerBlend::Divide,
     }
 }
