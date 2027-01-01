@@ -138,6 +138,22 @@ impl LiveCanvas {
         self.refresh(worker)?;
         Ok(reply)
     }
+    /// Submit a frozen document-space hard clear through the existing owner.
+    /// The future selection UI must supply its validated rect, layer and root.
+    pub fn clear_rect(
+        &mut self,
+        worker: &GpuWorker,
+        expected_revision: u64,
+        layer: sutu_native_engine::LayerId,
+        rect: sutu_native_engine::PixelRect,
+    ) -> Result<u64> {
+        let id = self
+            .session
+            .admit_clear_rect(expected_revision, layer, rect)
+            .map_err(|e| format!("{e:?}"))?;
+        self.refresh(worker)?;
+        Ok(id)
+    }
     pub fn accept(&mut self, worker: &GpuWorker, epoch: u64, batch: PointerBatch) -> Result<usize> {
         let n = self.input.accept(
             &mut self.session,
@@ -220,7 +236,7 @@ impl LiveCanvas {
                     return Err(EngineError::DeviceLost.into())
                 }
                 Complete::Failed(error) => {
-                    self.edit_failure = Some(format!("Stroke did not publish: {error:?}"))
+                    self.edit_failure = Some(format!("Raster edit did not publish: {error:?}"))
                 }
             }
         }

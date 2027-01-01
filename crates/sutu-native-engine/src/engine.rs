@@ -2,11 +2,11 @@ use crate::brush::PaintStroke;
 use crate::layer::{LayerRoot, RasterLayer, MAX_LAYERS, MAX_LAYER_NAME_BYTES};
 use crate::tile::{CpuTile, TileCoord, TileData};
 use crate::{
-    Candidate, CanvasSize, DocumentProfile, EngineError, LayerEdit, LayerId, Limits, RequestId,
-    Snapshot, Source, Stroke,
+    Candidate, CanvasSize, DocumentProfile, EngineError, LayerEdit, LayerId, Limits, RasterEdit,
+    RequestId, Snapshot, Source, Stroke,
 };
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     sync::Arc,
 };
 
@@ -28,7 +28,7 @@ impl Ticket {
 pub struct Job<T: TileData = CpuTile> {
     ticket: Ticket,
     snapshot: Snapshot<T>,
-    stroke: Arc<PaintStroke>,
+    edit: Arc<RasterEdit>,
     limits: Limits,
 }
 
@@ -39,13 +39,24 @@ impl<T: TileData> Job<T> {
     pub fn snapshot(&self) -> &Snapshot<T> {
         &self.snapshot
     }
-    pub fn stroke(&self) -> &PaintStroke {
-        &self.stroke
+    pub fn edit(&self) -> &RasterEdit {
+        &self.edit
+    }
+    pub fn stroke(&self) -> Option<&PaintStroke> {
+        self.edit.paint()
     }
     pub fn candidate(&self, changed: BTreeMap<TileCoord, T>) -> Candidate<T> {
+        self.candidate_with_removals(changed, BTreeSet::new())
+    }
+    pub fn candidate_with_removals(
+        &self,
+        changed: BTreeMap<TileCoord, T>,
+        removed: BTreeSet<TileCoord>,
+    ) -> Candidate<T> {
         Candidate {
             ticket: self.ticket,
             changed,
+            removed,
         }
     }
     pub fn limits(&self) -> Limits {
@@ -82,7 +93,7 @@ struct Request {
     expected: u64,
     source: Source,
     layer: LayerId,
-    stroke: Arc<PaintStroke>,
+    edit: Arc<RasterEdit>,
     state: RequestState,
 }
 
@@ -324,7 +335,10 @@ impl<T: TileData> Engine<T> {
                 if request.source != Source::Human || request.layer != self.current.layer_id() {
                     return Err(EngineError::Busy);
                 }
-                strokes.push(request.stroke.clone());
+                let RasterEdit::Paint(stroke) = request.edit.as_ref() else {
+                    return Err(EngineError::Busy);
+                };
+                strokes.push(stroke.clone());
             }
         }
         if let Some(stroke) = active {
@@ -370,6 +384,9 @@ impl<T: TileData> Engine<T> {
     pub fn queue_len(&self) -> usize {
         self.queue.len()
     }
+    pub fn has_pending_discrete(&self) -> bool {
+        self.queue.iter().any(|e| matches!(e, Entry::Edit(id) if self.requests.get(id).is_some_and(|r| matches!(r.edit.as_ref(), RasterEdit::ClearRect(_)))))
+    }
 
     pub fn request_state(&self, id: RequestId) -> Option<RequestState> {
         self.requests.get(&id).map(|r| r.state)
@@ -380,15 +397,15 @@ impl<T: TileData> Engine<T> {
         id: RequestId,
         expected: u64,
         source: Source,
-        stroke: impl Into<PaintStroke>,
+        edit: impl Into<RasterEdit>,
     ) -> Result<RequestState, EngineError> {
         self.ensure_live()?;
-        let stroke = stroke.into();
+        let edit = edit.into();
         if let Some(r) = self.requests.get(&id) {
             return if r.expected == expected
                 && r.source == source
                 && r.layer == self.current.layer_id()
-                && *r.stroke == stroke
+                && *r.edit == edit
             {
                 Ok(r.state)
             } else {
@@ -398,7 +415,12 @@ impl<T: TileData> Engine<T> {
         if expected != self.current.revision {
             return Err(EngineError::RevisionConflict);
         }
-        if source == Source::External && !self.queue.is_empty() {
+        // Discrete edits must settle before accepting strokes or previews.
+        // This keeps the initial selection/delete slice version-bound.
+        if ((source == Source::External || matches!(edit, RasterEdit::ClearRect(_)))
+            && !self.queue.is_empty())
+            || self.has_pending_discrete()
+        {
             return Err(EngineError::Busy);
         }
         if self.queue.len() >= self.limits.max_pending
@@ -409,14 +431,14 @@ impl<T: TileData> Engine<T> {
         if !self.current.target_editable() {
             return Err(EngineError::LayerNotEditable);
         }
-        stroke.validate(self.current.size, self.limits, true)?;
+        edit.validate(self.current.size, self.limits)?;
         self.requests.insert(
             id,
             Request {
                 expected,
                 source,
                 layer: self.current.layer_id(),
-                stroke: Arc::new(stroke),
+                edit: Arc::new(edit),
                 state: RequestState::Pending,
             },
         );
@@ -448,7 +470,7 @@ impl<T: TileData> Engine<T> {
                 layer: r.layer,
             },
             snapshot: self.current.for_layer(r.layer)?,
-            stroke: r.stroke.clone(),
+            edit: r.edit.clone(),
             limits: self.limits,
         })
     }
@@ -475,10 +497,16 @@ impl<T: TileData> Engine<T> {
             if candidate.ticket != ticket {
                 return Err(EngineError::InvalidCandidate);
             }
-            if candidate.changed.len() > self.limits.max_changed_tiles {
+            if candidate
+                .changed
+                .len()
+                .saturating_add(candidate.removed.len())
+                > self.limits.max_changed_tiles
+            {
                 return Err(EngineError::BudgetExceeded);
             }
-            self.current.apply(candidate.changed, self.limits.max_tiles)
+            self.current
+                .apply(candidate.changed, candidate.removed, self.limits.max_tiles)
         });
         let applied = applied.and_then(|tiles| {
             self.current

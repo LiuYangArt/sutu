@@ -384,3 +384,12 @@ GitHub [run 53120074425](https://github.com/LiuYangArt/sutu/actions/runs/5312007
 - 用户 21:50 追加压感历史补偿排查，结果见 [native-pressure-compensation-audit.md](native-pressure-compensation-audit.md)。旧32ms低压 tail grace 与1%扇形笔压 floor 不默认搬入，现有亚像素 size 下限与0.001 alpha cutoff、WinTab/Mac Up/接触语义、显式平滑和高密度曲线压缩要分层测试。保留真实 pressure LUT，历史补偿不能掩盖 input loss；未改变其余压感行为。
 
 标准回归 pnpm verify:standard 2273 pass / 1 skip / 8 todo。
+
+### Round 52：矩形 Delete 基元，显式 sparse tile 移除与同 owner 恢复
+
+- 新 RasterEdit 明确区分 paint（同现存 immutable PaintStroke Arc，不重复笔触数据）与 complete-only ClearRect；PixelRect 是有界文档像素半开区间，不是另一种伪笔划，也不声明已实现选区模型。离散命令必须基于当前 document revision + actual target layer，visible/unlocked、无 pending edit 与 held stroke；同一 sequencer/RequestId、候选 publication、完整 root undo/redo、Save barrier。清除进行中不做笔触 prefix preview、不允许新 Down 接入，完整吞掉这段 contact 的 tail 防止 clear 完成后穿透。HostSession/LiveCanvas 已有内部 clear_rect API，尚未接正式 selection UI、快捷键/overlay、selection mask、brush clipping、feather。
+- Candidate COW delta 新增显式 removed tile set，重叠 changed/removed、非法 coord、总 max_changed 预算拒绝；旧 CPU empty tile 兼容、正常 paint 不改变。shared plan 只遍历当前层 sparse resident tiles，覆盖完整有效 tile（含 canvas edge 的 partial valid extent）直接从 root 移除，无 GPU 分配/命令/读回；partial tile 在同设备 fresh RGBA16F 纹理上按 rect inside=0 / outside=original 严格复制，保持边界外透明，不修改源，按 partial raster_work 和 GPU resident budget 明确拒绝超额。partial 区域恰好全透明时 GPU content-identical 候选仍待统一 dirty metadata，不能宣称精确全 no-op。
+- CPU 测试 520×260 6 tiles 的4 whole/2 partial 清除、旧/新 pinned Save、边界精确、undo/redo、非法区域/预算/overlap rejection、15K sparse full/empty 无额外 history、pending/discrete/preview 互斥。Host 测试 held stroke 拒绝 Clear、版本冲突、Clear pending 新 Down 后迟到 Move/Up 不穿透、随后新笔可画。实际 RTX5090 --gpu-clear-rect-probe 1,572,864 channels F16 bits exact、4 whole tiles removed without GPU allocation、2 partial immutable replacement、其它图层/old root/pinned Save/undo/redo/empty 和15K sparse全清无新增分配。实际隐藏 drawable HWND LiveCanvas clear 540800 bytes CPU/GPU 一致、submitted rev5 undo3、无 paint prefix；真实 GPU worker/SQLite rev2 先关闭重开确保 4 tiles F16 exact，再 full rect 删除并 append delta，重开 durable rev3 empty root、saved=None；非实体板/物理Present。证据 artifacts/v2/native-slint/clear-rect-proof-20270101-2200。
+- 相同 Slint 圆笔/实际 Erase 测试复跑仍 8846 pixels reduced、durable rev4；default、GPU-only、combined strict Clippy 与 audit 通过。下一步实现像素 selection 作为文档状态而非 layer active session selection（v2.3），冻结 selection revision 与实际 target、矩形 drag 的独立 pointer owner/overlay、Delete 调上述事务；结合隐藏真实 input 证据、不改变已有 brush/pan 才能往后扩展。压力补偿审计补充正常 Down 首 dab/短 tap 末点去重的候选，不新增补偿策略或改旧算法。
+
+132 workspace / pnpm verify:standard 2273 pass / 1 skip / 8 todo，已复跑。

@@ -6,7 +6,7 @@ use std::{collections::BTreeMap, sync::Arc};
 use sutu_input::types::{InputSourceV3, NativeTabletEventV3};
 use sutu_native_engine::{
     rasterize_cpu, Candidate, Complete, CpuTile, Engine, EngineError, Job, LayerEdit, LayerId,
-    RequestId, Snapshot, Source, Ticket, TileData,
+    PixelRect, RequestId, Snapshot, Source, Ticket, TileData,
 };
 use sutu_native_protocol::{PanelLayer, PanelLayerEdit, LAYER_DISPLAY_NAME_BYTES, LAYER_PAGE_SIZE};
 
@@ -51,7 +51,7 @@ pub struct HostSession<T: TileData = CpuTile> {
     panel_lease: u64,
     replies: BTreeMap<u64, (PanelRequest, PanelReply)>,
     last_panel_request: u64,
-    next_stroke: u64,
+    next_edit: u64,
     in_flight: Option<Ticket>,
     layer_view_revision: u64,
     layer_page_start: usize,
@@ -100,7 +100,7 @@ impl<T: TileData> HostSession<T> {
             panel_lease: 0,
             replies: BTreeMap::new(),
             last_panel_request: 0,
-            next_stroke: 1,
+            next_edit: 1,
             in_flight: None,
             layer_view_revision: 0,
             layer_page_start: 0,
@@ -164,6 +164,9 @@ impl<T: TileData> HostSession<T> {
     /// Called by the owner only when a preview slot is available. No raster work
     /// occurs here. The prefix uses the same frozen brush as the final stroke.
     pub fn preview_key(&self) -> Option<sutu_native_engine::PreviewKey> {
+        if self.engine.has_pending_discrete() {
+            return None;
+        }
         let pending = self.engine.pending_preview_key();
         let active = self.ingress.prefix_identity();
         if pending.is_none() && active.is_none() {
@@ -236,20 +239,46 @@ impl<T: TileData> HostSession<T> {
                 viewport,
                 snap.size(),
                 &self.brush,
-                self.layer_editable && allow_new_contact,
+                self.layer_editable && allow_new_contact && !self.engine.has_pending_discrete(),
             )
             .map_err(HostError::Input)?;
         let Route::Finished(stroke) = route else {
             return Ok(None);
         };
-        let id = self.next_stroke;
-        self.next_stroke = id
+        let id = self.next_edit;
+        self.next_edit = id
             .checked_add(1)
             .ok_or(HostError::Engine(EngineError::IdentityExhausted))?;
         self.engine
             .submit(id, snap.revision(), Source::Human, stroke.stroke)
             .map_err(HostError::Engine)?;
         Ok(Some(id))
+    }
+
+    /// Complete-only rectangle deletion from the owner. A held stroke or
+    /// unsettled transaction cannot be redirected to a different target.
+    pub fn admit_clear_rect(
+        &mut self,
+        expected_revision: u64,
+        expected_layer: LayerId,
+        rect: PixelRect,
+    ) -> Result<RequestId, HostError> {
+        let root = self.engine.snapshot();
+        if root.revision() != expected_revision || root.layer_id() != expected_layer {
+            return Err(HostError::Engine(EngineError::RevisionConflict));
+        }
+        if self.ingress.active() || self.engine.queue_len() != 0 || self.in_flight.is_some() {
+            return Err(HostError::Engine(EngineError::Busy));
+        }
+        let id = self.next_edit;
+        let next = id
+            .checked_add(1)
+            .ok_or(HostError::Engine(EngineError::IdentityExhausted))?;
+        self.engine
+            .submit(id, expected_revision, Source::Human, rect)
+            .map_err(HostError::Engine)?;
+        self.next_edit = next;
+        Ok(id)
     }
 
     /// At most one in-flight job, without blocking the owner or the input pump.

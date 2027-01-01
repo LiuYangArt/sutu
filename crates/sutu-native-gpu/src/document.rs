@@ -1,10 +1,15 @@
 use crate::executor::{Executor, Stamp, Tile, EDGE, MAX_STAMPS_PER_TILE, TILE_BYTES};
 use half::f16;
-use std::{collections::BTreeMap, fmt, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt,
+    sync::Arc,
+};
 use sutu_native_engine::{
     brush::{plan_brush_tiles, PaintStroke},
-    for_each_stroke_stamp, rasterize_cpu, Candidate, CanvasSize, Complete, Engine, EngineError,
-    Job, Limits, Point, SaveResult, Snapshot, Source, Stroke, TileCoord, TileData,
+    for_each_stroke_stamp, plan_clear_rect, rasterize_cpu, Candidate, CanvasSize, Complete, Engine,
+    EngineError, Job, Limits, PixelRect, Point, RasterEdit, SaveResult, Snapshot, Source, Stroke,
+    TileCoord, TileData,
 };
 
 /// Immutable GPU tile reference. Equality is handle identity, not a pixel readback.
@@ -113,8 +118,59 @@ pub(crate) fn execute(
     gpu: &Executor,
     job: &Job<GpuTile>,
 ) -> Result<Candidate<GpuTile>, EngineError> {
-    let changed = paint_tiles(gpu, job.snapshot(), job.stroke(), job.limits())?;
-    Ok(job.candidate(changed))
+    match job.edit() {
+        RasterEdit::Paint(stroke) => {
+            let changed = paint_tiles(gpu, job.snapshot(), stroke, job.limits())?;
+            Ok(job.candidate(changed))
+        }
+        RasterEdit::ClearRect(rect) => clear_rect(gpu, job, *rect),
+    }
+}
+
+fn clear_rect(
+    gpu: &Executor,
+    job: &Job<GpuTile>,
+    rect: PixelRect,
+) -> Result<Candidate<GpuTile>, EngineError> {
+    if gpu.is_lost() {
+        return Err(EngineError::DeviceLost);
+    }
+    let plan = plan_clear_rect(job.snapshot(), rect, job.limits())?;
+    let partial = plan.iter().filter(|p| !p.fully_covered).count();
+    if partial > gpu.available_tiles() {
+        return Err(EngineError::BudgetExceeded);
+    }
+    let fail = |_: Box<dyn std::error::Error>| {
+        if gpu.is_lost() {
+            EngineError::DeviceLost
+        } else {
+            EngineError::InvalidCandidate
+        }
+    };
+    let mut changed = BTreeMap::new();
+    let mut removed = BTreeSet::new();
+    for region in plan {
+        let base = job
+            .snapshot()
+            .tile(region.coord)
+            .ok_or(EngineError::InvalidCandidate)?;
+        gpu.owns(base.tile()).map_err(fail)?;
+        if region.fully_covered {
+            removed.insert(region.coord);
+            continue;
+        }
+        let size = [
+            job.snapshot().size().width(),
+            job.snapshot().size().height(),
+        ];
+        let tile = gpu
+            .clear_pipeline()
+            .map_err(fail)?
+            .partial(gpu, base.tile(), region.clipped, size)
+            .map_err(fail)?;
+        changed.insert(region.coord, GpuTile(Arc::new(tile)));
+    }
+    Ok(job.candidate_with_removals(changed, removed))
 }
 
 pub(crate) fn paint_tiles(

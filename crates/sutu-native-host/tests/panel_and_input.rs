@@ -1142,11 +1142,18 @@ fn round_recipe_and_subpixel_samples_are_frozen_until_next_contact() {
         .unwrap();
     let job = h.dispatch_next().unwrap().unwrap();
     assert_eq!(
-        job.stroke().round().unwrap().recipe().settings().size_px,
+        job.stroke()
+            .unwrap()
+            .round()
+            .unwrap()
+            .recipe()
+            .settings()
+            .size_px,
         20.
     );
     assert_eq!(
         job.stroke()
+            .unwrap()
             .round()
             .unwrap()
             .samples()
@@ -1308,7 +1315,7 @@ fn round_panel_edits_are_versioned_and_preserve_frozen_recipe_and_lut() {
     h.admit_input(0, event(3, Phase::Up, 120., 100.), viewport())
         .unwrap();
     let job = h.dispatch_next().unwrap().unwrap();
-    assert_eq!(job.stroke().round().unwrap().recipe(), &original);
+    assert_eq!(job.stroke().unwrap().round().unwrap().recipe(), &original);
     assert_eq!(
         h.complete_job(job.ticket(), rasterize_cpu(&job)).unwrap(),
         Complete::Published(1)
@@ -1342,7 +1349,7 @@ fn round_panel_edits_are_versioned_and_preserve_frozen_recipe_and_lut() {
     );
     h.admit_input(0, up, viewport()).unwrap();
     let job = h.dispatch_next().unwrap().unwrap();
-    assert_eq!(job.stroke().round().unwrap().recipe(), recipe);
+    assert_eq!(job.stroke().unwrap().round().unwrap().recipe(), recipe);
     assert_eq!(
         h.complete_job(job.ticket(), rasterize_cpu(&job)).unwrap(),
         Complete::Published(2)
@@ -1410,7 +1417,10 @@ fn pointer_basic_smoothing_is_frozen_by_recipe_and_logical_geometry() {
     host.admit_input(0, mk(3, 1, Phase::Up, 130., 100.), viewport())
         .unwrap();
     let job = host.dispatch_next().unwrap().unwrap();
-    assert_eq!(job.stroke().round().unwrap().recipe(), frozen.recipe());
+    assert_eq!(
+        job.stroke().unwrap().round().unwrap().recipe(),
+        frozen.recipe()
+    );
     assert_eq!(
         host.complete_job(job.ticket(), rasterize_cpu(&job))
             .unwrap(),

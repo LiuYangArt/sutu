@@ -132,6 +132,7 @@ pub(crate) struct Executor {
     pub(crate) queue: wgpu::Queue,
     pipeline: wgpu::ComputePipeline,
     round_pipeline: OnceCell<crate::round::RoundPipeline>,
+    clear_pipeline: OnceCell<crate::clear_rect::ClearPipeline>,
     identity: Arc<()>,
     lost: Arc<AtomicBool>,
     resident_tiles: Arc<AtomicUsize>,
@@ -198,6 +199,7 @@ impl Executor {
             queue,
             pipeline,
             round_pipeline: OnceCell::new(),
+            clear_pipeline: OnceCell::new(),
             identity: Arc::new(()),
             lost,
             resident_tiles: Arc::new(AtomicUsize::new(0)),
@@ -218,6 +220,16 @@ impl Executor {
 
     pub fn is_lost(&self) -> bool {
         self.lost.load(Ordering::Acquire)
+    }
+    pub(crate) fn clear_pipeline(&self) -> Result<&crate::clear_rect::ClearPipeline> {
+        if self.clear_pipeline.get().is_none() {
+            self.clear_pipeline
+                .set(crate::clear_rect::ClearPipeline::new(self)?)
+                .map_err(|_| "clear pipeline already installed")?;
+        }
+        self.clear_pipeline
+            .get()
+            .ok_or_else(|| "clear pipeline missing".into())
     }
     pub fn available_tiles(&self) -> usize {
         self.max_resident_tiles

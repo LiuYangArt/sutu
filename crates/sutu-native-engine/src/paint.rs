@@ -1,17 +1,21 @@
 use crate::brush::PaintStroke;
 use crate::tile::{offset, ChangedTiles, CpuTile, TileCoord, TileData, TILE_BYTES};
-use crate::{EngineError, Job, Ticket};
-use std::{collections::BTreeMap, sync::Arc};
+use crate::{plan_clear_rect, EngineError, Job, PixelRect, RasterEdit, Ticket};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 /// A candidate result has no write access to the committed document.
 pub struct Candidate<T: TileData = CpuTile> {
     pub(crate) ticket: Ticket,
     pub(crate) changed: ChangedTiles<T>,
+    pub(crate) removed: BTreeSet<TileCoord>,
 }
 
 impl<T: TileData> Candidate<T> {
     pub fn changed_tile_count(&self) -> usize {
-        self.changed.len()
+        self.changed.len() + self.removed.len()
     }
 }
 
@@ -36,9 +40,12 @@ pub(crate) fn over(dst: [u8; 4], src: [u8; 4]) -> [u8; 4] {
 pub fn rasterize_cpu(job: &Job) -> Result<Candidate, EngineError> {
     let mut changed: BTreeMap<TileCoord, Vec<u8>> = BTreeMap::new();
     let mut work = 0u64;
-    let stroke = match job.stroke() {
-        PaintStroke::Reference(stroke) => stroke,
-        PaintStroke::Round(stroke) => return round_cpu::rasterize_round(job, stroke),
+    let stroke = match job.edit() {
+        RasterEdit::ClearRect(rect) => return clear_rect_cpu(job, *rect),
+        RasterEdit::Paint(stroke) => match stroke.as_ref() {
+            PaintStroke::Reference(stroke) => stroke,
+            PaintStroke::Round(stroke) => return round_cpu::rasterize_round(job, stroke),
+        },
     };
     let size = job.snapshot().size();
     let limits = job.limits();
@@ -93,11 +100,39 @@ pub fn rasterize_cpu(job: &Job) -> Result<Candidate, EngineError> {
     for_each_stamp(job, stamp)?;
     Ok(Candidate {
         ticket: job.ticket(),
+        removed: BTreeSet::new(),
         changed: changed
             .into_iter()
             .map(|(coord, bytes)| (coord, Arc::from(bytes)))
             .collect(),
     })
+}
+
+fn clear_rect_cpu(job: &Job, rect: PixelRect) -> Result<Candidate, EngineError> {
+    let mut changed = BTreeMap::new();
+    let mut removed = BTreeSet::new();
+    for region in plan_clear_rect(job.snapshot(), rect, job.limits())? {
+        let old = job
+            .snapshot()
+            .tile(region.coord)
+            .ok_or(EngineError::InvalidCandidate)?;
+        if region.fully_covered {
+            removed.insert(region.coord);
+            continue;
+        }
+        let mut pixels = old.to_vec();
+        let [x0, y0] = region.clipped.min();
+        let [x1, y1] = region.clipped.max();
+        for y in y0..y1 {
+            let start = offset(x0, y);
+            let end = start + (x1 - x0) as usize * 4;
+            pixels[start..end].fill(0);
+        }
+        if pixels.as_slice() != old.as_ref() {
+            changed.insert(region.coord, Arc::from(pixels));
+        }
+    }
+    Ok(job.candidate_with_removals(changed, removed))
 }
 
 /// Traverse the same ordered, uncoalesced integer trajectory for CPU and GPU.
@@ -106,7 +141,9 @@ pub fn for_each_stamp<T: TileData>(
     stamp: impl FnMut(u32, u32, u16) -> Result<(), EngineError>,
 ) -> Result<(), EngineError> {
     for_each_stroke_stamp(
-        job.stroke().reference().ok_or(EngineError::InvalidStroke)?,
+        job.stroke()
+            .and_then(PaintStroke::reference)
+            .ok_or(EngineError::InvalidStroke)?,
         stamp,
     )
 }

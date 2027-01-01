@@ -26,3 +26,9 @@
 1. 非真实输入：zero/近零/1–2%/5–20%/1.0 压力扫、每项 pressure toggle、same-position short tap、慢扫/快扫、笔尖小于1px、边缘/soft mask、线性与实际 LUT、Build-up 开关；隔离空间间距、压力映射和 raster 能量。CPU/GPU F16 逐像素 + 输出 alpha 曲线 + opt-in 策略 A/B、GPU 工作量。
 2. 实体板：WinTab/Pointer 分开且只开一个 Sutu，录制原始包与采样时间、对照 Down/Move/Up、raw 与 mapped pressure、接触状态；尤其轻触起笔、慢速轻线、快速收笔、极低压反复落笔、不接触 hover。优先消除 raw 输入问题，而不是增加笔刷补偿。
 3. 确认真实路径后决定移除历史对照策略；未证实的上述项不直接更改旧 master 或牺牲现有体验。文档仅为重构审核，不提前扩大插件/工具范围。
+
+### 另外发现：正常起笔与短点的采样策略也值得拆开确认
+
+原生 `RoundStrokePlanner::push` 直接沿用旧 `KritaPressurePipeline` 的起笔语义：首个 Down 通常只初始化前一采样，等移动跨过 spacing 才发 dab；之前 <=8% 的特判反而提前发首 dab。原生 NoCompensation 删除该特判后，各压力走相同正常 spacing，但静止 Down 在抬笔前可能不出可见笔点。已测试的 held-prefix 与终点行为证明这一点，不把它当丢包。若实体板发现慢起笔/点按反馈不理想，应考虑统一的真实 Down 首 dab + 正常 spacing carry，而不是恢复仅低压补点。
+
+短 tap 现有终点逻辑：如果整段没有正压 dab，则补一次上一真实正压点，并追加不同 Up 样本。默认 pressure-opacity 开启时零压 Up 不生成可见能量；若 pressure-size/opacity/flow 都关闭，零压 Up 可能满足固定笔尖参数，低 flow 下两个同位置 dab 会比一次更深。应以单 dab 与快速点按 oracle 对照（同位置 Up、独立 pressure toggle、0–1 flow、build-up）再决定终点去重/接触结束策略，不随意删除保障短点的正常逻辑。测试时把“真实 Down 的画笔反馈”与“为丢样制造额外点”明确分开。

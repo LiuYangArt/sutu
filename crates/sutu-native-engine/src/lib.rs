@@ -3,6 +3,8 @@
 
 pub mod brush;
 mod engine;
+mod raster_edit;
+pub use raster_edit::{plan_clear_rect, ClearTile, PixelRect, RasterEdit};
 mod layer;
 pub use layer::{LayerEdit, LayerId, LayerInfo, LayerManifest, LayerTileKey};
 mod paint;

@@ -100,8 +100,9 @@ pub fn run() -> Result<()> {
     let gpu_tx = tx.clone();
     let worker = GpuWorker::start_with_wakeup(move || gpu_tx.try_send(Wake::Gpu).is_ok())?;
     let budget = RecoveryBudget::default();
+    let store_tx = tx.clone();
     let mut store = RecoveryStoreWorker::create(scratch.file(), budget, move || {
-        tx.try_send(Wake::Store).is_ok()
+        store_tx.try_send(Wake::Store).is_ok()
     })?;
     if wake(&rx)? != Wake::Store
         || !matches!(store.poll()?, Some(RecoveryStoreEvent::Ready(Ok(None))))
@@ -227,5 +228,62 @@ pub fn run() -> Result<()> {
     }
     let total = loaded.tiles.values().map(Vec::len).sum::<usize>();
     println!("PASS asynchronous GPU exact recovery capture+store: edit_while_capture_pending=true edit_completion_ms={:.3} old_capture_completion_ms={captured_ms:.3} first_store_ms={first_store_ms:.3} committed=2 recoverable=2 saved=None delayed_ack_preserved_risk=true exact_raw_bytes={total} tiles={} old_snapshot_retained=true cold_staging=true physical_pen=false visible_present=false",edit_ms.unwrap(),loaded.tiles.len());
+    let mut store = RecoveryStoreWorker::open(scratch.file(), budget, move || {
+        tx.try_send(Wake::Store).is_ok()
+    })?;
+    if wake(&rx)? != Wake::Store
+        || !matches!(store.poll()?, Some(RecoveryStoreEvent::Ready(Ok(Some(head)))) if head==image2.head)
+    {
+        return Err("reopened store head did not match rev2".into());
+    }
+    // A whole-region deletion is the same queued edit/receipt path, but
+    // changes the sparse root to empty. The storage delta must remove tiles.
+    let clear = sutu_native_engine::PixelRect::new([0, 0], [520, 260])?;
+    engine.submit(3, 2, Source::Human, clear)?;
+    worker.dispatch(engine.job(3)?)?;
+    if wake(&rx)? != Wake::Gpu {
+        return Err("clear publication wake absent".into());
+    }
+    let result = worker.poll()?.ok_or("clear result absent")?;
+    if engine.complete(result.ticket, result.result) != Complete::Published(3)
+        || engine.snapshot().tile_count() != 0
+    {
+        return Err("clear did not publish an empty sparse root".into());
+    }
+    versions.committed(3)?;
+    let token = versions.begin_recovery(3, 3)?;
+    worker.dispatch_capture(RecoveryCaptureRequest {
+        id: 3,
+        root: engine.snapshot(),
+        budget,
+    })?;
+    if wake(&rx)? != Wake::Gpu {
+        return Err("empty capture wake absent".into());
+    }
+    let capture = worker.poll_capture()?.ok_or("empty capture missing")?;
+    if capture.key.id != 3 || capture.key.document != 17 || capture.key.revision != 3 {
+        return Err("wrong empty capture key".into());
+    }
+    let image = capture.result?;
+    if image.head.revision != 3 || !image.tiles.is_empty() {
+        return Err("empty capture wrong root".into());
+    }
+    store.dispatch(3, image.clone())?;
+    let receipt = wait_receipt(&rx, &store)?;
+    let head = receipt.result?;
+    if receipt.id != token.request || receipt.requested != head {
+        return Err("wrong clear recovery receipt".into());
+    }
+    versions.recovery_done(token, Some((head.document, head.revision)))?;
+    store.begin_shutdown();
+    drop(store);
+    let reopened = read_recovery(&scratch.file(), budget)?.ok_or("missing durable clear root")?;
+    if reopened != image
+        || versions.status().recoverable != Some(3)
+        || versions.status().saved.is_some()
+    {
+        return Err("deleted tiles restored or durability mismatch".into());
+    }
+    println!("PASS actual GPU worker clear + SQLite delta: removed {} tiles, durable rev3 empty root, saved=None, old rev2 exact evidence retained",loaded.tiles.len());
     Ok(())
 }

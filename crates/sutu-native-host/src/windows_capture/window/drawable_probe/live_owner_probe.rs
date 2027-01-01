@@ -19,6 +19,7 @@ enum Phase {
     Resize,
     Undo,
     Redo,
+    Clear,
 }
 struct Reference {
     cpu: HostSession,
@@ -450,6 +451,47 @@ fn pump(
                                         .into());
                                     }
                                     println!("PASS reusable LiveCanvas hidden owner: latest held A/B frames submitted=true edit/preview/frame coalescing=true layout_epoch={} undo_redo_revision=4 points={} exact_bytes={} synthetic_input=true physical_pen=false visible_present=false",frame.geometry,reference.admitted,actual.len());
+                                    if recovery_enabled || copy_enabled {
+                                        return Ok(());
+                                    }
+                                    let rect =
+                                        sutu_native_engine::PixelRect::new([254, 0], [520, 260])?;
+                                    let layer = owner.snapshot().layer_id();
+                                    owner.clear_rect(worker, 4, layer, rect)?;
+                                    reference
+                                        .cpu
+                                        .admit_clear_rect(4, layer, rect)
+                                        .map_err(|e| format!("{e:?}"))?;
+                                    let job = reference
+                                        .cpu
+                                        .dispatch_next()
+                                        .map_err(|e| format!("{e:?}"))?
+                                        .ok_or("CPU clear job absent")?;
+                                    if reference
+                                        .cpu
+                                        .complete_job(job.ticket(), rasterize_cpu(&job))
+                                        .map_err(|e| format!("{e:?}"))?
+                                        != Complete::Published(5)
+                                    {
+                                        return Err("CPU clear failed".into());
+                                    }
+                                    phase = Phase::Clear;
+                                }
+                                Phase::Clear
+                                    if frame.revision == 5
+                                        && frame.preview.is_none()
+                                        && owner.display_idle() =>
+                                {
+                                    let bytes = reference.compare(owner, worker)?;
+                                    if owner.state().undo != 3
+                                        || owner.durability().committed != 5
+                                        || owner.warning().is_some()
+                                    {
+                                        return Err(
+                                            "clear owner history or display mismatch".into()
+                                        );
+                                    }
+                                    println!("PASS actual hidden LiveCanvas rectangle clear: exact CPU/GPU {} bytes, submitted rev5, undo3, no paint preview, synthetic input only",bytes.len());
                                     return Ok(());
                                 }
                                 _ => {}

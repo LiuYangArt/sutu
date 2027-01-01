@@ -2,7 +2,10 @@ use crate::layer::{LayerRoot, RasterLayer};
 use crate::{
     CanvasSize, DocumentProfile, EngineError, LayerId, LayerInfo, LayerManifest, LayerTileKey,
 };
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 pub const TILE_EDGE: u32 = 256;
 pub(crate) const TILE_BYTES: usize = TILE_EDGE as usize * TILE_EDGE as usize * 4;
@@ -408,7 +411,7 @@ impl<T: TileData> Snapshot<T> {
             return Err(EngineError::BudgetExceeded);
         }
         let mut root = Self::empty(document, size);
-        root.layers = root.apply(tiles, max_tiles)?;
+        root.layers = root.apply(tiles, BTreeSet::new(), max_tiles)?;
         root.revision = revision;
         Ok(root)
     }
@@ -471,9 +474,16 @@ impl<T: TileData> Snapshot<T> {
     pub(crate) fn apply(
         &self,
         changed: ChangedTiles<T>,
+        removed: BTreeSet<TileCoord>,
         max_tiles: usize,
     ) -> Result<LayerRoot<T>, EngineError> {
         let mut tiles = self.target_tiles().clone();
+        for coord in removed {
+            if !coord.valid(self.size) || changed.contains_key(&coord) {
+                return Err(EngineError::InvalidCandidate);
+            }
+            tiles.remove(&coord);
+        }
         let mut first = self.all_tiles().next().map(|(_, tile)| tile.clone());
         for (coord, tile) in changed {
             if !coord.valid(self.size) || !tile.valid_for(coord) {
