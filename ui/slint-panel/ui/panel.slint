@@ -1,27 +1,55 @@
-component Action inherits Rectangle {
-    in property <string> label;
-    callback pressed();
-    border-radius: 5px;
-    background: touch.has-hover ? #51555e : #363a42;
-    Text { text: root.label; color: #fff; horizontal-alignment: center; vertical-alignment: center; }
-    touch := TouchArea { clicked => { root.pressed(); } }
-}
+import { SutuTheme } from "components/theme.slint";
+import { SutuButton, ButtonVariant } from "components/button.slint";
+import { SliderField } from "components/slider-field.slint";
 export component Panel inherits Window {
     title: "Sutu Native Panel";
-    width: 300px;
-    height: 180px;
-    background: #21242b;
+    width: 300px; height: 244px;
+    background: SutuTheme.background;
     in property <int> brush-size;
     in property <string> revision;
     in property <bool> drawing;
     in property <int> undo-count;
     in property <int> redo-count;
     in property <string> build-label;
+    in property <bool> dev-mode: false;
+    in property <bool> command-pending: false;
     callback command(string);
-    Text { x: 14px; y: 14px; color:#f5f5f5; text: "Sutu · " + root.build-label; font-size: 18px; }
-    Text { x: 14px; y: 47px; color:#ccc; text: "Brush size: " + root.brush-size + " px"; }
-    Action { x: 174px; y: 41px; width: 112px; height: 32px; label: "+ 8"; pressed => { root.command("plus"); } }
-    Text { x: 14px; y: 86px; color:#ccc; text: "Document rev " + root.revision + (root.drawing ? " (drawing)" : ""); }
-    Action { x: 14px; y: 120px; width: 126px; height: 39px; label: "Undo " + root.undo-count; pressed => { root.command("undo"); } }
-    Action { x: 160px; y: 120px; width: 126px; height: 39px; label: "Redo " + root.redo-count; pressed => { root.command("redo"); } }
+    callback brush-committed(int);
+    callback open-library();
+    Text { x:14px; y:14px; color:SutuTheme.text; text:"Sutu · " + root.build-label; font-size:18px; }
+    Text { x:14px; y:47px; color:SutuTheme.secondary; text:"Brush size: " + root.brush-size + " px"; }
+    SutuButton { x:174px; y:41px; width:112px; height:32px; label:"+ 8"; enabled:!root.command-pending && root.brush-size <= 504; activated => { root.command("plus"); } }
+    Text { x:14px; y:86px; color:SutuTheme.secondary; text:"Document rev " + root.revision + (root.drawing ? " (drawing)" : ""); }
+    SutuButton { x:14px; y:120px; width:126px; height:39px; label:"Undo " + root.undo-count; enabled:!root.drawing && !root.command-pending && root.undo-count > 0; activated => { root.command("undo"); } }
+    SutuButton { x:160px; y:120px; width:126px; height:39px; label:"Redo " + root.redo-count; enabled:!root.drawing && !root.command-pending && root.redo-count > 0; activated => { root.command("redo"); } }
+    SliderField { x:14px; y:170px; width:272px; height:30px; minimum:1; maximum:512; midpoint:100; exponent:2.5; value:root.brush-size; unit:"px"; label:"Brush size"; enabled:!root.command-pending; committed(v) => { root.brush-committed(v); } }
+    if root.dev-mode : SutuButton { x:14px; y:208px; width:272px; height:28px; label:"UI Element Library"; activated => { root.open-library(); } }
+}
+export component ElementGallery inherits Window {
+    title:"Sutu · UI Element Library (Dev Mode)";
+    width: 360px; height: 220px;
+    background:SutuTheme.background;
+    in-out property <int> brush-size:100;
+    in-out property <int> sample-opacity:50;
+    in property <bool> slider-enabled:true;
+    out property <int> commits;
+    out property <int> buttons;
+    out property <int> brush-preview: brush.shown;
+    out property <bool> brush-dragging: brush.dragging;
+    public pure function brush-value(t: float) -> int { return brush.value-for(t); }
+    public pure function brush-progress(v: int) -> float { return brush.progress-for(v); }
+    Text { x:14px; y:10px; color:SutuTheme.text; font-size:18px; text:"Button · shared"; }
+    SutuButton { x:14px; y:37px; width:78px; height:30px; label:"Normal"; activated => { root.buttons += 1; } }
+    SutuButton { x:98px; y:37px; width:78px; height:30px; label:"Primary"; variant:ButtonVariant.primary; activated => { root.buttons += 1; } }
+    SutuButton { x:182px; y:37px; width:78px; height:30px; label:"Delete"; variant:ButtonVariant.danger; activated => { root.buttons += 1; } }
+    SutuButton { x:266px; y:37px; width:78px; height:30px; label:"Disabled"; enabled:false; activated => { root.buttons += 1; } }
+    Text { x:14px; y:80px; color:SutuTheme.secondary; text:"Brush size · 1–5000px · 100px at midpoint"; }
+    brush := SliderField {
+        x:14px; y:105px; width:330px; height:30px;
+        minimum:1; maximum:5000; midpoint:100; exponent:2.5;
+        value:root.brush-size; unit:"px"; label:"Brush size"; enabled:root.slider-enabled;
+        committed(v) => { root.brush-size = v; root.commits += 1; }
+    }
+    Text { x:14px; y:146px; color:SutuTheme.secondary; text:"Opacity · linear"; }
+    SliderField { x:14px; y:171px; width:330px; height:30px; value:root.sample-opacity; unit:"%"; label:"Opacity"; committed(v) => { root.sample-opacity = v; } }
 }

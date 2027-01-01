@@ -34,6 +34,8 @@ try {
         $hostMtime -ne (Get-Item -LiteralPath $hostExe).LastWriteTimeUtc) {
         throw 'Host was recompiled or replaced'
     }
+    & $panelExe --library-probe
+    if ($LASTEXITCODE) { throw 'Shared Slint UI library integration failed' }
     & $hostExe --panel-probe $copy $panelExe
     if ($LASTEXITCODE) { throw 'Independent panel process integration failed' }
     $report = [ordered]@{
@@ -44,6 +46,7 @@ try {
         panelBSha256 = $hashB
         independentHostUnchanged = $true
         sameDocumentRoundtrip = $true
+        sharedLibraryProbe = $true
         physicalPen = $false
         present = $false
     }

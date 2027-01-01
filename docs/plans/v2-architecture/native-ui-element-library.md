@@ -94,3 +94,9 @@
 ### 笔触长按 Curve Mode 的迁移验收
 
 除图形外，复用现版约 1000ms 的 hold bridge 行为。用 fake clock 和真实输入序列模拟 Up 与 hold 同时到达、raw-history 尾包迟到、重复 hold；Up 先赢时普通笔触恰好一次，hold 被接受先赢时仅 spline session 接管，迟到 Up/尾包不得再次写入 raw stroke history。覆盖 Cancel、Apply、文档/图层过期、移动超半径、同一 Down 不穿透。此项是原生行为迁移合同，不是 HTML 原型已经实现的功能。
+
+## 第七轮实施 · Slint 高频原语首批（2027-01-01）
+- 实际 Slint 源码 `ui/slint-panel/ui/components/`：`theme.slint` 唯一原生 token（由现版 CSS 深色主题提取）；`button.slint` SutuButton normal/primary/danger、selected/disabled/hover/pressed/focus 与键盘/可访问性；`slider-field.slint` 统一轨道、满区命中、数值框（单位）、线性或指定 midpoint/exponent、键盘及 accessibility action。拖动保持本地 draft，并仅 Up 发送一次 commit；超出轨道 clamp，Escape、禁用、外部 committed 值改变取消，数值 Enter/失焦提交、Escape 取消。
+- `Panel` 和 `ElementGallery` 直接引用同一组件定义，不再手写 Action。在测试面板真实命令链中 SliderField 通过宿主 SetBrushSize / config revision 提交，运行时现阶段仅支持 1–512px（不是原版 5000px 的产品覆盖）；展厅组件按旧 `sliderScales.ts` 1–5000、100 在 50%、第二段 exponent 2.5，0/25/50/75/100% 为 1/51/100/966/5000，反向映射误差测试通过。展厅 opacity 是线性假数据，不能写文档。Dev-only `UI Element Library` 开启入口存在且正式模式无 hit target，实际可见 app 的菜单/展厅窗口连接仍待后续独立 panel 运行时接线。
+- 实际 Slint software window `--library-probe` 验证按钮变体/disabled、非线性映射、held draft 不提交、拖出右边界松开一次、Escape、禁用中途取消、数字编辑/取消、键盘步进、Dev gate，不显示真实窗口。旧的双 panel process proof 现在先 +8 由16→24，再共享 slider 到100、在途笔的冻结 brush 不变，替换 UI 后 Undo/Redo 恢复 540800 RGBA bytes；Host SHA 与 mtime 不变。两次 panel 编译换代通过，最终重编 B 2507ms。证据 `artifacts/v2/native-slint/ui-library-proof-20270101-172548`、对应 panel-proof summary。strict Slint Clippy、宿主 Clippy、2269 standard tests/1 skipped/8 todo、build audit 通过；root lock177/panel lock524 无新增依赖，累计 target 4478.7MiB 非发布体积。
+- 本轮实现仅首批共享原语与真实 offscreen 交互，未迁移其他 13 类，不宣布完整 UI。后续实际独立面板接到 Win32 owner 的异步消息桥、Dev Mode Gallery 窗口及真正菜单，再扩充 IconButton/PanelShell、Dock、Gradient/Curve、Canvas Gizmos；旧算法和输入路径均不改变。

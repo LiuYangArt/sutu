@@ -1,0 +1,44 @@
+import { SutuTheme } from "theme.slint";
+export enum ButtonVariant { normal, primary, danger }
+export component SutuButton inherits Rectangle {
+    in property <string> label;
+    in property <ButtonVariant> variant: ButtonVariant.normal;
+    in property <bool> enabled: true;
+    in property <bool> selected: false;
+    callback activated();
+    border-radius: SutuTheme.radius;
+    border-width: 1px;
+    border-color: !root.enabled ? SutuTheme.border : focus.has-focus || root.selected || root.variant == ButtonVariant.primary ? SutuTheme.accent : SutuTheme.border;
+    background: !root.enabled ? SutuTheme.field : touch.pressed ? SutuTheme.pressed : touch.has-hover ? SutuTheme.hover : root.selected || root.variant == ButtonVariant.primary ? SutuTheme.selected : SutuTheme.elevated;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.activated(); } }
+    forward-focus: focus;
+    Text {
+        text: root.label;
+        color: !root.enabled ? SutuTheme.disabled : root.variant == ButtonVariant.danger ? SutuTheme.danger : SutuTheme.text;
+        font-size: SutuTheme.font;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea { x: 0; y: 0; width: root.width; height: root.height;
+        enabled: root.enabled;
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                focus.focus();
+            }
+        }
+        clicked => { if root.enabled { root.activated(); } }
+    }
+    focus := FocusScope { x: 0; y: 0; width: 0px; height: 0px;
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if self.enabled && (event.text == Key.Return || event.text == " ") {
+                root.activated();
+                return accept;
+            }
+            reject
+        }
+    }
+}

@@ -134,7 +134,7 @@ pub fn run(panel: &Path, replacement: &Path) -> Result<(), Box<dyn std::error::E
     };
     host.input(0, point(1, InputPhaseV3::Down, 250., 130.), viewport)
         .map_err(|e| format!("{e:?}"))?;
-    let a = run_panel(&mut host, panel, "--probe-first", 1)?;
+    let a = run_panel(&mut host, panel, "--probe-first", 2)?;
     // There is no connected panel process here; the very same host completes
     // the native reference input and publishes the committed document.
     host.input(0, point(2, InputPhaseV3::Move, 270., 130.), viewport)
@@ -152,7 +152,7 @@ pub fn run(panel: &Path, replacement: &Path) -> Result<(), Box<dyn std::error::E
     let b = run_panel(&mut host, replacement, "--probe-second", 2)?;
     if a == b
         || host.state().doc_revision != 3
-        || host.state().brush_size != 24
+        || host.state().brush_size != 100
         || host.snapshot().rgba8(520 * 260 * 4)? != bytes
     {
         return Err("replacement state or pixels differ".into());
