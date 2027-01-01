@@ -34,7 +34,7 @@
 <div class="brand"><span class="logo">S</span>Sutu <span class="tag">V2</span></div>
 <div class="nav-label">Element Library</div>
 <nav class="nav"><a class="active" href="#buttons"><b>01</b> 按钮 · Buttons</a><a href="#sliders"><b>02</b> 数值 · Sliders</a><a href="#menus"><b>03</b> 菜单 · Menus</a><a href="#fields"><b>04</b> 输入 · Fields</a><a href="#panels"><b>05</b> 容器 · Panels</a><a href="#colors"><b>06</b> 色彩 · Color</a><a href="#lists"><b>07</b> 列表 · Lists</a><a href="#feedback"><b>08</b> 反馈 · Feedback</a><a href="#canvas"><b>09</b> 画布 · Overlay</a><a href="#gradient"><b>10</b> 渐变 · Gradient</a><a href="#curves"><b>11</b> 曲线 · Curves</a><a href="#tokens"><b>12</b> 主题 · Tokens</a></nav>
-<div class="side-foot">原生 Slint UI 设计参考<br>离线 HTML · 无外部依赖<br>2027-01-01 · Draft 02</div>
+<div class="side-foot">原生 Slint UI 设计参考<br>离线 HTML · 无外部依赖<br>2027-01-01 · Draft 03</div>
 </aside><main class="main">
 <header class="hero"><div><div class="kicker">DESIGN REVIEW / NATIVE SLINT</div><h1>UI Element Library</h1><p class="lead">新版速涂的统一控件库。以现版 Sutu 的视觉规范为参考，按元素族归类；先看控件是否够清晰、紧凑、统一，再搭建正式面板。</p></div><span class="pill"><span class="dot"></span> 可操作的设计草案</span></header>
 <div class="notice"><strong>审阅提示</strong><span>此页是 HTML 视觉原型，不是已完成的 Slint 产品。可直接点击、拖动、改数值，数据仅在本页生效。每个示例都有组件名，告诉我哪个需要调整即可。</span></div>
@@ -85,12 +85,12 @@
 <article class="card"><div class="cardhead"><h3>PresetRow · 渐变预设</h3><span class="id">selection / preview / actions</span></div><div class="demo"><div class="presets" data-exclusive><button class="preset active" data-preset="bw"><span class="gradient-thumb" style="--sample:linear-gradient(90deg,#000,#fff)"></span>Black and White</button><button class="preset" data-preset="alpha"><span class="gradient-thumb checker"></span>Foreground to Transparent</button><button class="preset" data-preset="warm"><span class="gradient-thumb" style="--sample:linear-gradient(90deg,#42314f,#ed946d,#ffe6b0)"></span>Warm Light</button></div></div><div class="caption">预设还是 ListRow + Gradient Preview，选中后明确当前使用项，重命名/删除可复用按钮，按需要再确认布局。</div></article>
 <article class="card"><div class="cardhead"><h3>GradientStop · 状态</h3><span class="id">normal / selected / midpoint</span></div><div class="demo"><div class="sample"><div style="position:relative;width:37px;height:30px"><button class="grad-marker opacity" style="left:50%;top:0" tabindex="-1">70%</button></div><small>Opacity</small></div><div class="sample"><div style="position:relative;width:36px;height:30px"><button class="grad-marker color selected" style="left:50%;top:0;bottom:auto;--stop:#476b9b" tabindex="-1"></button></div><small>Selected color</small></div><div class="sample"><div style="position:relative;width:34px;height:30px"><button class="grad-mid" style="left:50%;top:8px" tabindex="-1"></button></div><small>Midpoint</small></div></div><div class="caption">不再让透明度中点和色标看起来相同。样式、焦点和拖拽捕获由元素自身复用。</div></article>
 </div></section>
-<section class="sample-section" id="curves"><div class="sectitle"><h2>11 · 曲线编辑器</h2><small>CurveGraph / CurveAnchor / Histogram</small></div><p class="section-desc">现版色彩曲线和数位板压感已经复用同一 single-channel 编辑核心。建议新版也共用图表、点与拖拽组件，区分曲线用途和实际数学逻辑。</p><div class="grid">
-<article class="card"><div class="cardhead"><h3>CurveGraph · 图像调整曲线</h3><span class="id">RGB / channel / histogram</span></div><div class="demo"><div class="curve-wrap" data-curve="rgb"><div class="row"><select class="field curve-channel" aria-label="Curve channel"><option>RGB</option><option>Red</option><option>Green</option><option>Blue</option></select><label class="check"><input type="checkbox" checked class="curve-preview"> Preview</label></div><svg class="curve-graph" viewBox="0 0 256 256" aria-label="RGB curve graph"><g class="curve-grid"><path d="M64 0V256M128 0V256M192 0V256M0 64H256M0 128H256M0 192H256"/></g><path d="M0 256 L256 0" class="curve-reference"/><path d="M0 256 L0 244 L15 238 L20 246 L40 234 L50 228 L62 246 L80 243 L98 236 L112 248 L147 244 L171 251 L208 249 L232 255 L256 252 L256 256Z" fill="#b2b8be" opacity=".12"/><path class="curve-overlay" d="M0 256 C75 117 161 31 256 0"/><path class="curve-line"/><g class="curve-points"/></svg><div class="curve-axis"><span>0</span><span>Input</span><span>255</span></div><div class="curve-inputs"><label class="label">Input <input class="field curve-x" type="number" min="0" max="255" aria-label="Curve input"></label><label class="label">Output <input class="field curve-y" type="number" min="0" max="255" aria-label="Curve output"></label><button class="btn danger curve-delete">Delete</button></div><div class="row"><button class="btn ghost curve-reset">Reset</button><button class="btn">Cancel</button><button class="btn primary">OK</button></div></div></div><div class="caption">调整曲线：通道、直方图、可选其他通道参考线、数值编辑；点击图添加控制点，拖动节点查看变化，端点不可删除。预览仅改变图表，不执行 GPU。</div></article>
-<article class="card"><div class="cardhead"><h3>CurveGraph · 压感响应</h3><span class="id">same graph / different semantics</span></div><div class="demo"><div class="curve-wrap" data-curve="pressure"><div class="row"><span class="label">Pressure response</span><span class="pill">Normalized 0–1</span></div><svg class="curve-graph" viewBox="0 0 256 256" aria-label="Pressure curve graph"><g class="curve-grid"><path d="M64 0V256M128 0V256M192 0V256M0 64H256M0 128H256M0 192H256"/></g><path d="M0 256L256 0" class="curve-reference"/><path class="curve-line" style="--curve-color:#137fec"/><g class="curve-points"/></svg><div class="curve-axis"><span>0</span><span>Pen pressure</span><span>1</span></div><div class="curve-inputs"><label class="label">Input <input class="field curve-x" type="number" min="0" max="1" step=".01" aria-label="Pressure input"></label><label class="label">Output <input class="field curve-y" type="number" min="0" max="1" step=".01" aria-label="Pressure output"></label><button class="btn danger curve-delete">Delete</button></div><div class="row"><button class="btn curve-reset">Reset</button></div></div></div><div class="caption">同一个 CurveGraph 交互骨架，但压感映射、端点约束、单调/非单调策略由具体业务决定。避免将图像调整的会话或 GPU 预览逻辑写到库控件。</div></article>
+<section class="sample-section" id="curves"><div class="sectitle"><h2>11 · 曲线编辑器</h2><small>CurveGraph / CurveAnchor / Histogram</small></div><p class="section-desc">现版已经与 Photoshop 对齐。此页直接嵌入 Sutu 当前 natural spline 算法和图表辅助函数，RGB 默认示例为 Input 50 / Output 172；不再采用简化曲线。内部节点拖出允许范围 36px 即删除，端点不删除。</p><div class="grid">
+<article class="card"><div class="cardhead"><h3>CurveGraph · 图像调整曲线</h3><span class="id">RGB / channel / histogram</span></div><div class="demo"><div class="curve-wrap" data-curve="rgb"><div class="row"><select class="field curve-channel" aria-label="Curve channel"><option>RGB</option><option>Red</option><option>Green</option><option>Blue</option></select><label class="check"><input type="checkbox" checked class="curve-preview"> Preview</label></div><svg class="curve-graph" viewBox="0 0 256 256" aria-label="RGB curve graph"><g class="curve-grid"><path d="M64 0V256M128 0V256M192 0V256M0 64H256M0 128H256M0 192H256"/></g><path d="M0 256 L256 0" class="curve-reference"/><path d="M0 256 L0 244 L15 238 L20 246 L40 234 L50 228 L62 246 L80 243 L98 236 L112 248 L147 244 L171 251 L208 249 L232 255 L256 252 L256 256Z" fill="#b2b8be" opacity=".12"/><path class="curve-overlay" d="M0 256 C75 117 161 31 256 0"/><path class="curve-line"/><g class="curve-points"/></svg><div class="curve-axis"><span>0</span><span>Input</span><span>255</span></div><div class="curve-inputs"><label class="label">Input <input class="field curve-x" type="number" min="0" max="255" aria-label="Curve input"></label><label class="label">Output <input class="field curve-y" type="number" min="0" max="255" aria-label="Curve output"></label><button class="btn danger curve-delete">Delete</button></div><div class="row"><button class="btn ghost curve-reset">Reset</button><button class="btn">Cancel</button><button class="btn primary">OK</button></div></div></div><div class="caption">调整曲线：通道、直方图、可选其他通道参考线、数值编辑；点击图添加控制点、拖出允许范围删除内部节点、端点不可删除。曲线由真实 Sutu 求值器计算；Preview 仅示意，不执行 GPU。</div></article>
+<article class="card"><div class="cardhead"><h3>CurveGraph · 压感响应</h3><span class="id">same graph / different semantics</span></div><div class="demo"><div class="curve-wrap" data-curve="pressure"><div class="row"><span class="label">Pressure response</span><span class="pill">Normalized 0–1</span></div><svg class="curve-graph" viewBox="0 0 256 256" aria-label="Pressure curve graph"><g class="curve-grid"><path d="M64 0V256M128 0V256M192 0V256M0 64H256M0 128H256M0 192H256"/></g><path d="M0 256L256 0" class="curve-reference"/><path class="curve-line" style="--curve-color:#137fec"/><g class="curve-points"/></svg><div class="curve-axis"><span>0</span><span>Pen pressure</span><span>1</span></div><div class="curve-inputs"><label class="label">Input <input class="field curve-x" type="number" min="0" max="1" step=".01" aria-label="Pressure input"></label><label class="label">Output <input class="field curve-y" type="number" min="0" max="1" step=".01" aria-label="Pressure output"></label><button class="btn danger curve-delete">Delete</button></div><div class="row"><button class="btn curve-reset">Reset</button></div></div></div><div class="caption">同一个 CurveGraph 交互骨架，直接调用现版曲线图表求值函数；压感配置映射和实际采样逻辑仍由业务维护。避免将图像调整的会话或 GPU 预览逻辑写到库控件。</div></article>
 </div><div class="notice" style="margin-top:12px;margin-bottom:0"><strong>后续验收</strong><span>截图中的曲线预览失败 SESSION_INVALID 属于文档 GPU 会话生命周期问题，不是控件视觉问题。原生迁移时单独覆盖 Preview 开关、连续拖动、Cancel/OK、切换文档及面板重连时的会话正确性。</span></div></section>
 <section class="sample-section" id="tokens"><div class="sectitle"><h2>12 · 主题基础</h2><small>Design Tokens</small></div><div class="card full"><div class="cardhead"><h3>现版颜色 · 来自 global.css</h3><span class="id">source of truth</span></div><div class="demo"><div class="token-grid"><div class="token"><span style="background:var(--bg-primary)"></span>Workspace<code>#0f1318</code></div><div class="token"><span style="background:var(--bg-secondary)"></span>Secondary<code>#111a22</code></div><div class="token"><span style="background:var(--mica-bg-solid)"></span>Panel<code>#1e1e23</code></div><div class="token"><span style="background:var(--primary)"></span>Accent<code>#137fec</code></div><div class="token"><span style="background:var(--text-secondary)"></span>Text secondary<code>#9ca3af</code></div><div class="token"><span style="background:var(--danger)"></span>Danger<code>#ef4444</code></div></div></div><div class="caption">圆角基线 4 / 6 / 8 / 10px；边线与表面跟随当前 Sutu。展厅框架布局是预览设计，实际产品控件按原生 token 统一。</div></div></section>
-<footer class="foot">SUTU · Native UI design review / Draft 02 · 现版源码归类与视觉示意。反馈示例：02 Slider Compact 的值框希望更窄、05 PanelHeader 希望更低、03 Menu 的选中态更淡。</footer></main></div>
+<footer class="foot">SUTU · Native UI design review / Draft 03 · 现版源码归类与视觉示意。反馈示例：02 Slider Compact 的值框希望更窄、05 PanelHeader 希望更低、03 Menu 的选中态更淡。</footer></main></div>
 <script>
 (function(){
 const all=(s,r=document)=>Array.from(r.querySelectorAll(s));
@@ -122,6 +122,531 @@ overlayRange.addEventListener('input',()=>{let size=Number(overlayRange.parentEl
 all('.nav a').forEach(a=>a.addEventListener('click',()=>{all('.nav a').forEach(x=>x.classList.remove('active'));a.classList.add('active')}))
 })();
 </script>
+<!-- SUTU_CURVE_REFERENCE_BEGIN -->
+<script>
+// Generated from the current Sutu source by scripts/v2/refresh-native-ui-curve-reference.mjs.
+// Source SHA256: b313f06ea6e416bfbc0f7afaa404e944ded765f0276f795e2c07ee99d123d262
+(function(){ const renderer={exports:{}};
+(function(module,exports){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.createIdentityLut = createIdentityLut;
+exports.normalizeCurvePoints = normalizeCurvePoints;
+exports.buildNaturalSpline = buildNaturalSpline;
+exports.evaluateNaturalSplineAt = evaluateNaturalSplineAt;
+exports.buildCurveEvaluator = buildCurveEvaluator;
+exports.evaluateCurveAt = evaluateCurveAt;
+exports.buildCurveLut = buildCurveLut;
+exports.buildCurvesLuts = buildCurvesLuts;
+exports.curvesPayloadToLuts = curvesPayloadToLuts;
+exports.applyCurvesToImageData = applyCurvesToImageData;
+exports.computeLumaHistogram = computeLumaHistogram;
+exports.computeHistogramsByChannel = computeHistogramsByChannel;
+const CHANNEL_MIN = 0;
+const CHANNEL_MAX = 255;
+const LUT_SIZE = 256;
+const DELTA_EPSILON = 1e-6;
+function clamp(value, min, max) {
+    if (value < min)
+        return min;
+    if (value > max)
+        return max;
+    return value;
+}
+function clampByte(value) {
+    return clamp(value, CHANNEL_MIN, CHANNEL_MAX);
+}
+function readLut(lut, index) {
+    return lut[index] ?? index;
+}
+function mapChannelsThenRgb(luts, r, g, b) {
+    const channelR = readLut(luts.red, r);
+    const channelG = readLut(luts.green, g);
+    const channelB = readLut(luts.blue, b);
+    return [readLut(luts.rgb, channelR), readLut(luts.rgb, channelG), readLut(luts.rgb, channelB)];
+}
+function sampleLutLinear(lut, input) {
+    const clampedInput = clamp(input, CHANNEL_MIN, CHANNEL_MAX);
+    const low = Math.floor(clampedInput);
+    const high = Math.min(CHANNEL_MAX, low + 1);
+    if (high === low) {
+        return lut[low] ?? low;
+    }
+    const t = clampedInput - low;
+    const lowValue = lut[low] ?? low;
+    const highValue = lut[high] ?? high;
+    return lowValue + (highValue - lowValue) * t;
+}
+function createIdentityLut() {
+    const lut = new Uint8Array(LUT_SIZE);
+    for (let i = 0; i < LUT_SIZE; i += 1) {
+        lut[i] = i;
+    }
+    return lut;
+}
+function normalizeCurvePoints(points, options) {
+    const endpointMode = options?.endpointMode ?? 'implicit_corners';
+    const pointMap = new Map();
+    for (const point of points) {
+        const x = Math.round(clamp(point.x, CHANNEL_MIN, CHANNEL_MAX));
+        const y = Math.round(clamp(point.y, CHANNEL_MIN, CHANNEL_MAX));
+        pointMap.set(x, y);
+    }
+    if (endpointMode === 'implicit_corners') {
+        if (!pointMap.has(CHANNEL_MIN)) {
+            pointMap.set(CHANNEL_MIN, CHANNEL_MIN);
+        }
+        if (!pointMap.has(CHANNEL_MAX)) {
+            pointMap.set(CHANNEL_MAX, CHANNEL_MAX);
+        }
+    }
+    const normalized = Array.from(pointMap.entries())
+        .sort((a, b) => a[0] - b[0])
+        .map(([x, y]) => ({ x, y }));
+    if (normalized.length === 0) {
+        return [
+            { x: CHANNEL_MIN, y: CHANNEL_MIN },
+            { x: CHANNEL_MAX, y: CHANNEL_MAX },
+        ];
+    }
+    if (endpointMode === 'control_points') {
+        if (normalized.length >= 2) {
+            return normalized;
+        }
+        return [
+            { x: CHANNEL_MIN, y: CHANNEL_MIN },
+            { x: CHANNEL_MAX, y: CHANNEL_MAX },
+        ];
+    }
+    if (normalized.length === 1) {
+        const only = normalized[0];
+        if (!only)
+            return [
+                { x: CHANNEL_MIN, y: CHANNEL_MIN },
+                { x: CHANNEL_MAX, y: CHANNEL_MAX },
+            ];
+        if (only.x <= CHANNEL_MIN) {
+            return [only, { x: CHANNEL_MAX, y: CHANNEL_MAX }];
+        }
+        return [{ x: CHANNEL_MIN, y: CHANNEL_MIN }, only];
+    }
+    return normalized;
+}
+function buildLegacyMonotoneLut(nodes) {
+    if (nodes.length < 2)
+        return createIdentityLut();
+    const lastIndex = nodes.length - 1;
+    const h = new Array(lastIndex).fill(0);
+    const delta = new Array(lastIndex).fill(0);
+    for (let i = 0; i < lastIndex; i += 1) {
+        const current = nodes[i];
+        const next = nodes[i + 1];
+        if (!current || !next)
+            continue;
+        const segmentWidth = Math.max(1, next.x - current.x);
+        h[i] = segmentWidth;
+        delta[i] = (next.y - current.y) / segmentWidth;
+    }
+    const m = new Array(nodes.length).fill(0);
+    m[0] = delta[0] ?? 0;
+    m[lastIndex] = delta[lastIndex - 1] ?? 0;
+    for (let i = 1; i < lastIndex; i += 1) {
+        const prev = delta[i - 1] ?? 0;
+        const next = delta[i] ?? 0;
+        m[i] = (prev + next) * 0.5;
+    }
+    for (let i = 0; i < lastIndex; i += 1) {
+        const d = delta[i] ?? 0;
+        if (Math.abs(d) <= DELTA_EPSILON) {
+            m[i] = 0;
+            m[i + 1] = 0;
+            continue;
+        }
+        const a = (m[i] ?? 0) / d;
+        const b = (m[i + 1] ?? 0) / d;
+        const sum = a * a + b * b;
+        if (sum > 9) {
+            const t = 3 / Math.sqrt(sum);
+            m[i] = t * a * d;
+            m[i + 1] = t * b * d;
+        }
+    }
+    const lut = createIdentityLut();
+    const first = nodes[0];
+    const last = nodes[lastIndex];
+    if (!first || !last)
+        return lut;
+    for (let x = CHANNEL_MIN; x < first.x; x += 1) {
+        lut[x] = clampByte(Math.round(first.y));
+    }
+    for (let i = 0; i < lastIndex; i += 1) {
+        const current = nodes[i];
+        const next = nodes[i + 1];
+        if (!current || !next)
+            continue;
+        const width = Math.max(1, next.x - current.x);
+        const tangentStart = m[i] ?? 0;
+        const tangentEnd = m[i + 1] ?? 0;
+        for (let x = current.x; x <= next.x; x += 1) {
+            const t = width === 0 ? 0 : (x - current.x) / width;
+            const t2 = t * t;
+            const t3 = t2 * t;
+            const h00 = 2 * t3 - 3 * t2 + 1;
+            const h10 = t3 - 2 * t2 + t;
+            const h01 = -2 * t3 + 3 * t2;
+            const h11 = t3 - t2;
+            const y = h00 * current.y + h10 * width * tangentStart + h01 * next.y + h11 * width * tangentEnd;
+            lut[x] = clampByte(Math.round(y));
+        }
+    }
+    for (let x = last.x + 1; x <= CHANNEL_MAX; x += 1) {
+        lut[x] = clampByte(Math.round(last.y));
+    }
+    return lut;
+}
+function buildNaturalSpline(nodes) {
+    if (nodes.length < 2)
+        return null;
+    const secondDerivatives = new Array(nodes.length).fill(0);
+    const work = new Array(nodes.length).fill(0);
+    secondDerivatives[0] = 0;
+    work[0] = 0;
+    for (let i = 1; i < nodes.length - 1; i += 1) {
+        const prev = nodes[i - 1];
+        const current = nodes[i];
+        const next = nodes[i + 1];
+        if (!prev || !current || !next)
+            continue;
+        const denominator = next.x - prev.x;
+        if (denominator <= 0)
+            continue;
+        const sig = (current.x - prev.x) / denominator;
+        const p = sig * (secondDerivatives[i - 1] ?? 0) + 2;
+        if (Math.abs(p) <= 1e-12)
+            continue;
+        secondDerivatives[i] = (sig - 1) / p;
+        const slopeNext = (next.y - current.y) / Math.max(1, next.x - current.x);
+        const slopePrev = (current.y - prev.y) / Math.max(1, current.x - prev.x);
+        const rhs = (6 * (slopeNext - slopePrev)) / denominator;
+        work[i] = (rhs - sig * (work[i - 1] ?? 0)) / p;
+    }
+    secondDerivatives[nodes.length - 1] = 0;
+    for (let k = nodes.length - 2; k >= 0; k -= 1) {
+        const current = secondDerivatives[k] ?? 0;
+        const nextSecond = secondDerivatives[k + 1] ?? 0;
+        const nextWork = work[k] ?? 0;
+        secondDerivatives[k] = current * nextSecond + nextWork;
+    }
+    return {
+        nodes: nodes.map((node) => ({ ...node })),
+        secondDerivatives,
+    };
+}
+function evaluateNaturalSplineAt(spline, input) {
+    const { nodes, secondDerivatives } = spline;
+    if (nodes.length === 0)
+        return clamp(input, CHANNEL_MIN, CHANNEL_MAX);
+    const x = clamp(input, CHANNEL_MIN, CHANNEL_MAX);
+    const first = nodes[0];
+    const last = nodes[nodes.length - 1];
+    if (!first || !last)
+        return x;
+    if (x <= first.x)
+        return first.y;
+    if (x >= last.x)
+        return last.y;
+    let low = 0;
+    let high = nodes.length - 1;
+    while (high - low > 1) {
+        const mid = (low + high) >> 1;
+        const midNode = nodes[mid];
+        if (!midNode || midNode.x > x) {
+            high = mid;
+        }
+        else {
+            low = mid;
+        }
+    }
+    const left = nodes[low];
+    const right = nodes[high];
+    if (!left || !right)
+        return x;
+    const segmentWidth = right.x - left.x;
+    if (segmentWidth <= 0)
+        return left.y;
+    const a = (right.x - x) / segmentWidth;
+    const b = (x - left.x) / segmentWidth;
+    const leftSecond = secondDerivatives[low] ?? 0;
+    const rightSecond = secondDerivatives[high] ?? 0;
+    return (a * left.y +
+        b * right.y +
+        (((a * a * a - a) * leftSecond + (b * b * b - b) * rightSecond) * segmentWidth * segmentWidth) /
+            6);
+}
+function resolveKernel(options) {
+    return options?.kernel ?? 'natural';
+}
+function resolveEndpointMode(options) {
+    return options?.endpointMode ?? 'implicit_corners';
+}
+function buildEvaluatorFromNodes(nodes, kernel) {
+    if (kernel === 'legacy_monotone') {
+        const lut = buildLegacyMonotoneLut(nodes);
+        return (input) => sampleLutLinear(lut, input);
+    }
+    const spline = buildNaturalSpline(nodes);
+    if (!spline) {
+        return (input) => clamp(input, CHANNEL_MIN, CHANNEL_MAX);
+    }
+    return (input) => evaluateNaturalSplineAt(spline, input);
+}
+function buildCurveEvaluator(points, options) {
+    const nodes = normalizeCurvePoints(points, {
+        endpointMode: resolveEndpointMode(options),
+    });
+    if (nodes.length < 2) {
+        return (input) => clamp(input, CHANNEL_MIN, CHANNEL_MAX);
+    }
+    return buildEvaluatorFromNodes(nodes, resolveKernel(options));
+}
+function evaluateCurveAt(points, input, options) {
+    return buildCurveEvaluator(points, options)(input);
+}
+function buildCurveLut(points, options) {
+    const nodes = normalizeCurvePoints(points, {
+        endpointMode: resolveEndpointMode(options),
+    });
+    if (nodes.length < 2) {
+        return createIdentityLut();
+    }
+    const kernel = resolveKernel(options);
+    if (kernel === 'legacy_monotone') {
+        return buildLegacyMonotoneLut(nodes);
+    }
+    const evaluator = buildEvaluatorFromNodes(nodes, kernel);
+    const lut = createIdentityLut();
+    for (let x = CHANNEL_MIN; x <= CHANNEL_MAX; x += 1) {
+        lut[x] = clampByte(Math.round(evaluator(x)));
+    }
+    return lut;
+}
+function buildCurvesLuts(pointsByChannel) {
+    return {
+        rgb: buildCurveLut(pointsByChannel.rgb),
+        red: buildCurveLut(pointsByChannel.red),
+        green: buildCurveLut(pointsByChannel.green),
+        blue: buildCurveLut(pointsByChannel.blue),
+    };
+}
+function curvesPayloadToLuts(payload) {
+    const toLut = (values) => {
+        const lut = new Uint8Array(LUT_SIZE);
+        for (let i = 0; i < LUT_SIZE; i += 1) {
+            lut[i] = clampByte(Math.round(values[i] ?? i));
+        }
+        return lut;
+    };
+    return {
+        rgb: toLut(payload.rgbLut),
+        red: toLut(payload.redLut),
+        green: toLut(payload.greenLut),
+        blue: toLut(payload.blueLut),
+    };
+}
+function applyCurvesToImageData(args) {
+    const { baseImageData, luts, selectionMask = null } = args;
+    const out = new ImageData(new Uint8ClampedArray(baseImageData.data), baseImageData.width, baseImageData.height);
+    const data = out.data;
+    const maskData = selectionMask?.data ?? null;
+    for (let i = 0; i < data.length; i += 4) {
+        const maskWeight = maskData ? (maskData[i + 3] ?? 0) / 255 : 1;
+        if (maskWeight <= 0)
+            continue;
+        const srcR = data[i] ?? 0;
+        const srcG = data[i + 1] ?? 0;
+        const srcB = data[i + 2] ?? 0;
+        const [mappedR, mappedG, mappedB] = mapChannelsThenRgb(luts, srcR, srcG, srcB);
+        if (maskWeight >= 1) {
+            data[i] = mappedR;
+            data[i + 1] = mappedG;
+            data[i + 2] = mappedB;
+            continue;
+        }
+        data[i] = clampByte(Math.round(srcR + (mappedR - srcR) * maskWeight));
+        data[i + 1] = clampByte(Math.round(srcG + (mappedG - srcG) * maskWeight));
+        data[i + 2] = clampByte(Math.round(srcB + (mappedB - srcB) * maskWeight));
+    }
+    return out;
+}
+function computeLumaHistogram(imageData, selectionMask) {
+    return computeHistogramsByChannel(imageData, selectionMask).rgb;
+}
+function computeHistogramsByChannel(imageData, selectionMask) {
+    const histogramByChannel = {
+        rgb: new Array(LUT_SIZE).fill(0),
+        red: new Array(LUT_SIZE).fill(0),
+        green: new Array(LUT_SIZE).fill(0),
+        blue: new Array(LUT_SIZE).fill(0),
+    };
+    const src = imageData.data;
+    const mask = selectionMask?.data ?? null;
+    for (let i = 0; i < src.length; i += 4) {
+        const alpha = (src[i + 3] ?? 0) / 255;
+        if (alpha <= 0)
+            continue;
+        const selectionWeight = mask ? (mask[i + 3] ?? 0) / 255 : 1;
+        if (selectionWeight <= 0)
+            continue;
+        const weight = alpha * selectionWeight;
+        const r = src[i] ?? 0;
+        const g = src[i + 1] ?? 0;
+        const b = src[i + 2] ?? 0;
+        const luma = clampByte(Math.round(0.2126 * r + 0.7152 * g + 0.0722 * b));
+        histogramByChannel.rgb[luma] = (histogramByChannel.rgb[luma] ?? 0) + weight;
+        histogramByChannel.red[r] = (histogramByChannel.red[r] ?? 0) + weight;
+        histogramByChannel.green[g] = (histogramByChannel.green[g] ?? 0) + weight;
+        histogramByChannel.blue[b] = (histogramByChannel.blue[b] ?? 0) + weight;
+    }
+    return histogramByChannel;
+}
+
+})(renderer,renderer.exports);
+const core={exports:{}};
+(function(module,exports,require){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.DEFAULT_GRAPH_SIZE = exports.CHANNEL_MAX = exports.CHANNEL_MIN = void 0;
+exports.clamp = clamp;
+exports.toGraphX = toGraphX;
+exports.toGraphY = toGraphY;
+exports.fromGraphPoint = fromGraphPoint;
+exports.fromGraphPointRaw = fromGraphPointRaw;
+exports.canDeletePointAtIndex = canDeletePointAtIndex;
+exports.getPointDragRange = getPointDragRange;
+exports.computeOvershootPixels = computeOvershootPixels;
+exports.findHitPointId = findHitPointId;
+exports.buildSingleChannelCurvePath = buildSingleChannelCurvePath;
+const curvesRenderer_1 = require("@/utils/curvesRenderer");
+exports.CHANNEL_MIN = 0;
+exports.CHANNEL_MAX = 255;
+exports.DEFAULT_GRAPH_SIZE = 256;
+function clamp(value, min, max) {
+    if (!Number.isFinite(value))
+        return min;
+    if (value < min)
+        return min;
+    if (value > max)
+        return max;
+    return value;
+}
+function toGraphX(input, graphSize = exports.DEFAULT_GRAPH_SIZE) {
+    return (clamp(input, exports.CHANNEL_MIN, exports.CHANNEL_MAX) / exports.CHANNEL_MAX) * graphSize;
+}
+function toGraphY(output, graphSize = exports.DEFAULT_GRAPH_SIZE) {
+    return graphSize - (clamp(output, exports.CHANNEL_MIN, exports.CHANNEL_MAX) / exports.CHANNEL_MAX) * graphSize;
+}
+function fromGraphPoint(clientX, clientY, rect) {
+    const width = Math.max(1, rect.width);
+    const height = Math.max(1, rect.height);
+    const safeClientX = Number.isFinite(clientX) ? clientX : rect.left;
+    const safeClientY = Number.isFinite(clientY) ? clientY : rect.top;
+    const localX = clamp(safeClientX - rect.left, 0, width);
+    const localY = clamp(safeClientY - rect.top, 0, height);
+    const x = Math.round((localX / width) * exports.CHANNEL_MAX);
+    const y = Math.round(exports.CHANNEL_MAX - (localY / height) * exports.CHANNEL_MAX);
+    return {
+        x: clamp(x, exports.CHANNEL_MIN, exports.CHANNEL_MAX),
+        y: clamp(y, exports.CHANNEL_MIN, exports.CHANNEL_MAX),
+    };
+}
+function fromGraphPointRaw(clientX, clientY, rect) {
+    const width = Math.max(1, rect.width);
+    const height = Math.max(1, rect.height);
+    const safeClientX = Number.isFinite(clientX) ? clientX : rect.left;
+    const safeClientY = Number.isFinite(clientY) ? clientY : rect.top;
+    return {
+        x: ((safeClientX - rect.left) / width) * exports.CHANNEL_MAX,
+        y: exports.CHANNEL_MAX - ((safeClientY - rect.top) / height) * exports.CHANNEL_MAX,
+    };
+}
+function canDeletePointAtIndex(index, length) {
+    return index > 0 && index < length - 1;
+}
+function getPointDragRange(points, index) {
+    const isFirst = index === 0;
+    const isLast = index === points.length - 1;
+    if (isFirst) {
+        const next = points[index + 1];
+        return {
+            minX: exports.CHANNEL_MIN,
+            maxX: clamp((next?.x ?? exports.CHANNEL_MAX) - 1, exports.CHANNEL_MIN, exports.CHANNEL_MAX),
+            minY: exports.CHANNEL_MIN,
+            maxY: exports.CHANNEL_MAX,
+        };
+    }
+    if (isLast) {
+        const prev = points[index - 1];
+        return {
+            minX: clamp((prev?.x ?? exports.CHANNEL_MIN) + 1, exports.CHANNEL_MIN, exports.CHANNEL_MAX),
+            maxX: exports.CHANNEL_MAX,
+            minY: exports.CHANNEL_MIN,
+            maxY: exports.CHANNEL_MAX,
+        };
+    }
+    const prev = points[index - 1];
+    const next = points[index + 1];
+    return {
+        minX: (prev?.x ?? exports.CHANNEL_MIN) + 1,
+        maxX: (next?.x ?? exports.CHANNEL_MAX) - 1,
+        minY: exports.CHANNEL_MIN,
+        maxY: exports.CHANNEL_MAX,
+    };
+}
+function computeOvershootPixels(rawValue, min, max, pixelsPerUnit) {
+    const safeScale = Math.max(1e-6, pixelsPerUnit);
+    if (rawValue < min)
+        return (min - rawValue) * safeScale;
+    if (rawValue > max)
+        return (rawValue - max) * safeScale;
+    return 0;
+}
+function findHitPointId(points, clientX, clientY, rect, pointHitRadiusPx) {
+    const width = Math.max(1, rect.width);
+    const height = Math.max(1, rect.height);
+    const localX = clamp(clientX - rect.left, 0, width);
+    const localY = clamp(clientY - rect.top, 0, height);
+    for (const point of points) {
+        const pointX = (clamp(point.x, exports.CHANNEL_MIN, exports.CHANNEL_MAX) / exports.CHANNEL_MAX) * width;
+        const pointY = height - (clamp(point.y, exports.CHANNEL_MIN, exports.CHANNEL_MAX) / exports.CHANNEL_MAX) * height;
+        const dx = pointX - localX;
+        const dy = pointY - localY;
+        if (Math.hypot(dx, dy) <= pointHitRadiusPx) {
+            return point.id;
+        }
+    }
+    return null;
+}
+function buildSingleChannelCurvePath(points, options = {}) {
+    const sampleCount = Math.max(2, Math.floor(options.sampleCount ?? 128));
+    const graphSize = options.graphSize ?? exports.DEFAULT_GRAPH_SIZE;
+    const endpointMode = options.endpointMode ?? 'control_points';
+    const evaluator = (0, curvesRenderer_1.buildCurveEvaluator)(points.map((point) => ({ x: point.x, y: point.y })), { kernel: 'natural', endpointMode });
+    let path = '';
+    for (let i = 0; i < sampleCount; i += 1) {
+        const input = (i / (sampleCount - 1)) * exports.CHANNEL_MAX;
+        const output = evaluator(input);
+        const x = toGraphX(input, graphSize);
+        const y = toGraphY(output, graphSize);
+        path += i === 0 ? `M ${x} ${y}` : ` L ${x} ${y}`;
+    }
+    return path;
+}
+
+})(core,core.exports,id=>{if(id==="@/utils/curvesRenderer") return renderer.exports; throw Error("Unknown curve module: "+id)});
+window.SutuCurveReference={...core.exports, buildCurveLut:renderer.exports.buildCurveLut, sourceHash:"b313f06ea6e416bfbc0f7afaa404e944ded765f0276f795e2c07ee99d123d262"};
+})();
+</script>
+<!-- SUTU_CURVE_REFERENCE_END -->
 <script>
 (function(){
 const root=document.getElementById('gradient-editor'),track=root.querySelector('.grad-track'),handles=root.querySelector('.grad-handles'),ramp=root.querySelector('.grad-ramp div'),clamp=(x,a,b)=>Math.min(b,Math.max(a,x));let serial=20;
@@ -158,18 +683,63 @@ root.querySelector('#color-value').addEventListener('input',e=>{chosen('color').
 root.querySelector('#color-source').addEventListener('change',e=>{let s=chosen('color');s.source=e.target.value;if(s.source==='Foreground')s.v='#222222';if(s.source==='Background')s.v='#f5f5f5';render()});
 document.querySelectorAll('[data-preset]').forEach(b=>b.addEventListener('click',()=>{op=[{id:1,p:0,v:100,m:.5},{id:3,p:1,v:b.dataset.preset==='alpha'?0:100,m:.5}];colors=b.dataset.preset==='warm'?[{id:4,p:0,v:'#42314f',m:.5,source:'Custom'},{id:6,p:.5,v:'#ed946d',m:.5,source:'Custom'},{id:5,p:1,v:'#ffe6b0',m:.5,source:'Custom'}]:[{id:4,p:0,v:'#000000',m:.5,source:'Foreground'},{id:5,p:1,v:'#ffffff',m:.5,source:'Background'}];selected={opacity:1,color:4};render();}));render();
 document.querySelectorAll('[data-curve]').forEach(w=>{
- const normalized=w.dataset.curve==='pressure',svg=w.querySelector('.curve-graph'),g=w.querySelector('.curve-points'),line=w.querySelector('.curve-line'),xfield=w.querySelector('.curve-x'),yfield=w.querySelector('.curve-y'),del=w.querySelector('.curve-delete');const initial=normalized?[[0,0],[78,115],[175,210],[255,255]]:[[0,0],[55,85],[165,108],[225,180],[255,255]];let channels={RGB:initial.map(p=>p.slice())},channel='RGB',pts=channels.RGB,sel=1,hold=false;
- function path(){let d='M'+pts[0][0]+' '+(256-pts[0][1]);for(let i=1;i<pts.length;i++){let a=pts[i-1],b=pts[i],dx=(b[0]-a[0])/3;let prev=pts[Math.max(0,i-2)],next=pts[Math.min(pts.length-1,i+1)];let m1=(b[1]-prev[1])/Math.max(1,b[0]-prev[0]),m2=(next[1]-a[1])/Math.max(1,next[0]-a[0]);const ay=clamp(a[1]+dx*m1,Math.min(a[1],b[1]),Math.max(a[1],b[1])),by=clamp(b[1]-dx*m2,Math.min(a[1],b[1]),Math.max(a[1],b[1]));d+=' C'+(a[0]+dx)+' '+(256-ay)+' '+(b[0]-dx)+' '+(256-by)+' '+b[0]+' '+(256-b[1])}return d}
- function renderCurve(){line.setAttribute('d',path());g.innerHTML=pts.map((p,i)=>'<circle class="curve-point'+(i===sel?' selected':'')+'" cx="'+p[0]+'" cy="'+(256-p[1])+'" r="'+(i===sel?5:4)+'" data-anchor="'+i+'"/>').join('');let p=pts[sel];xfield.value=normalized?(p[0]/255).toFixed(2):Math.round(p[0]);yfield.value=normalized?(p[1]/255).toFixed(2):Math.round(p[1]);del.disabled=sel===0||sel===pts.length-1}
- function position(e){let b=svg.getBoundingClientRect();return[clamp((e.clientX-b.left)/b.width*256,0,255),clamp(256-(e.clientY-b.top)/b.height*256,0,255)]}
- function move(x,y){let lo=sel===0?0:pts[sel-1][0]+1,hi=sel===pts.length-1?255:pts[sel+1][0]-1;pts[sel]=[clamp(x,lo,hi),clamp(y,0,255)];renderCurve()}
- svg.addEventListener('pointerdown',e=>{e.preventDefault();let t=e.target.closest('[data-anchor]'),p=position(e);if(t)sel=Number(t.dataset.anchor);else{let nearest=pts.findIndex(q=>Math.abs(q[0]-p[0])<3);if(nearest>=0)sel=nearest;else{pts.push(p);pts.sort((a,b)=>a[0]-b[0]);sel=pts.indexOf(p)}}hold=true;svg.setPointerCapture(e.pointerId);renderCurve()});
- svg.addEventListener('pointermove',e=>{if(hold&&svg.hasPointerCapture(e.pointerId))move(...position(e))});['pointerup','pointercancel','lostpointercapture'].forEach(ev=>svg.addEventListener(ev,()=>hold=false));
- [xfield,yfield].forEach(f=>f.addEventListener('change',()=>move(Number(xfield.value)*(normalized?255:1),Number(yfield.value)*(normalized?255:1))));
- del.addEventListener('click',()=>{if(sel!==0&&sel!==pts.length-1){pts.splice(sel,1);sel=Math.max(0,sel-1);renderCurve()}});
- w.querySelector('.curve-reset').addEventListener('click',()=>{pts.splice(0,pts.length,[0,0],[255,255]);sel=0;renderCurve()});
- const menu=w.querySelector('.curve-channel');if(menu)menu.addEventListener('change',()=>{channel=menu.value;if(!channels[channel])channels[channel]=[[0,0],[255,255]];pts=channels[channel];sel=Math.min(1,pts.length-1);line.style.setProperty('--curve-color',({RGB:'#ffffff',Red:'#ef4444',Green:'#22c55e',Blue:'#137fec'})[channel]);w.querySelector('.curve-overlay').style.display=channel==='RGB'&&w.querySelector('.curve-preview').checked?'':'none';renderCurve()});
- const prev=w.querySelector('.curve-preview');if(prev)prev.addEventListener('change',()=>{w.querySelector('.curve-overlay').style.display=prev.checked&&channel==='RGB'?'':'none'});
+ const ref=window.SutuCurveReference;
+ const normalized=w.dataset.curve==='pressure',svg=w.querySelector('.curve-graph'),g=w.querySelector('.curve-points'),line=w.querySelector('.curve-line'),xfield=w.querySelector('.curve-x'),yfield=w.querySelector('.curve-y'),del=w.querySelector('.curve-delete');
+ // Showcase Yang's actual example, not a hand-shaped approximation.
+ const initial=normalized?[[0,0],[78,115],[175,210],[255,255]]:[[0,0],[50,172],[255,255]];
+ let channels={RGB:initial.map(p=>p.slice())},channel='RGB',pts=channels.RGB,sel=1,hold=false;
+ svg.setAttribute('tabindex','0');
+ const other=w.querySelector('.curve-overlay');if(other)other.style.display='none';
+ function nodes(){return pts.map((p,i)=>({x:p[0],y:p[1],id:String(i)}))}
+ function renderCurve(){
+  line.setAttribute('d',ref.buildSingleChannelCurvePath(nodes(),{sampleCount:normalized?128:2048,graphSize:256,endpointMode:'control_points'}));
+  g.innerHTML=pts.map((p,i)=>'<circle class="curve-point'+(i===sel?' selected':'')+'" cx="'+ref.toGraphX(p[0])+'" cy="'+ref.toGraphY(p[1])+'" r="'+(i===sel?5:4)+'" data-anchor="'+i+'"/>').join('');
+  const p=pts[sel];xfield.disabled=yfield.disabled=!p;
+  xfield.value=p?(normalized?(p[0]/255).toFixed(2):Math.round(p[0])):'';
+  yfield.value=p?(normalized?(p[1]/255).toFixed(2):Math.round(p[1])):'';
+  del.disabled=!ref.canDeletePointAtIndex(sel,pts.length);
+ }
+ function move(x,y){
+  if(!pts[sel])return;
+  const range=ref.getPointDragRange(nodes(),sel);
+  pts[sel]=[ref.clamp(Math.round(x),range.minX,range.maxX),ref.clamp(Math.round(y),range.minY,range.maxY)];
+  renderCurve();
+ }
+ function removePoint(){if(!ref.canDeletePointAtIndex(sel,pts.length))return false;pts.splice(sel,1);sel=-1;hold=false;renderCurve();return true}
+ svg.addEventListener('pointerdown',e=>{
+  e.preventDefault();svg.focus({preventScroll:true});const rect=svg.getBoundingClientRect();
+  const p=ref.fromGraphPoint(e.clientX,e.clientY,rect),hit=ref.findHitPointId(nodes(),e.clientX,e.clientY,rect,normalized?12:8);
+  if(hit!==null)sel=Number(hit);
+  else{
+   const same=pts.findIndex(q=>Math.abs(q[0]-p.x)<=1);
+   if(same>=0)sel=same;else{const point=[p.x,p.y];pts.push(point);pts.sort((a,b)=>a[0]-b[0]);sel=pts.indexOf(point);}
+  }
+  hold=true;svg.setPointerCapture(e.pointerId);renderCurve();
+ });
+ svg.addEventListener('pointermove',e=>{
+  if(!hold||!svg.hasPointerCapture(e.pointerId)||!pts[sel])return;
+  const rect=svg.getBoundingClientRect();
+  const raw=ref.fromGraphPointRaw(e.clientX,e.clientY,rect);
+  // Mirror existing Sutu: 36 physical CSS px beyond allowed range deletes
+  // an interior point immediately, without starting a new drag on the held pointer.
+  if(ref.canDeletePointAtIndex(sel,pts.length)){
+   const range=ref.getPointDragRange(nodes(),sel);
+   const overshootX=ref.computeOvershootPixels(raw.x,range.minX,range.maxX,rect.width/255);
+   const overshootY=ref.computeOvershootPixels(raw.y,range.minY,range.maxY,rect.height/255);
+   if(Math.max(overshootX,overshootY)>=36&&removePoint())return;
+  }
+  const p=ref.fromGraphPoint(e.clientX,e.clientY,rect);move(p.x,p.y);
+ });
+ ['pointerup','pointercancel','lostpointercapture'].forEach(ev=>svg.addEventListener(ev,()=>hold=false));
+ svg.addEventListener('keydown',e=>{if(e.key==='Delete'&&removePoint()){e.preventDefault();e.stopPropagation()}});
+ [xfield,yfield].forEach(f=>f.addEventListener('change',()=>{if(pts[sel])move(Number(xfield.value)*(normalized?255:1),Number(yfield.value)*(normalized?255:1))}));
+ del.addEventListener('click',removePoint);
+ w.querySelector('.curve-reset').addEventListener('click',()=>{pts.splice(0,pts.length,[0,0],[255,255]);sel=-1;renderCurve()});
+ const menu=w.querySelector('.curve-channel');if(menu)menu.addEventListener('change',()=>{
+  channel=menu.value;if(!channels[channel])channels[channel]=[[0,0],[255,255]];
+  pts=channels[channel];sel=-1;line.style.setProperty('--curve-color',({RGB:'#ffffff',Red:'#ef4444',Green:'#22c55e',Blue:'#137fec'})[channel]);renderCurve();
+ });
+ const prev=w.querySelector('.curve-preview');if(prev)prev.addEventListener('change',()=>{svg.dataset.preview=String(prev.checked)});
  renderCurve();
 });
 })();

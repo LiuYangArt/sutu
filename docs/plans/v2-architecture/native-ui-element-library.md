@@ -46,3 +46,10 @@
 - **CurveGraph / CurveAnchor**：建议纳入。现版 `CurvesPanel` 与 `SettingsPanel/PressureCurveEditor.tsx` 已共同依赖 `CurveEditor/singleChannelCore.ts`、`useSingleChannelCurveEditor.ts`。原生迁移保留共同坐标转换、网格、控制点命中/选择、拖动边界、添加/删除点、数值框及通道显示。直方图、其他通道参考线为可选绘制数据；色彩调整、压感响应的曲线插值、端点规则与文档/配置写入由各自业务维护，不创建一个万能算法。
 - 用户截图显示旧版 Curves GPU 预览 `SESSION_INVALID`（Curves session is no longer active）。这是会话生命周期问题，不是元素美观问题；新架构的验收须覆盖开始/结束、Preview 切换、拖动、Cancel/OK、切换文档/面板重连及旧回调不覆盖新会话，不借此次 HTML 设计预览修旧版或宣称已修复。
 - HTML Draft 02 补充独立渐变轨道（含色标、中点、预设）及 RGB/压感两个使用共同图表交互的预览。布局、颜色、标记位置可先审；HTML 插值为视觉原型，真实数位板捕获、GPU 预览及原生性能都未测。
+## 第三轮审阅：曲线算法与拖出删除是保留门禁
+
+- 用户确认现版 Sutu 曲线数学已经对齐 Photoshop，**新架构必须保真迁移，不再设计替代曲线**。依据 src/utils/curvesRenderer.ts 的 natural cubic spline、节点归一化/控制点端点外推及最终 0–255 输出裁剪、LUT 量化；src/components/CurveEditor/singleChannelCore.ts 的 buildSingleChannelCurvePath 使用 natural + control_points，图像曲线 2048 采样、压感图 128 采样。原 native 实现需重用数学并移植仓库已有 Photoshop 输出样本/逐 LUT 比较、叠加 RGB 与各通道顺序、边界和端点，不只做视觉近似。截图示例：(0,0)、(50,172)、(255,255) 应出现自然三次曲线上冲后在顶部裁平，不能强制单调或逐段 y 范围裁剪。
+- **拖出删除**：现版 useSingleChannelCurveEditor 对内部点计算未裁剪指针坐标、相邻点允许范围与实际 CSS 像素，任一方向 overshoot ≥36px 立即删除并结束此次节点编辑；端点不允许删除，8px 图像曲线/12px 压感命中半径、同一 x 1 单位选择容差。原生迁移保留其语义，DPI 适配后实测；拖动过程中禁用/重启面板需终止会话一次，仍按住的指针不能被透传为画布新笔画，必须新 Down 才开始。Delete 键和删除按钮亦应覆盖。
+- Draft 03 将现版两个 TS 源模块通过 TypeScript transpile 直接内联（scripts/v2/refresh-native-ui-curve-reference.mjs），离线展厅 RGB/压感均调用同一个真实 buildSingleChannelCurvePath 与命中/范围 helper，不另造算法。HTML 的拖动新增实际 36px 规则；真实 GPU LUT/压感输入与 Slint 行为仍需后续原生验证。
+- Curves SESSION_INVALID 回归：在 A 文档排入预览后切到 B 或更换 panel lease 再完成，禁止 A 的结果影响 B 的画布/历史或静默重新开启到错误目标；新 B session 正常后才验收。截图不证明旧问题具体原因，先用该独立失败用例定位。
+- 本轮 HTML 实测：截图点 (50,172) 的 2048 点 SVG 路径与现版源码生成字符串完全一致；256 项 LUT 中 168 项达到 255 的顶部裁平。验证 34px 未删、38px 删除、继续保持按下不会新建点、端点不删、重新 Down 和 Delete 键；现版相关 curvesRenderer、CurvesPanel 和 PressureCurveEditor 三组 36 项测试通过。原生实现仍需同一 LUT 和真实输入/预览验收。
