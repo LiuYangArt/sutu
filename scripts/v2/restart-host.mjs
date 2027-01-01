@@ -27,10 +27,12 @@ async function launch(stage) {
     },
   });
   const exit = once(child, 'exit');
+  let directoryNavigation = false;
   const stop = () => child.kill('SIGKILL');
   process.on('exit', stop);
   for (const stream of [child.stdout, child.stderr]) {
     stream.on('data', (data) => {
+      if (/page load event.*url=file:/i.test(String(data))) directoryNavigation = true;
       for (const line of String(data).split('\n'))
         if (/\[startup\]|panicked at|failed to (create|initialize)/i.test(line))
           console.log(line.slice(0, 300));
@@ -40,6 +42,7 @@ async function launch(stage) {
     let last = '';
     for (let n = 0; n < 450; n++) {
       await wait(200);
+      assert.ok(!directoryNavigation, 'Expected bundled Tauri assets, got a file URL');
       assert.equal(child.exitCode, null, 'Unexpected fixture exit');
       const files = readdirSync(profile).filter((name) => name.startsWith('sutu-restart-'));
       if (last !== files.join(',')) console.log((last = files.join(',')));

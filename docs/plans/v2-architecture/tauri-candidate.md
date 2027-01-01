@@ -24,3 +24,5 @@
 178e9917 的 Windows 原生测试、Clippy 和独立 ABR 对照均通过。严格套件中同一 ABR 测试耗时 5471 ms，超过通用的 5000 ms。该跨语言用例需启动 Cargo 并比较 WASM 与桌面快照，单独采用既有 v2:abr 的 900000 ms 上限，保留全部断言和其余测试的超时。Windows 像素重开与严格检查均须通过。
 
 594f343d 的 Windows 严格检查通过 2477 项，独立测试进程未在 90 秒内完成首次标准流握手。没有证据表明当时已开始绘制。Windows 工作流改用 node scripts/v2/build-patch.mjs --restart 后接 node scripts/v2/restart-host.mjs。该测试宿主只执行内置固定场景，在隔离临时目录单向写出阶段记录，校验原数据库文件身份、恢复头与图层，以及中断前后全量像素。标准流入口仍用于 Mac 完整套件。便携版不编译上述测试入口。
+
+3df36eb2 的托管日志显示原生窗口导航到 file:///D:/…/patch-dist/，未进入前端。将夹具 frontendDist 改成相对 src-tauri 的 ../artifacts/v2/tauri/patch-dist，使 Windows 盘符不再被识别为 URL。测试驱动检测到 file: 导航即拒绝。正式配置不受影响。

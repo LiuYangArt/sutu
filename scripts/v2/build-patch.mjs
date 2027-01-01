@@ -34,9 +34,13 @@ const windows = [
     ...(process.platform === 'darwin' ? { backgroundThrottling: 'disabled' } : {}),
   },
 ];
+// A Windows drive prefix is parsed as a URL by Tauri's untagged frontendDist.
+// A relative path selects the embedded assets variant on both platforms.
+const frontendDist = path.relative('src-tauri', outDir).split(path.sep).join('/');
+if (frontendDist !== '../artifacts/v2/tauri/patch-dist') throw Error('Unexpected fixture path');
 const override = {
   identifier: 'com.sutu.phase0.patch.' + randomUUID(),
-  build: { frontendDist: outDir },
+  build: { frontendDist },
   app: { windows },
 };
 execFileSync(
