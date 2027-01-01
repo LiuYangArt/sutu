@@ -1196,6 +1196,9 @@ fn export_shipping_writer_compatibility_fixture() {
     let mut active = sample_project(2).layers.remove(0);
     active.id = "paint".to_owned();
     active.name = "Paint".to_owned();
+    // Exercise the newly supported native blend with the actual shipping
+    // writer and reader, not a post-edited database.
+    active.blend_mode = "multiply".to_owned();
     active.offset_x = 20;
     active.offset_y = 20;
     project.layers.push(active);
@@ -1277,6 +1280,7 @@ fn export_shipping_writer_compatibility_fixture() {
         .unwrap();
     assert_eq!((old.width, old.height, old.dpi), (520, 260, 180));
     assert_eq!(old.layers.len(), 2);
+    assert_eq!(old.layers[1].blend_mode, "multiply");
     for (i, layer) in old.layers.iter().enumerate() {
         let mut pixels = vec![0u8; old.width as usize * old.height as usize * 4];
         if let Some(png) = &layer.layer_png_bytes {

@@ -320,9 +320,55 @@ fn shipping_writer_fixture_matches_legacy_reader() {
             std::fs::read(dir.join(format!("layer-{i}.rgba"))).unwrap()
         );
     }
-    canvas.native_manifest().unwrap();
+    let manifest = canvas.native_manifest().unwrap();
+    for (layer, old) in manifest.layers.iter().zip(layers) {
+        assert_eq!(layer.blend.as_str(), old["blendMode"].as_str().unwrap());
+    }
     assert_eq!(std::fs::read(&source).unwrap(), before);
     for suffix in ["-wal", "-shm", "-journal"] {
         assert!(!PathBuf::from(format!("{}{suffix}", source.display())).exists());
     }
+}
+
+#[test]
+fn supported_legacy_layer_blend_exactly_maps_and_unknown_modes_remain_rejected() {
+    use sutu_native_engine::LayerBlend;
+    let f = Fixture::new();
+    f.edit("UPDATE canvas_layers SET is_background=0,blend_mode='normal',opacity=1.0");
+    f.edit("UPDATE canvas_layers SET visible=1,opacity=128.0/255.0 WHERE layer_order=1");
+    for (value, mode) in [
+        ("multiply", LayerBlend::Multiply),
+        ("screen", LayerBlend::Screen),
+        ("overlay", LayerBlend::Overlay),
+    ] {
+        f.edit(&format!(
+            "UPDATE canvas_layers SET blend_mode='{value}' WHERE layer_order=1"
+        ));
+        let before = std::fs::read(&f.file).unwrap();
+        let canvas = extract_canvas(&f.file, "embedded", LegacyBudget::default()).unwrap();
+        let manifest = canvas.native_manifest().unwrap();
+        assert_eq!(manifest.layers[0].blend, LayerBlend::Normal);
+        assert_eq!(manifest.layers[1].blend, mode);
+        assert_eq!(manifest.layers[1].opacity, 128);
+        assert_eq!(std::fs::read(&f.file).unwrap(), before);
+    }
+    // A fresh explicit diagnostic fixture, never a user drawing or old writer
+    // proof: use Screen on the editable top layer for the real hidden app test.
+    if let Some(path) = std::env::var_os("SUTU_LEGACY_BLEND_PROBE_FIXTURE") {
+        use std::io::Write;
+        let path = PathBuf::from(path);
+        assert!(path.is_absolute());
+        f.edit("UPDATE canvas_layers SET blend_mode='screen' WHERE layer_order=1");
+        let mut output = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+            .unwrap();
+        output.write_all(&std::fs::read(&f.file).unwrap()).unwrap();
+    }
+    f.edit("UPDATE canvas_layers SET blend_mode='soft-light' WHERE layer_order=1");
+    assert!(extract_canvas(&f.file, "embedded", LegacyBudget::default())
+        .unwrap()
+        .native_manifest()
+        .is_err());
 }

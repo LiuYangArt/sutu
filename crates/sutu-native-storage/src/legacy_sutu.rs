@@ -68,11 +68,12 @@ impl LegacyCanvas {
         use sutu_native_engine::{LayerId, LayerInfo, LayerManifest};
         let layers=self.layers.iter().enumerate().map(|(i,layer)| {
             let opacity=layer.opacity*255.;
-            if layer.blend_mode!="normal"||layer.is_background==Some(true)||(opacity-opacity.round()).abs()>1e-5 {
+            let blend=sutu_native_engine::LayerBlend::parse(&layer.blend_mode).ok_or_else(||format!("legacy layer '{}' blend mode '{}' is not supported",layer.name,layer.blend_mode))?;
+            if layer.is_background==Some(true)||(opacity-opacity.round()).abs()>1e-5 {
                 return Err(format!("legacy layer '{}' has blend/background/opacity semantics not yet losslessly supported",layer.name).into());
             }
             Ok(LayerInfo {
-                    blend:sutu_native_engine::LayerBlend::Normal,
+                    blend,
                 id:LayerId::from_raw(i as u64+1)?,
                 name:layer.name.clone(),opacity:opacity.round() as u8,
                 visible:layer.visible,locked:layer.locked,
