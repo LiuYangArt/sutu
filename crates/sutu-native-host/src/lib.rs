@@ -15,6 +15,8 @@ pub use panel::{
 };
 pub use session::{HostError, HostSession};
 
+mod close_guard;
+pub use close_guard::{CloseGuard, CloseState};
 mod durability;
 pub use durability::{Durability, DurabilityError, DurabilityStatus, RecoveryToken, SaveToken};
 

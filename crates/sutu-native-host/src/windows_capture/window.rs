@@ -10,6 +10,11 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+#[cfg(feature = "gpu-recovery")]
+mod application;
+#[cfg(feature = "gpu-recovery")]
+pub use application::{run_hidden_native_window_probe, run_native_paint};
+
 const PROBE_MESSAGE: u32 = WM_APP + 1;
 const GPU_WAKE_MESSAGE: u32 = WM_APP + 2;
 #[cfg(feature = "gpu-runtime")]

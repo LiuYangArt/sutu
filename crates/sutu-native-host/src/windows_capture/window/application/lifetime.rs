@@ -1,0 +1,314 @@
+//! Win32 window and worker lifetime, with no drawing in WndProc.
+use super::{run_loop, Result};
+use crate::{
+    windows_capture::{PointerBatch, PointerHistory},
+    CanvasPlacement, LiveRecovery,
+};
+use std::{
+    cell::Cell,
+    num::NonZeroIsize,
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, SyncSender},
+    },
+    time::Duration,
+};
+use sutu_native_gpu::GpuWorker;
+use windows::{
+    core::{w, PCWSTR},
+    Win32::{
+        Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
+        Graphics::Gdi::{BeginPaint, ClientToScreen, EndPaint, PAINTSTRUCT},
+        System::LibraryLoader::GetModuleHandleW,
+        UI::{
+            HiDpi::{
+                GetDpiForWindow, SetProcessDpiAwarenessContext,
+                DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+            },
+            Input::Pointer::EnableMouseInPointer,
+            WindowsAndMessaging::*,
+        },
+    },
+};
+pub(super) const WAKE: u32 = WM_APP + 20;
+pub(super) const CONFIRM: usize = 13;
+pub(super) const CANCEL: usize = 27;
+
+pub(super) enum Event {
+    Wake,
+    Pen(u64, PointerBatch),
+    Fence(u64),
+    Geometry(u64, CanvasPlacement),
+    Redraw,
+    Close,
+    Confirm,
+    Cancel,
+    Fault(String),
+    Timeout,
+}
+pub(super) struct Context {
+    capture: PointerHistory,
+    tx: SyncSender<Event>,
+    pub(super) epoch: Cell<u64>,
+    pub(super) placement: Cell<Option<CanvasPlacement>>,
+    pub(super) input: Cell<bool>,
+    stopping: Cell<bool>,
+    pub(super) overflow: AtomicBool,
+}
+impl Context {
+    pub(super) fn bump(&self) -> u64 {
+        if let Some(next) = self.epoch.get().checked_add(1) {
+            self.epoch.set(next);
+        } else {
+            self.overflow.store(true, Ordering::Release);
+        }
+        self.epoch.get()
+    }
+    fn geometry(&self, hwnd: HWND) {
+        if let Ok(p) = placement(hwnd) {
+            if self.placement.replace(Some(p)) != Some(p) {
+                self.deliver(Event::Geometry(self.bump(), p));
+            }
+        }
+    }
+    fn deliver(&self, event: Event) {
+        if !self.stopping.get() && self.tx.try_send(event).is_err() {
+            self.overflow.store(true, Ordering::Release);
+            self.input.set(false);
+        }
+    }
+}
+
+pub(super) fn placement(hwnd: HWND) -> Result<CanvasPlacement> {
+    let mut rect = RECT::default();
+    let mut origin = POINT::default();
+    unsafe {
+        GetClientRect(hwnd, &mut rect)?;
+        if !ClientToScreen(hwnd, &mut origin).as_bool() {
+            return Err("ClientToScreen failed".into());
+        }
+        let dpi = GetDpiForWindow(hwnd);
+        if dpi == 0 {
+            return Err("GetDpiForWindow failed".into());
+        }
+        let extent = if IsIconic(hwnd).as_bool() {
+            [0, 0]
+        } else {
+            [
+                (rect.right - rect.left).max(0) as u32,
+                (rect.bottom - rect.top).max(0) as u32,
+            ]
+        };
+        Ok(CanvasPlacement {
+            screen_origin: [origin.x as f32, origin.y as f32],
+            physical_extent: extent,
+            document_origin: [0.; 2],
+            logical_zoom: 1.,
+            dpi_scale: dpi as f32 / 96.,
+        })
+    }
+}
+
+unsafe extern "system" fn procedure(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    if message == WM_NCCREATE {
+        let cs = unsafe { &*(lparam.0 as *const CREATESTRUCTW) };
+        unsafe {
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, cs.lpCreateParams as isize);
+        }
+    }
+    let ptr = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *const Context;
+    if let Some(ctx) = unsafe { ptr.as_ref() } {
+        match message {
+            WM_POINTERDOWN | WM_POINTERUPDATE | WM_POINTERUP => {
+                if ctx.input.get() {
+                    match ctx.capture.copy_application_batch(message, wparam.0) {
+                        Ok(Some(batch)) => ctx.deliver(Event::Pen(ctx.epoch.get(), batch)),
+                        Ok(None) => {}
+                        Err(error) => {
+                            ctx.deliver(Event::Fence(ctx.bump()));
+                            ctx.deliver(Event::Fault(format!("Pointer capture: {error:?}")));
+                        }
+                    }
+                }
+                return LRESULT(0);
+            }
+            // Mouse is explicitly opted into WM_POINTER, no duplicate WM_MOUSE
+            // input even when a digitizer synthesizes compatibility messages.
+            WM_LBUTTONDOWN | WM_LBUTTONUP | WM_MOUSEMOVE => return LRESULT(0),
+            WM_POINTERCAPTURECHANGED | WM_KILLFOCUS => ctx.deliver(Event::Fence(ctx.bump())),
+            WM_DPICHANGED => {
+                // Windows owns suggested physical bounds. WM_SIZE/MOVE may
+                // synchronously send further geometry events, never draw here.
+                let r = unsafe { &*(lparam.0 as *const RECT) };
+                if let Err(error) = unsafe {
+                    SetWindowPos(
+                        hwnd,
+                        HWND(0),
+                        r.left,
+                        r.top,
+                        r.right - r.left,
+                        r.bottom - r.top,
+                        SWP_NOZORDER | SWP_NOACTIVATE,
+                    )
+                } {
+                    ctx.deliver(Event::Fault(error.to_string()));
+                }
+                ctx.geometry(hwnd);
+                return LRESULT(0);
+            }
+            WM_SIZE | WM_MOVE => {
+                ctx.geometry(hwnd);
+            }
+            WM_PAINT => {
+                let mut ps = PAINTSTRUCT::default();
+                unsafe {
+                    BeginPaint(hwnd, &mut ps);
+                    let _ = EndPaint(hwnd, &ps);
+                }
+                ctx.deliver(Event::Redraw);
+                return LRESULT(0);
+            }
+            WM_ERASEBKGND => return LRESULT(1),
+            WM_CLOSE => {
+                ctx.input.set(false);
+                ctx.deliver(Event::Close);
+                return LRESULT(0);
+            }
+            WM_KEYDOWN if wparam.0 == CONFIRM => {
+                ctx.deliver(Event::Confirm);
+                return LRESULT(0);
+            }
+            WM_KEYDOWN if wparam.0 == CANCEL => {
+                ctx.deliver(Event::Cancel);
+                return LRESULT(0);
+            }
+            WAKE => {
+                ctx.deliver(Event::Wake);
+                return LRESULT(0);
+            }
+            WM_TIMER => {
+                ctx.deliver(Event::Timeout);
+                return LRESULT(0);
+            }
+            WM_DESTROY => unsafe {
+                PostQuitMessage(0);
+            },
+            WM_NCDESTROY => unsafe {
+                SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+            },
+            _ => {}
+        }
+    }
+    unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+}
+
+pub(super) fn title(hwnd: HWND, text: &str) -> Result<()> {
+    let v: Vec<u16> = text.encode_utf16().chain([0]).collect();
+    unsafe {
+        SetWindowTextW(hwnd, PCWSTR(v.as_ptr()))?;
+    }
+    Ok(())
+}
+fn pump_shutdown(ctx: &Context, gpu: &mut GpuWorker, recovery: Option<&mut LiveRecovery>) {
+    ctx.stopping.set(true);
+    ctx.input.set(false);
+    let mut recovery = recovery;
+    if let Some(r) = recovery.as_mut() {
+        r.begin_shutdown();
+    }
+    gpu.begin_shutdown();
+    // Never destroy HWND while DXGI may make a synchronous window call.
+    while !gpu.is_finished() || recovery.as_ref().is_some_and(|r| !r.is_finished()) {
+        let mut msg = MSG::default();
+        while unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE) }.as_bool() {
+            unsafe {
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+pub(super) fn post(hwnd: HWND, message: u32, key: usize) -> Result<()> {
+    unsafe {
+        PostMessageW(hwnd, message, WPARAM(key), LPARAM(0))?;
+    }
+    Ok(())
+}
+
+pub(super) fn run(path: PathBuf, hidden: bool) -> Result<()> {
+    if path.exists() {
+        return Err("recovery path must be a new file, not an existing document".into());
+    }
+    let (tx, rx) = mpsc::sync_channel(256);
+    let mut ctx = Context {
+        capture: PointerHistory::on_window_thread(),
+        tx,
+        epoch: Cell::new(0),
+        placement: Cell::new(None),
+        input: Cell::new(false),
+        stopping: Cell::new(false),
+        overflow: AtomicBool::new(false),
+    };
+    unsafe {
+        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)?;
+        EnableMouseInPointer(true)?;
+        let instance = GetModuleHandleW(None)?;
+        let class = w!("SutuNativeCanvasPrototype");
+        let wc = WNDCLASSW {
+            lpfnWndProc: Some(procedure),
+            hInstance: instance.into(),
+            lpszClassName: class,
+            hCursor: LoadCursorW(None, IDC_CROSS)?,
+            ..Default::default()
+        };
+        if RegisterClassW(&wc) == 0 {
+            return Err("native HWND class registration failed".into());
+        }
+        let hwnd = CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            class,
+            w!("Sutu Native Canvas startup"),
+            WS_OVERLAPPEDWINDOW,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            900,
+            700,
+            None,
+            None,
+            instance,
+            Some((&mut ctx as *mut Context).cast()),
+        );
+        let Some(raw) = NonZeroIsize::new(hwnd.0) else {
+            let _ = UnregisterClassW(class, instance);
+            return Err("native HWND creation failed".into());
+        };
+        let result = (|| {
+            if hidden && SetTimer(hwnd, 1, 45_000, None) == 0 {
+                return Err("hidden watchdog failed".into());
+            }
+            let hwnd_value = hwnd.0;
+            let mut gpu =
+                GpuWorker::start_surface_async(raw, placement(hwnd)?.physical_extent, move || {
+                    PostMessageW(HWND(hwnd_value), WAKE, WPARAM(0), LPARAM(0)).is_ok()
+                })?;
+            let mut app = None;
+            let result = run_loop(hwnd, &ctx, &rx, &mut gpu, &mut app, path, hidden);
+            pump_shutdown(&ctx, &mut gpu, app.as_mut().map(|a| &mut a.recovery));
+            result
+        })();
+        if hidden {
+            let _ = KillTimer(hwnd, 1);
+        }
+        let _ = DestroyWindow(hwnd);
+        let _ = UnregisterClassW(class, instance);
+        result
+    }
+}

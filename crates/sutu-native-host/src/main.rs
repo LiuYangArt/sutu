@@ -4,6 +4,17 @@ mod gpu_host_probe;
 mod gpu_recovery_worker_probe;
 mod panel_probe;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(all(windows, feature = "gpu-recovery"))]
+    if std::env::args().nth(1).as_deref() == Some("--native-paint") {
+        let path = std::env::args_os()
+            .nth(2)
+            .ok_or("expected new internal recovery file path")?;
+        return sutu_native_host::windows_capture::run_native_paint(path.into());
+    }
+    #[cfg(all(windows, feature = "gpu-recovery"))]
+    if std::env::args().nth(1).as_deref() == Some("--hidden-native-window-probe") {
+        return sutu_native_host::windows_capture::run_hidden_native_window_probe();
+    }
     #[cfg(all(windows, feature = "gpu-runtime"))]
     if std::env::args().nth(1).as_deref() == Some("--hidden-live-owner-probe") {
         return sutu_native_host::windows_capture::run_hidden_live_owner_probe();

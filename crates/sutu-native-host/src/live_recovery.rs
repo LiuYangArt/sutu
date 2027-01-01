@@ -14,6 +14,7 @@ pub struct LiveRecovery {
     store: RecoveryStoreWorker,
     budget: RecoveryBudget,
     ready: bool,
+    store_dead: bool,
     next_id: u64,
     pending: Option<Pending>,
     failed_revision: Option<u64>,
@@ -31,6 +32,7 @@ impl LiveRecovery {
             store: RecoveryStoreWorker::create(path, budget, wakeup)?,
             budget,
             ready: false,
+            store_dead: false,
             next_id: 1,
             pending: None,
             failed_revision: None,
@@ -40,9 +42,19 @@ impl LiveRecovery {
     pub fn warning(&self) -> Option<&str> {
         self.warning.as_deref()
     }
+    pub fn is_ready(&self) -> bool {
+        self.ready
+    }
+    pub fn can_retry(&self) -> bool {
+        !self.store_dead
+    }
     pub fn retry(&mut self) {
-        self.failed_revision = None;
-        self.warning = None;
+        // A disconnected writer must be explicitly reopened with a validated
+        // target; retrying a write on a dead channel cannot claim success.
+        if !self.store_dead {
+            self.failed_revision = None;
+            self.warning = None;
+        }
     }
     pub fn refresh(&mut self, live: &mut LiveCanvas, worker: &GpuWorker) -> Result<()> {
         let status = live.durability();
@@ -114,13 +126,32 @@ impl LiveRecovery {
                 Err(error) => return self.fail(live, token, error),
             }
         }
-        if let Some(event) = self.store.poll()? {
+        let event = if self.store_dead {
+            None
+        } else {
+            match self.store.poll() {
+                Ok(event) => event,
+                Err(error) => {
+                    self.store_dead = true;
+                    self.ready = false;
+                    let message = format!("Recovery store disconnected: {error:?}");
+                    if let Some(Pending::Store(token)) = self.pending {
+                        self.fail(live, token, message)?;
+                    } else {
+                        self.warning = Some(message);
+                    }
+                    None
+                }
+            }
+        };
+        if let Some(event) = event {
             match event {
                 RecoveryStoreEvent::Ready(Ok(None)) => self.ready = true,
                 RecoveryStoreEvent::Ready(Ok(Some(_))) => {
                     return Err("new store has an existing checkpoint".into())
                 }
                 RecoveryStoreEvent::Ready(Err(error)) => {
+                    self.store_dead = true;
                     self.warning = Some(error);
                     return Ok(());
                 }

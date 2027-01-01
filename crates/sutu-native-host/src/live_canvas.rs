@@ -16,7 +16,7 @@ pub struct LiveCanvas {
     geometry: CanvasGeometry,
     display: LiveDisplay,
     durability: Durability,
-    warning: Option<String>,
+    edit_failure: Option<String>,
 }
 impl LiveCanvas {
     pub fn new(engine: Engine<GpuTile>, geometry: CanvasGeometry) -> Self {
@@ -28,7 +28,7 @@ impl LiveCanvas {
             geometry,
             display: LiveDisplay::default(),
             durability: Durability::new(root.document(), root.revision()),
-            warning: None,
+            edit_failure: None,
         }
     }
     pub fn state(&self) -> HostState {
@@ -62,8 +62,16 @@ impl LiveCanvas {
     ) -> Result<()> {
         Ok(self.durability.recovery_done(token, durable)?)
     }
+    pub fn edit_failure(&self) -> Option<&str> {
+        self.edit_failure.as_deref()
+    }
+    pub fn acknowledge_edit_failure(&mut self) {
+        self.edit_failure = None;
+    }
     pub fn warning(&self) -> Option<&str> {
-        self.warning.as_deref().or(self.display.warning.as_deref())
+        self.edit_failure
+            .as_deref()
+            .or(self.display.warning.as_deref())
     }
     pub fn attach_panel(&mut self) -> Result<HostState> {
         self.session
@@ -81,15 +89,12 @@ impl LiveCanvas {
         Ok(reply)
     }
     pub fn accept(&mut self, worker: &GpuWorker, epoch: u64, batch: PointerBatch) -> Result<usize> {
-        let n = self
-            .input
-            .accept(
-                &mut self.session,
-                epoch,
-                batch,
-                self.geometry.input_viewport(),
-            )
-            .map_err(|e| format!("{e:?}"))?;
+        let n = self.input.accept(
+            &mut self.session,
+            epoch,
+            batch,
+            self.geometry.input_viewport(),
+        )?;
         self.refresh(worker)?;
         Ok(n)
     }
@@ -150,7 +155,7 @@ impl LiveCanvas {
                     return Err(EngineError::DeviceLost.into())
                 }
                 Complete::Failed(error) => {
-                    self.warning = Some(format!("Stroke did not publish: {error:?}"))
+                    self.edit_failure = Some(format!("Stroke did not publish: {error:?}"))
                 }
             }
         }

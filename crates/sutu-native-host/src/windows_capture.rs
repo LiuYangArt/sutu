@@ -4,11 +4,14 @@ use std::{
     thread::{self, ThreadId},
 };
 use windows::Win32::UI::Input::Pointer::{
-    GetPointerPenInfoHistory, GetPointerType, POINTER_PEN_INFO,
+    GetPointerInfoHistory, GetPointerPenInfoHistory, GetPointerType,
+    POINTER_CHANGE_FIRSTBUTTON_DOWN, POINTER_CHANGE_FIRSTBUTTON_UP, POINTER_FLAG_CANCELED,
+    POINTER_FLAG_DOWN, POINTER_FLAG_FIRSTBUTTON, POINTER_FLAG_INCONTACT, POINTER_FLAG_UP,
+    POINTER_FLAG_UPDATE, POINTER_INFO, POINTER_PEN_INFO,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     PEN_FLAG_ERASER, PEN_MASK_PRESSURE, PEN_MASK_ROTATION, PEN_MASK_TILT_X, PEN_MASK_TILT_Y,
-    POINTER_INPUT_TYPE, PT_PEN, WM_POINTERDOWN, WM_POINTERUP, WM_POINTERUPDATE,
+    POINTER_INPUT_TYPE, PT_MOUSE, PT_PEN, WM_POINTERDOWN, WM_POINTERUP, WM_POINTERUPDATE,
 };
 
 mod adapter;
@@ -112,6 +115,63 @@ impl PointerHistory {
             points,
         }))
     }
+    /// Native app opts into mouse pointer messages. Convert only the left-button
+    /// contact; promoted WM_MOUSE* messages are never consumed by the app.
+    /// Pressure is explicitly a full-strength mouse fallback, not measured pen data.
+    pub fn copy_application_batch(
+        &self,
+        message: u32,
+        wparam: usize,
+    ) -> Result<Option<PointerBatch>, CaptureError> {
+        if self.owner != thread::current().id() {
+            return Err(CaptureError::WrongThread);
+        }
+        if !matches!(message, WM_POINTERDOWN | WM_POINTERUPDATE | WM_POINTERUP) {
+            return Err(CaptureError::WrongMessage);
+        }
+        let id = (wparam & 0xffff) as u32;
+        let mut kind = POINTER_INPUT_TYPE(0);
+        unsafe { GetPointerType(id, &mut kind) }.map_err(|e| CaptureError::Native(e.code().0))?;
+        if kind != PT_MOUSE {
+            return self.copy_batch(message, wparam);
+        }
+        let mut count = 0;
+        unsafe { GetPointerInfoHistory(id, &mut count, None) }
+            .map_err(|e| CaptureError::Native(e.code().0))?;
+        if count == 0 {
+            return Err(CaptureError::EmptyHistory);
+        }
+        if count as usize > MAX_HISTORY {
+            return Err(CaptureError::HistoryOverflow);
+        }
+        let mut items = vec![POINTER_INFO::default(); count as usize];
+        unsafe { GetPointerInfoHistory(id, &mut count, Some(items.as_mut_ptr())) }
+            .map_err(|e| CaptureError::Native(e.code().0))?;
+        if count == 0 || count as usize != items.len() {
+            return Err(CaptureError::HistoryOverflow);
+        }
+        if items
+            .iter()
+            .any(|p| p.pointerId != id || p.pointerType != PT_MOUSE)
+        {
+            return Err(CaptureError::WrongPointer);
+        }
+        let points = chronological(items.into_iter().map(mouse_sample).collect());
+        let newest = points.last().ok_or(CaptureError::EmptyHistory)?;
+        let message = if newest.flags & POINTER_FLAG_DOWN.0 != 0 {
+            WM_POINTERDOWN
+        } else if newest.flags & POINTER_FLAG_UP.0 != 0 {
+            WM_POINTERUP
+        } else {
+            WM_POINTERUPDATE
+        };
+        let clock = CaptureClock::sample().map_err(|_| CaptureError::Clock)?;
+        Ok(Some(PointerBatch {
+            message,
+            clock,
+            points,
+        }))
+    }
     pub fn copy(&self, message: u32, wparam: usize) -> Result<Option<Vec<RawPen>>, CaptureError> {
         if self.owner != thread::current().id() {
             return Err(CaptureError::WrongThread);
@@ -151,6 +211,40 @@ impl PointerHistory {
         }
         let raw = chronological(items.into_iter().map(RawPen::from_os).collect());
         Ok(Some(raw))
+    }
+}
+
+fn mouse_sample(p: POINTER_INFO) -> RawPen {
+    let left = p.pointerFlags.0 & POINTER_FLAG_FIRSTBUTTON.0 != 0;
+    let flags = if p.ButtonChangeType == POINTER_CHANGE_FIRSTBUTTON_DOWN {
+        POINTER_FLAG_DOWN.0 | POINTER_FLAG_INCONTACT.0
+    } else if p.ButtonChangeType == POINTER_CHANGE_FIRSTBUTTON_UP {
+        POINTER_FLAG_UP.0
+    } else if left {
+        POINTER_FLAG_UPDATE.0 | POINTER_FLAG_INCONTACT.0
+    } else {
+        POINTER_FLAG_UPDATE.0
+    } | (p.pointerFlags.0 & POINTER_FLAG_CANCELED.0);
+    RawPen {
+        device: p.sourceDevice.0,
+        pointer: p.pointerId,
+        frame: p.frameId,
+        screen_x: p.ptPixelLocation.x,
+        screen_y: p.ptPixelLocation.y,
+        raw_screen_x: p.ptPixelLocationRaw.x,
+        raw_screen_y: p.ptPixelLocationRaw.y,
+        flags,
+        pen_flags: 0,
+        pressure: if flags & POINTER_FLAG_INCONTACT.0 != 0 {
+            Some(1024)
+        } else {
+            None
+        },
+        tilt_x: None,
+        tilt_y: None,
+        rotation: None,
+        time_ms: p.dwTime,
+        performance_ticks: p.PerformanceCount,
     }
 }
 
@@ -227,6 +321,40 @@ mod tests {
     }
 
     #[test]
+    fn mouse_fallback_only_left_contact_has_synthetic_full_pressure() {
+        use windows::Win32::UI::Input::Pointer::{
+            POINTER_CHANGE_SECONDBUTTON_DOWN, POINTER_FLAGS, POINTER_FLAG_SECONDBUTTON,
+        };
+        let mut p = POINTER_INFO {
+            pointerType: PT_MOUSE,
+            ButtonChangeType: POINTER_CHANGE_SECONDBUTTON_DOWN,
+            pointerFlags: POINTER_FLAG_SECONDBUTTON,
+            ..Default::default()
+        };
+        let right = mouse_sample(p);
+        assert_eq!(
+            right.flags & (POINTER_FLAG_DOWN.0 | POINTER_FLAG_INCONTACT.0 | POINTER_FLAG_UP.0),
+            0
+        );
+        assert_eq!(right.pressure, None);
+        p.ButtonChangeType = POINTER_CHANGE_FIRSTBUTTON_DOWN;
+        p.pointerFlags = POINTER_FLAGS(POINTER_FLAG_FIRSTBUTTON.0 | POINTER_FLAG_SECONDBUTTON.0);
+        let down = mouse_sample(p);
+        assert_eq!(down.flags, POINTER_FLAG_DOWN.0 | POINTER_FLAG_INCONTACT.0);
+        assert_eq!(down.pressure, Some(1024));
+        p.ButtonChangeType = POINTER_CHANGE_SECONDBUTTON_DOWN;
+        let movement = mouse_sample(p);
+        assert_eq!(
+            movement.flags,
+            POINTER_FLAG_UPDATE.0 | POINTER_FLAG_INCONTACT.0
+        );
+        p.pointerFlags = POINTER_FLAG_SECONDBUTTON;
+        p.ButtonChangeType = POINTER_CHANGE_FIRSTBUTTON_UP;
+        let up = mouse_sample(p);
+        assert_eq!(up.flags, POINTER_FLAG_UP.0);
+        assert_eq!(up.pressure, None);
+    }
+    #[test]
     fn wrong_thread_cannot_query_os_history() {
         let capture = PointerHistory::on_window_thread();
         let result = std::thread::spawn(move || capture.copy(WM_POINTERDOWN, 1))
@@ -243,3 +371,6 @@ pub use surface_probe::run_hidden_surface_probe;
 
 #[cfg(all(windows, feature = "gpu-recovery"))]
 pub use window::run_hidden_live_recovery_probe;
+
+#[cfg(feature = "gpu-recovery")]
+pub use window::{run_hidden_native_window_probe, run_native_paint};

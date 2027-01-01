@@ -484,3 +484,122 @@ fn progressive_preview_accepts_nonregressing_held_prefix_but_never_a_new_session
         .unwrap();
     assert!(!gate.accept(h.preview_key(), first));
 }
+
+#[test]
+fn close_waits_for_last_admitted_up_and_exact_recovery_with_retry_cancel() {
+    let mut h = host();
+    let mut d = Durability::new(7, 0);
+    let mut guard = CloseGuard::new(7, 0);
+    h.input(0, event(1, Phase::Down, 240., 100.), viewport())
+        .unwrap();
+    assert!(matches!(
+        h.input(0, event(2, Phase::Up, 250., 100.), viewport())
+            .unwrap(),
+        Some(Complete::Published(1))
+    ));
+    d.committed(1).unwrap();
+    let old = d.begin_recovery(1, 1).unwrap();
+
+    h.admit_input(0, event(3, Phase::Down, 300., 180.), viewport())
+        .unwrap();
+    h.admit_input(0, event(4, Phase::Up, 310., 180.), viewport())
+        .unwrap();
+    let last = h.dispatch_next().unwrap().unwrap();
+    assert!(guard.request());
+    h.fence().unwrap();
+    assert!(!guard.request());
+    assert!(!guard.admits_input());
+    guard.observe(d.status(), h.state().drawing, false).unwrap();
+    assert_eq!(guard.state(), CloseState::Settling);
+    assert!(matches!(
+        h.complete_job(last.ticket(), rasterize_cpu(&last)).unwrap(),
+        Complete::Published(2)
+    ));
+    d.committed(2).unwrap();
+    let final_pixels = h.snapshot().rgba8(520 * 260 * 4).unwrap();
+    assert_eq!(h.state().undo, 2);
+    guard.observe(d.status(), h.state().drawing, false).unwrap();
+    assert_eq!(guard.state(), CloseState::Choose { revision: 2 });
+    assert!(guard.keep_recovery());
+    d.recovery_done(old, Some((7, 1))).unwrap();
+    guard.observe(d.status(), h.state().drawing, false).unwrap();
+    assert_eq!(guard.state(), CloseState::Recovering { revision: 2 });
+    assert_eq!(d.status().saved, None);
+    let failed = d.begin_recovery(2, 2).unwrap();
+    d.recovery_done(failed, None).unwrap();
+    guard.observe(d.status(), h.state().drawing, true).unwrap();
+    assert_eq!(guard.state(), CloseState::RecoveryFailed { revision: 2 });
+    assert!(guard.cancel());
+    assert!(guard.admits_input());
+    assert_eq!(h.state().undo, 2);
+    assert_eq!(h.snapshot().rgba8(520 * 260 * 4).unwrap(), final_pixels);
+    // A new, valid contact can be admitted after cancelling exit. Fence it
+    // before Up to preserve the final revision and exercise Retry.
+    h.admit_input(h.generation(), event(5, Phase::Down, 50., 50.), viewport())
+        .unwrap();
+    assert!(h.state().drawing);
+    h.fence().unwrap();
+    assert!(!h.state().drawing);
+    assert!(guard.request());
+    guard.observe(d.status(), false, false).unwrap();
+    assert!(guard.keep_recovery());
+    guard.observe(d.status(), false, true).unwrap();
+    assert_eq!(guard.state(), CloseState::RecoveryFailed { revision: 2 });
+    assert!(guard.keep_recovery());
+    let retry = d.begin_recovery(3, 2).unwrap();
+    guard.observe(d.status(), false, false).unwrap();
+    assert_eq!(guard.state(), CloseState::Recovering { revision: 2 });
+    d.recovery_done(retry, Some((7, 2))).unwrap();
+    guard.observe(d.status(), false, false).unwrap();
+    assert_eq!(guard.state(), CloseState::Ready { revision: 2 });
+    assert_eq!(d.status().saved, None);
+    assert!(!guard.cancel());
+}
+
+#[test]
+fn untouched_and_saved_close_without_a_recovery_prompt() {
+    for revision in [0, 42] {
+        let d = Durability::new(7, revision);
+        let mut guard = CloseGuard::new(7, revision);
+        assert!(guard.request());
+        guard.observe(d.status(), false, false).unwrap();
+        assert_eq!(guard.state(), CloseState::Ready { revision });
+    }
+    let mut d = Durability::new(7, 0);
+    d.committed(1).unwrap();
+    let t = d.begin_save(1, 1).unwrap();
+    d.save_done(t, Some((7, 1, 0))).unwrap();
+    let mut guard = CloseGuard::new(7, 0);
+    guard.request();
+    guard.observe(d.status(), false, false).unwrap();
+    assert_eq!(guard.state(), CloseState::Ready { revision: 1 });
+}
+
+#[test]
+fn close_rejects_changed_document_or_revision_after_decision() {
+    let mut d = Durability::new(7, 0);
+    d.committed(1).unwrap();
+    let mut guard = CloseGuard::new(7, 0);
+    guard.request();
+    guard.observe(d.status(), false, false).unwrap();
+    assert!(guard.keep_recovery());
+    assert!(guard
+        .observe(Durability::new(8, 1).status(), false, false)
+        .is_err());
+    d.committed(2).unwrap();
+    assert!(guard.observe(d.status(), false, false).is_err());
+    assert_ne!(guard.state(), CloseState::Ready { revision: 2 });
+}
+
+#[test]
+fn close_failed_accepted_edit_cannot_be_mistaken_for_untouched_canvas() {
+    let d = Durability::new(7, 0);
+    let mut guard = CloseGuard::new(7, 0);
+    guard.request();
+    assert!(guard.fail_edit(d.status(), false));
+    guard.observe(d.status(), false, false).unwrap();
+    assert_eq!(guard.state(), CloseState::EditFailed { revision: 0 });
+    assert!(!guard.keep_recovery());
+    assert!(guard.cancel());
+    assert!(guard.admits_input());
+}
