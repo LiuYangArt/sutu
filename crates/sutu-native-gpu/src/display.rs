@@ -13,6 +13,7 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct RenderView {
+    pub geometry_revision: u64,
     pub extent: [u32; 2],
     pub document_origin: [f32; 2],
     pub zoom: f32,
@@ -45,12 +46,14 @@ impl RenderView {
 pub(crate) struct FrameIdentity {
     pub document: u64,
     pub revision: u64,
+    pub geometry_revision: u64,
 }
 impl FrameIdentity {
-    pub fn new(snapshot: &Snapshot<GpuTile>) -> Self {
+    pub fn new(snapshot: &Snapshot<GpuTile>, geometry_revision: u64) -> Self {
         Self {
             document: snapshot.document(),
             revision: snapshot.revision(),
+            geometry_revision,
         }
     }
 }
@@ -125,8 +128,9 @@ impl DisplayRenderer {
         self.gate.expect(identity);
     }
 
-    pub(crate) fn admits(&self, root: &Snapshot<GpuTile>) -> bool {
-        self.gate.admits(FrameIdentity::new(root))
+    pub(crate) fn admits(&self, root: &Snapshot<GpuTile>, geometry_revision: u64) -> bool {
+        self.gate
+            .admits(FrameIdentity::new(root, geometry_revision))
     }
 
     /// Encode only. The caller controls submission and any presentation fence.
@@ -139,7 +143,7 @@ impl DisplayRenderer {
         target: &wgpu::TextureView,
         clear: wgpu::Color,
     ) -> Result<(wgpu::CommandBuffer, usize)> {
-        if !self.admits(snapshot) {
+        if !self.admits(snapshot, view.geometry_revision) {
             return Err("stale display root".into());
         }
         self.encode_tiles(gpu, snapshot.tiles(), view, target, clear)
@@ -154,7 +158,7 @@ impl DisplayRenderer {
         target: &wgpu::TextureView,
         clear: wgpu::Color,
     ) -> Result<(wgpu::CommandBuffer, usize)> {
-        if !self.admits(preview.base()) || preview.key() != expected {
+        if !self.admits(preview.base(), view.geometry_revision) || preview.key() != expected {
             return Err("stale display preview".into());
         }
         self.encode_tiles(gpu, preview.tiles(), view, target, clear)
@@ -276,7 +280,10 @@ impl DisplayRenderer {
         if self.format != wgpu::TextureFormat::Rgba8Unorm {
             return Err("unexpected validation format".into());
         }
-        if !self.gate.admits(FrameIdentity::new(snapshot)) {
+        if !self
+            .gate
+            .admits(FrameIdentity::new(snapshot, view.geometry_revision))
+        {
             return Err("stale display root".into());
         }
         view.validate(gpu)?;

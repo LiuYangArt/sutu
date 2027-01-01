@@ -314,3 +314,112 @@ fn prefix_based_on_older_published_root_is_retired() {
     assert!(h.admits_preview(rebased.key()));
     assert_eq!(h.state().undo, 1);
 }
+
+#[test]
+fn panned_canvas_geometry_agrees_with_fresh_pen_down_after_docking() {
+    let placement = CanvasPlacement {
+        screen_origin: [150., 90.],
+        physical_extent: [320, 240],
+        document_origin: [40., 20.],
+        logical_zoom: 2.,
+        dpi_scale: 1.5,
+    };
+    let a = CanvasGeometry::new(1, placement).unwrap();
+    let b = a
+        .update(CanvasPlacement {
+            screen_origin: [390., 90.],
+            ..placement
+        })
+        .unwrap();
+    assert_eq!(a.render_parameters(), b.render_parameters());
+    assert_eq!(a.render_parameters(), ([320, 240], [40., 20.], 3.));
+    assert_ne!(a.revision(), b.revision());
+    assert_eq!(a.update(placement).unwrap(), a);
+    let mut h = host();
+    let view = a.input_viewport();
+    // Independently derive the sampled document pixel from the renderer's local
+    // physical sample (61,31). Both placements must hit that same landmark.
+    let (_, origin, zoom) = a.render_parameters();
+    let landmark = [
+        (origin[0] + 61. / zoom).floor() as u32,
+        (origin[1] + 31. / zoom).floor() as u32,
+    ];
+    assert_eq!(landmark, [60, 30]);
+    assert!(a.contains_screen([211., 121.]));
+    h.admit_input(0, event(1, Phase::Down, 211., 121.), view)
+        .unwrap();
+    let prefix = h.preview_work().unwrap().unwrap();
+    assert_eq!(
+        [prefix.stroke().points[0].x, prefix.stroke().points[0].y],
+        landmark
+    );
+    // No canvas change on a panel-only toggle: keep the held session.
+    let unchanged = a.update(placement).unwrap();
+    h.admit_input(
+        0,
+        event(2, Phase::Move, 211., 121.),
+        unchanged.input_viewport(),
+    )
+    .unwrap();
+    assert!(h.preview_work().unwrap().is_some());
+    h.admit_input(0, event(3, Phase::Up, 211., 121.), view)
+        .unwrap();
+    let job = h.dispatch_next().unwrap().unwrap();
+    assert_eq!(
+        h.complete_job(job.ticket(), rasterize_cpu(&job)).unwrap(),
+        Complete::Published(1)
+    );
+    let before = h.snapshot().rgba8(520 * 260 * 4).unwrap();
+    assert_eq!(h.state().undo, 1);
+    h.fence().unwrap();
+    // Delayed old capture cannot create a new contact after geometry change.
+    h.admit_input(0, event(4, Phase::Move, 211., 121.), b.input_viewport())
+        .unwrap();
+    h.admit_input(0, event(5, Phase::Up, 211., 121.), b.input_viewport())
+        .unwrap();
+    assert!(h.preview_work().unwrap().is_none());
+    assert_eq!(h.state().undo, 1);
+    assert!(!h.admits_preview(prefix.key()));
+    assert_eq!(h.snapshot().rgba8(520 * 260 * 4).unwrap(), before);
+    assert!(!b.contains_screen([211., 121.]));
+    assert!(b.contains_screen([451., 121.]));
+    h.admit_input(1, event(1, Phase::Down, 451., 121.), b.input_viewport())
+        .unwrap();
+    let new_prefix = h.preview_work().unwrap().unwrap();
+    assert_eq!(
+        [
+            new_prefix.stroke().points[0].x,
+            new_prefix.stroke().points[0].y
+        ],
+        landmark
+    );
+    assert_eq!(h.state().undo, 1);
+    assert_eq!(h.snapshot().rgba8(520 * 260 * 4).unwrap(), before);
+}
+
+#[test]
+fn geometry_rejects_invalid_scale_and_clips_new_downs() {
+    let p = CanvasPlacement {
+        screen_origin: [-200., 30.],
+        physical_extent: [100, 100],
+        document_origin: [0., 0.],
+        logical_zoom: 1.,
+        dpi_scale: 1.5,
+    };
+    let g = CanvasGeometry::new(7, p).unwrap();
+    assert!(g.contains_screen([-200., 30.]));
+    assert!(!g.contains_screen([-100., 30.]));
+    assert!(!g.contains_screen([-201., 30.]));
+    assert!(!g.contains_screen([-200., 130.]));
+    assert_eq!(
+        g.update(CanvasPlacement { dpi_scale: 0., ..p }),
+        Err(GeometryError::InvalidTransform)
+    );
+    assert_eq!(
+        g.update(CanvasPlacement {
+            document_origin: [f32::NAN, 0.],
+            ..p
+        }),
+        Err(GeometryError::InvalidTransform)
+    );
+}

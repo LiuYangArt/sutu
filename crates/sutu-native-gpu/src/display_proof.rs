@@ -13,12 +13,13 @@ pub(crate) fn verify(
 ) -> Result<()> {
     let mut renderer = DisplayRenderer::new(gpu, wgpu::TextureFormat::Rgba8Unorm)?;
 
-    renderer.expect(FrameIdentity::new(root));
+    renderer.expect(FrameIdentity::new(root, 1));
     if renderer
         .capture_for_validation(
             gpu,
             empty,
             RenderView {
+                geometry_revision: 1,
                 extent: [1, 1],
                 document_origin: [0.0, 0.0],
                 zoom: 1.0,
@@ -31,6 +32,7 @@ pub(crate) fn verify(
     }
     let expected = cold_rgba8(gpu, root)?;
     let view = RenderView {
+        geometry_revision: 1,
         extent: [520, 260],
         document_origin: [0.0, 0.0],
         zoom: 1.0,
@@ -41,10 +43,22 @@ pub(crate) fn verify(
         return Err("opaque full display mismatch".into());
     }
     let view = RenderView {
+        geometry_revision: 2,
         extent: [32, 16],
         document_origin: [240.0, 244.0],
         zoom: 2.0,
     };
+    renderer.expect(FrameIdentity::new(root, 2));
+    let stale = RenderView {
+        geometry_revision: 1,
+        ..view
+    };
+    if renderer
+        .capture_for_validation(gpu, root, stale, wgpu::Color::WHITE)
+        .is_ok()
+    {
+        return Err("old geometry admitted".into());
+    }
     let (crop, crop_draws) =
         renderer.capture_for_validation(gpu, root, view, wgpu::Color::WHITE)?;
     for y in 0..16usize {
@@ -64,13 +78,13 @@ pub(crate) fn verify(
     if crop_draws >= drawn || crop_draws == 0 {
         return Err("viewport culling not exercised".into());
     }
-    renderer.expect(FrameIdentity::new(empty));
+    renderer.expect(FrameIdentity::new(empty, 2));
     let (blank, blank_draws) =
         renderer.capture_for_validation(gpu, empty, view, wgpu::Color::WHITE)?;
     if blank_draws != 0 || blank.iter().any(|&b| b != 255) {
         return Err("empty display mismatch".into());
     }
-    println!("display_capture=opaque_full_exact channels={} zoom2_crop_exact channels={} draws={drawn} crop_draws={crop_draws} empty_exact stale_revision_rejected",frame.len(),crop.len());
+    println!("display_capture=opaque_full_exact channels={} zoom2_crop_exact channels={} draws={drawn} crop_draws={crop_draws} empty_exact stale_revision_rejected stale_geometry_rejected",frame.len(),crop.len());
     let size = CanvasSize::new(32, 16)?;
     let mut engine =
         Engine::<GpuTile>::new_with_tiles(root.document() + 1, size, Limits::default());
@@ -100,9 +114,10 @@ pub(crate) fn verify(
         return Err("partial alpha stroke failed".into());
     }
     let root = engine.snapshot();
-    renderer.expect(FrameIdentity::new(&root));
+    renderer.expect(FrameIdentity::new(&root, 3));
     let expected = cold_rgba8(gpu, &root)?;
     let view = RenderView {
+        geometry_revision: 3,
         extent: [32, 16],
         document_origin: [0.0, 0.0],
         zoom: 1.0,
@@ -133,6 +148,53 @@ pub(crate) fn verify(
         return Err(format!("partial alpha mismatch, max {max_error}, covered {covered}").into());
     }
     println!("display_partial_alpha_max_byte_error={max_error} tested_pixels={covered}");
+
+    // Same deterministic viewport fixture as the host pen hit regression:
+    // 150% DPI * 2x logical zoom, document origin (40,20), sample (61,31).
+    let size = CanvasSize::new(128, 128)?;
+    let mut landmark = Engine::<GpuTile>::new_with_tiles(99, size, Limits::default());
+    landmark.submit(
+        1,
+        0,
+        Source::Human,
+        Stroke {
+            color: [20, 90, 230, 255],
+            diameter: 1,
+            points: vec![Point {
+                x: 60,
+                y: 30,
+                pressure: u16::MAX,
+            }],
+        },
+    )?;
+    let job = landmark.job(1)?;
+    if landmark.complete(job.ticket(), execute(gpu, &job)) != Complete::Published(1) {
+        return Err("geometry landmark fixture failed".into());
+    }
+    let root = landmark.snapshot();
+    renderer.expect(FrameIdentity::new(&root, 4));
+    let view = RenderView {
+        geometry_revision: 4,
+        extent: [320, 240],
+        document_origin: [40., 20.],
+        zoom: 3.,
+    };
+    let (pixels, _) = renderer.capture_for_validation(gpu, &root, view, wgpu::Color::WHITE)?;
+    for (i, pixel) in pixels.as_chunks::<4>().0.iter().enumerate() {
+        let x = i % 320;
+        let y = i / 320;
+        let expected = if (60..63).contains(&x) && (30..33).contains(&y) {
+            [20, 90, 230, 255]
+        } else {
+            [255; 4]
+        };
+        if *pixel != expected {
+            return Err(format!("geometry landmark mismatch {x},{y}").into());
+        }
+    }
+    println!(
+        "display_geometry_landmark_exact=9 physical pixels around local=(61,31) document=(60,30)"
+    );
 
     Ok(())
 }

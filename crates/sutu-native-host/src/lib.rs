@@ -1,5 +1,7 @@
 //! Host-owned state and input admission. No UI toolkit or legacy shell.
+mod geometry;
 mod ingress;
+pub use geometry::{CanvasGeometry, CanvasPlacement, GeometryError};
 mod panel;
 mod session;
 #[cfg(windows)]

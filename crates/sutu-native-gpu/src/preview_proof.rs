@@ -58,12 +58,13 @@ pub(crate) fn verify(gpu: &Executor) -> Result<()> {
     };
     let frame = execute_preview(gpu, &engine.preview(key, b.clone())?)?;
     let view = RenderView {
+        geometry_revision: 1,
         extent: [520, 260],
         document_origin: [0.0, 0.0],
         zoom: 1.0,
     };
     let mut renderer = DisplayRenderer::new(gpu, wgpu::TextureFormat::Rgba8Unorm)?;
-    renderer.expect(FrameIdentity::new(&root));
+    renderer.expect(FrameIdentity::new(&root, 1));
     let (preview, draws) =
         renderer.capture_preview_for_validation(gpu, &frame, key, view, wgpu::Color::WHITE)?;
     let (base, _) = renderer.capture_for_validation(gpu, &root, view, wgpu::Color::WHITE)?;
@@ -93,7 +94,7 @@ pub(crate) fn verify(gpu: &Executor) -> Result<()> {
         return Err("final stroke failed".into());
     }
     let final_root = engine.snapshot();
-    renderer.expect(FrameIdentity::new(&final_root));
+    renderer.expect(FrameIdentity::new(&final_root, 1));
     let (final_pixels, _) =
         renderer.capture_for_validation(gpu, &final_root, view, wgpu::Color::WHITE)?;
     if final_pixels != preview || engine.history_depth() != (2, 0) {

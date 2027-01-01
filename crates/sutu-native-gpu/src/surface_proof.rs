@@ -46,13 +46,13 @@ pub unsafe fn run_hidden_surface_probe(
     }
     let root = engine.snapshot();
     let before = cold_rgba8(&gpu, &root)?;
-    output.expect(&root);
-    if output.draw(&gpu, &empty, [0.0; 2], 1.0).is_ok() {
+    output.expect(&root, 1);
+    if output.draw(&gpu, &empty, 1, [0.0; 2], 1.0).is_ok() {
         return Err("stale surface root accepted".into());
     }
-    let first = output.draw(&gpu, &root, [0.0; 2], 1.0)?;
+    let first = output.draw(&gpu, &root, 1, [0.0; 2], 1.0)?;
     output.resize(&gpu, [0, 0])?;
-    if output.draw(&gpu, &root, [0.0; 2], 1.0)? != FrameOutcome::Suspended {
+    if output.draw(&gpu, &root, 1, [0.0; 2], 1.0)? != FrameOutcome::Suspended {
         return Err("zero extent was not suspended".into());
     }
     resize([320, 200])?;
@@ -60,7 +60,11 @@ pub unsafe fn run_hidden_surface_probe(
     if output.resize(&gpu, [u32::MAX, 200]).is_ok() {
         return Err("invalid surface dimensions accepted".into());
     }
-    let second = output.draw(&gpu, &root, [240.0, 244.0], 2.0)?;
+    output.expect(&root, 2);
+    if output.draw(&gpu, &root, 1, [0.0; 2], 1.0).is_ok() {
+        return Err("stale surface geometry accepted".into());
+    }
+    let second = output.draw(&gpu, &root, 2, [240.0, 244.0], 2.0)?;
     let allowed = |f| matches!(f, FrameOutcome::Submitted { .. } | FrameOutcome::Occluded);
     if !allowed(first) || !allowed(second) {
         return Err(format!("unexpected hidden surface states: {first:?}, {second:?}").into());
@@ -68,6 +72,6 @@ pub unsafe fn run_hidden_surface_probe(
     if before != cold_rgba8(&gpu, &root)? {
         return Err("surface operations changed immutable pixels".into());
     }
-    println!("PASS hidden drawable DX12 surface adapter={:?} format={:?} first={first:?} resized={second:?} zero_extent_suspended=true stale_revision_rejected=true immutable_exact_bytes={} physical_pen=false visible_present=false",gpu.info.name,output.format(),before.len());
+    println!("PASS hidden drawable DX12 surface adapter={:?} format={:?} first={first:?} resized={second:?} zero_extent_suspended=true stale_revision_rejected=true stale_geometry_rejected=true immutable_exact_bytes={} physical_pen=false visible_present=false",gpu.info.name,output.format(),before.len());
     Ok(())
 }

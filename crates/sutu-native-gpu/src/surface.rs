@@ -108,8 +108,9 @@ impl<'w> SurfaceOutput<'w> {
         }
         Ok(())
     }
-    pub(crate) fn expect(&mut self, root: &Snapshot<GpuTile>) {
-        self.renderer.expect(FrameIdentity::new(root));
+    pub(crate) fn expect(&mut self, root: &Snapshot<GpuTile>, geometry_revision: u64) {
+        self.renderer
+            .expect(FrameIdentity::new(root, geometry_revision));
     }
 
     /// Owner submission on the GPU thread. No staging map or synchronous GPU fence.
@@ -117,13 +118,14 @@ impl<'w> SurfaceOutput<'w> {
         &mut self,
         gpu: &Executor,
         root: &Snapshot<GpuTile>,
+        geometry_revision: u64,
         origin: [f32; 2],
         zoom: f32,
     ) -> Result<FrameOutcome> {
         if gpu.is_lost() {
             return Err("GPU device lost".into());
         }
-        if !self.renderer.admits(root) {
+        if !self.renderer.admits(root, geometry_revision) {
             return Err("stale surface root".into());
         }
         if self.suspended {
@@ -148,6 +150,7 @@ impl<'w> SurfaceOutput<'w> {
         };
         let target = frame.texture.create_view(&Default::default());
         let view = RenderView {
+            geometry_revision,
             extent,
             document_origin: origin,
             zoom,

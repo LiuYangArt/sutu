@@ -3,7 +3,7 @@
 use super::{window_proc, Context, Event, GPU_WAKE_MESSAGE, PROBE_MESSAGE};
 use crate::{
     windows_capture::{CaptureClock, PointerBatch, PointerHistory, PointerOwner, RawPen},
-    HostSession, Viewport,
+    CanvasGeometry, CanvasPlacement, HostSession,
 };
 use std::{
     cell::Cell,
@@ -112,12 +112,18 @@ fn events(hwnd: HWND, ctx: &Context, rx: Receiver<Event>) -> Result<()> {
     );
     let mut owner = PointerOwner::new(gpu.generation());
     let mut reference = PointerOwner::new(cpu.generation());
-    let viewport = Viewport {
-        revision: 1,
-        physical_origin_x: 0.0,
-        physical_origin_y: 0.0,
-        physical_per_document_pixel: 1.0,
-    };
+    let geometry = CanvasGeometry::new(
+        1,
+        CanvasPlacement {
+            screen_origin: [0.; 2],
+            physical_extent: [520, 260],
+            document_origin: [0.; 2],
+            logical_zoom: 1.,
+            dpi_scale: 1.,
+        },
+    )
+    .map_err(|e| format!("{e:?}"))?;
+    let viewport = geometry.input_viewport();
     let mut admitted = 0usize;
     let mut wakeups = 0;
     let mut previews = 0;
