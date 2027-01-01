@@ -29,8 +29,14 @@ pub use worker::{GpuCompletion, GpuPreviewCompletion, GpuWorker};
 mod display;
 #[cfg(all(windows, feature = "runtime"))]
 mod display_proof;
+#[cfg(all(windows, feature = "recovery-runtime"))]
+mod layer_blend;
+#[cfg(all(windows, feature = "recovery-runtime"))]
+mod layer_blend_proof;
 #[cfg(all(windows, feature = "runtime"))]
 mod layer_display_proof;
+#[cfg(all(windows, feature = "recovery-runtime"))]
+pub use layer_blend_proof::run_gpu_layer_blend_probe;
 #[cfg(all(windows, feature = "runtime"))]
 mod selection_outline;
 

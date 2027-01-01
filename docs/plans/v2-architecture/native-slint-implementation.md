@@ -437,3 +437,9 @@ macOS hosted 53148110040 旧 .sutu fixture 并行创建时同一时钟粒度/同
 
 - 旧实际 layerBlendMath.ts 直接在 Node 转译执行，生成 Normal/Multiply/Screen/Overlay 各12例，透明/半透明/不透明、opacity/透明阈值，f64 premultiplied 原生 oracle 48×4 通道 <1e-12；默认 workspace 145 pass、strict Clippy、fixture regenerate/check、native dependency audit 均通过，无新依赖。证据 artifacts/v2/native-slint/layer-blend-oracle-20270102-0010/。
 - 设计 native-layer-compositing.md：先透明 RGBA16F per-tile bounded compositor，再合成到背景；现 Normal-only 路径保持，非 Normal 不误用 white backdrop；同 committed/preview 顺序、独立 GPU 证明后再接 LayerInfo/命令/Slint/SUTR 新版本及旧格式明确映射。目前未接 GPU、持久化、UI、非 Normal import，不声称已支持该功能。
+
+### Round 58b：独立真实 GPU 图层混合 kernel
+
+- 既有 wgpu RGBA16F tile 同 device，独立 BlendPipeline 读取 immutable source/backdrop、写非 alias destination，按旧 Normal/Multiply/Screen/Overlay 对照实现透明 fallback 与 source-only/dst-only/overlap。参数 opacity 一次、有效 extent 外清零、设备/坐标/alias/budget 检查。encode 本身只编码 compute pass，不等待/读回；当前仅 recovery-runtime 下独立诊断入口，尚不启用实际 display/layer metadata。
+- RTX5090 --gpu-layer-blend-probe 实测旧48组按输入F16量化后 12,582,912 channels 与CPU oracle比对，10,020,453 exact bits，最大绝对误差0.00048828（1 F16 ULP），非有效边界0、源tile精确不变、alias/origin不合法拒绝，scratch待验预算释放。三层透明 Normal→Multiply→Screen 3 source+2复用 scratch 单次 command submission，无中间等待读回，262144 channels最大误差0.00048828；严格预算第6 tile拒绝。仅冷诊断上传/最终读回，**未接正式 display，不代表已经支持 nonnormal layer/import/save**。
+- workspace/strict default/GPU-only/combined、GPU document 540800 bytes/selection 4980736 F16 回归，build audit 成功，不新增依赖或锁。证据 artifacts/v2/native-slint/layer-blend-gpu-proof-20270102-0015/。下一阶段实际显示以 transparent per-tile fold 后放上背景；Normal-only保持原路径，scratch仅非normal启用，保留 committed/preview stack order，完成结果才开放 metadata/edit/Slint/SUTR v5/兼容。

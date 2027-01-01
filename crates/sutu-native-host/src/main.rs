@@ -401,6 +401,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return sutu_native_host::windows_capture::run_hidden_live_recovery_probe();
     }
     #[cfg(all(windows, feature = "gpu-recovery"))]
+    if std::env::args().nth(1).as_deref() == Some("--gpu-layer-blend-probe") {
+        return sutu_native_gpu::run_gpu_layer_blend_probe();
+    }
+    #[cfg(feature = "gpu-recovery")]
     if std::env::args().nth(1).as_deref() == Some("--gpu-recovery-worker-probe") {
         return gpu_recovery_worker_probe::run();
     }
