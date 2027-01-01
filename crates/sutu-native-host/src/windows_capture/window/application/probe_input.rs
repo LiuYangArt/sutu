@@ -42,7 +42,7 @@ pub(super) fn admit_fixture(
 pub(super) fn panel_brush_ready(state: &sutu_native_protocol::HostState) -> bool {
     state.brush_size == 100
         && state.round_brush.is_none_or(|s| {
-            state.config_revision == 13
+            state.config_revision == 14
                 && s.flow_percent == 80
                 && s.opacity_percent == 60
                 && s.hardness_percent == 70
@@ -52,5 +52,7 @@ pub(super) fn panel_brush_ready(state: &sutu_native_protocol::HostState) -> bool
                 && s.pressure_flow
                 && !s.pressure_opacity
                 && s.buildup
+                && s.smoothing_basic
+                && s.smoothing_available
         })
 }

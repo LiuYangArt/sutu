@@ -42,6 +42,10 @@ pub struct RoundBrushState {
     pub pressure_flow: bool,
     pub pressure_opacity: bool,
     pub buildup: bool,
+    #[serde(default)]
+    pub smoothing_basic: bool,
+    #[serde(default)]
+    pub smoothing_available: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -56,6 +60,7 @@ pub enum RoundBrushEdit {
     PressureFlow { enabled: bool },
     PressureOpacity { enabled: bool },
     Buildup { enabled: bool },
+    BasicSmoothing { enabled: bool },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

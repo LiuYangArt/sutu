@@ -17,7 +17,7 @@ impl Brush {
             Self::Round(recipe) => recipe.settings().size_px.round() as u16,
         }
     }
-    pub fn round_state(&self) -> Option<RoundBrushState> {
+    pub fn round_state(&self, smoothing_available: bool) -> Option<RoundBrushState> {
         let Self::Round(recipe) = self else {
             return None;
         };
@@ -32,13 +32,33 @@ impl Brush {
             pressure_flow: s.pressure_flow,
             pressure_opacity: s.pressure_opacity,
             buildup: s.buildup,
+            smoothing_basic: recipe.basic_smoothing_scale().is_some(),
+            smoothing_available,
         })
     }
 
-    pub fn edit_round(&mut self, edit: RoundBrushEdit) -> Result<bool, EngineError> {
+    pub fn edit_round(
+        &mut self,
+        edit: RoundBrushEdit,
+        smoothing_available: bool,
+        canvas_scale: f64,
+    ) -> Result<bool, EngineError> {
         let Self::Round(recipe) = self else {
             return Err(EngineError::InvalidStroke);
         };
+        if let RoundBrushEdit::BasicSmoothing { enabled } = edit {
+            if enabled && !smoothing_available {
+                return Err(EngineError::InvalidStroke);
+            }
+            let next = recipe
+                .clone()
+                .with_basic_smoothing(enabled.then_some(canvas_scale))?;
+            if *recipe == next {
+                return Ok(false);
+            }
+            *recipe = next;
+            return Ok(true);
+        }
         let mut settings = recipe.settings();
         match edit {
             RoundBrushEdit::Spacing { percent } => settings.spacing = f64::from(percent) / 100.,
@@ -50,6 +70,7 @@ impl Brush {
             RoundBrushEdit::PressureFlow { enabled } => settings.pressure_flow = enabled,
             RoundBrushEdit::PressureOpacity { enabled } => settings.pressure_opacity = enabled,
             RoundBrushEdit::Buildup { enabled } => settings.buildup = enabled,
+            RoundBrushEdit::BasicSmoothing { .. } => unreachable!(),
         }
         let next = recipe.reconfigure(settings)?;
         if *recipe == next {
@@ -59,6 +80,14 @@ impl Brush {
         Ok(true)
     }
 
+    pub fn smoothing_geometry_changed(&mut self, scale: f64) -> Result<(), EngineError> {
+        if let Self::Round(recipe) = self {
+            if recipe.basic_smoothing_scale().is_some() {
+                *recipe = recipe.clone().with_basic_smoothing(Some(scale))?;
+            }
+        }
+        Ok(())
+    }
     pub fn set_diameter(&mut self, diameter: u16) -> Result<(), EngineError> {
         match self {
             Self::Reference { diameter: old, .. } => *old = diameter,
@@ -246,6 +275,9 @@ impl Ingress {
         }
     }
 
+    pub(crate) fn backend(&self) -> Backend {
+        self.backend
+    }
     pub fn generation(&self) -> u64 {
         self.generation
     }

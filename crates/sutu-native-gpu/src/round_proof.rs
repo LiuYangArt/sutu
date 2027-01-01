@@ -114,6 +114,7 @@ pub fn run_gpu_round_probe() -> Result<(), Box<dyn std::error::Error>> {
     prove_long_round(&gpu, &pipeline)?;
     crate::round_owner_proof::verify_round_owner(&gpu)?;
     crate::round_recovery_proof::verify(&gpu, &pipeline)?;
+    crate::round_smoothing_proof::verify(&gpu, &pipeline)?;
     Ok(())
 }
 

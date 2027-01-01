@@ -46,7 +46,9 @@ fn actual_sutu_renderer_low_pressure_recovery_and_transfer_are_the_oracle() {
                 };
                 let recipe = BrushRecipe::round_v1(settings, lut)
                     .unwrap()
-                    .with_dab_recovery(mode);
+                    .with_dab_recovery(mode)
+                    .with_basic_smoothing(f.get(11).map(|v| n(v)))
+                    .unwrap();
                 assert_eq!(recipe.reconfigure(settings).unwrap(), recipe);
                 planner = Some(RoundStrokePlanner::new(recipe, 8192).unwrap());
                 cases += 1;
@@ -104,7 +106,7 @@ fn actual_sutu_renderer_low_pressure_recovery_and_transfer_are_the_oracle() {
         }
     }
     assert!(planner.unwrap().ended());
-    assert_eq!(cases, 7);
+    assert_eq!(cases, 10);
     assert!(dabs >= 25);
     println!("PASS {cases} old renderer cases, {dabs} actual stamp parameters");
 }

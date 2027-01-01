@@ -6,7 +6,7 @@ import { RoundBrushControls, RoundBrushView } from "components/round-brush-contr
 export { LayerRow, RoundBrushView }
 export component Panel inherits Window {
     title: "Sutu Native Panel";
-    width: 300px; height: root.has-round ? 950px : 642px;
+    width: 300px; height: root.has-round ? 984px : 642px;
     background: SutuTheme.background;
     in property <int> brush-size;
     in property <string> brush-state-token;
@@ -50,7 +50,7 @@ export component Panel inherits Window {
         action(kind,id,value)=>{root.layer-action(kind,id,value);}
     }
     if root.has-round : RoundBrushControls {
-        x:14px;y:642px;width:272px;height:302px;
+        x:14px;y:642px;width:272px;height:336px;
         state:root.round-brush;identity:root.brush-state-token;enabled:!root.command-pending;
         edit(kind,value)=>{root.round-edit(kind,value);}
     }

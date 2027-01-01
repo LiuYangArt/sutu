@@ -19,6 +19,7 @@ type Case = {
   flowPressure: boolean;
   opacityPressure: boolean;
   lut?: number[];
+  smoothingScale?: number;
   samples: Sample[];
 };
 const cases: Case[] = [
@@ -146,6 +147,64 @@ const cases: Case[] = [
       ['up', 90.1, 90, 0, 3000],
     ],
   },
+  {
+    name: 'basic-pointer-corner',
+    mode: 'standard',
+    size: 20,
+    spacing: 0.25,
+    flow: 0.8,
+    opacity: 0.6,
+    sizePressure: false,
+    flowPressure: false,
+    opacityPressure: true,
+    smoothingScale: 1,
+    samples: [
+      ['down', 40, 40, 0.3, 1000],
+      ['move', 80, 40, 0.6, 11000],
+      ['move', 80, 80, 0.9, 21000],
+      ['up', 90, 90, 0, 31000],
+    ],
+  },
+  {
+    name: 'basic-raw-spacing-low-pressure',
+    mode: 'standard',
+    size: 13,
+    spacing: 0.4,
+    flow: 0.7,
+    opacity: 0.5,
+    sizePressure: true,
+    flowPressure: true,
+    opacityPressure: true,
+    smoothingScale: 0.5,
+    lut: [0, 0.25, 1],
+    samples: [
+      ['down', 100, 70, 0.15, 1000],
+      ['move', 100.1, 70, 0.04, 2000],
+      ['move', 106, 72, 0.65, 4000],
+      ['move', 115, 80, 0.9, 7000],
+      ['move', 121, 81, 0.3, 9000],
+      ['up', 123, 83, 0, 10000],
+    ],
+  },
+  {
+    name: 'basic-edge-clip',
+    mode: 'standard',
+    size: 6,
+    spacing: 0.2,
+    flow: 1,
+    opacity: 0.8,
+    sizePressure: false,
+    flowPressure: false,
+    opacityPressure: true,
+    smoothingScale: 1,
+    samples: [
+      ['down', 0.2, 0.2, 0.5, 1000],
+      ['move', 20, 0.2, 0.5, 4000],
+      ['move', 20, 12, 0.7, 7000],
+      ['move', 0.2, 12, 0.8, 10000],
+      ['up', 0.2, 20, 0, 13000],
+    ],
+  },
 ];
 
 describe('native brush renderer recovery oracle', () => {
@@ -184,7 +243,8 @@ describe('native brush renderer recovery oracle', () => {
             pressureCurve: 'linear',
             globalPressureLut: c.lut ? Float32Array.from(c.lut) : undefined,
             pressureInputGuaranteesDab: c.mode === 'guarantee',
-            toolSmoothingMode: 'none',
+            toolSmoothingMode: c.smoothingScale ? 'basic' : 'none',
+            toolSmoothingCanvasUnitsPerScreenPx: c.smoothingScale,
             texture: null,
             shapeDynamicsEnabled: false,
             scatterEnabled: false,
@@ -214,6 +274,7 @@ describe('native brush renderer recovery oracle', () => {
               Number(c.flowPressure),
               Number(c.opacityPressure),
               c.lut?.join(',') ?? 'linear',
+              ...(c.smoothingScale ? [c.smoothingScale] : []),
             ].join('\t')
           );
           for (const [index, [phase, x, y, pressure, time]] of c.samples.entries()) {
@@ -223,7 +284,7 @@ describe('native brush renderer recovery oracle', () => {
                 timestampMs: time / 1000,
                 hostTimeUs: time,
                 deviceTimeUs: time,
-                source: 'wintab',
+                source: c.smoothingScale ? 'pointerevent' : 'wintab',
                 phase,
                 sessionOwner: c.mode === 'native' ? 'native_fallback' : 'dom_seeded',
                 ingressPath: c.mode === 'native' ? 'native_tick' : 'pointerdown_seed',

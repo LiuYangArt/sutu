@@ -1206,7 +1206,9 @@ fn round_panel_edits_are_versioned_and_preserve_frozen_recipe_and_lut() {
             pressure_size: false,
             pressure_flow: false,
             pressure_opacity: true,
-            buildup: false
+            buildup: false,
+            smoothing_basic: false,
+            smoothing_available: false,
         })
     );
     let lease = initial.panel_lease;
@@ -1246,6 +1248,8 @@ fn round_panel_edits_are_versioned_and_preserve_frozen_recipe_and_lut() {
         pressure_flow: true,
         pressure_opacity: false,
         buildup: true,
+        smoothing_basic: false,
+        smoothing_available: false,
     };
     assert_eq!(h.state().round_brush, Some(expected));
     assert!(matches!(
@@ -1356,4 +1360,103 @@ fn round_panel_edits_are_versioned_and_preserve_frozen_recipe_and_lut() {
         }
     ));
     assert_eq!(reference.state().config_revision, 0);
+}
+
+#[test]
+fn pointer_basic_smoothing_is_frozen_by_recipe_and_logical_geometry() {
+    use sutu_native_engine::brush::{
+        BrushRecipe, DabRecoveryMode, PressureLut, RoundBrushSettings,
+    };
+    use sutu_native_protocol::RoundBrushEdit;
+    let recipe = BrushRecipe::round_v1(RoundBrushSettings::default(), PressureLut::linear())
+        .unwrap()
+        .with_dab_recovery(DabRecoveryMode::Standard);
+    let make = || Engine::new(7, CanvasSize::new(520, 260).unwrap(), Limits::default());
+    let make_action = |revision, enabled| PanelAction::EditRoundBrush {
+        expected_config_revision: revision,
+        edit: RoundBrushEdit::BasicSmoothing { enabled },
+    };
+    let mut host = HostSession::new_round(make(), Backend::PointerEvent, recipe.clone());
+    let state = host.attach_panel().unwrap();
+    assert!(state.round_brush.unwrap().smoothing_available);
+    assert!(!state.round_brush.unwrap().smoothing_basic);
+    host.set_smoothing_geometry(2.).unwrap();
+    assert!(matches!(
+        host.panel(req(state.panel_lease, 1, make_action(0, true))),
+        PanelReply::Accepted { .. }
+    ));
+    let mk = |id, stroke, phase, x, y| {
+        let mut p = event(id, phase, x, y);
+        p.source = Backend::PointerEvent;
+        p.stroke_id = stroke;
+        p
+    };
+    host.admit_input(0, mk(1, 1, Phase::Down, 100., 100.), viewport())
+        .unwrap();
+    assert!(matches!(
+        host.panel(req(state.panel_lease, 2, make_action(1, false))),
+        PanelReply::Accepted { .. }
+    ));
+    host.admit_input(0, mk(2, 1, Phase::Move, 120., 100.), viewport())
+        .unwrap();
+    let prefix = host.preview_work().unwrap().unwrap();
+    let frozen = prefix.stroke().round().unwrap();
+    assert_eq!(frozen.recipe().basic_smoothing_scale(), Some(0.5));
+    assert!(!host.state().round_brush.unwrap().smoothing_basic);
+    host.admit_input(0, mk(3, 1, Phase::Up, 130., 100.), viewport())
+        .unwrap();
+    let job = host.dispatch_next().unwrap().unwrap();
+    assert_eq!(job.stroke().round().unwrap().recipe(), frozen.recipe());
+    assert_eq!(
+        host.complete_job(job.ticket(), rasterize_cpu(&job))
+            .unwrap(),
+        Complete::Published(1)
+    );
+    host.admit_input(0, mk(4, 2, Phase::Down, 200., 100.), viewport())
+        .unwrap();
+    assert_eq!(
+        host.preview_work()
+            .unwrap()
+            .unwrap()
+            .stroke()
+            .round()
+            .unwrap()
+            .recipe()
+            .basic_smoothing_scale(),
+        None
+    );
+    host.fence().unwrap();
+    host.set_smoothing_geometry(1.).unwrap();
+    assert!(matches!(
+        host.panel(req(state.panel_lease, 3, make_action(2, true))),
+        PanelReply::Accepted { .. }
+    ));
+    host.admit_input(1, mk(5, 3, Phase::Down, 250., 100.), viewport())
+        .unwrap();
+    assert_eq!(
+        host.preview_work()
+            .unwrap()
+            .unwrap()
+            .stroke()
+            .round()
+            .unwrap()
+            .recipe()
+            .basic_smoothing_scale(),
+        Some(1.)
+    );
+    let mut wintab = HostSession::new_round(
+        make(),
+        Backend::WinTab,
+        recipe.with_basic_smoothing(Some(1.)).unwrap(),
+    );
+    let lease = wintab.attach_panel().unwrap().panel_lease;
+    assert!(!wintab.state().round_brush.unwrap().smoothing_available);
+    assert!(!wintab.state().round_brush.unwrap().smoothing_basic);
+    assert!(matches!(
+        wintab.panel(req(lease, 1, make_action(0, true))),
+        PanelReply::Rejected {
+            error: PanelError::Rejected,
+            ..
+        }
+    ));
 }

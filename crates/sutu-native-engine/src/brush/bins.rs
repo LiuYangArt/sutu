@@ -69,7 +69,7 @@ pub fn plan_round_tiles(
         if dab
             .position
             .into_iter()
-            .any(|v| !(0. ..=15000.).contains(&v))
+            .any(|v| !(-15000. ..=30000.).contains(&v))
             || !dab
                 .position
                 .into_iter()

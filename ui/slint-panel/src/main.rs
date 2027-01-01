@@ -44,6 +44,8 @@ fn show_state(panel: &Panel, state: &HostState) {
                 pressure_flow: v.pressure_flow,
                 pressure_opacity: v.pressure_opacity,
                 buildup: v.buildup,
+                smoothing_basic: v.smoothing_basic,
+                smoothing_available: v.smoothing_available,
             });
         }
     }

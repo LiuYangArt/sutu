@@ -52,7 +52,7 @@ impl RoundPipeline {
             if !dab
                 .position
                 .into_iter()
-                .all(|v| v.is_finite() && (0. ..=15000.).contains(&v))
+                .all(|v| v.is_finite() && (-15000. ..=30000.).contains(&v))
                 || !a.radius.is_finite()
                 || !(0.0..=256.).contains(&a.radius)
                 || a.radius == 0.

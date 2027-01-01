@@ -237,6 +237,11 @@ pub(crate) fn round_action(state: &HostState, kind: &str, value: i32) -> Option<
         "buildup" if (0..=1).contains(&value) => RoundBrushEdit::Buildup {
             enabled: value == 1,
         },
+        "basic-smoothing" if current.smoothing_available && (0..=1).contains(&value) => {
+            RoundBrushEdit::BasicSmoothing {
+                enabled: value == 1,
+            }
+        }
         _ => return None,
     };
     Some(PanelAction::EditRoundBrush {
@@ -471,7 +476,7 @@ fn round_probe_step(panel: &Panel, step: i32) -> bool {
     let w = panel.window();
     match step {
         2 => {
-            w.set_size(slint::PhysicalSize::new(300, 950));
+            w.set_size(slint::PhysicalSize::new(300, 984));
             super::enter_value(w, 200., 689., "80");
         }
         3 if v.flow == 80 => super::enter_value(w, 200., 721., "60"),
@@ -484,7 +489,8 @@ fn round_probe_step(panel: &Panel, step: i32) -> bool {
         10 if v.buildup => super::enter_value(w, 200., 856., "180"),
         11 if v.red == 180 => super::enter_value(w, 200., 888., "60"),
         12 if v.green == 60 => super::enter_value(w, 200., 920., "30"),
-        13 if v.blue == 30 => (),
+        13 if v.blue == 30 && v.smoothing_available => super::tap(w, 200., 953.),
+        14 if v.smoothing_basic => (),
         _ => return false,
     }
     true
@@ -549,14 +555,14 @@ pub fn run_stream_probe(layer_probe: bool) -> Result<()> {
             write_frame(&mut output, &request)?;
         }
     }
-    let last_stage = base_stage + if panel.get_has_round() { 14 } else { 3 };
+    let last_stage = base_stage + if panel.get_has_round() { 15 } else { 3 };
     if stage != last_stage || !saw_final {
         return Err(
             format!("live panel stream incomplete: stage={stage} final={saw_final}").into(),
         );
     }
     if panel.get_has_round() {
-        eprintln!("PASS Round Brush actual Slint slider and pressure/color controls: eleven edits acknowledged");
+        eprintln!("PASS Round Brush actual Slint slider and pressure/color controls: twelve edits including basic smoothing acknowledged");
     }
     panel.hide()?;
     eprintln!("PASS live Slint peer: async state/reply, actual controls, layer_probe={layer_probe}, final rev{final_revision} undo{final_revision}, no visible window");

@@ -33,7 +33,7 @@ impl LiveCanvas {
         mode: NativePaintMode,
     ) -> Self {
         let root = engine.snapshot();
-        let session = match mode.brush {
+        let mut session = match mode.brush {
             NativeBrushMode::Reference => HostSession::new(engine, mode.input.source()),
             NativeBrushMode::Round => {
                 use sutu_native_engine::brush::{
@@ -53,6 +53,9 @@ impl LiveCanvas {
                 HostSession::new_round(engine, mode.input.source(), recipe)
             }
         };
+        session
+            .set_smoothing_geometry(geometry.placement().logical_zoom)
+            .expect("valid initial canvas geometry");
         Self {
             input: PointerOwner::new(session.generation()),
             session,
@@ -179,6 +182,8 @@ impl LiveCanvas {
             self.input
                 .fence_to(&mut self.session, epoch)
                 .map_err(|e| format!("{e:?}"))?;
+            self.session
+                .set_smoothing_geometry(geometry.placement().logical_zoom)?;
         }
         self.refresh(worker)
     }

@@ -92,6 +92,7 @@ pub struct BrushRecipe {
     settings: RoundBrushSettings,
     pressure: PressureLut,
     dab_recovery: DabRecoveryMode,
+    basic_smoothing_scale: Option<f64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -128,6 +129,7 @@ impl BrushRecipe {
             settings,
             pressure,
             dab_recovery: DabRecoveryMode::DirectReference,
+            basic_smoothing_scale: None,
         })
     }
     pub fn with_dab_recovery(mut self, mode: DabRecoveryMode) -> Self {
@@ -138,7 +140,19 @@ impl BrushRecipe {
         self.dab_recovery
     }
     pub fn reconfigure(&self, settings: RoundBrushSettings) -> Result<Self, EngineError> {
-        Ok(Self::round_v1(settings, self.pressure.clone())?.with_dab_recovery(self.dab_recovery))
+        Self::round_v1(settings, self.pressure.clone())?
+            .with_dab_recovery(self.dab_recovery)
+            .with_basic_smoothing(self.basic_smoothing_scale)
+    }
+    pub fn with_basic_smoothing(mut self, scale: Option<f64>) -> Result<Self, EngineError> {
+        if let Some(s) = scale {
+            super::LeashSmoothingSettings::basic(self.settings.size_px, s)?;
+        }
+        self.basic_smoothing_scale = scale;
+        Ok(self)
+    }
+    pub fn basic_smoothing_scale(&self) -> Option<f64> {
+        self.basic_smoothing_scale
     }
     pub fn version(&self) -> u16 {
         1

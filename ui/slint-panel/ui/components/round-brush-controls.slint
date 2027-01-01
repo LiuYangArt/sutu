@@ -6,6 +6,7 @@ export struct RoundBrushView {
     spacing:int, flow:int, opacity:int, hardness:int,
     red:int, green:int, blue:int,
     pressure-size:bool, pressure-flow:bool, pressure-opacity:bool, buildup:bool,
+    smoothing-basic:bool, smoothing-available:bool,
 }
 
 // Each property row delegates all numeric editing and drag behavior to SliderField.
@@ -60,4 +61,10 @@ export component RoundBrushControls inherits Rectangle {
     RoundSliderRow {x:6px;y:199px;width:root.width - 12px;height:30px;label:"Red";unit:"";maximum:255;value:root.state.red;identity:root.identity+"/red";enabled:root.enabled;committed(v)=>{root.edit("red",v);}}
     RoundSliderRow {x:6px;y:231px;width:root.width - 12px;height:30px;label:"Green";unit:"";maximum:255;value:root.state.green;identity:root.identity+"/green";enabled:root.enabled;committed(v)=>{root.edit("green",v);}}
     RoundSliderRow {x:6px;y:263px;width:root.width - 12px;height:30px;label:"Blue";unit:"";maximum:255;value:root.state.blue;identity:root.identity+"/blue";enabled:root.enabled;committed(v)=>{root.edit("blue",v);}}
+    SutuButton {x:6px;y:297px;width:root.width - 12px;height:28px;
+        label:root.state.smoothing-available?"Basic smoothing":"Smoothing · Pointer only";
+        variant:root.state.smoothing-basic?ButtonVariant.primary:ButtonVariant.normal;
+        identity:root.identity+"/smoothing";enabled:root.enabled&&root.state.smoothing-available;
+        activated=>{root.edit("basic-smoothing",root.state.smoothing-basic?0:1);}
+    }
 }

@@ -73,3 +73,5 @@ pub use round_proof::run_gpu_round_probe;
 mod round_owner_proof;
 #[cfg(all(windows, feature = "runtime"))]
 mod round_recovery_proof;
+#[cfg(all(windows, feature = "runtime"))]
+mod round_smoothing_proof;

@@ -2,7 +2,10 @@
 //! and terminal rules follow KritaPressurePipeline.processDirectSample.
 //! Optional legacy renderer recovery is applied after the unchanged sampler.
 //! Smoothing and additional dynamics remain separate gates.
-use super::{BrushRecipe, DabAttributes, DabRecoveryMode, SegmentRequest, SegmentSampler};
+use super::{
+    BrushRecipe, DabAttributes, DabRecoveryMode, LeashSmoothingSession, LeashSmoothingSettings,
+    SegmentRequest, SegmentSampler,
+};
 use crate::EngineError;
 
 const EPSILON: f64 = 1e-6;
@@ -90,6 +93,8 @@ pub struct RoundStrokePlanner {
     recipe: BrushRecipe,
     sampler: SegmentSampler,
     previous: Option<PaintInfo>,
+    smoothing: Option<LeashSmoothingSession>,
+    last_raw_time: u64,
     ended: bool,
     emitted: usize,
     // The old pressure pipeline and actual brush renderer count separately.
@@ -102,10 +107,19 @@ impl RoundStrokePlanner {
         if budget == 0 || budget > MAX_STROKE_DABS {
             return Err(EngineError::BudgetExceeded);
         }
+        let smoothing = recipe
+            .basic_smoothing_scale()
+            .map(|scale| {
+                LeashSmoothingSettings::basic(recipe.settings().size_px, scale)
+                    .map(LeashSmoothingSession::new)
+            })
+            .transpose()?;
         Ok(Self {
             recipe,
             sampler: SegmentSampler::default(),
             previous: None,
+            smoothing,
+            last_raw_time: 0,
             ended: false,
             emitted: 0,
             pipeline_emitted: 0,
@@ -123,48 +137,81 @@ impl RoundStrokePlanner {
     }
     pub fn push(&mut self, sample: BrushSample) -> Result<Vec<RoundDab>, EngineError> {
         sample.validate()?;
-        if self.ended || (self.previous.is_none() != (sample.phase == BrushPhase::Down)) {
+        if self.ended
+            || ((self.last_raw_time == 0) != (sample.phase == BrushPhase::Down))
+            || sample.time_us <= self.last_raw_time
+        {
             return Err(EngineError::InvalidStroke);
         }
-        let next = PaintInfo {
+        let raw = PaintInfo {
             position: sample.position,
             pressure: self.recipe.pressure_lut().sample(sample.pressure),
             time_us: sample.time_us,
         };
+        // Legacy processPoint computes spacing from the raw sample before
+        // calling ToolSmoothingSession, not independently per smoothed point.
+        let spacing_px = self.recipe.spacing_at(raw.pressure);
+        let mut smoothing = self.smoothing.clone();
+        let samples = if let Some(session) = smoothing.as_mut() {
+            session.push(sample)?
+        } else {
+            vec![sample]
+        };
         let mut sampler = self.sampler;
+        let mut previous = self.previous;
+        let mut next_pipeline_count = self.pipeline_emitted;
         let mut infos = Vec::new();
-        if let Some(from) = self.previous {
-            if next.time_us <= from.time_us {
-                return Err(EngineError::InvalidStroke);
-            }
-            let d =
-                (next.position[0] - from.position[0]).hypot(next.position[1] - from.position[1]);
-            let ts = sampler.sample(SegmentRequest {
-                distance_px: d,
-                duration_us: (next.time_us - from.time_us) as f64,
-                spacing_px: self.recipe.spacing_at(next.pressure),
-                max_interval_us: BUILDUP_INTERVAL_US,
-                timed: self.recipe.settings().buildup,
-            })?;
-            infos.extend(ts.into_iter().map(|t| from.mix(next, t)));
-            if sample.phase == BrushPhase::Up {
-                if self.pipeline_emitted == 0
-                    && from.pressure > EPSILON
-                    && !infos.iter().any(|p| p.pressure > EPSILON)
-                {
-                    infos.insert(0, from);
+        for s in samples {
+            let next = PaintInfo {
+                position: s.position,
+                pressure: self.recipe.pressure_lut().sample(s.pressure),
+                time_us: s.time_us,
+            };
+            let mut step = Vec::new();
+            if let Some(from) = previous {
+                // Multiple committed smoother samples intentionally share the
+                // triggering raw timestamp; ingress still rejects raw duplicate time.
+                if next.time_us < from.time_us {
+                    return Err(EngineError::InvalidStroke);
                 }
-                if infos.last().is_none_or(|tail| tail.terminal_differs(next)) {
-                    infos.push(next);
+                let distance = (next.position[0] - from.position[0])
+                    .hypot(next.position[1] - from.position[1]);
+                let ts = sampler.sample(SegmentRequest {
+                    distance_px: distance,
+                    duration_us: (next.time_us - from.time_us) as f64,
+                    spacing_px,
+                    max_interval_us: BUILDUP_INTERVAL_US,
+                    timed: self.recipe.settings().buildup,
+                })?;
+                step.extend(ts.into_iter().map(|t| from.mix(next, t)));
+                if s.phase == BrushPhase::Up {
+                    if next_pipeline_count == 0
+                        && from.pressure > EPSILON
+                        && !step.iter().any(|p| p.pressure > EPSILON)
+                    {
+                        step.insert(0, from);
+                    }
+                    if step.last().is_none_or(|tail| tail.terminal_differs(next)) {
+                        step.push(next);
+                    }
                 }
+            } else if next.pressure > EPSILON && next.pressure <= LOW_PRESSURE_INITIAL_DAB_MAX {
+                step.push(next);
             }
-        } else if next.pressure > EPSILON && next.pressure <= LOW_PRESSURE_INITIAL_DAB_MAX {
-            infos.push(next);
+            next_pipeline_count = next_pipeline_count
+                .checked_add(step.len())
+                .ok_or(EngineError::BudgetExceeded)?;
+            if self
+                .emitted
+                .checked_add(infos.len())
+                .and_then(|n| n.checked_add(step.len()))
+                .is_none_or(|n| n > self.budget)
+            {
+                return Err(EngineError::BudgetExceeded);
+            }
+            infos.extend(step);
+            previous = Some(next);
         }
-        let next_pipeline_count = self
-            .pipeline_emitted
-            .checked_add(infos.len())
-            .ok_or(EngineError::BudgetExceeded)?;
         // Exactly the legacy processPoint recovery lane: only when the
         // sampler yielded no dabs, on real Down/Move and positive raw pressure.
         // In native V3 every accepted sample has a unique sequence; no
@@ -179,7 +226,7 @@ impl RoundStrokePlanner {
                 DabRecoveryMode::Guarantee => sample.pressure > 0.,
             };
         if inject {
-            infos.push(next);
+            infos.push(raw);
         }
         let count = self
             .emitted
@@ -214,7 +261,9 @@ impl RoundStrokePlanner {
             })
             .collect();
         self.sampler = sampler;
-        self.previous = Some(next);
+        self.previous = previous;
+        self.smoothing = smoothing;
+        self.last_raw_time = sample.time_us;
         self.emitted = count;
         self.pipeline_emitted = next_pipeline_count;
         self.ended = sample.phase == BrushPhase::Up;

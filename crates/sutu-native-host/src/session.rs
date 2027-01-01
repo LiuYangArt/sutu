@@ -47,6 +47,7 @@ pub struct HostSession<T: TileData = CpuTile> {
     ingress: Ingress,
     brush: Brush,
     config_revision: u64,
+    canvas_units_per_logical_pixel: f64,
     panel_lease: u64,
     replies: BTreeMap<u64, (PanelRequest, PanelReply)>,
     last_panel_request: u64,
@@ -74,14 +75,28 @@ impl<T: TileData> HostSession<T> {
         source: InputSourceV3,
         recipe: sutu_native_engine::brush::BrushRecipe,
     ) -> Self {
+        // The existing smoothing session only smooths PointerEvent. Native
+        // tablet streams never inherit an enabled pointer smoothing preset.
+        let recipe = if source == InputSourceV3::PointerEvent {
+            recipe
+        } else {
+            recipe
+                .with_basic_smoothing(None)
+                .expect("disabling smoothing is valid")
+        };
         Self::with_brush(engine, source, Brush::Round(recipe))
     }
     fn with_brush(engine: Engine<T>, source: InputSourceV3, brush: Brush) -> Self {
+        let canvas_units_per_logical_pixel = match &brush {
+            Brush::Round(recipe) => recipe.basic_smoothing_scale().unwrap_or(1.),
+            _ => 1.,
+        };
         let mut session = Self {
             engine,
             ingress: Ingress::new(source, 4096),
             brush,
             config_revision: 0,
+            canvas_units_per_logical_pixel,
             panel_lease: 0,
             replies: BTreeMap::new(),
             last_panel_request: 0,
@@ -116,7 +131,9 @@ impl<T: TileData> HostSession<T> {
             doc_revision: snapshot.revision(),
             config_revision: self.config_revision,
             brush_size: self.brush.diameter(),
-            round_brush: self.brush.round_state(),
+            round_brush: self
+                .brush
+                .round_state(self.ingress.backend() == InputSourceV3::PointerEvent),
             undo,
             redo,
             drawing: self.ingress.held() || self.engine.queue_len() != 0,
@@ -129,6 +146,17 @@ impl<T: TileData> HostSession<T> {
         }
     }
 
+    pub fn set_smoothing_geometry(&mut self, logical_zoom: f32) -> Result<(), EngineError> {
+        if !logical_zoom.is_finite() || logical_zoom <= 0. {
+            return Err(EngineError::InvalidStroke);
+        }
+        let scale = 1. / f64::from(logical_zoom);
+        if scale != self.canvas_units_per_logical_pixel {
+            self.brush.smoothing_geometry_changed(scale)?;
+            self.canvas_units_per_logical_pixel = scale;
+        }
+        Ok(())
+    }
     pub fn snapshot(&self) -> Snapshot<T> {
         self.engine.snapshot()
     }
@@ -341,7 +369,14 @@ impl<T: TileData> HostSession<T> {
                 // The ingress owns the frozen recipe of any held contact.
                 // Editing the next recipe never mutates that stroke or history.
                 let mut next = self.brush.clone();
-                if next.edit_round(edit).map_err(layer_error)? {
+                if next
+                    .edit_round(
+                        edit,
+                        self.ingress.backend() == InputSourceV3::PointerEvent,
+                        self.canvas_units_per_logical_pixel,
+                    )
+                    .map_err(layer_error)?
+                {
                     let rev = self
                         .config_revision
                         .checked_add(1)
