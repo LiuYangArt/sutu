@@ -18,6 +18,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut export = None;
         let mut source = None;
         let mut save_as_target = None;
+        let mut new_psd8 = false;
         let mut dev = false;
         while let Some(flag) = args.next() {
             match flag.to_str() {
@@ -33,9 +34,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 Some("--save-as") if save_as_target.is_none() => {
                     save_as_target = Some(args.next().ok_or("expected new Save As PSD target")?)
                 }
+                Some("--new-psd8") if !new_psd8 => new_psd8 = true,
                 Some("--dev-mode") => dev = true,
                 _ => return Err("unknown or duplicate native-paint option".into()),
             }
+        }
+        if new_psd8 {
+            if source.is_some() || save_as_target.is_none() {
+                return Err("--new-psd8 requires --save-as and no --open-psd".into());
+            }
+            #[cfg(feature = "gpu-psd-copy")]
+            return sutu_native_host::windows_capture::run_native_paint_new_psd8(
+                path.into(),
+                panel.map(Into::into),
+                dev,
+                export.map(Into::into),
+                save_as_target.ok_or("missing new PSD target")?.into(),
+            );
+            #[cfg(not(feature = "gpu-psd-copy"))]
+            return Err("new PSD requires gpu-psd-copy feature".into());
         }
         if let Some(source) = source {
             #[cfg(feature = "gpu-psd-copy")]
@@ -54,7 +71,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         if save_as_target.is_some() {
-            return Err("Save As requires an explicitly opened supported 8-bit PSD source".into());
+            return Err("Save As requires --new-psd8 or a supported opened PSD source".into());
         }
         if let Some(target) = export {
             #[cfg(feature = "gpu-psd-copy")]
@@ -82,6 +99,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(all(windows, feature = "gpu-psd-copy"))]
     if std::env::args().nth(1).as_deref() == Some("--hidden-native-save-collision-probe") {
         return sutu_native_host::windows_capture::run_hidden_native_save_collision_probe();
+    }
+    #[cfg(all(windows, feature = "gpu-psd-copy"))]
+    if std::env::args().nth(1).as_deref() == Some("--hidden-native-new-psd8-collision-probe") {
+        return sutu_native_host::windows_capture::run_hidden_native_new_psd8_collision_probe();
+    }
+    #[cfg(all(windows, feature = "gpu-psd-copy"))]
+    if std::env::args().nth(1).as_deref() == Some("--hidden-native-new-psd8-probe") {
+        return sutu_native_host::windows_capture::run_hidden_native_new_psd8_probe();
     }
     #[cfg(all(windows, feature = "gpu-psd-copy"))]
     if std::env::args().nth(1).as_deref() == Some("--hidden-native-save-as-probe") {

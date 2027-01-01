@@ -88,6 +88,10 @@ impl Application {
         let recovery = LiveRecovery::create(path, RecoveryBudget::default(), move || {
             unsafe { PostMessageW(HWND(hwnd_value), WAKE, WPARAM(0), LPARAM(0)) }.is_ok()
         })?;
+        #[cfg(feature = "gpu-psd-copy")]
+        let save = save_target
+            .clone()
+            .map(|target| save_as::SaveAs::new(target, opened.as_ref()));
         let mut app = Self {
             live,
             recovery,
@@ -107,7 +111,7 @@ impl Application {
             #[cfg(feature = "gpu-psd-copy")]
             opened,
             #[cfg(feature = "gpu-psd-copy")]
-            save_as: save_target.clone().map(save_as::SaveAs::new),
+            save_as: save,
         };
         #[cfg(feature = "gpu-psd-copy")]
         if export.is_some() || save_target.is_some() {
@@ -197,6 +201,10 @@ impl Application {
             ));
         }
 
+        #[cfg(feature = "gpu-psd-copy")]
+        if self.opened.is_none() && self.save_as.is_some() {
+            next.push_str(" | Declared 8-bit PSD (untitled)");
+        }
         #[cfg(feature = "gpu-psd-copy")]
         if let Some(copy) = &self.copy {
             let detail = if copy.is_pending() {
@@ -599,6 +607,53 @@ pub fn run_native_paint_open_psd(
         Some(source),
         save_as_target,
     )
+}
+#[cfg(feature = "gpu-psd-copy")]
+pub fn run_native_paint_new_psd8(
+    path: PathBuf,
+    panel: Option<PathBuf>,
+    dev_mode: bool,
+    export: Option<PathBuf>,
+    target: PathBuf,
+) -> Result<()> {
+    if !target.is_absolute()
+        || !target
+            .extension()
+            .and_then(|v| v.to_str())
+            .is_some_and(|v| v.eq_ignore_ascii_case("psd"))
+    {
+        return Err("explicit absolute .psd new document target required".into());
+    }
+    if export.as_ref().is_some_and(|p| {
+        !p.is_absolute()
+            || p == &target
+            || !p
+                .extension()
+                .and_then(|v| v.to_str())
+                .is_some_and(|v| v.eq_ignore_ascii_case("psd"))
+    }) {
+        return Err("explicit different absolute .psd compatibility target required".into());
+    }
+    run(
+        path,
+        false,
+        panel.map(|path| PanelLaunch {
+            path,
+            dev_mode,
+            probe: false,
+        }),
+        export,
+        None,
+        Some(target),
+    )
+}
+#[cfg(feature = "gpu-psd-copy")]
+pub fn run_hidden_native_new_psd8_collision_probe() -> Result<()> {
+    probe::run_hidden_new_psd8_collision()
+}
+#[cfg(feature = "gpu-psd-copy")]
+pub fn run_hidden_native_new_psd8_probe() -> Result<()> {
+    probe::run_hidden_new_psd8()
 }
 #[cfg(feature = "gpu-psd-copy")]
 pub fn run_hidden_native_save_collision_probe() -> Result<()> {

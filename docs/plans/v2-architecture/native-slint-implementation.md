@@ -211,3 +211,9 @@ GitHub [run 53120074425](https://github.com/LiuYangArt/sutu/actions/runs/5312007
 - 在独立临时目录生成三个合法的同尺寸、同层语义的 PSD A（打开原件）、B（外部版本，与 A 字节长度相同）、C（待保存）。固定同步点：最后一次 source fingerprint 验证通过，真实第二进程先完成原地修改或整体 rename 替换为 B，再让发布逻辑继续。两种情形均证明旧 A 的 SHA 验证无法使随后独立 `fs::rename` 具备目标身份条件：在专门的生成夹具中 B 会被 C 替换（这是故意证明不安全的反例，不是启用原地 Save）。改写实际作品的旧/新生产路径均未被测试触动。
 - 同样的跨进程竞争对正在使用的 no-clobber 保存路径验证：尝试以同路径写入被拒绝，B 的完整字节保持；另存新目标 C 的指纹和完整字节通过，B 仍不变。原生同路径 Save 继续保持未启用；Windows 带备份的 ReplaceFileW 也需要平台层身份条件的独立证明，不以有备份即授权覆盖外部版本。产品应明确提示另存/冲突；未匹配保存回执不得标记 saved。
 - Windows 本机 PSD-only 5 tests、组合 recovery/PSD 12 tests + ORA 1（包含真实子进程夹具）、组合 strict Clippy、diff check 全过，证据 `artifacts/v2/native-slint/psd-save-race-proof-20270101-181942`。无新依赖、生产代码不变；继续新建显式位深/保存和分层文档引擎，不等待此门禁阻塞其他开发。
+
+## 第二十六轮 · 声明新建 8-bit PSD 与新目标保存
+
+- 新的正式原型声明 `--native-paint <new-recovery> --new-psd8 --save-as <absolute-new.psd>`，现阶段固定 1024×768、72 DPI、Layer 1；与打开 PSD 明确互斥。未声明的 F16 原生新画布不能只给 Save As 路径就被当作 8bit；仅允许兼容副本，不记 saved。未指定目标/同时声明打开与新建均在窗口创建前拒绝。Save As coordinator 固定文档 profile，成功安装新来源 fingerprint（此前 untitled 无路径），失败不制造保存目标；现有打开 PSD 的 layer name/DPI 仍按原 profile 保留。命令 F9 原型并非正式 UI 或快捷键。
+- 实际隐藏应用 3 轮新建成功：初始透明可编辑 root rev0、saved None / undo0；第一笔 rev1 精确 3,145,728 RGBA8 bytes 新 PSD 可重开，第二笔在保存期间成功并保持 dirty（committed2/recoverable2/saved1/undo2）。新建碰撞失败则 saved None 且 destination 字节不变、recovery 到 rev2；打开源碰撞仍 saved0/原源不变；新目标的 72 DPI/Layer 1 正确。已有 open / Save As / copy / Slint peer 回归通过，不启动可见应用。三项 CLI 无效组合明确失败，未创建文件。
+- 88 workspace、default/recovery/combined strict Clippy、build audit、diff check、上述 actual hidden probes 通过，证据 `artifacts/v2/native-slint/new-psd8-proof-20270101-182109`，lock177/524 不变、累计 debug target6089.5 MiB；未改变旧宿主、未清用户缓存。同路径普通 Save 仍受第二十五轮安全门禁限制；后续需要图层文档/多层与高位深、旧 .sutu、完整可见原生应用、真实笔和 Present。保存完成回执与物理呈现不是同一个证据。

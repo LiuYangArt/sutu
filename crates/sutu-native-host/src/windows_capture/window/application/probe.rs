@@ -40,6 +40,8 @@ pub(super) struct HiddenProbe {
     open_verified: bool,
     #[cfg(feature = "gpu-psd-copy")]
     save_expected: Option<Vec<u8>>,
+    #[cfg(feature = "gpu-psd-copy")]
+    new_verified: bool,
 }
 impl Default for HiddenProbe {
     fn default() -> Self {
@@ -49,6 +51,8 @@ impl Default for HiddenProbe {
             open_verified: false,
             #[cfg(feature = "gpu-psd-copy")]
             save_expected: None,
+            #[cfg(feature = "gpu-psd-copy")]
+            new_verified: false,
         }
     }
 }
@@ -89,6 +93,33 @@ impl HiddenProbe {
             }
             self.open_verified = true;
             println!("PASS native PSD open: first committed root rev0; saved=Some(0); exact RGBA8 bytes={}; no history",actual.len());
+        }
+        #[cfg(feature = "gpu-psd-copy")]
+        if self.phase == Probe::Start
+            && owner.opened.is_none()
+            && owner.save_as.is_some()
+            && !self.new_verified
+        {
+            if !owner.started
+                || owner.recovery.is_pending()
+                || !owner.live.display_idle()
+                || gpu.capture_pending()
+            {
+                return Ok(());
+            }
+            if owner.live.durability().saved.is_some()
+                || owner.live.state().undo != 0
+                || gpu
+                    .readback_for_validation(owner.live.snapshot())?
+                    .iter()
+                    .any(|&v| v != 0)
+            {
+                return Err("new declared PSD incorrectly saved or nonblank".into());
+            }
+            self.new_verified = true;
+            println!(
+                "PASS new declared PSD8: empty editable root rev0, no saved target or history"
+            );
         }
         #[cfg(feature = "gpu-psd-copy")]
         let has_save = owner.save_as.is_some();
@@ -166,8 +197,8 @@ impl HiddenProbe {
     ) -> Result<()> {
         #[cfg(feature = "gpu-psd-copy")]
         let expected_saved = if owner.opened.is_some() {
-            if !self.open_verified {
-                return Err("missing initial imported frame certificate".into());
+            if !self.open_verified && !self.new_verified {
+                return Err("missing initial imported/new frame certificate".into());
             }
             Some(
                 if owner
@@ -207,24 +238,29 @@ impl HiddenProbe {
                 .file_name()
                 .is_some_and(|n| n == "collision.psd")
             {
-                if receipt.token.revision != 1
-                    || receipt.result.is_ok()
-                    || receipt.written_source.is_some()
-                    || owner.opened.as_ref().is_none_or(|opened| {
+                let target_retained = if self.new_verified {
+                    owner.opened.is_none() && expected_saved.is_none()
+                } else {
+                    owner.opened.as_ref().is_some_and(|opened| {
                         opened
                             .source
                             .path()
                             .file_name()
-                            .is_none_or(|n| n != "source.psd")
-                    })
-                    || owner.live.durability().saved != Some(0)
+                            .is_some_and(|n| n == "source.psd")
+                    }) && expected_saved == Some(0)
+                };
+                if receipt.token.revision != 1
+                    || receipt.result.is_ok()
+                    || receipt.written_source.is_some()
+                    || !target_retained
+                    || owner.live.durability().saved != expected_saved
                     || std::fs::read(&save.target)? != b"external target"
                 {
                     return Err(
                         "failed Save As changed saved target, source or existing file".into(),
                     );
                 }
-                println!("PASS Save As collision: original target retained; saved=0, committed=2, existing destination untouched");
+                println!("PASS Save As collision: prior target unchanged; saved={expected_saved:?}, committed=2, existing destination untouched");
             } else {
                 if receipt.token.revision != 1
                     || receipt.token.document != 7
@@ -288,6 +324,14 @@ fn open_fixture_pixels() -> Vec<u8> {
     rgba[4 * (10 * 1024 + 10)..4 * (10 * 1024 + 10) + 4].copy_from_slice(&[23, 71, 211, 83]);
     rgba[4 * (767 * 1024 + 1023)..].copy_from_slice(&[130, 51, 9, 255]);
     rgba
+}
+#[cfg(feature = "gpu-psd-copy")]
+pub(super) fn run_hidden_new_psd8_collision() -> Result<()> {
+    run_hidden_inner(None, false, false, true, true)
+}
+#[cfg(feature = "gpu-psd-copy")]
+pub(super) fn run_hidden_new_psd8() -> Result<()> {
+    run_hidden_inner(None, false, false, true, false)
 }
 #[cfg(feature = "gpu-psd-copy")]
 pub(super) fn run_hidden_save_collision() -> Result<()> {
@@ -371,15 +415,30 @@ fn run_hidden_inner(
                 "PASS opened PSD source unchanged after editing and close; original file protected"
             );
         }
-        #[cfg(feature="gpu-psd-copy")]
+        #[cfg(feature = "gpu-psd-copy")]
         if save_enabled && !save_collision {
-            let target=sutu_native_storage::open_native_single_layer_psd(&dir.join("saved.psd"),16*1024*1024,16*1024*1024)?;
-            if target.dpi!=180 || target.layer_name!="Brush 画稿" || target.rgba8==open_fixture_pixels() {
+            let target = sutu_native_storage::open_native_single_layer_psd(
+                &dir.join("saved.psd"),
+                16 * 1024 * 1024,
+                16 * 1024 * 1024,
+            )?;
+            let (dpi, name) = if open_enabled {
+                (180, "Brush 画稿")
+            } else {
+                (72, "Layer 1")
+            };
+            if target.dpi != dpi
+                || target.layer_name != name
+                || target.rgba8.iter().all(|&v| v == 0)
+                || (open_enabled && target.rgba8 == open_fixture_pixels())
+            {
                 return Err("Save As metadata or edits missing".into());
             }
-            println!("PASS reopened new PSD target after worker shutdown: DPI=180, original layer name preserved");
+            println!(
+                "PASS reopened new PSD target after worker shutdown: DPI={dpi}, correct layer name"
+            );
         }
-                let image = sutu_native_storage::recovery::read_recovery(&path, RecoveryBudget::default())?
+        let image = sutu_native_storage::recovery::read_recovery(&path, RecoveryBudget::default())?
             .ok_or("no recovery")?;
         if image.head.document != 7 || image.head.revision != 2 || image.tiles.is_empty() {
             return Err("wrong final recovery".into());

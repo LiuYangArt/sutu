@@ -1,4 +1,4 @@
-//! Explicit new target Save As for a supported declared 8-bit source.
+//! Explicit new target Save As for a declared 8-bit document.
 //! The underlying file worker is shared with compatibility exports, but only
 //! this owner-level matching receipt can establish the document save target.
 use super::{Application, GpuWorker, PathBuf, Result};
@@ -6,12 +6,24 @@ use crate::{CopyToken, SaveToken};
 use sutu_native_storage::Psd8Profile;
 pub(super) struct SaveAs {
     pub target: PathBuf,
+    profile: Psd8Profile,
     pending: Option<(SaveToken, CopyToken)>,
 }
 impl SaveAs {
-    pub fn new(target: PathBuf) -> Self {
+    pub fn new(target: PathBuf, opened: Option<&super::OpenedMeta>) -> Self {
+        let profile = opened.map_or_else(
+            || Psd8Profile {
+                dpi: 72,
+                layer_name: "Layer 1".into(),
+            },
+            |opened| Psd8Profile {
+                dpi: opened.dpi,
+                layer_name: opened.layer_name.clone(),
+            },
+        );
         Self {
             target,
+            profile,
             pending: None,
         }
     }
@@ -22,19 +34,17 @@ impl Application {
             self.copy_status = Some("Finish the current stroke before Save As".into());
             return Ok(());
         }
-        let (Some(save), Some(opened), Some(copy)) =
-            (&mut self.save_as, &self.opened, &mut self.copy)
-        else {
+        let (Some(save), Some(copy)) = (&mut self.save_as, &mut self.copy) else {
             return Ok(());
         };
         if save.pending.is_some() {
             return Ok(());
         }
-        let profile = Psd8Profile {
-            dpi: opened.dpi,
-            layer_name: opened.layer_name.clone(),
-        };
-        let file = match copy.request_save_as(self.live.snapshot(), save.target.clone(), profile) {
+        let file = match copy.request_save_as(
+            self.live.snapshot(),
+            save.target.clone(),
+            save.profile.clone(),
+        ) {
             Ok(file) => file,
             Err(error) => {
                 self.copy_status = Some(error.to_string());
@@ -84,16 +94,22 @@ impl Application {
                     );
                     return Ok(());
                 };
-                let opened = self.opened.as_mut().ok_or("opened PSD profile missing")?;
+                let had_target = self.opened.is_some();
                 self.live.save_done(
                     token,
                     Some((file.document, file.revision, token.target_generation)),
                 )?;
-                opened.source = source.clone();
-                self.copy_status = Some(format!(
-                    "Save As rev{} complete; original retained",
-                    file.revision
-                ));
+                self.opened = Some(super::OpenedMeta {
+                    source: source.clone(),
+                    dpi: save.profile.dpi,
+                    layer_name: save.profile.layer_name.clone(),
+                });
+                let suffix = if had_target {
+                    "; original retained"
+                } else {
+                    ""
+                };
+                self.copy_status = Some(format!("Save As rev{} complete{suffix}", file.revision));
             }
             Err(error) => {
                 self.live.save_done(token, None)?;
