@@ -1,7 +1,7 @@
 import { SutuTheme } from "theme.slint";
 
-// Keep a local draft; external state changes/cancellation never emit a commit.
-// The nonlinear mapping matches sliderScales.ts where configured by the caller.
+// One filled Blender-style control. A click edits, a drag previews from the
+// original normalized value, and only release/accepted text emits a commit.
 export component SliderField inherits Rectangle {
     in property <int> value;
     in property <int> minimum: 0;
@@ -15,7 +15,11 @@ export component SliderField inherits Rectangle {
     callback committed(int);
     callback previewed(int);
     out property <bool> dragging;
+    out property <bool> editing;
     out property <int> shown: root.dragging ? root.draft : root.value;
+    private property <bool> held;
+    private property <length> start-x;
+    private property <float> start-progress;
     private property <int> draft;
     private property <bool> numeric-dirty;
     private property <bool> nonlinear: root.minimum < root.midpoint && root.midpoint < root.maximum && root.exponent > 0;
@@ -34,136 +38,143 @@ export component SliderField inherits Rectangle {
         return round(root.midpoint + pow(2 * (t - 0.5), root.exponent) * (root.maximum - root.midpoint));
     }
     function set-draft(x: length) {
-        if !root.dragging || !root.enabled { return; }
-        root.draft = root.value-for(x / max(1px, track.width));
+        if !root.held || !root.enabled { return; }
+        let dx = x - root.start-x;
+        if !root.dragging && abs(dx) < 4px { return; }
+        root.dragging = true;
+        root.draft = root.value-for(root.start-progress + dx / max(1px, root.width));
         root.previewed(root.draft);
     }
-    function reset-input() {
+    function begin-edit() {
+        if !root.enabled { return; }
+        root.editing = true;
         root.numeric-dirty = false;
-        number.text = root.shown;
+        number.text = root.value;
+        number.focus();
+        number.select-all();
     }
-    function accept-number() {
-        if root.enabled && root.numeric-dirty && number.text.is-float() {
-            let next = round(max(root.minimum, min(root.maximum, number.text.to-float())));
-            root.numeric-dirty = false;
-            root.committed(next);
-        }
-        root.reset-input();
+    function finish-edit(apply: bool, refocus: bool) {
+        if !root.editing { return; }
+        let valid = apply && root.enabled && root.numeric-dirty && number.text.is-float();
+        let next = valid ? round(max(root.minimum, min(root.maximum, number.text.to-float()))) : root.value;
+        root.editing = false;
+        root.numeric-dirty = false;
+        number.text = root.value;
+        if refocus && root.enabled { slider-focus.focus(); }
+        if valid { root.committed(next); }
     }
-    function cancel-drag() {
+    function cancel-session() {
+        let was-dragging = root.dragging;
+        root.held = false;
         root.dragging = false;
-        root.reset-input();
+        root.editing = false;
+        root.numeric-dirty = false;
+        number.text = root.value;
+        if was-dragging { root.previewed(root.value); }
     }
-    changed enabled => { if !root.enabled { root.cancel-drag(); } }
-    changed value => { root.cancel-drag(); }
-    changed identity => { root.cancel-drag(); }
-    changed shown => { if !root.numeric-dirty { number.text = root.shown; } }
+    changed enabled => { if !root.enabled { root.cancel-session(); } }
+    changed value => { root.cancel-session(); }
+    changed identity => { root.cancel-session(); }
     forward-focus: slider-focus;
-    track := Rectangle {
-        accessible-role: slider;
-        accessible-label: root.label;
-        accessible-enabled: root.enabled;
-        accessible-orientation: Orientation.horizontal;
-        accessible-value: root.shown;
-        accessible-value-minimum: root.minimum;
-        accessible-value-maximum: root.maximum;
-        accessible-value-step: 1;
-        accessible-action-set-value(v) => {
-            if root.enabled && !root.dragging && v.is-float() {
-                root.committed(round(max(root.minimum, min(root.maximum, v.to-float()))));
-            }
-        }
-        accessible-action-increment => { if root.enabled && !root.dragging { root.committed(min(root.maximum, root.value + 1)); } }
-        accessible-action-decrement => { if root.enabled && !root.dragging { root.committed(max(root.minimum, root.value - 1)); } }
 
-        x: 0; y: 0; width: max(1px, root.width - 78px); height: root.height;
-        Rectangle {
-            x: 0; y: (parent.height - 5px) / 2;
-            width: parent.width; height:5px; border-radius: 3px;
-            background: SutuTheme.border;
-            Rectangle {
-                width: parent.width * root.progress-for(root.shown);
-                height: parent.height;
-                border-radius: 3px;
-                background: root.enabled ? SutuTheme.accent : SutuTheme.disabled;
+    border-radius: SutuTheme.radius;
+    border-width: (slider-focus.has-focus || number.has-focus) && root.enabled ? 1px : 0px;
+    border-color: SutuTheme.accent;
+    background: !root.enabled ? SutuTheme.field : touch.has-hover && !root.editing ? SutuTheme.hover : SutuTheme.field;
+    clip: true;
+    accessible-role: slider;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-orientation: Orientation.horizontal;
+    accessible-value: root.shown;
+    accessible-value-minimum: root.minimum;
+    accessible-value-maximum: root.maximum;
+    accessible-value-step: 1;
+    accessible-action-set-value(v) => {
+        if root.enabled && !root.held && !root.editing && v.is-float() {
+            root.committed(round(max(root.minimum, min(root.maximum, v.to-float()))));
+        }
+    }
+    accessible-action-increment => { if root.enabled && !root.held && !root.editing { root.committed(min(root.maximum, root.value + 1)); } }
+    accessible-action-decrement => { if root.enabled && !root.held && !root.editing { root.committed(max(root.minimum, root.value - 1)); } }
+
+    Rectangle {
+        x:0; y:0; width: root.width * root.progress-for(root.shown); height:root.height;
+        background:root.enabled ? SutuTheme.slider-fill : SutuTheme.disabled;
+    }
+    Text {
+        width:root.width; height:root.height;
+        visible:!root.editing;
+        text:root.shown + (root.unit == "" ? "" : " " + root.unit);
+        color:root.enabled ? SutuTheme.text : SutuTheme.secondary;
+        font-size:SutuTheme.font;
+        horizontal-alignment:center; vertical-alignment:center;
+    }
+    touch := TouchArea {
+        width:root.width; height:root.height;
+        enabled:root.enabled && !root.editing;
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.cancel {
+                root.cancel-session();
+            } else if event.button == PointerEventButton.left && event.kind == PointerEventKind.down {
+                slider-focus.focus();
+                root.held = true;
+                root.dragging = false;
+                root.draft = root.value;
+                root.start-x = self.mouse-x;
+                root.start-progress = root.progress-for(root.value);
+            } else if event.button == PointerEventButton.left && event.kind == PointerEventKind.up && root.held {
+                root.set-draft(self.mouse-x);
+                let did-drag = root.dragging;
+                let next = root.draft;
+                root.held = false;
+                root.dragging = false;
+                if root.enabled {
+                    if did-drag { root.committed(next); }
+                    else { root.begin-edit(); }
+                }
             }
         }
-        Rectangle {
-            x: max(0px, min(parent.width - self.width, parent.width * root.progress-for(root.shown) - self.width / 2));
-            y: (parent.height - self.height) / 2;
-            width: 13px; height:13px; border-radius: 7px;
-            background: root.enabled ? SutuTheme.text : SutuTheme.disabled;
-        }
-        border-width: slider-focus.has-focus ? 1px : 0px;
-        border-color: SutuTheme.accent;
-        border-radius: SutuTheme.small-radius;
-        touch := TouchArea { x: 0; y: 0; width: track.width; height: track.height;
-            enabled: root.enabled;
-            pointer-event(event) => {
-                if event.kind == PointerEventKind.cancel {
-                    root.cancel-drag();
-                } else if event.button == PointerEventButton.left && event.kind == PointerEventKind.down {
-                    slider-focus.focus();
-                    root.dragging = true;
-                    root.draft = root.value;
-                    root.set-draft(self.mouse-x);
-                } else if event.button == PointerEventButton.left && event.kind == PointerEventKind.up && root.dragging {
-                    root.set-draft(self.mouse-x);
-                    let next = root.draft;
-                    root.dragging = false;
-                    if root.enabled { root.committed(next); }
-                    root.reset-input();
-                }
-            }
-            moved => { if root.dragging { root.set-draft(self.mouse-x); } }
-        }
-        slider-focus := FocusScope { x: 0; y: 0; width: 0px; height: 0px;
-            enabled: root.enabled;
-            changed has-focus => { if !self.has-focus && root.dragging { root.cancel-drag(); } }
-            key-pressed(event) => {
-                if event.text == Key.Escape && root.dragging {
-                    root.cancel-drag(); return accept;
-                }
-                if !root.enabled || root.dragging { return reject; }
-                if event.text == Key.RightArrow || event.text == Key.UpArrow {
-                    root.committed(min(root.maximum, root.value + 1)); return accept;
-                }
-                if event.text == Key.LeftArrow || event.text == Key.DownArrow {
-                    root.committed(max(root.minimum, root.value - 1)); return accept;
-                }
-                if event.text == Key.Home { root.committed(root.minimum); return accept; }
-                if event.text == Key.End { root.committed(root.maximum); return accept; }
-                reject
-            }
+        moved => { root.set-draft(self.mouse-x); }
+    }
+    slider-focus := FocusScope {
+        width:0px; height:0px;
+        enabled:root.enabled;
+        changed has-focus => { if !self.has-focus && root.held { root.cancel-session(); } }
+        key-pressed(event) => {
+            if event.text == Key.Escape && root.held { root.cancel-session(); return accept; }
+            if !root.enabled || root.held || root.editing { return reject; }
+            if event.text == Key.Return || event.text == " " { root.begin-edit(); return accept; }
+            if event.text == Key.RightArrow || event.text == Key.UpArrow { root.committed(min(root.maximum, root.value + 1)); return accept; }
+            if event.text == Key.LeftArrow || event.text == Key.DownArrow { root.committed(max(root.minimum, root.value - 1)); return accept; }
+            if event.text == Key.Home { root.committed(root.minimum); return accept; }
+            if event.text == Key.End { root.committed(root.maximum); return accept; }
+            reject
         }
     }
     Rectangle {
-        x: root.width - 72px; width: 72px; height: root.height;
-        border-radius: SutuTheme.small-radius;
-        border-width: 1px;
-        border-color: number.has-focus ? SutuTheme.accent : SutuTheme.border;
-        background: SutuTheme.field;
+        width:root.width; height:root.height;
+        background:SutuTheme.field;
+        border-radius:SutuTheme.radius;
+        border-width:root.editing ? 1px : 0px;
+        border-color:SutuTheme.accent;
+        visible:root.editing;
         number := TextInput {
-            x: 6px; width: parent.width - 26px; height:parent.height;
-            color: root.enabled ? SutuTheme.text : SutuTheme.disabled;
-            enabled: root.enabled && !root.dragging;
-            font-size: SutuTheme.font;
-            text: root.shown;
-            accessible-label: root.label + " value";
-            vertical-alignment: center;
-            single-line: true;
+            x:6px; width:parent.width - 12px; height:parent.height;
+            color:SutuTheme.text;
+            enabled:root.enabled && root.editing;
+            font-size:SutuTheme.font;
+            text:root.value;
+            accessible-label:root.label + " value";
+            horizontal-alignment:center; vertical-alignment:center;
+            single-line:true;
             edited => { root.numeric-dirty = true; }
-            accepted => { root.accept-number(); }
-            changed has-focus => { if !self.has-focus { root.accept-number(); } }
+            accepted => { root.finish-edit(true,true); }
+            changed has-focus => { if !self.has-focus && root.editing { root.finish-edit(true,false); } }
             key-pressed(event) => {
-                if event.text == Key.Escape { root.reset-input(); return accept; }
+                if event.text == Key.Escape { root.finish-edit(false,true); return accept; }
                 reject
             }
-        }
-        Text {
-            x: parent.width - 18px; width: 16px; height:parent.height;
-            font-size: 11px; color: SutuTheme.secondary;
-            text: root.unit; vertical-alignment: center;
         }
     }
 }

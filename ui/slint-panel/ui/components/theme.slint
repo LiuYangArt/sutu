@@ -1,19 +1,28 @@
-// Single native theme source, derived from src/styles/global.css.
+// Single native theme source. Colors are adjustable sample tokens; geometry
+// follows Draft05: R_inner = max(0, R_outer - inset) in logical pixels.
 export global SutuTheme {
-    in property <color> background: #0f1318;
-    in property <color> panel: #111a22;
-    in property <color> field: #10151b;
-    in property <color> elevated: #252b32;
-    in property <color> hover: #343b44;
-    in property <color> pressed: #424b56;
-    in property <color> border: #323940;
-    in property <color> text: #ffffff;
-    in property <color> secondary: #9ca3af;
-    in property <color> disabled: #4b5563;
-    in property <color> accent: #137fec;
-    in property <color> selected: #163450;
-    in property <color> danger: #ff5454;
-    in property <length> small-radius: 4px;
-    in property <length> radius: 6px;
+    in property <color> background: #393939;
+    in property <color> canvas: #454545;
+    in property <color> panel: #242424;
+    in property <color> field: #303030;
+    in property <color> elevated: #343434;
+    in property <color> hover: #414141;
+    in property <color> pressed: #515151;
+    in property <color> border: #555555;
+    in property <color> slider-fill: #535353;
+    in property <color> text: #f5f5f5;
+    in property <color> secondary: #b7b7b7;
+    in property <color> disabled: #646464;
+    in property <color> accent: #13e6d0;
+    in property <color> accent-hover: #56f3e6;
+    in property <color> accent-pressed: #0fb4a5;
+    in property <color> accent-ink: #182b28;
+    in property <color> selected: #3e5652;
+    in property <color> danger: #f24b2c;
+    in property <color> danger-hover: #ff664b;
+    in property <length> shell-radius: 16px;
+    in property <length> shell-inset: 6px;
+    in property <length> radius: max(0px, shell-radius - shell-inset);
+    in property <length> small-radius: max(0px, radius - 4px);
     in property <length> font: 14px;
 }

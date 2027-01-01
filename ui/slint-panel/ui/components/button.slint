@@ -13,9 +13,12 @@ export component SutuButton inherits Rectangle {
     callback modifier-unavailable();
     callback activated();
     border-radius: SutuTheme.radius;
-    border-width: 1px;
-    border-color: !root.enabled ? SutuTheme.border : focus.has-focus || root.selected || root.variant == ButtonVariant.primary ? SutuTheme.accent : SutuTheme.border;
-    background: !root.enabled ? SutuTheme.field : touch.pressed ? SutuTheme.pressed : touch.has-hover ? SutuTheme.hover : root.selected || root.variant == ButtonVariant.primary ? SutuTheme.selected : SutuTheme.elevated;
+    border-width: root.enabled && focus.has-focus ? 1px : 0px;
+    border-color: SutuTheme.accent;
+    background: !root.enabled ? SutuTheme.field
+        : root.variant == ButtonVariant.primary ? (touch.pressed ? SutuTheme.accent-pressed : touch.has-hover ? SutuTheme.accent-hover : SutuTheme.accent)
+        : root.variant == ButtonVariant.danger ? (touch.has-hover ? SutuTheme.danger-hover : SutuTheme.danger)
+        : touch.pressed ? SutuTheme.pressed : touch.has-hover ? SutuTheme.hover : root.selected ? SutuTheme.selected : SutuTheme.elevated;
     accessible-role: button;
     accessible-label: root.label;
     accessible-enabled: root.enabled;
@@ -24,7 +27,7 @@ export component SutuButton inherits Rectangle {
     Text {
         width:root.width; height:root.height; overflow:elide;
         text: root.label;
-        color: !root.enabled ? SutuTheme.disabled : root.variant == ButtonVariant.danger ? SutuTheme.danger : SutuTheme.text;
+        color: !root.enabled ? SutuTheme.disabled : root.variant == ButtonVariant.primary ? SutuTheme.accent-ink : SutuTheme.text;
         font-size: SutuTheme.font;
         horizontal-alignment: center;
         vertical-alignment: center;

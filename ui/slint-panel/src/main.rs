@@ -23,6 +23,13 @@ impl Platform for Offscreen {
 
 fn show_state(panel: &Panel, state: &HostState) {
     panel.set_brush_size(i32::from(state.brush_size));
+    let brush_token = format!(
+        "{}:{}:{}",
+        state.panel_lease, state.document, state.config_revision
+    );
+    if panel.get_brush_state_token().as_str() != brush_token {
+        panel.set_brush_state_token(brush_token.into());
+    }
     panel.set_revision(state.doc_revision.to_string().into());
     panel.set_drawing(state.drawing);
     panel.set_undo_count(state.undo as i32);
@@ -71,6 +78,40 @@ fn tap(window: &slint::Window, x: f32, y: f32) {
     ] {
         window.dispatch_event(event);
     }
+}
+
+fn enter_value(window: &slint::Window, x: f32, y: f32, value: &str) {
+    tap(window, x, y);
+    slint::platform::update_timers_and_animations();
+    for text in value
+        .chars()
+        .map(|c| slint::SharedString::from(c.to_string()))
+        .chain(std::iter::once(slint::platform::Key::Return.into()))
+    {
+        window.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        window.dispatch_event(WindowEvent::KeyReleased { text });
+    }
+    slint::platform::update_timers_and_animations();
+}
+fn drag_value(window: &slint::Window, x: f32, y: f32, end_x: f32) {
+    let from = LogicalPosition::new(x, y);
+    let to = LogicalPosition::new(end_x, y);
+    let button = PointerEventButton::Left;
+    for event in [
+        WindowEvent::PointerMoved { position: from },
+        WindowEvent::PointerPressed {
+            position: from,
+            button,
+        },
+        WindowEvent::PointerMoved { position: to },
+        WindowEvent::PointerReleased {
+            position: to,
+            button,
+        },
+    ] {
+        window.dispatch_event(event);
+    }
+    slint::platform::update_timers_and_animations();
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -213,6 +254,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             position: p,
             button: PointerEventButton::Left,
         });
+        w.dispatch_event(WindowEvent::PointerMoved {
+            position: LogicalPosition::new(70., 582.),
+        });
         panel.set_layer_state_token("opacity-fenced".into());
         slint::platform::update_timers_and_animations();
         w.dispatch_event(WindowEvent::PointerReleased {
@@ -223,7 +267,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return Err("retired opacity drag committed".into());
         }
         show_state(&panel, &state.borrow());
-        tap(w, 111., 582.); // Opacity around midpoint
+        drag_value(w, 150., 582., 22.); // relative -50% to opacity midpoint
         if !(45..=55).contains(&panel.get_active_layer_opacity()) {
             return Err("actual layer opacity slider failed".into());
         }
@@ -262,7 +306,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if panel.get_brush_size() != 24 || !panel.get_drawing() {
             return Err("brush command or active stroke state failed".into());
         }
-        tap(panel.window(), 111., 185.);
+        enter_value(panel.window(), 111., 185., "100");
         if panel.get_brush_size() != 100 || !panel.get_drawing() {
             return Err("shared brush slider did not commit through host".into());
         }

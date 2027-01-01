@@ -6,7 +6,7 @@ export struct LayerRow { id: string, name: string, opacity: int, visible: bool, 
 
 export component LayerPanel inherits Rectangle {
     background: SutuTheme.panel;
-    border-radius: SutuTheme.radius;
+    border-radius: SutuTheme.shell-radius;
     in property <[LayerRow]> rows;
     in property <string> view-token;
     in property <int> total;

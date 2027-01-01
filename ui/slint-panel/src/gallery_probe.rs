@@ -48,6 +48,12 @@ pub fn run() -> Result<()> {
     }
     // Draft changes with a drag and no commit until release.
     pointer(w, 140., 120., Some(true));
+    if gallery.get_brush_dragging()
+        || gallery.get_brush_preview() != 100
+        || gallery.get_commits() != 0
+    {
+        return Err("press jumped or committed slider value".into());
+    }
     pointer(w, 240., 120., None);
     if !gallery.get_brush_dragging()
         || gallery.get_brush_preview() <= 100
@@ -62,6 +68,7 @@ pub fn run() -> Result<()> {
         return Err("outside release did not commit clamped maximum once".into());
     }
     pointer(w, 35., 120., Some(true));
+    pointer(w, 10., 120., None);
     key(w, Key::Escape.into());
     pointer(w, 35., 120., Some(false));
     if gallery.get_brush_dragging()
@@ -71,6 +78,7 @@ pub fn run() -> Result<()> {
         return Err("Escape drag cancel failed".into());
     }
     pointer(w, 35., 120., Some(true));
+    pointer(w, 10., 120., None);
     gallery.set_slider_enabled(false);
     slint::platform::update_timers_and_animations();
     pointer(w, 30., 120., Some(false));
@@ -79,15 +87,21 @@ pub fn run() -> Result<()> {
     }
     gallery.set_slider_enabled(true);
     tap(w, 140., 120.);
-    if gallery.get_brush_size() != 100 || gallery.get_commits() != 2 {
-        return Err("slider midpoint failed".into());
+    if gallery.get_brush_size() != 5000
+        || gallery.get_commits() != 1
+        || !gallery.get_brush_editing()
+    {
+        return Err("single click should enter numeric edit without changing value".into());
     }
-    // The gallery's state is only local. Numeric edit through the same field.
+    for ch in ["1", "0", "0"] {
+        key(w, ch.into());
+    }
+    key(w, Key::Return.into());
+    if gallery.get_brush_size() != 100 || gallery.get_commits() != 2 || gallery.get_brush_editing()
+    {
+        return Err("numeric midpoint commit failed".into());
+    }
     tap(w, 288., 120.);
-    key(w, Key::End.into());
-    for _ in 0..3 {
-        key(w, Key::Backspace.into());
-    }
     for ch in ["2", "5", "0"] {
         key(w, ch.into());
     }
@@ -95,21 +109,34 @@ pub fn run() -> Result<()> {
     if gallery.get_brush_size() != 250 || gallery.get_commits() != 3 {
         return Err(format!("numeric commit failed: {}", gallery.get_brush_size()).into());
     }
-    // Escape restores the exact committed number without a second command.
     tap(w, 288., 120.);
-    key(w, Key::End.into());
-    key(w, Key::Backspace.into());
     key(w, "8".into());
     key(w, Key::Escape.into());
     tap(w, 140., 78.);
-    if gallery.get_brush_size() != 250 || gallery.get_commits() != 3 {
+    if gallery.get_brush_size() != 250 || gallery.get_commits() != 3 || gallery.get_brush_editing()
+    {
         return Err("numeric Escape or focus loss committed a canceled edit".into());
     }
     tap(w, 140., 120.);
+    for ch in ["1", "0", "0"] {
+        key(w, ch.into());
+    }
+    key(w, Key::Return.into());
     key(w, Key::RightArrow.into());
     if gallery.get_brush_size() != 101 || gallery.get_commits() != 5 {
         return Err("slider keyboard step failed".into());
     }
+    // Editing with an external model update must discard the old draft.
+    tap(w, 140., 120.);
+    key(w, "9".into());
+    gallery.set_brush_size(401);
+    slint::platform::update_timers_and_animations();
+    key(w, Key::Return.into());
+    // Enter after cancellation may reenter edit, but never submit stale text.
+    if gallery.get_brush_size() != 401 || gallery.get_commits() != 5 {
+        return Err("external value did not cancel numeric draft".into());
+    }
+    key(w, Key::Escape.into());
     gallery.hide()?;
 
     let panel = Panel::new()?;

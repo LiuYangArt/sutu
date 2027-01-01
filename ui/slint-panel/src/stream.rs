@@ -435,7 +435,7 @@ pub fn run_stream_probe(layer_probe: bool) -> Result<()> {
             super::tap(panel.window(), 265., 286.);
             stage = 1;
         } else if ready && layer_probe && stage == 1 && panel.get_layer_count() == 2 {
-            super::tap(panel.window(), 111., 582.);
+            super::drag_value(panel.window(), 150., 582., 22.);
             stage = 2;
         } else if ready
             && stage == base_stage
@@ -445,7 +445,7 @@ pub fn run_stream_probe(layer_probe: bool) -> Result<()> {
             super::tap(panel.window(), 225., 57.);
             stage = base_stage + 1;
         } else if ready && stage == base_stage + 1 && panel.get_brush_size() == 24 {
-            super::tap(panel.window(), 111., 185.);
+            super::enter_value(panel.window(), 111., 185., "100");
             stage = base_stage + 2;
         } else if ready && stage == base_stage + 2 && panel.get_brush_size() == 100 {
             stage = base_stage + 3;
