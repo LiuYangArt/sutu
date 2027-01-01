@@ -36,10 +36,10 @@ pub fn run() -> Result<()> {
             return Err("brush inverse mapping failed".into());
         }
     }
-    for x in [52., 136., 220., 304.] {
+    for x in [44., 112., 179., 246., 313.] {
         tap(w, x, 52.);
     }
-    if gallery.get_buttons() != 3 {
+    if gallery.get_buttons() != 4 {
         return Err(format!(
             "button variants/disabled behavior failed: {}",
             gallery.get_buttons()

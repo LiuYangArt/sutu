@@ -30,7 +30,7 @@
 .gizmo-canvas{background:#efefed;border-radius:5px;box-shadow:inset 0 0 0 1px #c2c6cf;display:block;width:100%;height:auto;max-height:200px}.gizmo-sample{width:100%;max-width:420px;display:grid;gap:9px}.gizmo-frame{fill:none;stroke:#558ef0;stroke-width:2;vector-effect:non-scaling-stroke}.gizmo-guide{fill:none;stroke:#558ef0;stroke-width:1;vector-effect:non-scaling-stroke}.gizmo-handle{fill:rgba(214,233,255,.96);stroke:#5a95e7;stroke-width:1;vector-effect:non-scaling-stroke}.gizmo-tangent{stroke:#80b0f0;stroke-width:1;fill:none;vector-effect:non-scaling-stroke}.gizmo-toolbar{display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:7px;border-radius:6px;background:var(--mica-bg);border:1px solid var(--mica-border)}.gizmo-toolbar .btn{padding-inline:8px}.gizmo-toolbar .field{max-width:54px;min-width:42px;text-align:center}.gizmo-toolbar .gizmo-select{height:28px;background:#11171e;border:1px solid var(--border);border-radius:4px;font-size:11px}.gizmo-label{font:10px var(--mono);color:var(--text-secondary)}.gizmo-status{font-size:11px;color:var(--text-muted);min-height:1em}.anchor-grid{display:grid;grid-template-columns:repeat(3,28px);gap:4px}.anchor-grid button{height:28px;width:28px;padding:0}.anchor-grid button.active,.compact-group .btn.active{background:var(--primary-bg);border-color:var(--primary-border);color:var(--primary-hover)}.compact-group{display:flex;flex-wrap:wrap;gap:3px}.mini-command{display:grid;gap:5px;width:min(100%,300px);background:var(--mica-bg);border:1px solid var(--border);border-radius:8px;padding:7px}.mini-command .field{width:100%}.mini-command .menu-item{width:100%}.mini-command .menu-item[hidden]{display:none!important}.sample-quick{display:grid;gap:8px;min-width:180px;max-width:280px;background:var(--mica-bg);border:1px solid var(--border);border-radius:8px;padding:10px}.sample-quick .brush-grid{grid-template-columns:repeat(3,minmax(48px,1fr));width:100%}.sample-quick .brush-cell{font-size:9px}.gizmo-audit-note{font-size:11px;color:var(--text-secondary);margin:8px 0 0}
 
 
-/* Draft 05 · Yang's solid nested surfaces. Theme colors are editable tokens;
+/* Draft 06 · Yang's solid nested surfaces. Theme colors are editable tokens;
    inner corner = max(0, outer corner - inset), measured in logical pixels. */
 :root{
   --primary:#13e6d0;--primary-hover:#56f3e6;--primary-active:#0fb4a5;--primary-bg:#30635e;--primary-border:#13e6d0;--accent-ink:#182b28;
@@ -124,6 +124,42 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 .preset.active,.layer-row.selected,.brush-cell.active{background:#3e5652}
 .toggle-p svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 @media(max-width:540px){.sectitle,.cardhead{flex-wrap:wrap;gap:5px}.sectitle small,.cardhead .id{text-align:left;flex-basis:100%}.sectitle h2{white-space:normal}}
+
+/* Draft 06 · consistent menus and dialogs; actual accent is a configurable theme. */
+:root{--menu-radius:var(--radius-control);--menu-inset:4px;--menu-item-radius:calc(var(--menu-radius) - var(--menu-inset));--menu-hover:#414141;--secondary-button:#3d3d3d}
+.select-trigger,.select-menu,.menu-demo,.mini-command,.context-menu{border-radius:var(--menu-radius)}
+.select-menu,.menu-demo,.mini-command,.context-menu{padding:var(--menu-inset);border:0;background:var(--mica-bg)}
+.menu-item,.menu-demo .menu-item,.select-menu .menu-item,.mini-command .menu-item,.context-menu .menu-item{border-radius:var(--menu-item-radius);background:transparent;color:var(--text-primary)}
+.menu-item.selected,.menu-demo .menu-item.selected,.select-menu .menu-item.selected,.context-menu .menu-item.selected{background:transparent;color:var(--text-primary)}
+.menu-item:hover:not(:disabled),.menu-item:focus-visible:not(:disabled),.menu-item.selected:hover:not(:disabled),.mini-command .menu-item.selected,.select-menu .menu-item.selected:hover:not(:disabled){background:var(--menu-hover);color:var(--text-primary)}
+.menu-item:focus-visible:not(:disabled){outline:0}
+.mini-command .field{border-radius:var(--menu-item-radius);width:100%}
+.select-trigger{min-height:32px}
+.field-select{min-width:0;width:min(100%,180px)}
+.field-select .select-trigger{width:100%;overflow:hidden;text-overflow:ellipsis}
+.field-select .select-trigger span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}
+.grad-editor .field-select{width:125px}
+.gizmo-toolbar .field-select{width:120px}
+.select-model{display:none!important}
+.card:has(.select.open){overflow:visible;position:relative;z-index:20}
+.btn.secondary,.dialog .btn:not(.primary):not(.danger){background:var(--secondary-button);color:var(--text-primary)}
+.btn.secondary:hover,.dialog .btn:not(.primary):not(.danger):hover{background:#4c4c4c}
+.grad-marker{--marker-outline:#898989}
+.grad-marker::before,.grad-marker::after{display:none}
+.grad-marker svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}
+.grad-marker svg path{fill:var(--stop,#111);stroke:var(--marker-outline);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.grad-marker.color svg{transform:rotate(180deg)}
+.grad-marker.opacity{top:8px}
+.grad-marker.color{bottom:8px}
+.grad-marker.selected{--marker-outline:var(--primary)}
+.grad-marker:hover{--marker-outline:#dedede}
+.grad-marker.selected:hover{--marker-outline:var(--primary)}
+.grad-mid.opacity{top:25px}
+.grad-mid.color{bottom:25px}
+
+.mini-command .menu-item:hover:not(.selected){background:transparent}
+.select-menu:has(.menu-item:hover):not(.keyboard) .menu-item:focus-visible:not(:hover){background:transparent}
+.select-menu.keyboard .menu-item:hover:not(:focus-visible){background:transparent}
 </style>
 </head>
 <body>
@@ -133,7 +169,7 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 <div class="brand"><span class="logo">S</span>Sutu <span class="tag">V2</span></div>
 <div class="nav-label">Element Library</div>
 <nav class="nav"><a class="active" href="#buttons"><b>01</b> 按钮 · Buttons</a><a href="#sliders"><b>02</b> 数值 · Sliders</a><a href="#menus"><b>03</b> 菜单 · Menus</a><a href="#fields"><b>04</b> 输入 · Fields</a><a href="#panels"><b>05</b> 容器 · Panels</a><a href="#colors"><b>06</b> 色彩 · Color</a><a href="#lists"><b>07</b> 列表 · Lists</a><a href="#feedback"><b>08</b> 反馈 · Feedback</a><a href="#canvas"><b>09</b> 画布 · Gizmos</a><a href="#gradient"><b>10</b> 渐变 · Gradient</a><a href="#curves"><b>11</b> 曲线 · Curves</a><a href="#tokens"><b>12</b> 主题 · Tokens</a><a href="#special"><b>13</b> 专项 · Special</a></nav>
-<div class="side-foot">原生 Slint UI 设计参考<br>离线 HTML · 无外部依赖<br>2027-01-01 · Draft 05</div>
+<div class="side-foot">原生 Slint UI 设计参考<br>离线 HTML · 无外部依赖<br>2027-01-01 · Draft 06</div>
 </aside><main class="main">
 <header class="hero"><div><div class="kicker">DESIGN REVIEW / NATIVE SLINT</div><h1>UI Element Library</h1><p class="lead">新版速涂的统一控件库。以现版 Sutu 的视觉规范为参考，按元素族归类；先看控件是否够清晰、紧凑、统一，再搭建正式面板。</p></div><span class="pill"><span class="dot"></span> 可操作的设计草案</span></header>
 <div class="notice"><strong>审阅提示</strong><span>此页是 HTML 视觉原型，不是已完成的 Slint 产品。可直接点击、拖动、改数值，数据仅在本页生效。每个示例都有组件名，告诉我哪个需要调整即可。</span></div>
@@ -156,7 +192,8 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 </div></section>
 <section class="sample-section" id="menus"><div class="sectitle"><h2>03 · 菜单和选择器</h2><small>Select / Menu / MenuItem</small></div><div class="grid">
 <article class="card"><div class="cardhead"><h3>Select · 工具栏下拉</h3><span class="id">28px height</span></div><div class="demo"><span class="label">Blend</span><div class="select"><button class="btn select-trigger" aria-expanded="false"><span>Normal</span><span>⌄</span></button><div class="select-menu"><button class="menu-item selected">Normal</button><button class="menu-item">Multiply</button><button class="menu-item">Screen</button><button class="menu-item">Overlay</button></div></div></div><div class="caption">点击展开、选择、Esc/点击外部关闭。例：混合模式、纹理来源。</div></article>
-<article class="card"><div class="cardhead"><h3>Menu · Dev Mode 入口</h3><span class="id">app menu / shortcut / submenu</span></div><div class="demo"><div class="menu-demo"><button class="menu-item">新建 <kbd>Ctrl+N</kbd></button><button class="menu-item">打开 <kbd>Ctrl+O</kbd></button><button class="menu-item">保存 <kbd>Ctrl+S</kbd></button><div class="divider"></div><button class="menu-item">面板 <span>›</span></button><button class="menu-item">设置 <span>›</span></button><div class="divider"></div><button class="menu-item selected" onclick="document.getElementById('buttons').scrollIntoView()">UI Element Library <span>↗</span></button><button class="menu-item" disabled>恢复检查点</button></div></div><div class="caption">这个入口只在 Dev Mode 下出现。正式面板与展厅最终引用同一 Slint 控件。</div></article>
+<article class="card"><div class="cardhead"><h3>Menu · Dev Mode 入口</h3><span class="id">app menu / shortcut / submenu</span></div><div class="demo"><div class="menu-demo"><button class="menu-item">新建 <kbd>Ctrl+N</kbd></button><button class="menu-item">打开 <kbd>Ctrl+O</kbd></button><button class="menu-item">保存 <kbd>Ctrl+S</kbd></button><div class="divider"></div><button class="menu-item">面板 <span>›</span></button><button class="menu-item">设置 <span>›</span></button><div class="divider"></div><button class="menu-item" onclick="document.getElementById('buttons').scrollIntoView()">UI Element Library <span>↗</span></button><button class="menu-item" disabled>恢复检查点</button></div></div><div class="caption">这个入口只在 Dev Mode 下出现。正式面板与展厅最终引用同一 Slint 控件。</div></article>
+<article class="card full"><div class="cardhead"><h3>Context Menu · 画布右键</h3><span class="id">same Menu surface / hover / shortcuts</span></div><div class="demo"><div class="menu-demo context-menu"><button class="menu-item">Free Transform <kbd>Ctrl+T</kbd></button><button class="menu-item">Select All <kbd>Ctrl+A</kbd></button><button class="menu-item">Deselect <kbd>Ctrl+D</kbd></button><div class="divider"></div><button class="menu-item">Feather…</button><button class="menu-item">Show Marching Ants</button><button class="menu-item">Cancel</button></div></div><div class="caption">右键菜单、应用菜单、工具栏下拉和命令面板共用相同的10px外圆角、4px内边距、6px行圆角和灰色悬停。方向与 Safe Triangle 规则独立。</div></article>
 </div></section>
 <section class="sample-section" id="fields"><div class="sectitle"><h2>04 · 基础输入</h2><small>Field / Tabs / Checkbox / Tooltip</small></div><div class="grid">
 <article class="card"><div class="cardhead"><h3>Field · 文本与数字</h3><span class="id">default / disabled</span></div><div class="demo stack"><div class="row"><span class="label">Name</span><input class="field" aria-label="Name" value="Untitled Canvas"></div><div class="row"><span class="label">Width</span><input class="field" aria-label="Width" type="number" min="1" value="4096"> <span class="label">px</span></div><div class="row"><span class="label">Read-only</span><input class="field" aria-label="Read only" disabled value="sRGB"></div></div><div class="caption">输入框与 slider 数值框使用相同焦点、禁用和校验逻辑。</div></article>
@@ -164,7 +201,7 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 </div></section>
 <section class="sample-section" id="panels"><div class="sectitle"><h2>05 · 容器</h2><small>FloatingPanel / SectionHeader / Dialog</small></div><div class="grid">
 <article class="card"><div class="cardhead"><h3>FloatingPanel · 浮动面板</h3><span class="id">mica / header / close</span></div><div class="demo"><div class="panel"><div class="panel-header"><span>BRUSH SETTINGS</span><button title="关闭示意" aria-label="Close" onclick="this.closest('.panel').classList.toggle('collapsed');this.closest('.panel').querySelector('.panel-body').hidden=!this.closest('.panel').querySelector('.panel-body').hidden">×</button></div><div class="panel-body"><div class="section-header">Shape</div><label class="check"><input type="checkbox" checked> Shape dynamics</label><div class="slider-row no-p" data-slider data-min="0" data-max="100" data-unit="%" data-value="80"><label>Roundness</label><input class="range" aria-label="Roundness" type="range" min="0" max="1000" step="1"><input class="numeric" value="80%" aria-label="Roundness value"></div><div class="section-header">Transfer</div><label class="check"><input type="checkbox"> Opacity dynamics</label></div></div></div><div class="caption">标准标题栏、分组、内边距和关闭按钮。原生拖拽会话不由视觉示例替代。</div></article>
-<article class="card"><div class="cardhead"><h3>Dialog · 确认弹窗</h3><span class="id">content / actions</span></div><div class="demo"><div class="dialog"><h4>保存当前文档？</h4><p>你有尚未保存的更改。此示例不会保存或修改任何文件。</p><div class="row"><button class="btn ghost">取消</button><button class="btn danger">不保存</button><button class="btn primary">保存</button></div></div></div><div class="caption">明确可撤销/不可撤销选择，不能用相似颜色混淆危险操作。</div></article>
+<article class="card"><div class="cardhead"><h3>Dialog · 确认弹窗</h3><span class="id">content / actions</span></div><div class="demo"><div class="dialog"><h4>保存当前文档？</h4><p>你有尚未保存的更改。此示例不会保存或修改任何文件。</p><div class="row"><button class="btn secondary">取消</button><button class="btn danger">不保存</button><button class="btn primary">保存</button></div></div></div><div class="caption">明确可撤销/不可撤销选择，不能用相似颜色混淆危险操作。</div></article>
 </div></section>
 <section class="sample-section" id="colors"><div class="sectitle"><h2>06 · 颜色与色板</h2><small>ColorSwatch / HueSlider / SaturationSquare</small></div><div class="grid">
 <article class="card"><div class="cardhead"><h3>ColorPicker · 色盘</h3><span class="id">SV square / hue</span></div><div class="demo"><div class="color-layout"><div class="color-square" tabindex="0" aria-label="Saturation value"><span class="picker-target"></span></div><div class="hue-bar" tabindex="0" aria-label="Hue"><span class="hue-mark"></span></div></div><div class="sample"><div class="color-chip"></div><span class="color-value">#4B89C1</span></div></div><div class="caption">拖动色盘或色相条，右侧颜色同步。不代表色彩管理、ICC 或绘画像素已经迁移。</div></article>
@@ -190,7 +227,7 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 </div><div class="notice" style="margin-top:12px;margin-bottom:0"><strong>后续验收</strong><span>截图中的曲线预览失败 SESSION_INVALID 属于文档 GPU 会话生命周期问题，不是控件视觉问题。原生迁移时单独覆盖 Preview 开关、连续拖动、Cancel/OK、切换文档及面板重连时的会话正确性。</span></div></section>
 <section class="sample-section" id="tokens"><div class="sectitle"><h2>12 · 主题基础</h2><small>Design Tokens</small></div><div class="card full"><div class="cardhead"><h3>现版颜色 · 来自 global.css</h3><span class="id">source of truth</span></div><div class="demo"><div class="token-grid"><div class="token"><span style="background:var(--bg-primary)"></span>Workspace<code>#0f1318</code></div><div class="token"><span style="background:var(--bg-secondary)"></span>Secondary<code>#111a22</code></div><div class="token"><span style="background:var(--mica-bg-solid)"></span>Panel<code>#1e1e23</code></div><div class="token"><span style="background:var(--primary)"></span>Accent<code>#137fec</code></div><div class="token"><span style="background:var(--text-secondary)"></span>Text secondary<code>#9ca3af</code></div><div class="token"><span style="background:var(--danger)"></span>Danger<code>#ef4444</code></div></div></div><div class="caption">圆角基线 4 / 6 / 8 / 10px；边线与表面跟随当前 Sutu。展厅框架布局是预览设计，实际产品控件按原生 token 统一。</div></div></section>
 <section class="sample-section" id="special"><div class="sectitle"><h2>13 · 专项控件与组合</h2><small>AnchorGrid / KeyChordField / LinkedFields</small></div><p class="section-desc">本轮盘点额外发现，通用元素复用，不按工具复制。所有展示仅为独立 UI 审阅，非业务算法。</p><div class="grid"><article class="card"><div class="cardhead"><h3>Canvas Size · 尺寸与锚定</h3><span class="id">LinkedFields / AnchorGrid / SegmentedControl</span></div><div class="demo stack"><div class="row"><div style="display:grid;gap:9px;flex:1;min-width:180px"><div class="gizmo-toolbar"><span class="gizmo-label">W</span><input class="field" value="4096" aria-label="Canvas width"><button class="btn" data-toggle title="宽高比例锁定">🔗</button><span class="gizmo-label">H</span><input class="field" value="3072" aria-label="Canvas height"></div><div class="compact-group" data-exclusive><button class="btn active">Crop / Extend</button><button class="btn">Scale Content</button></div><span class="gizmo-label">Extension fill</span><select class="field" aria-label="Extension fill"><option>Transparent</option><option>White</option><option>Black</option><option>Current background</option></select></div><div class="anchor-grid" data-exclusive><button class="btn" aria-label="Anchor 1">↖</button><button class="btn" aria-label="Anchor 2">↑</button><button class="btn" aria-label="Anchor 3">↗</button><button class="btn" aria-label="Anchor 4">←</button><button class="btn active" aria-label="Anchor 5">●</button><button class="btn" aria-label="Anchor 6">→</button><button class="btn" aria-label="Anchor 7">↙</button><button class="btn" aria-label="Anchor 8">↓</button><button class="btn" aria-label="Anchor 9">↘</button></div></div></div><div class="caption">九宫格是缺漏的独立专用元素；尺寸输入联动、缩放/扩展以及采样算法仍由业务负责。</div></article><article class="card"><div class="cardhead"><h3>Command Palette / Shortcut Recorder</h3><span class="id">SearchableList / KeyChordField</span></div><div class="demo stack"><div class="row"><div class="mini-command" style="flex:1;min-width:170px"><input class="field" placeholder="Search commands…" aria-label="Search preview commands"><button class="menu-item selected">Free Transform <kbd>Ctrl+T</kbd></button><button class="menu-item">Canvas Size <kbd>未绑定</kbd></button><button class="menu-item">Curves <kbd>Ctrl+M</kbd></button></div><div style="display:grid;gap:7px"><span class="label">Shortcut · Record</span><button class="btn" data-audit-key title="Click then press a key chord">Ctrl+Shift+N</button><span class="gizmo-label">Focused only / Esc cancels</span></div></div></div><div class="caption">可搜索命令列表、快捷键录入与冲突状态属于通用输入/列表扩展；正式快捷键由命令注册表统一管理。</div></article></div><p class="gizmo-audit-note">补充候选：虚拟素材网格和缩略图加载状态、图层/历史拖动行与选中状态、诊断 Raw Tablet Pad（单独 Dev Mode）、倾斜/压力响应图、状态/进度与错误恢复。Artboard / AI / Skybox / checkpoint 等插件候选仅复用通用元素，暂不扩大重构范围。</p></section>
-<footer class="foot">SUTU · Native UI design review / Draft 05 · 实心底色 · 同心圆角 · Blender 数值滑条 · Photoshop 渐变标记。颜色仅为主题示例。</footer></main></div>
+<footer class="foot">SUTU · Native UI design review / Draft 06 · 实心底色 · 同心圆角 · Blender 数值滑条 · Photoshop 渐变标记。颜色仅为主题示例。</footer></main></div>
 <script>
 (function(){
 const all=(s,r=document)=>Array.from(r.querySelectorAll(s));
@@ -219,9 +256,41 @@ all('[data-slider]').forEach(row=>{
  n.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key==='Escape'){e.preventDefault();e.stopPropagation();finishEdit(e.key==='Enter')}});
  display(value);
 });
-all('.select').forEach(s=>{const trigger=s.querySelector('.select-trigger');trigger.addEventListener('click',()=>{s.classList.toggle('open');trigger.setAttribute('aria-expanded',String(s.classList.contains('open')))});all('.menu-item',s).forEach(b=>b.addEventListener('click',()=>{all('.menu-item',s).forEach(x=>x.classList.remove('selected'));b.classList.add('selected');trigger.firstElementChild.textContent=b.textContent;close(s)}))});
-function close(s){s.classList.remove('open');s.querySelector('.select-trigger').setAttribute('aria-expanded','false')}
-document.addEventListener('click',e=>all('.select.open').forEach(s=>{if(!s.contains(e.target))close(s)}));document.addEventListener('keydown',e=>{if(e.key==='Escape')all('.select.open').forEach(close)});
+// Every visible dropdown uses exactly the same Select/Menu surface. The
+// hidden HTML select is only a value model for the existing demo handlers.
+function syncNativeSelect(model){
+ const s=model.closest('.select'),trigger=s.querySelector('.select-trigger');
+ trigger.disabled=model.disabled;trigger.firstElementChild.textContent=model.selectedOptions[0]?.textContent||'';
+ all('.menu-item',s).forEach(b=>{const active=b.dataset.value===model.value;b.classList.toggle('selected',active);b.setAttribute('aria-selected',String(active));});
+ if(model.disabled)close(s);
+}
+window.syncSutuSelect=syncNativeSelect;
+all('select').forEach(model=>{
+ const s=document.createElement('div');s.className='select field-select';model.before(s);s.append(model);model.classList.add('select-model');model.tabIndex=-1;model.setAttribute('aria-hidden','true');
+ const trigger=document.createElement('button');trigger.className='btn select-trigger';trigger.type='button';trigger.setAttribute('aria-label',model.getAttribute('aria-label')||'Select');trigger.setAttribute('aria-expanded','false');trigger.setAttribute('aria-haspopup','listbox');trigger.innerHTML='<span></span><span aria-hidden="true">⌄</span>';s.append(trigger);
+ const menu=document.createElement('div');menu.className='select-menu';menu.setAttribute('role','listbox');s.append(menu);
+ for(const option of model.options){const b=document.createElement('button');b.type='button';b.className='menu-item';b.dataset.value=option.value;b.textContent=option.textContent;b.disabled=option.disabled;b.setAttribute('role','option');menu.append(b);}
+ model.addEventListener('change',()=>syncNativeSelect(model));new MutationObserver(()=>syncNativeSelect(model)).observe(model,{attributes:true,attributeFilter:['disabled']});
+ syncNativeSelect(model);
+});
+function close(s,refocus=false){s.classList.remove('open');s.querySelector('.select-menu').classList.remove('keyboard');const trigger=s.querySelector('.select-trigger');trigger.setAttribute('aria-expanded','false');if(refocus&&!trigger.disabled)trigger.focus();}
+function open(s){all('.select.open').filter(x=>x!==s).forEach(x=>close(x));s.classList.add('open');const t=s.querySelector('.select-trigger'),m=s.querySelector('.select-menu');t.setAttribute('aria-expanded','true');m.style.top='calc(100% + 4px)';m.style.bottom='auto';const b=m.getBoundingClientRect(),a=t.getBoundingClientRect();if(b.bottom>innerHeight&&a.top>b.height+4){m.style.top='auto';m.style.bottom='calc(100% + 4px)'}}
+all('.select').forEach(s=>{
+ const trigger=s.querySelector('.select-trigger'),rows=all('.menu-item',s),model=s.querySelector('select');
+ trigger.setAttribute('aria-haspopup','listbox');
+ const menu=s.querySelector('.select-menu');menu.setAttribute('role','listbox');
+ rows.forEach(b=>{b.setAttribute('role','option');b.setAttribute('aria-selected',String(b.classList.contains('selected')));b.addEventListener('click',()=>{
+   if(b.disabled)return;
+   if(model){model.value=b.dataset.value;model.dispatchEvent(new Event('change',{bubbles:true}));syncNativeSelect(model)}
+   else{rows.forEach(x=>{x.classList.toggle('selected',x===b);x.setAttribute('aria-selected',String(x===b))});trigger.firstElementChild.textContent=b.textContent}
+   close(s,true);
+ })});
+ trigger.addEventListener('click',()=>{if(trigger.disabled)return;if(s.classList.contains('open'))close(s);else open(s)});
+ trigger.addEventListener('keydown',e=>{if(['ArrowDown','ArrowUp'].includes(e.key)){e.preventDefault();open(s);menu.classList.add('keyboard');const enabled=rows.filter(b=>!b.disabled);(e.key==='ArrowUp'?enabled.at(-1):enabled[0])?.focus()}});
+ menu.addEventListener('pointermove',()=>menu.classList.remove('keyboard'));menu.addEventListener('keydown',e=>{if(!['ArrowDown','ArrowUp','Home','End','Escape'].includes(e.key))return;e.preventDefault();menu.classList.add('keyboard');if(e.key==='Escape'){close(s,true);return;}
+   const enabled=rows.filter(b=>!b.disabled);if(!enabled.length)return;let i=enabled.indexOf(document.activeElement);i=e.key==='Home'?0:e.key==='End'?enabled.length-1:(i+(e.key==='ArrowDown'?1:-1)+enabled.length)%enabled.length;enabled[i].focus();});
+});
+document.addEventListener('click',e=>all('.select.open').forEach(s=>{if(!s.contains(e.target))close(s)}));document.addEventListener('keydown',e=>{if(e.key==='Escape')all('.select.open').forEach(s=>close(s,true))});
 let h=212,s=.62,v=.68;let square=document.querySelector('.color-square'),hue=document.querySelector('.hue-bar');
 function color(){square.style.setProperty('--h',h);square.querySelector('.picker-target').style.left=s*100+'%';square.querySelector('.picker-target').style.top=(1-v)*100+'%';hue.querySelector('.hue-mark').style.top=(h/360)*100+'%';let k=n=>(n+h/60)%6,f=n=>Math.round((v-v*s*Math.max(0,Math.min(k(n),4-k(n),1)))*255),hex='#'+[f(5),f(3),f(1)].map(c=>c.toString(16).padStart(2,'0')).join('').toUpperCase();document.querySelector('.color-chip').style.background=hex;document.querySelector('.color-value').textContent=hex;}
 function drag(el,fn){function p(e){let b=el.getBoundingClientRect();fn(Math.max(0,Math.min(1,(e.clientX-b.left)/b.width)),Math.max(0,Math.min(1,(e.clientY-b.top)/b.height)))}el.addEventListener('pointerdown',e=>{el.setPointerCapture(e.pointerId);p(e)});el.addEventListener('pointermove',e=>{if(el.hasPointerCapture(e.pointerId))p(e)})}
@@ -762,6 +831,7 @@ window.SutuCurveReference={...core.exports, buildCurveLut:renderer.exports.build
 <script>
 (function(){
 const root=document.getElementById('gradient-editor'),track=root.querySelector('.grad-track'),handles=root.querySelector('.grad-handles'),ramp=root.querySelector('.grad-ramp div'),clamp=(x,a,b)=>Math.min(b,Math.max(a,x));let serial=20;
+const markerSvg='<svg viewBox="0 0 26 34" aria-hidden="true"><path d="M5 1.5 H21 Q24.5 1.5 24.5 5 V21.5 Q24.5 23.3 23 24.5 L15.2 31 Q13 33 10.8 31 L3 24.5 Q1.5 23.3 1.5 21.5 V5 Q1.5 1.5 5 1.5 Z"/></svg>';
 let op=[{id:1,p:0,v:100,m:.5},{id:2,p:.43,v:70,m:.5},{id:3,p:1,v:0,m:.5}],colors=[{id:4,p:0,v:'#ed4b13',m:.5,source:'Custom'},{id:5,p:1,v:'#393939',m:.5,source:'Custom'}],selected={opacity:1,color:4},activeKind='opacity',drag=null,activeMid=null;
 const hexToRgb=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16));
 const rgbToHex=a=>'#'+a.map(v=>Math.round(v).toString(16).padStart(2,'0')).join('');
@@ -773,7 +843,7 @@ function render(){
  for(const k of ['opacity','color']){
   const l=list(k);l.forEach((s,i)=>{
    const title=k==='opacity'?Math.round(s.v)+'% opacity @ '+Math.round(s.p*100)+'%':s.v+' @ '+Math.round(s.p*100)+'%';
-   fragments.push('<button class="grad-marker '+k+(activeKind===k&&activeMid===null&&selected[k]===s.id?' selected':'')+'" data-kind="'+k+'" data-id="'+s.id+'" style="left:'+(s.p*100)+'%;--stop:'+(k==='color'?s.v:gray(s.v))+'" aria-label="'+title+'" title="'+title+'"></button>');
+   fragments.push('<button class="grad-marker '+k+(activeKind===k&&activeMid===null&&selected[k]===s.id?' selected':'')+'" data-kind="'+k+'" data-id="'+s.id+'" style="left:'+(s.p*100)+'%;--stop:'+(k==='color'?s.v:gray(s.v))+'" aria-label="'+title+'" title="'+title+'">'+markerSvg+'</button>');
    if(i>0){const p=l[i-1].p+(s.p-l[i-1].p)*s.m;fragments.push('<button class="grad-mid '+k+(activeMid===k+s.id?' selected':'')+'" data-kind="'+k+'" data-id="'+s.id+'" data-mid="1" style="left:'+(p*100)+'%" title="'+k+' midpoint" aria-label="'+k+' midpoint"></button>')}
   });
  }
@@ -782,6 +852,7 @@ function render(){
  let a=chosen('opacity'),b=chosen('color');root.querySelector('#opacity-value').value=Math.round(a.v);root.querySelector('#opacity-pos').value=Math.round(a.p*100);root.querySelector('#color-pos').value=Math.round(b.p*100);root.querySelector('#color-value').value=b.v;root.querySelector('#color-source').value=b.source;
  for(const [id,k] of [['opacity-value','opacity'],['opacity-pos','opacity'],['color-source','color'],['color-pos','color'],['color-value','color']])root.querySelector('#'+id).disabled=activeKind!==k;
  for(const k of ['opacity','color'])root.querySelector('#delete-'+k).disabled=activeKind!==k||list(k).length<=2;
+ window.syncSutuSelect(root.querySelector('#color-source'));
 }
 function relocate(k,id,p){let l=list(k),s=l.find(x=>x.id===id);if(!s)return;s.p=clamp(p,0,1);l.sort((a,b)=>a.p-b.p)}
 function remove(k,id){const l=list(k),i=l.findIndex(s=>s.id===id);if(i<0||l.length<=2)return false;l.splice(i,1);selected[k]=l[Math.max(0,i-1)].id;activeMid=null;activeKind=k;render();return true;}
@@ -814,6 +885,7 @@ for(const k of ['opacity','color']){
 root.querySelector('#color-value').addEventListener('input',e=>{chosen('color').v=e.target.value;chosen('color').source='Custom';render()});
 root.querySelector('#color-source').addEventListener('change',e=>{let s=chosen('color');s.source=e.target.value;if(s.source==='Foreground')s.v='#222222';if(s.source==='Background')s.v='#f5f5f5';render()});
 document.querySelectorAll('[data-preset]').forEach(b=>b.addEventListener('click',()=>{op=[{id:1,p:0,v:100,m:.5},{id:3,p:1,v:b.dataset.preset==='alpha'?0:100,m:.5}];colors=b.dataset.preset==='warm'?[{id:4,p:0,v:'#42314f',m:.5,source:'Custom'},{id:6,p:.5,v:'#ed946d',m:.5,source:'Custom'},{id:5,p:1,v:'#ffe6b0',m:.5,source:'Custom'}]:[{id:4,p:0,v:'#000000',m:.5,source:'Foreground'},{id:5,p:1,v:'#ffffff',m:.5,source:'Background'}];selected={opacity:1,color:4};activeKind='opacity';activeMid=null;render();}));render();
+document.querySelectorAll('.grad-marker').forEach(b=>{if(!b.closest('#gradient-editor'))b.innerHTML=markerSvg});
 document.querySelectorAll('[data-curve]').forEach(w=>{
  const ref=window.SutuCurveReference;
  const normalized=w.dataset.curve==='pressure',svg=w.querySelector('.curve-graph'),g=w.querySelector('.curve-points'),line=w.querySelector('.curve-line'),xfield=w.querySelector('.curve-x'),yfield=w.querySelector('.curve-y'),del=w.querySelector('.curve-delete');
@@ -882,7 +954,7 @@ const input=menu.querySelector('input'),rows=Array.from(menu.querySelectorAll('.
 function select(row){rows.forEach(r=>r.classList.toggle('selected',r===row))}
 input.addEventListener('input',()=>{const q=input.value.trim().toLowerCase();rows.forEach(row=>{row.hidden=!row.textContent.toLowerCase().includes(q)});select(rows.find(row=>!row.hidden))});
 input.addEventListener('keydown',e=>{if(!['ArrowDown','ArrowUp'].includes(e.key))return;e.preventDefault();const visible=rows.filter(row=>!row.hidden);if(!visible.length)return;const i=visible.findIndex(row=>row.classList.contains('selected'));select(visible[(i+(e.key==='ArrowDown'?1:-1)+visible.length)%visible.length])});
-rows.forEach(row=>row.addEventListener('click',()=>select(row)));
+rows.forEach(row=>{row.addEventListener('click',()=>select(row));row.addEventListener('pointermove',()=>{if(!row.hidden)select(row)})});
 });
 document.querySelectorAll('[data-audit-key]').forEach(button=>{
 let recording=false,original=button.textContent;

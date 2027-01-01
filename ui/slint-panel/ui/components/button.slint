@@ -1,5 +1,5 @@
 import { SutuTheme } from "theme.slint";
-export enum ButtonVariant { normal, primary, danger }
+export enum ButtonVariant { normal, secondary, primary, danger }
 export component SutuButton inherits Rectangle {
     in property <string> label;
     in property <ButtonVariant> variant: ButtonVariant.normal;
@@ -18,6 +18,7 @@ export component SutuButton inherits Rectangle {
     background: !root.enabled ? SutuTheme.field
         : root.variant == ButtonVariant.primary ? (touch.pressed ? SutuTheme.accent-pressed : touch.has-hover ? SutuTheme.accent-hover : SutuTheme.accent)
         : root.variant == ButtonVariant.danger ? (touch.has-hover ? SutuTheme.danger-hover : SutuTheme.danger)
+        : root.variant == ButtonVariant.secondary ? (touch.pressed ? SutuTheme.pressed : touch.has-hover ? SutuTheme.secondary-hover : SutuTheme.secondary-button)
         : touch.pressed ? SutuTheme.pressed : touch.has-hover ? SutuTheme.hover : root.selected ? SutuTheme.selected : SutuTheme.elevated;
     accessible-role: button;
     accessible-label: root.label;

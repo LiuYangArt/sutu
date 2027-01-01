@@ -61,10 +61,11 @@ export component ElementGallery inherits Window {
     public pure function brush-value(t: float) -> int { return brush.value-for(t); }
     public pure function brush-progress(v: int) -> float { return brush.progress-for(v); }
     Text { x:14px; y:10px; color:SutuTheme.text; font-size:18px; text:"Button · shared"; }
-    SutuButton { x:14px; y:37px; width:78px; height:30px; label:"Normal"; activated => { root.buttons += 1; } }
-    SutuButton { x:98px; y:37px; width:78px; height:30px; label:"Primary"; variant:ButtonVariant.primary; activated => { root.buttons += 1; } }
-    SutuButton { x:182px; y:37px; width:78px; height:30px; label:"Delete"; variant:ButtonVariant.danger; activated => { root.buttons += 1; } }
-    SutuButton { x:266px; y:37px; width:78px; height:30px; label:"Disabled"; enabled:false; activated => { root.buttons += 1; } }
+    SutuButton { x:14px; y:37px; width:62px; height:30px; label:"Normal"; activated => { root.buttons += 1; } }
+    SutuButton { x:81px; y:37px; width:62px; height:30px; label:"Primary"; variant:ButtonVariant.primary; activated => { root.buttons += 1; } }
+    SutuButton { x:148px; y:37px; width:62px; height:30px; label:"Delete"; variant:ButtonVariant.danger; activated => { root.buttons += 1; } }
+    SutuButton { x:215px; y:37px; width:62px; height:30px; label:"Cancel"; variant:ButtonVariant.secondary; activated => { root.buttons += 1; } }
+    SutuButton { x:282px; y:37px; width:62px; height:30px; label:"Disabled"; enabled:false; activated => { root.buttons += 1; } }
     Text { x:14px; y:80px; color:SutuTheme.secondary; text:"Brush size · 1–5000px · 100px at midpoint"; }
     brush := SliderField {
         x:14px; y:105px; width:330px; height:30px;

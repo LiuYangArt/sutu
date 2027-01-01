@@ -119,3 +119,11 @@
 
 - SutuTheme 改为可调整的中性色/强调色 token，外壳16px、inset6px、control radius10px，图层面板外壳使用同一半径；SutuButton 普通/选中/primary/danger 实心底，只有键盘焦点描边。SliderField 共用圆角填充、居中值及单位，点击进入 TextInput（无 spinner、自动全选），相对位移超过4px阈值才 preview，Up仅commit一次；外部 value/config revision/document/lease/identity 和禁用变化取消旧 session，Escape及捕获/focus退出取消拖拽，文本 Enter/失焦提交。当前真实 panel brush size上限512，展厅/HTML示例为原尺寸 1–5000、中点100、exponent2.5；同一 piecewise mapping，HUD初始 fill 锚定示例。
 - 实际 offscreen Slint gallery 验证 press 不跳值、drag outside clamp/Up一次、Escape/disabled、单击文本与外部值取消、键盘步进、Dev gate；实际7条 LayerPanel命令+held身份门禁，opacity 相对拖拽至50%，brush单击编辑100；隐藏独立 peer+实际GPU/SQLite layer rev4 与普通 rev2通过、两次面板进程替换画布/undo-redo 540800 RGBA bytes不丢。native-window build/test与default/native strict Clippy、build audit通过，证据 artifacts/v2/native-slint/slint-draft05-proof-20270101-1938。没有新依赖，Slint继续独立无engine依赖，master未动。Gradient/Select仍为HTML交互参考，真实Slint迁移时实现该规范，暂不改旧产品或绘画热路径。
+
+## Draft 06 · 19:43–19:44 用户连续细化
+
+- **所有菜单同一组 token**：Select trigger / popup / App Menu / Context Menu / submenu / Command Palette 外圆角与 Normal 框一致（本稿10 logical px），内边距4px，菜单项圆角6px；不继承16px大面板圆角。Mouse hover 和键盘当前导航项统一中性灰，只有一个当前指向高亮，不把已选值、可执行命令/Dev入口当持久激活；真正已激活的工具/图层/按钮仍用主题激活色。Safe Triangle、左右翻向和间隙行为继续沿前述规则。
+- HTML 所有4个原生 select（Free Transform mode、Gradient source、Curves channel、Canvas Size extension fill）用同一个可见 Select/Popup，原 select 仅隐式值模型，原工具 change handler、禁用与值同步保留；不会再出现系统蓝色 option。加入同样样式的画布右键菜单示意，Command Palette键盘/鼠标当前项统一灰色。实际 Slint theme 补 menu-radius/inset/item/hover token，等待真实菜单控件接入。
+- Gradient marker 改真实圆角 SVG 路径，尖顶、肩部与底角小圆弧，保留尖端方向、必要明暗轮廓；中点圆形位置离 ramp 约11 logical px，不贴条边。与 Draft05 同一 marker stable ID/点击添加/拖出整个编辑区删除/至少两个 stop，原曲线与梯度计算不变。
+- Dialog Cancel 不再 ghost，secondary 用与背景明确区分的中性实心灰（当前示例 #3d3d3d / 容器 #242424）；primary/danger 仍分级。真实 Slint新增 ButtonVariant.secondary 并加入共享展厅验证，主题色值仍为可调变量。
+- Draft06 实际隐藏 Edge 验证12条滑条与先前行为、四个统一Select（系统原生控件不可见）、菜单trigger/popup/行R10/10/6、右键与命令面板灰hover、圆角marker与≥8px中点间隙、取消底色、原曲线hash、400px无横溢。证据 artifacts/v2/native-slint/ui-catalog/draft06/。实际 Slint secondary & theme native-window build/strict Clippy/gallery probe通过，尚未实现真正原生菜单/渐变工具。
