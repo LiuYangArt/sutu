@@ -115,6 +115,7 @@ pub fn run_gpu_round_probe() -> Result<(), Box<dyn std::error::Error>> {
     crate::round_owner_proof::verify_round_owner(&gpu)?;
     crate::round_recovery_proof::verify(&gpu, &pipeline)?;
     crate::round_smoothing_proof::verify(&gpu, &pipeline)?;
+    crate::texture_proof::verify(&gpu, &pipeline)?;
     Ok(())
 }
 

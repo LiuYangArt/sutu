@@ -9,7 +9,7 @@ use crate::{
 use sutu_native_engine::{
     brush::{
         BrushPhase, BrushRecipe, BrushSample, PaintStroke, PressureLut, RoundBrushSettings,
-        RoundStroke,
+        RoundStroke, StaticTip,
     },
     CanvasSize, Complete, Engine, LayerId, Limits, PreviewKey, SaveResult, Source,
 };
@@ -31,7 +31,16 @@ fn samples(points: &[(BrushPhase, f64, f64, f64)]) -> Vec<BrushSample> {
 }
 
 pub(crate) fn verify_round_owner(gpu: &Executor) -> Result<()> {
+    verify_owner(gpu, None)
+}
+
+pub(crate) fn verify_owner(gpu: &Executor, tip: Option<StaticTip>) -> Result<()> {
     use BrushPhase::*;
+    let label = if tip.is_some() {
+        "Static tip + Round"
+    } else {
+        "Round"
+    };
     let size = CanvasSize::new(520, 260)?;
     let mut engine = Engine::<GpuTile>::new_with_tiles(117, size, Limits::default());
     let layer = engine.add_raster_layer("Round paint".into())?;
@@ -45,7 +54,8 @@ pub(crate) fn verify_round_owner(gpu: &Executor) -> Result<()> {
             ..RoundBrushSettings::default()
         },
         PressureLut::linear(),
-    )?;
+    )?
+    .with_static_tip(tip);
     let rb = BrushRecipe::round_v1(
         RoundBrushSettings {
             size_px: 13.,
@@ -196,6 +206,6 @@ pub(crate) fn verify_round_owner(gpu: &Executor) -> Result<()> {
     if cold_layer_rgba8(gpu, &engine.snapshot())? != final_bytes {
         return Err("round redo wrong pixels".into());
     }
-    println!("PASS Round Engine owner pending A + held B exact before/after/final bytes={} partial right/bottom tiles clipped; pinned Save A unchanged; base layer untouched; zero coverage preserves redo; undo/redo exact",before.len());
+    println!("PASS {label} Engine owner pending A + held B exact before/after/final bytes={} partial right/bottom tiles clipped; pinned Save A unchanged; base layer untouched; zero coverage preserves redo; undo/redo exact",before.len());
     Ok(())
 }

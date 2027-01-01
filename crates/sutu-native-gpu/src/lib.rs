@@ -75,3 +75,9 @@ mod round_owner_proof;
 mod round_recovery_proof;
 #[cfg(all(windows, feature = "runtime"))]
 mod round_smoothing_proof;
+
+#[cfg(all(windows, feature = "runtime"))]
+mod tip_resource;
+
+#[cfg(all(windows, feature = "runtime"))]
+mod texture_proof;

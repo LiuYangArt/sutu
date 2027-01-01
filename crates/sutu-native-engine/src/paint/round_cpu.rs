@@ -2,7 +2,7 @@
 //! Uses the identical ordered dab plan and pixel-center mask. The CPU root
 //! stores straight RGBA8; the GPU target is premultiplied F16.
 use crate::{
-    brush::{plan_round_tiles, round_pixel, RoundStroke, ROUND_BINS_PER_AXIS, ROUND_BIN_EDGE},
+    brush::{plan_brush_tiles, round_pixel, RoundStroke, ROUND_BINS_PER_AXIS, ROUND_BIN_EDGE},
     tile::{offset, TILE_BYTES},
     Candidate, EngineError, Job, TILE_EDGE,
 };
@@ -12,7 +12,7 @@ pub(super) fn rasterize_round(job: &Job, stroke: &RoundStroke) -> Result<Candida
     let limits = job.limits();
     let size = job.snapshot().size();
     let dabs = stroke.dabs(limits)?;
-    let plan = plan_round_tiles(&dabs, size, limits)?;
+    let plan = plan_brush_tiles(&dabs, size, limits, stroke.recipe().static_tip())?;
     let mut changed = BTreeMap::new();
     for (coord, bins) in plan.tiles {
         let mut pixels = job

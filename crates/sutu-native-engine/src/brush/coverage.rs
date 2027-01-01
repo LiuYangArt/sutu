@@ -74,7 +74,9 @@ pub fn round_pixel(
     for dab in dabs {
         scratch = alpha_darken(
             scratch,
-            dab_mask(pixel, dab),
+            recipe
+                .static_tip()
+                .map_or_else(|| dab_mask(pixel, dab), |tip| tip.mask(pixel, dab)),
             dab.attributes.flow as f32,
             dab.attributes.ceiling as f32,
         );

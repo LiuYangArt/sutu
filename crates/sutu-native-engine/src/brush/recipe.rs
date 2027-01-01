@@ -1,5 +1,5 @@
 //! Versioned Class A round-brush parameter contract. It deliberately
-//! excludes textures, jitter, smoothing and feedback until their own parity
+//! excludes jitter and feedback until their own parity
 //! tests exist. All renderer values originate in this immutable recipe.
 use crate::EngineError;
 use std::sync::Arc;
@@ -93,6 +93,7 @@ pub struct BrushRecipe {
     pressure: PressureLut,
     dab_recovery: DabRecoveryMode,
     basic_smoothing_scale: Option<f64>,
+    static_tip: Option<super::StaticTip>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -130,6 +131,7 @@ impl BrushRecipe {
             pressure,
             dab_recovery: DabRecoveryMode::DirectReference,
             basic_smoothing_scale: None,
+            static_tip: None,
         })
     }
     pub fn with_dab_recovery(mut self, mode: DabRecoveryMode) -> Self {
@@ -143,6 +145,7 @@ impl BrushRecipe {
         Self::round_v1(settings, self.pressure.clone())?
             .with_dab_recovery(self.dab_recovery)
             .with_basic_smoothing(self.basic_smoothing_scale)
+            .map(|v| v.with_static_tip(self.static_tip.clone()))
     }
     pub fn with_basic_smoothing(mut self, scale: Option<f64>) -> Result<Self, EngineError> {
         if let Some(s) = scale {
@@ -150,6 +153,13 @@ impl BrushRecipe {
         }
         self.basic_smoothing_scale = scale;
         Ok(self)
+    }
+    pub fn with_static_tip(mut self, tip: Option<super::StaticTip>) -> Self {
+        self.static_tip = tip;
+        self
+    }
+    pub fn static_tip(&self) -> Option<&super::StaticTip> {
+        self.static_tip.as_ref()
     }
     pub fn basic_smoothing_scale(&self) -> Option<f64> {
         self.basic_smoothing_scale
@@ -175,15 +185,16 @@ impl BrushRecipe {
     }
     /// Matches computeControlledSize/computeTipDimensions for a round tip.
     pub fn spacing_at(&self, mapped_pressure: f64) -> f64 {
-        (self
-            .controlled_size(if mapped_pressure.is_finite() {
-                mapped_pressure.clamp(0., 1.)
-            } else {
-                0.
-            })
-            .max(1.)
-            * self.settings.spacing)
-            .max(0.5)
+        let size = self.controlled_size(if mapped_pressure.is_finite() {
+            mapped_pressure.clamp(0., 1.)
+        } else {
+            0.
+        });
+        let base = self
+            .static_tip
+            .as_ref()
+            .map_or(size.max(1.), |tip| tip.spacing_base(size));
+        (base * self.settings.spacing).max(0.5)
     }
     /// A mapped, interpolated pressure value (not a second LUT application).
     /// Subpixel size turns into a 1 px dab with squared coverage, as in

@@ -1,25 +1,48 @@
 //! Lazily compiled Class A round brush, separate from the reference stamp
 //! pipeline but using the same allocator/device and immutable tile handles.
 use crate::executor::{await_native, Executor, Tile, EDGE};
+use crate::tip_resource::{TipBatch, TipResource};
+use std::cell::{OnceCell, RefCell};
 use sutu_native_engine::brush::{BrushRecipe, RoundDab, RoundTileBins, ROUND_BIN_COUNT};
 use wgpu::util::DeviceExt;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-pub(crate) struct RoundPipeline(wgpu::ComputePipeline);
+pub(crate) struct RoundPipeline {
+    round: wgpu::ComputePipeline,
+    texture: OnceCell<wgpu::ComputePipeline>,
+    tip_cache: RefCell<Option<TipResource>>,
+}
 pub(crate) struct RoundBatch {
     dabs: wgpu::Buffer,
     count: usize,
     color_opacity: [f32; 4],
+    tip: Option<TipBatch>,
 }
 
 impl RoundPipeline {
     pub(crate) fn new(gpu: &Executor) -> Result<Self> {
+        Ok(Self {
+            round: Self::compile(gpu, include_str!("round_mask.wgsl"))?,
+            texture: OnceCell::new(),
+            tip_cache: RefCell::new(None),
+        })
+    }
+    pub(crate) fn with_mask_for_validation(gpu: &Executor, mask: &str) -> Result<Self> {
+        let pipeline = Self::new(gpu)?;
+        pipeline
+            .texture
+            .set(Self::compile(gpu, mask)?)
+            .map_err(|_| "validation texture pipeline already installed")?;
+        Ok(pipeline)
+    }
+    fn compile(gpu: &Executor, mask: &str) -> Result<wgpu::ComputePipeline> {
+        let source = format!("{}\n{}", include_str!("round.wgsl"), mask);
         let scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let shader = gpu
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("Sutu ordered round bins"),
-                source: wgpu::ShaderSource::Wgsl(include_str!("round.wgsl").into()),
+                source: wgpu::ShaderSource::Wgsl(source.into()),
             });
         let pipeline = gpu
             .device
@@ -34,7 +57,7 @@ impl RoundPipeline {
         if let Some(error) = await_native(scope.pop()) {
             return Err(error.into());
         }
-        Ok(Self(pipeline))
+        Ok(pipeline)
     }
     /// Upload the immutable ordered dab list once for all changed tiles.
     pub(crate) fn prepare(
@@ -46,7 +69,14 @@ impl RoundPipeline {
         if dabs.is_empty() || dabs.len() > 65536 || gpu.is_lost() {
             return Err("invalid round dab batch".into());
         }
-        let mut dab_bytes = Vec::with_capacity(dabs.len() * 32);
+        let mut dab_bytes = Vec::with_capacity(
+            dabs.len()
+                * if recipe.static_tip().is_some() {
+                    48
+                } else {
+                    32
+                },
+        );
         for dab in dabs {
             let a = dab.attributes;
             if !dab
@@ -62,6 +92,9 @@ impl RoundPipeline {
             {
                 return Err("invalid round dab".into());
             }
+            let dims = recipe
+                .static_tip()
+                .map_or([0.; 2], |tip| tip.half_dims(a.radius * 2.));
             for v in [
                 dab.position[0] as f32,
                 dab.position[1] as f32,
@@ -69,10 +102,20 @@ impl RoundPipeline {
                 a.hardness as f32,
                 a.flow as f32,
                 a.ceiling as f32,
-                0.,
-                0.,
+                dims[0] as f32,
+                dims[1] as f32,
             ] {
                 dab_bytes.extend_from_slice(&v.to_le_bytes());
+            }
+            if recipe.static_tip().is_some() {
+                for v in [
+                    (1. / dims[0]) as f32,
+                    (1. / dims[1]) as f32,
+                    dims[0].hypot(dims[1]) as f32,
+                    0.,
+                ] {
+                    dab_bytes.extend_from_slice(&v.to_le_bytes());
+                }
             }
         }
         let buffer = gpu
@@ -83,10 +126,25 @@ impl RoundPipeline {
                 usage: wgpu::BufferUsages::STORAGE,
             });
         let [r, g, b] = recipe.settings().color.map(|v| f32::from(v) / 255.);
+        let tip = if let Some(tip) = recipe.static_tip() {
+            if self.texture.get().is_none() {
+                self.texture
+                    .set(Self::compile(gpu, include_str!("texture_mask.wgsl"))?)
+                    .map_err(|_| "texture pipeline already installed")?;
+            }
+            let mut cache = self.tip_cache.borrow_mut();
+            if !cache.as_ref().is_some_and(|r| r.matches(tip.texture())) {
+                *cache = Some(TipResource::upload(gpu, tip.texture())?);
+            }
+            Some(cache.as_ref().unwrap().batch(gpu, tip))
+        } else {
+            None
+        };
         Ok(RoundBatch {
             dabs: buffer,
             count: dabs.len(),
             color_opacity: [r, g, b, recipe.settings().opacity as f32],
+            tip,
         })
     }
     /// Called only on GPU worker / independent proof. No mapping on this path.
@@ -165,40 +223,49 @@ impl RoundPipeline {
         let src = base.view();
         let dst = candidate.view();
         let scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let pipeline = if batch.tip.is_some() {
+            self.texture.get().ok_or("texture pipeline not installed")?
+        } else {
+            &self.round
+        };
+        let mut entries = vec![
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&src),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(&dst),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: batch.dabs.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: rb.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: ib.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 5,
+                resource: uniform.as_entire_binding(),
+            },
+        ];
+        if let Some(tip) = &batch.tip {
+            entries.extend(tip.entries());
+        }
         let group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("round tile bind group"),
-            layout: &self.0.get_bind_group_layout(0),
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&src),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&dst),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: batch.dabs.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: rb.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 4,
-                    resource: ib.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 5,
-                    resource: uniform.as_entire_binding(),
-                },
-            ],
+            layout: &pipeline.get_bind_group_layout(0),
+            entries: &entries,
         });
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         {
             let mut pass = encoder.begin_compute_pass(&Default::default());
-            pass.set_pipeline(&self.0);
+            pass.set_pipeline(pipeline);
             pass.set_bind_group(0, &group, &[]);
             pass.dispatch_workgroups(EDGE / 8, EDGE / 8, 1);
         }

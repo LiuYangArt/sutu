@@ -2,7 +2,7 @@ use crate::executor::{Executor, Stamp, Tile, EDGE, MAX_STAMPS_PER_TILE, TILE_BYT
 use half::f16;
 use std::{collections::BTreeMap, fmt, sync::Arc};
 use sutu_native_engine::{
-    brush::{plan_round_tiles, PaintStroke},
+    brush::{plan_brush_tiles, PaintStroke},
     for_each_stroke_stamp, rasterize_cpu, Candidate, CanvasSize, Complete, Engine, EngineError,
     Job, Limits, Point, SaveResult, Snapshot, Source, Stroke, TileCoord, TileData,
 };
@@ -155,7 +155,8 @@ pub(crate) fn paint_tiles_over(
         }
         PaintStroke::Round(stroke) => {
             let dabs = stroke.dabs(limits)?;
-            let plan = plan_round_tiles(&dabs, snapshot.size(), limits)?;
+            let plan =
+                plan_brush_tiles(&dabs, snapshot.size(), limits, stroke.recipe().static_tip())?;
             check_tile_budget(gpu, snapshot, prior, &plan.tiles, limits)?;
             if plan.tiles.is_empty() {
                 return Ok(BTreeMap::new());

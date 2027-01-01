@@ -58,6 +58,15 @@ pub fn plan_round_tiles(
     size: CanvasSize,
     limits: Limits,
 ) -> Result<RoundTilePlan, EngineError> {
+    plan_brush_tiles(dabs, size, limits, None)
+}
+
+pub fn plan_brush_tiles(
+    dabs: &[RoundDab],
+    size: CanvasSize,
+    limits: Limits,
+    tip: Option<&super::StaticTip>,
+) -> Result<RoundTilePlan, EngineError> {
     let mut work = 0u64;
     let mut tiles = BTreeMap::new();
     for (i, dab) in dabs.iter().enumerate() {
@@ -88,7 +97,10 @@ pub fn plan_round_tiles(
         }
         let x = dab.position[0] as f32;
         let y = dab.position[1] as f32;
-        let extent = effective_radius(a.radius as f32, a.hardness as f32);
+        let extent = tip.map_or_else(
+            || effective_radius(a.radius as f32, a.hardness as f32),
+            |tip| tip.extent(a.radius * 2.),
+        );
         // One conservative pixel halo protects f32 rounding at bin boundaries.
         let lo_x = (x - extent - 1.).floor().max(0.) as u32;
         let hi_x = (x + extent + 1.).ceil().min(size.width() as f32 - 1.) as i64;
