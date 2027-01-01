@@ -5,7 +5,9 @@ use super::{
     Application, CloseState, Context, GpuWorker, LiveCanvas, PanelLaunch, RecoveryBudget, Result,
     HWND,
 };
-use crate::windows_capture::{NativeInputBackend, PointerAdapter};
+use crate::windows_capture::{
+    NativeBrushMode, NativeInputBackend, NativePaintMode, PointerAdapter,
+};
 use sutu_input::types::{InputPhaseV3, InputSourceV3};
 use windows::Win32::UI::WindowsAndMessaging::*;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -435,6 +437,9 @@ impl HiddenProbe {
             }
             println!("PASS native streamed layer panel: layer addition+opacity via actual Slint commands, then 2 GPU strokes on selected layer; base untouched, durable rev4");
         }
+        if owner.mode.brush == NativeBrushMode::Round {
+            println!("PASS actual native Round V1 application used the selected brush path; immutable GPU owner and recovery final revision {final_revision}; synthetic input");
+        }
         if self.retired_wintab.is_some() {
             println!("PASS WinTab-mode HWND: V3 stream wake, held prefix canceled, stale tail/outside contact ignored, two fresh GPU strokes; no actual tablet context");
         }
@@ -528,14 +533,49 @@ pub(super) fn run_hidden(launch: Option<PanelLaunch>, copy_enabled: bool) -> Res
     run_hidden_inner(launch, copy_enabled, false, false, false, false)
 }
 pub(super) fn run_hidden_wintab() -> Result<()> {
-    run_hidden_with_input(
+    run_hidden_with_mode(
         None,
         false,
         false,
         false,
         false,
         false,
-        NativeInputBackend::WinTab,
+        NativePaintMode {
+            input: NativeInputBackend::WinTab,
+            brush: NativeBrushMode::Reference,
+        },
+    )
+}
+pub(super) fn run_hidden_round(
+    input: NativeInputBackend,
+    launch: Option<PanelLaunch>,
+) -> Result<()> {
+    run_hidden_with_mode(
+        launch,
+        false,
+        false,
+        false,
+        false,
+        false,
+        NativePaintMode {
+            input,
+            brush: NativeBrushMode::Round,
+        },
+    )
+}
+#[cfg(feature = "gpu-psd-copy")]
+pub(super) fn run_hidden_round_psd8(layered: bool) -> Result<()> {
+    run_hidden_with_mode(
+        None,
+        false,
+        layered,
+        true,
+        false,
+        layered,
+        NativePaintMode {
+            input: NativeInputBackend::Pointer,
+            brush: NativeBrushMode::Round,
+        },
     )
 }
 fn run_hidden_inner(
@@ -546,24 +586,24 @@ fn run_hidden_inner(
     save_collision: bool,
     layered: bool,
 ) -> Result<()> {
-    run_hidden_with_input(
+    run_hidden_with_mode(
         launch,
         copy_enabled,
         open_enabled,
         save_enabled,
         save_collision,
         layered,
-        NativeInputBackend::Pointer,
+        NativePaintMode::default(),
     )
 }
-fn run_hidden_with_input(
+fn run_hidden_with_mode(
     launch: Option<PanelLaunch>,
     copy_enabled: bool,
     open_enabled: bool,
     save_enabled: bool,
     save_collision: bool,
     layered: bool,
-    backend: NativeInputBackend,
+    mode: NativePaintMode,
 ) -> Result<()> {
     use std::time::{SystemTime, UNIX_EPOCH};
     let n = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
@@ -626,7 +666,7 @@ fn run_hidden_with_input(
         export,
         source.as_ref().map(|pair| pair.0.clone()),
         save_target,
-        backend,
+        mode,
     )
     .and_then(|()| {
         if let Some((source, original)) = source {
@@ -661,6 +701,17 @@ fn run_hidden_with_input(
         if image.head.profile!=expected_profile {return Err("durable declared document profile differs".into());}
         if layer_probe && (image.manifest.layers.len()!=2 || image.tiles.keys().any(|key|key.layer!=image.manifest.active)) {
             return Err("streamed layer recovery lost selected layer or modified base".into());
+        }
+        if mode.brush == NativeBrushMode::Round && !open_enabled {
+            let mut ink = false;
+            for data in image.tiles.values(){
+                for pixel in data.as_chunks::<8>().0 {
+                    if pixel[..6].iter().any(|&v|v!=0){return Err("round actual owner did not preserve frozen default black RGB".into());}
+                    ink |= pixel[6]!=0 || pixel[7]!=0;
+                }
+            }
+            if !ink{return Err("round owner stored no actual ink".into());}
+            println!("PASS round recovery ink contains default black premultiplied F16 pixels and nonzero coverage");
         }
         println!(
             "PASS reopened recovery after GPU/SQLite worker shutdown: rev{final_revision}, tiles={}, raw_bytes={}",

@@ -439,12 +439,12 @@ pub fn run_stream_probe(layer_probe: bool) -> Result<()> {
             stage = 2;
         } else if ready
             && stage == base_stage
-            && panel.get_brush_size() == 16
+            && matches!(panel.get_brush_size(), 16 | 20)
             && (!layer_probe || (45..=55).contains(&panel.get_active_layer_opacity()))
         {
             super::tap(panel.window(), 225., 57.);
             stage = base_stage + 1;
-        } else if ready && stage == base_stage + 1 && panel.get_brush_size() == 24 {
+        } else if ready && stage == base_stage + 1 && matches!(panel.get_brush_size(), 24 | 28) {
             super::enter_value(panel.window(), 111., 185., "100");
             stage = base_stage + 2;
         } else if ready && stage == base_stage + 2 && panel.get_brush_size() == 100 {

@@ -1,10 +1,32 @@
 use sutu_input::types::{InputPhaseV3 as Phase, InputSourceV3 as Backend, NativeTabletEventV3};
-use sutu_native_engine::{CanvasSize, Point, Stroke};
+use sutu_native_engine::{
+    brush::{BrushPhase, BrushRecipe, BrushSample, PaintStroke, RoundStroke},
+    CanvasSize, EngineError, Point, Stroke,
+};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Brush {
-    pub diameter: u16,
-    pub color: [u8; 4],
+#[derive(Clone, Debug, PartialEq)]
+pub enum Brush {
+    Reference { diameter: u16, color: [u8; 4] },
+    Round(BrushRecipe),
+}
+impl Brush {
+    pub fn diameter(&self) -> u16 {
+        match self {
+            Self::Reference { diameter, .. } => *diameter,
+            Self::Round(recipe) => recipe.settings().size_px.round() as u16,
+        }
+    }
+    pub fn set_diameter(&mut self, diameter: u16) -> Result<(), EngineError> {
+        match self {
+            Self::Reference { diameter: old, .. } => *old = diameter,
+            Self::Round(recipe) => {
+                let mut settings = recipe.settings();
+                settings.size_px = f64::from(diameter);
+                *recipe = BrushRecipe::round_v1(settings, recipe.pressure_lut().clone())?;
+            }
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -43,6 +65,42 @@ impl Viewport {
             pressure: (event.pressure_0_1 * u16::MAX as f32).round() as u16,
         })
     }
+    fn brush_sample(
+        self,
+        event: &NativeTabletEventV3,
+        size: CanvasSize,
+    ) -> Result<BrushSample, IngressError> {
+        if !self.physical_per_document_pixel.is_finite() || self.physical_per_document_pixel <= 0. {
+            return Err(IngressError::InvalidSample);
+        }
+        let x = (f64::from(event.x_px) - f64::from(self.physical_origin_x))
+            / f64::from(self.physical_per_document_pixel);
+        let y = (f64::from(event.y_px) - f64::from(self.physical_origin_y))
+            / f64::from(self.physical_per_document_pixel);
+        if !x.is_finite()
+            || !y.is_finite()
+            || !(0. ..f64::from(size.width())).contains(&x)
+            || !(0. ..f64::from(size.height())).contains(&y)
+        {
+            return Err(IngressError::OutsideReferenceCanvas);
+        }
+        let phase = match event.phase {
+            Phase::Down => BrushPhase::Down,
+            Phase::Move => BrushPhase::Move,
+            Phase::Up => BrushPhase::Up,
+            Phase::Hover => return Err(IngressError::UnexpectedPhase),
+        };
+        let sample = BrushSample {
+            position: [x, y],
+            pressure: f64::from(event.pressure_0_1),
+            tilt_deg: [f64::from(event.tilt_x_deg), f64::from(event.tilt_y_deg)],
+            rotation_deg: f64::from(event.rotation_deg),
+            time_us: event.host_time_us,
+            phase,
+        };
+        sample.validate().map_err(|_| IngressError::InvalidSample)?;
+        Ok(sample)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -59,7 +117,7 @@ pub enum IngressError {
 /// Raw attributes remain available for the future curve/tilt executor.
 #[derive(Clone, Debug)]
 pub struct CapturedStroke {
-    pub stroke: Stroke,
+    pub stroke: PaintStroke,
     pub events: Vec<NativeTabletEventV3>,
 }
 
@@ -78,6 +136,48 @@ struct Active {
     brush: Brush,
     events: Vec<NativeTabletEventV3>,
     points: Vec<Point>,
+    round_samples: Vec<BrushSample>,
+}
+
+impl Active {
+    fn push(&mut self, event: NativeTabletEventV3, size: CanvasSize) -> Result<(), IngressError> {
+        match self.brush {
+            Brush::Reference { .. } => self.points.push(self.viewport.point(&event, size)?),
+            Brush::Round(_) => self
+                .round_samples
+                .push(self.viewport.brush_sample(&event, size)?),
+        }
+        self.events.push(event);
+        Ok(())
+    }
+    fn prefix(&self) -> PaintStroke {
+        match &self.brush {
+            Brush::Reference { diameter, color } => Stroke {
+                points: self.points.clone(),
+                diameter: *diameter,
+                color: *color,
+            }
+            .into(),
+            Brush::Round(recipe) => {
+                RoundStroke::new(recipe.clone(), self.round_samples.clone()).into()
+            }
+        }
+    }
+    fn finish(self) -> CapturedStroke {
+        let stroke = match self.brush {
+            Brush::Reference { diameter, color } => Stroke {
+                points: self.points,
+                diameter,
+                color,
+            }
+            .into(),
+            Brush::Round(recipe) => RoundStroke::new(recipe, self.round_samples).into(),
+        };
+        CapturedStroke {
+            stroke,
+            events: self.events,
+        }
+    }
 }
 
 pub struct Ingress {
@@ -123,13 +223,8 @@ impl Ingress {
             active.events.last()?.seq,
         ))
     }
-    pub(crate) fn prefix(&self) -> Option<Stroke> {
-        let active = self.active.as_ref()?;
-        Some(Stroke {
-            points: active.points.clone(),
-            diameter: active.brush.diameter,
-            color: active.brush.color,
-        })
+    pub(crate) fn prefix(&self) -> Option<PaintStroke> {
+        self.active.as_ref().map(Active::prefix)
     }
 
     /// Explicitly retire the old stream on focus, capture, DPI or queue fault.
@@ -157,7 +252,7 @@ impl Ingress {
         event: NativeTabletEventV3,
         viewport: Viewport,
         size: CanvasSize,
-        brush: Brush,
+        brush: &Brush,
         editable: bool,
     ) -> Result<Route, IngressError> {
         // Consume blocked contacts without fabricating a Down after the user
@@ -202,16 +297,18 @@ impl Ingress {
                 if self.max_points == 0 {
                     return Err(IngressError::PointBudget);
                 }
-                let p = viewport.point(&event, size)?;
-                self.active = Some(Active {
+                let mut active = Active {
                     device: event.device_id.clone(),
                     pointer: event.pointer_id,
                     stroke: event.stroke_id,
                     viewport,
-                    brush,
-                    events: vec![event],
-                    points: vec![p],
-                });
+                    brush: brush.clone(),
+                    events: Vec::new(),
+                    points: Vec::new(),
+                    round_samples: Vec::new(),
+                };
+                active.push(event, size)?;
+                self.active = Some(active);
                 Ok(Route::Buffered)
             }
             Phase::Move | Phase::Up if self.active.is_some() => {
@@ -220,19 +317,10 @@ impl Ingress {
                     return Err(IngressError::PointBudget);
                 }
                 let last = event.phase == Phase::Up;
-                let p = viewport.point(&event, size)?;
-                active.events.push(event);
-                active.points.push(p);
+                active.push(event, size)?;
                 if last {
                     let active = self.active.take().ok_or(IngressError::UnexpectedPhase)?;
-                    Ok(Route::Finished(CapturedStroke {
-                        stroke: Stroke {
-                            points: active.points,
-                            diameter: active.brush.diameter,
-                            color: active.brush.color,
-                        },
-                        events: active.events,
-                    }))
+                    Ok(Route::Finished(active.finish()))
                 } else {
                     Ok(Route::Buffered)
                 }
@@ -247,7 +335,7 @@ impl Ingress {
         event: NativeTabletEventV3,
         viewport: Viewport,
         size: CanvasSize,
-        brush: Brush,
+        brush: &Brush,
         editable: bool,
     ) -> Result<Route, IngressError> {
         if generation != self.generation || event.source != self.backend {

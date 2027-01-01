@@ -1,3 +1,4 @@
+use crate::brush::PaintStroke;
 use crate::layer::{LayerRoot, RasterLayer, MAX_LAYERS, MAX_LAYER_NAME_BYTES};
 use crate::tile::{CpuTile, TileCoord, TileData};
 use crate::{
@@ -27,7 +28,7 @@ impl Ticket {
 pub struct Job<T: TileData = CpuTile> {
     ticket: Ticket,
     snapshot: Snapshot<T>,
-    stroke: Arc<Stroke>,
+    stroke: Arc<PaintStroke>,
     limits: Limits,
 }
 
@@ -38,7 +39,7 @@ impl<T: TileData> Job<T> {
     pub fn snapshot(&self) -> &Snapshot<T> {
         &self.snapshot
     }
-    pub fn stroke(&self) -> &Stroke {
+    pub fn stroke(&self) -> &PaintStroke {
         &self.stroke
     }
     pub fn candidate(&self, changed: BTreeMap<TileCoord, T>) -> Candidate<T> {
@@ -81,7 +82,7 @@ struct Request {
     expected: u64,
     source: Source,
     layer: LayerId,
-    stroke: Arc<Stroke>,
+    stroke: Arc<PaintStroke>,
     state: RequestState,
 }
 
@@ -299,6 +300,13 @@ impl<T: TileData> Engine<T> {
         key: crate::PreviewKey,
         active: Option<Stroke>,
     ) -> Result<crate::PreviewWork<T>, EngineError> {
+        self.preview_paint(key, active.map(Into::into))
+    }
+    pub fn preview_paint(
+        &self,
+        key: crate::PreviewKey,
+        active: Option<PaintStroke>,
+    ) -> Result<crate::PreviewWork<T>, EngineError> {
         self.ensure_live()?;
         if key.document != self.current.document()
             || key.revision != self.current.revision()
@@ -323,7 +331,7 @@ impl<T: TileData> Engine<T> {
             if !self.current.target_editable() {
                 return Err(EngineError::LayerNotEditable);
             }
-            stroke.validate(self.current.size(), self.limits)?;
+            stroke.validate(self.current.size(), self.limits, false)?;
             strokes.push(Arc::new(stroke));
         }
         if strokes.is_empty() {
@@ -331,7 +339,7 @@ impl<T: TileData> Engine<T> {
         }
         // Do not make one preview arbitrarily expensive when edits back up.
         if strokes.len() > 4
-            || strokes.iter().map(|s| s.points.len()).sum::<usize>() > self.limits.max_points
+            || strokes.iter().map(|s| s.point_count()).sum::<usize>() > self.limits.max_points
         {
             return Err(EngineError::BudgetExceeded);
         }
@@ -372,9 +380,10 @@ impl<T: TileData> Engine<T> {
         id: RequestId,
         expected: u64,
         source: Source,
-        stroke: Stroke,
+        stroke: impl Into<PaintStroke>,
     ) -> Result<RequestState, EngineError> {
         self.ensure_live()?;
+        let stroke = stroke.into();
         if let Some(r) = self.requests.get(&id) {
             return if r.expected == expected
                 && r.source == source
@@ -400,7 +409,7 @@ impl<T: TileData> Engine<T> {
         if !self.current.target_editable() {
             return Err(EngineError::LayerNotEditable);
         }
-        stroke.validate(self.current.size, self.limits)?;
+        stroke.validate(self.current.size, self.limits, true)?;
         self.requests.insert(
             id,
             Request {

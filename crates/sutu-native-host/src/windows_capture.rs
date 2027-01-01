@@ -28,6 +28,18 @@ pub enum NativeInputBackend {
     Pointer,
     WinTab,
 }
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum NativeBrushMode {
+    #[default]
+    Reference,
+    Round,
+}
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct NativePaintMode {
+    pub input: NativeInputBackend,
+    pub brush: NativeBrushMode,
+}
+
 impl NativeInputBackend {
     pub fn source(self) -> sutu_input::types::InputSourceV3 {
         use sutu_input::types::InputSourceV3;
@@ -311,6 +323,7 @@ pub use window::{
     run_hidden_native_layered_psd8_collision_probe, run_hidden_native_layered_psd8_probe,
     run_hidden_native_new_psd8_collision_probe, run_hidden_native_new_psd8_probe,
     run_hidden_native_open_psd_probe, run_hidden_native_psd_window_probe,
+    run_hidden_native_round_layered_psd8_probe, run_hidden_native_round_psd8_probe,
     run_hidden_native_save_as_probe, run_hidden_native_save_collision_probe,
     run_native_paint_new_psd8, run_native_paint_open_psd, run_native_paint_with_export,
 };
@@ -406,6 +419,7 @@ pub use window::run_hidden_live_recovery_probe;
 #[cfg(feature = "gpu-recovery")]
 pub use window::{
     run_hidden_native_layer_panel_window_probe, run_hidden_native_panel_window_probe,
-    run_hidden_native_window_probe, run_hidden_native_wintab_window_probe, run_native_paint,
-    run_native_paint_with_panel,
+    run_hidden_native_round_layer_panel_window_probe, run_hidden_native_round_window_probe,
+    run_hidden_native_round_wintab_window_probe, run_hidden_native_window_probe,
+    run_hidden_native_wintab_window_probe, run_native_paint, run_native_paint_with_panel,
 };

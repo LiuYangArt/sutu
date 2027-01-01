@@ -2,6 +2,7 @@ use crate::executor::{Executor, Stamp, Tile, EDGE, MAX_STAMPS_PER_TILE, TILE_BYT
 use half::f16;
 use std::{collections::BTreeMap, fmt, sync::Arc};
 use sutu_native_engine::{
+    brush::{plan_round_tiles, PaintStroke},
     for_each_stroke_stamp, rasterize_cpu, Candidate, CanvasSize, Complete, Engine, EngineError,
     Job, Limits, Point, SaveResult, Snapshot, Source, Stroke, TileCoord, TileData,
 };
@@ -119,7 +120,7 @@ pub(crate) fn execute(
 pub(crate) fn paint_tiles(
     gpu: &Executor,
     snapshot: &Snapshot<GpuTile>,
-    stroke: &Stroke,
+    stroke: &PaintStroke,
     limits: Limits,
 ) -> Result<BTreeMap<TileCoord, GpuTile>, EngineError> {
     paint_tiles_over(gpu, snapshot, &BTreeMap::new(), stroke, limits)
@@ -129,13 +130,56 @@ pub(crate) fn paint_tiles_over(
     gpu: &Executor,
     snapshot: &Snapshot<GpuTile>,
     prior: &BTreeMap<TileCoord, GpuTile>,
-    stroke: &Stroke,
+    stroke: &PaintStroke,
     limits: Limits,
 ) -> Result<BTreeMap<TileCoord, GpuTile>, EngineError> {
     if gpu.is_lost() {
         return Err(EngineError::DeviceLost);
     }
-    let plan = plan(stroke, snapshot.size(), limits)?;
+    let size = [snapshot.size().width(), snapshot.size().height()];
+    let fail = |_: Box<dyn std::error::Error>| {
+        if gpu.is_lost() {
+            EngineError::DeviceLost
+        } else {
+            EngineError::InvalidCandidate
+        }
+    };
+    match stroke {
+        PaintStroke::Reference(stroke) => {
+            let plan = plan(stroke, snapshot.size(), limits)?;
+            check_tile_budget(gpu, snapshot, prior, &plan, limits)?;
+            execute_tiles(gpu, snapshot, prior, plan, |base, stamps| {
+                let pending = gpu.paint(base, &stamps, size).map_err(fail)?;
+                gpu.finish(pending).map_err(fail)
+            })
+        }
+        PaintStroke::Round(stroke) => {
+            let dabs = stroke.dabs(limits)?;
+            let plan = plan_round_tiles(&dabs, snapshot.size(), limits)?;
+            check_tile_budget(gpu, snapshot, prior, &plan.tiles, limits)?;
+            if plan.tiles.is_empty() {
+                return Ok(BTreeMap::new());
+            }
+            let pipeline = gpu.round_pipeline().map_err(fail)?;
+            let batch = pipeline
+                .prepare(gpu, stroke.recipe(), &dabs)
+                .map_err(fail)?;
+            execute_tiles(gpu, snapshot, prior, plan.tiles, |base, bins| {
+                pipeline
+                    .paint_tile(gpu, base, &batch, &bins, size)
+                    .map_err(fail)
+            })
+        }
+    }
+}
+
+fn check_tile_budget<P>(
+    gpu: &Executor,
+    snapshot: &Snapshot<GpuTile>,
+    prior: &BTreeMap<TileCoord, GpuTile>,
+    plan: &BTreeMap<TileCoord, P>,
+    limits: Limits,
+) -> Result<(), EngineError> {
     let missing = plan
         .keys()
         .filter(|&coord| snapshot.tile(*coord).is_none() && !prior.contains_key(coord))
@@ -145,7 +189,7 @@ pub(crate) fn paint_tiles_over(
         .filter(|coord| snapshot.tile(**coord).is_none())
         .count();
     if snapshot
-        .tile_count()
+        .total_tile_count()
         .saturating_add(extra)
         .saturating_add(missing)
         > limits.max_tiles
@@ -153,26 +197,33 @@ pub(crate) fn paint_tiles_over(
     {
         return Err(EngineError::BudgetExceeded);
     }
-    let size = [snapshot.size().width(), snapshot.size().height()];
-    let fail = |_| {
-        if gpu.is_lost() {
-            EngineError::DeviceLost
-        } else {
-            EngineError::InvalidCandidate
-        }
-    };
+    Ok(())
+}
+
+fn execute_tiles<P>(
+    gpu: &Executor,
+    snapshot: &Snapshot<GpuTile>,
+    prior: &BTreeMap<TileCoord, GpuTile>,
+    plan: BTreeMap<TileCoord, P>,
+    mut execute: impl FnMut(&Tile, P) -> Result<Tile, EngineError>,
+) -> Result<BTreeMap<TileCoord, GpuTile>, EngineError> {
     let mut changed = BTreeMap::new();
-    for (coord, stamps) in plan {
+    for (coord, work) in plan {
         let blank;
         let base = match prior.get(&coord).or_else(|| snapshot.tile(coord)) {
             Some(tile) => tile.0.as_ref(),
             None => {
-                blank = gpu.blank([coord.0 * EDGE, coord.1 * EDGE]).map_err(fail)?;
+                blank = gpu.blank([coord.0 * EDGE, coord.1 * EDGE]).map_err(|_| {
+                    if gpu.is_lost() {
+                        EngineError::DeviceLost
+                    } else {
+                        EngineError::InvalidCandidate
+                    }
+                })?;
                 &blank
             }
         };
-        let pending = gpu.paint(base, &stamps, size).map_err(fail)?;
-        let tile = gpu.finish(pending).map_err(fail)?;
+        let tile = execute(base, work)?;
         changed.insert(coord, GpuTile(Arc::new(tile)));
     }
     Ok(changed)

@@ -28,7 +28,7 @@ pub struct BrushSample {
     pub phase: BrushPhase,
 }
 impl BrushSample {
-    fn validate(self) -> Result<(), EngineError> {
+    pub fn validate(self) -> Result<(), EngineError> {
         if self
             .position
             .into_iter()

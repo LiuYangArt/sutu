@@ -1,3 +1,4 @@
+use crate::brush::PaintStroke;
 use crate::tile::{offset, ChangedTiles, CpuTile, TileCoord, TileData, TILE_BYTES};
 use crate::{EngineError, Job, Ticket};
 use std::{collections::BTreeMap, sync::Arc};
@@ -35,7 +36,10 @@ pub(crate) fn over(dst: [u8; 4], src: [u8; 4]) -> [u8; 4] {
 pub fn rasterize_cpu(job: &Job) -> Result<Candidate, EngineError> {
     let mut changed: BTreeMap<TileCoord, Vec<u8>> = BTreeMap::new();
     let mut work = 0u64;
-    let stroke = job.stroke();
+    let stroke = match job.stroke() {
+        PaintStroke::Reference(stroke) => stroke,
+        PaintStroke::Round(stroke) => return round_cpu::rasterize_round(job, stroke),
+    };
     let size = job.snapshot().size();
     let limits = job.limits();
     let stamp = |x: u32, y: u32, pressure: u16| -> Result<(), EngineError> {
@@ -101,7 +105,10 @@ pub fn for_each_stamp<T: TileData>(
     job: &Job<T>,
     stamp: impl FnMut(u32, u32, u16) -> Result<(), EngineError>,
 ) -> Result<(), EngineError> {
-    for_each_stroke_stamp(job.stroke(), stamp)
+    for_each_stroke_stamp(
+        job.stroke().reference().ok_or(EngineError::InvalidStroke)?,
+        stamp,
+    )
 }
 pub fn for_each_stroke_stamp(
     stroke: &crate::Stroke,
@@ -126,3 +133,5 @@ pub fn for_each_stroke_stamp(
     }
     Ok(())
 }
+
+mod round_cpu;

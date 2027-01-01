@@ -11,3 +11,5 @@ pub use bins::{
     ROUND_BIN_EDGE,
 };
 pub use coverage::{alpha_darken, dab_mask, effective_radius, round_mask, round_pixel};
+mod stroke;
+pub use stroke::{PaintStroke, RoundStroke};

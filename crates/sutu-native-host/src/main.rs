@@ -13,6 +13,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return sutu_native_host::windows_capture::run_hidden_native_wintab_window_probe();
     }
     #[cfg(all(windows, feature = "gpu-recovery"))]
+    if std::env::args().nth(1).as_deref() == Some("--hidden-native-round-window-probe") {
+        return sutu_native_host::windows_capture::run_hidden_native_round_window_probe();
+    }
+    #[cfg(all(windows, feature = "gpu-recovery"))]
+    if std::env::args().nth(1).as_deref() == Some("--hidden-native-round-wintab-window-probe") {
+        return sutu_native_host::windows_capture::run_hidden_native_round_wintab_window_probe();
+    }
+    #[cfg(all(windows, feature = "gpu-recovery"))]
+    if std::env::args().nth(1).as_deref() == Some("--hidden-native-round-layer-panel-window-probe")
+    {
+        let panel = std::env::args_os()
+            .nth(2)
+            .ok_or("expected panel executable")?;
+        return sutu_native_host::windows_capture::run_hidden_native_round_layer_panel_window_probe(
+            panel.into(),
+        );
+    }
+    #[cfg(all(windows, feature = "gpu-recovery"))]
     if std::env::args().nth(1).as_deref() == Some("--native-paint") {
         let path = std::env::args_os()
             .nth(2)
@@ -25,7 +43,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut new_psd8 = false;
         let mut dev = false;
         let mut backend = None;
-        use sutu_native_host::windows_capture::NativeInputBackend;
+        let mut brush = None;
+        use sutu_native_host::windows_capture::{
+            NativeBrushMode, NativeInputBackend, NativePaintMode,
+        };
         while let Some(flag) = args.next() {
             match flag.to_str() {
                 Some("--panel") if panel.is_none() => {
@@ -49,10 +70,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         _ => return Err("expected --input-backend pointer or wintab".into()),
                     });
                 }
+                Some("--brush") if brush.is_none() => {
+                    brush = Some(match args.next().as_deref().and_then(|v| v.to_str()) {
+                        Some("reference") => NativeBrushMode::Reference,
+                        Some("round") => NativeBrushMode::Round,
+                        _ => return Err("expected --brush reference or round".into()),
+                    });
+                }
                 _ => return Err("unknown or duplicate native-paint option".into()),
             }
         }
-        let backend = backend.unwrap_or_default();
+        let mode = NativePaintMode {
+            input: backend.unwrap_or_default(),
+            brush: brush.unwrap_or_default(),
+        };
         if new_psd8 {
             if source.is_some() || save_as_target.is_none() {
                 return Err("--new-psd8 requires --save-as and no --open-psd".into());
@@ -64,7 +95,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 dev,
                 export.map(Into::into),
                 save_as_target.ok_or("missing new PSD target")?.into(),
-                backend,
+                mode,
             );
             #[cfg(not(feature = "gpu-psd-copy"))]
             return Err("new PSD requires gpu-psd-copy feature".into());
@@ -78,7 +109,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 export.map(Into::into),
                 source.into(),
                 save_as_target.map(Into::into),
-                backend,
+                mode,
             );
             #[cfg(not(feature = "gpu-psd-copy"))]
             {
@@ -96,7 +127,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 panel.map(Into::into),
                 dev,
                 target.into(),
-                backend,
+                mode,
             );
             #[cfg(not(feature = "gpu-psd-copy"))]
             {
@@ -109,10 +140,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 path.into(),
                 panel.into(),
                 dev,
-                backend,
+                mode,
             );
         }
-        return sutu_native_host::windows_capture::run_native_paint(path.into(), backend);
+        return sutu_native_host::windows_capture::run_native_paint(path.into(), mode);
+    }
+    #[cfg(all(windows, feature = "gpu-psd-copy"))]
+    if std::env::args().nth(1).as_deref() == Some("--hidden-native-round-psd8-probe") {
+        return sutu_native_host::windows_capture::run_hidden_native_round_psd8_probe();
+    }
+    #[cfg(all(windows, feature = "gpu-psd-copy"))]
+    if std::env::args().nth(1).as_deref() == Some("--hidden-native-round-layered-psd8-probe") {
+        return sutu_native_host::windows_capture::run_hidden_native_round_layered_psd8_probe();
     }
     #[cfg(all(windows, feature = "gpu-psd-copy"))]
     if std::env::args().nth(1).as_deref() == Some("--hidden-native-save-collision-probe") {

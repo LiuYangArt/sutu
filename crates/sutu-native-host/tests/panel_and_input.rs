@@ -247,8 +247,8 @@ fn drawing_prefix_is_read_only_frozen_and_retired_on_fence() {
     h.admit_input(0, event(1, Phase::Down, 250., 125.), viewport())
         .unwrap();
     let prefix = h.preview_work().unwrap().unwrap();
-    assert_eq!(prefix.stroke().points.len(), 1);
-    assert_eq!(prefix.stroke().diameter, 16);
+    assert_eq!(prefix.stroke().reference().unwrap().points.len(), 1);
+    assert_eq!(prefix.stroke().reference().unwrap().diameter, 16);
     assert!(h.admits_preview(prefix.key()));
     assert_eq!(h.state().doc_revision, 0);
     assert_eq!(h.state().undo, 0);
@@ -263,8 +263,8 @@ fn drawing_prefix_is_read_only_frozen_and_retired_on_fence() {
     h.admit_input(0, event(2, Phase::Move, 260., 125.), viewport())
         .unwrap();
     let next = h.preview_work().unwrap().unwrap();
-    assert_eq!(next.stroke().diameter, 16);
-    assert_eq!(next.stroke().points.len(), 2);
+    assert_eq!(next.stroke().reference().unwrap().diameter, 16);
+    assert_eq!(next.stroke().reference().unwrap().points.len(), 2);
     assert!(!h.admits_preview(prefix.key()));
     assert!(h.admits_preview(next.key()));
     assert_eq!(h.state().undo, 0);
@@ -276,14 +276,14 @@ fn drawing_prefix_is_read_only_frozen_and_retired_on_fence() {
         .unwrap();
     let fresh = h.preview_work().unwrap().unwrap();
     assert_ne!(fresh.key(), prefix.key());
-    assert_eq!(fresh.stroke().diameter, 64);
+    assert_eq!(fresh.stroke().reference().unwrap().diameter, 64);
     h.admit_input(1, event(2, Phase::Up, 250., 125.), viewport())
         .unwrap();
     assert!(!h.admits_preview(fresh.key()));
     let pending = h.preview_work().unwrap().unwrap();
     assert!(!pending.key().active);
     assert_eq!(pending.key().pending.unwrap().count, 1);
-    assert_eq!(pending.stroke().diameter, 64);
+    assert_eq!(pending.stroke().reference().unwrap().diameter, 64);
     assert_eq!(h.state().undo, 0);
     let job = h.dispatch_next().unwrap().unwrap();
     assert_eq!(
@@ -355,7 +355,10 @@ fn panned_canvas_geometry_agrees_with_fresh_pen_down_after_docking() {
         .unwrap();
     let prefix = h.preview_work().unwrap().unwrap();
     assert_eq!(
-        [prefix.stroke().points[0].x, prefix.stroke().points[0].y],
+        [
+            prefix.stroke().reference().unwrap().points[0].x,
+            prefix.stroke().reference().unwrap().points[0].y
+        ],
         landmark
     );
     // No canvas change on a panel-only toggle: keep the held session.
@@ -393,8 +396,8 @@ fn panned_canvas_geometry_agrees_with_fresh_pen_down_after_docking() {
     let new_prefix = h.preview_work().unwrap().unwrap();
     assert_eq!(
         [
-            new_prefix.stroke().points[0].x,
-            new_prefix.stroke().points[0].y
+            new_prefix.stroke().reference().unwrap().points[0].x,
+            new_prefix.stroke().reference().unwrap().points[0].y
         ],
         landmark
     );
@@ -1082,5 +1085,96 @@ fn wintab_owner_uses_physical_geometry_and_never_admits_old_or_mixed_source() {
     assert_ne!(h.snapshot().pixel(120, 80).unwrap(), [0; 4]);
     assert_ne!(h.snapshot().pixel(140, 80).unwrap(), [0; 4]);
     assert_eq!(h.snapshot().pixel(300, 80).unwrap(), [0; 4]);
+    assert_eq!(h.state().undo, 1);
+}
+
+#[test]
+fn round_recipe_and_subpixel_samples_are_frozen_until_next_contact() {
+    use sutu_native_engine::brush::{BrushPhase, BrushRecipe, PressureLut, RoundBrushSettings};
+    let recipe = BrushRecipe::round_v1(
+        RoundBrushSettings {
+            color: [30, 40, 210],
+            ..RoundBrushSettings::default()
+        },
+        PressureLut::linear(),
+    )
+    .unwrap();
+    let mut h = HostSession::new_round(
+        Engine::new(7, CanvasSize::new(520, 260).unwrap(), Limits::default()),
+        Backend::WinTab,
+        recipe,
+    );
+    let lease = h.attach_panel().unwrap().panel_lease;
+    let mut down = event(1, Phase::Down, 245.25, 125.5);
+    down.pressure_0_1 = 0.25;
+    down.rotation_deg = 270.;
+    h.admit_input(0, down, viewport()).unwrap();
+    let initial = h.preview_work().unwrap().unwrap();
+    let round = initial.stroke().round().unwrap();
+    assert_eq!(round.samples()[0].position, [245.25, 125.5]);
+    assert_eq!(round.samples()[0].pressure, 0.25);
+    assert_eq!(round.samples()[0].tilt_deg, [25., -10.]);
+    assert_eq!(round.samples()[0].rotation_deg, 270.);
+    assert_eq!(round.samples()[0].time_us, 1000);
+    assert_eq!(round.samples()[0].phase, BrushPhase::Down);
+    assert_eq!(round.recipe().settings().size_px, 20.);
+    assert!(round.dabs(Limits::default()).unwrap().is_empty());
+    assert!(matches!(
+        h.panel(req(
+            lease,
+            1,
+            PanelAction::SetBrushSize {
+                expected_config_revision: 0,
+                diameter: 40
+            }
+        )),
+        PanelReply::Accepted { .. }
+    ));
+    assert_eq!(h.state().brush_size, 40);
+    h.admit_input(0, event(2, Phase::Move, 260.75, 125.5), viewport())
+        .unwrap();
+    let held = h.preview_work().unwrap().unwrap();
+    assert_eq!(
+        held.stroke().round().unwrap().recipe().settings().size_px,
+        20.
+    );
+    h.admit_input(0, event(3, Phase::Up, 260.75, 125.5), viewport())
+        .unwrap();
+    let job = h.dispatch_next().unwrap().unwrap();
+    assert_eq!(
+        job.stroke().round().unwrap().recipe().settings().size_px,
+        20.
+    );
+    assert_eq!(
+        job.stroke()
+            .round()
+            .unwrap()
+            .samples()
+            .last()
+            .unwrap()
+            .phase,
+        BrushPhase::Up
+    );
+    assert_eq!(
+        h.complete_job(job.ticket(), rasterize_cpu(&job)).unwrap(),
+        Complete::Published(1)
+    );
+    assert_ne!(h.snapshot().pixel(255, 125).unwrap(), [0; 4]);
+    let mut fresh = event(4, Phase::Down, 20., 20.);
+    fresh.stroke_id = 2;
+    h.admit_input(0, fresh, viewport()).unwrap();
+    assert_eq!(
+        h.preview_work()
+            .unwrap()
+            .unwrap()
+            .stroke()
+            .round()
+            .unwrap()
+            .recipe()
+            .settings()
+            .size_px,
+        40.
+    );
+    h.fence().unwrap();
     assert_eq!(h.state().undo, 1);
 }

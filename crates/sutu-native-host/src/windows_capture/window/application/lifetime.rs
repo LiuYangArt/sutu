@@ -1,7 +1,9 @@
 //! Win32 window and worker lifetime, with no drawing in WndProc.
 use super::{run_loop, Application, PanelLaunch, Result, RunOptions};
 use crate::{
-    windows_capture::{NativeInputBackend, PointerBatch, PointerHistory},
+    windows_capture::{
+        NativeBrushMode, NativeInputBackend, NativePaintMode, PointerBatch, PointerHistory,
+    },
     CanvasPlacement,
 };
 use std::{
@@ -68,6 +70,7 @@ pub(super) enum Event {
 pub(super) struct Context {
     capture: PointerHistory,
     pub(super) backend: NativeInputBackend,
+    pub(super) brush: NativeBrushMode,
     pub(super) wintab: OnceCell<Arc<PacketStream>>,
     pub(super) hidden: bool,
     tx: SyncSender<Event>,
@@ -322,8 +325,9 @@ pub(super) fn run(
     export: Option<PathBuf>,
     source: Option<PathBuf>,
     save_as_target: Option<PathBuf>,
-    backend: NativeInputBackend,
+    mode: NativePaintMode,
 ) -> Result<()> {
+    let backend = mode.input;
     #[cfg(not(feature = "gpu-psd-copy"))]
     if source.is_some() {
         return Err("PSD input requires gpu-psd-copy feature".into());
@@ -335,6 +339,7 @@ pub(super) fn run(
     let mut ctx = Context {
         capture: PointerHistory::on_window_thread(),
         backend,
+        brush: mode.brush,
         wintab: OnceCell::new(),
         hidden,
         tx,

@@ -2,7 +2,7 @@
 //! resources and no document mutation. Call on GPU wake, raw batch or layout event.
 use crate::live_display::{LiveDisplay, SubmittedFrame};
 use crate::{
-    windows_capture::{NativeInputBackend, PointerBatch, PointerOwner},
+    windows_capture::{NativeBrushMode, NativePaintMode, PointerBatch, PointerOwner},
     CanvasGeometry, Durability, DurabilityStatus, HostSession, HostState, PanelReply, PanelRequest,
 };
 #[cfg(feature = "gpu-recovery")]
@@ -21,19 +21,28 @@ pub struct LiveCanvas {
 }
 impl LiveCanvas {
     pub fn new(engine: Engine<GpuTile>, geometry: CanvasGeometry) -> Self {
-        Self::with_backend(engine, geometry, false, NativeInputBackend::Pointer)
+        Self::with_mode(engine, geometry, false, NativePaintMode::default())
     }
     pub fn from_opened(engine: Engine<GpuTile>, geometry: CanvasGeometry) -> Self {
-        Self::with_backend(engine, geometry, true, NativeInputBackend::Pointer)
+        Self::with_mode(engine, geometry, true, NativePaintMode::default())
     }
-    pub(crate) fn with_backend(
+    pub(crate) fn with_mode(
         engine: Engine<GpuTile>,
         geometry: CanvasGeometry,
         opened: bool,
-        backend: NativeInputBackend,
+        mode: NativePaintMode,
     ) -> Self {
         let root = engine.snapshot();
-        let session = HostSession::new(engine, backend.source());
+        let session = match mode.brush {
+            NativeBrushMode::Reference => HostSession::new(engine, mode.input.source()),
+            NativeBrushMode::Round => {
+                use sutu_native_engine::brush::{BrushRecipe, PressureLut, RoundBrushSettings};
+                let recipe =
+                    BrushRecipe::round_v1(RoundBrushSettings::default(), PressureLut::linear())
+                        .expect("valid default round brush");
+                HostSession::new_round(engine, mode.input.source(), recipe)
+            }
+        };
         Self {
             input: PointerOwner::new(session.generation()),
             session,

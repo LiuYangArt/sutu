@@ -112,6 +112,7 @@ pub fn run_gpu_round_probe() -> Result<(), Box<dyn std::error::Error>> {
     }
     println!("PASS hardware round Class A adapter={:?} tiles=4 compared_channels={compared} painted_pixels={painted} max_abs_error={max_error:.8} binned_work={}/{} physical_pen=false present=false",gpu.info.name,plan.work,plan2.work);
     prove_long_round(&gpu, &pipeline)?;
+    crate::round_owner_proof::verify_round_owner(&gpu)?;
     Ok(())
 }
 

@@ -1,4 +1,5 @@
 use std::{
+    cell::OnceCell,
     future::Future,
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -130,6 +131,7 @@ pub(crate) struct Executor {
     pub(crate) device: wgpu::Device,
     pub(crate) queue: wgpu::Queue,
     pipeline: wgpu::ComputePipeline,
+    round_pipeline: OnceCell<crate::round::RoundPipeline>,
     identity: Arc<()>,
     lost: Arc<AtomicBool>,
     resident_tiles: Arc<AtomicUsize>,
@@ -195,12 +197,23 @@ impl Executor {
             device,
             queue,
             pipeline,
+            round_pipeline: OnceCell::new(),
             identity: Arc::new(()),
             lost,
             resident_tiles: Arc::new(AtomicUsize::new(0)),
             max_resident_tiles,
             info,
         })
+    }
+
+    pub(crate) fn round_pipeline(&self) -> Result<&crate::round::RoundPipeline> {
+        if self.round_pipeline.get().is_none() {
+            let pipeline = crate::round::RoundPipeline::new(self)?;
+            self.round_pipeline
+                .set(pipeline)
+                .map_err(|_| "round pipeline already installed")?;
+        }
+        Ok(self.round_pipeline.get().expect("installed round pipeline"))
     }
 
     pub fn is_lost(&self) -> bool {

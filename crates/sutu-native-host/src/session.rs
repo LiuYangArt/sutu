@@ -60,13 +60,27 @@ pub struct HostSession<T: TileData = CpuTile> {
 
 impl<T: TileData> HostSession<T> {
     pub fn new(engine: Engine<T>, source: InputSourceV3) -> Self {
-        let mut session = Self {
+        Self::with_brush(
             engine,
-            ingress: Ingress::new(source, 4096),
-            brush: Brush {
+            source,
+            Brush::Reference {
                 diameter: 16,
                 color: [40, 80, 160, 255],
             },
+        )
+    }
+    pub fn new_round(
+        engine: Engine<T>,
+        source: InputSourceV3,
+        recipe: sutu_native_engine::brush::BrushRecipe,
+    ) -> Self {
+        Self::with_brush(engine, source, Brush::Round(recipe))
+    }
+    fn with_brush(engine: Engine<T>, source: InputSourceV3, brush: Brush) -> Self {
+        let mut session = Self {
+            engine,
+            ingress: Ingress::new(source, 4096),
+            brush,
             config_revision: 0,
             panel_lease: 0,
             replies: BTreeMap::new(),
@@ -101,7 +115,7 @@ impl<T: TileData> HostSession<T> {
             document: snapshot.document(),
             doc_revision: snapshot.revision(),
             config_revision: self.config_revision,
-            brush_size: self.brush.diameter,
+            brush_size: self.brush.diameter(),
             undo,
             redo,
             drawing: self.ingress.held() || self.engine.queue_len() != 0,
@@ -147,7 +161,7 @@ impl<T: TileData> HostSession<T> {
         };
         let stroke = self.ingress.prefix();
         self.engine
-            .preview(key, stroke)
+            .preview_paint(key, stroke)
             .map(Some)
             .map_err(HostError::Engine)
     }
@@ -192,7 +206,7 @@ impl<T: TileData> HostSession<T> {
                 event,
                 viewport,
                 snap.size(),
-                self.brush,
+                &self.brush,
                 self.layer_editable && allow_new_contact,
             )
             .map_err(HostError::Input)?;
@@ -306,12 +320,12 @@ impl<T: TileData> HostSession<T> {
                 if !(1..=512).contains(&diameter) {
                     return Err(PanelError::Rejected);
                 }
-                if self.brush.diameter != diameter {
+                if self.brush.diameter() != diameter {
                     let rev = self
                         .config_revision
                         .checked_add(1)
                         .ok_or(PanelError::Budget)?;
-                    self.brush.diameter = diameter;
+                    self.brush.set_diameter(diameter).map_err(layer_error)?;
                     self.config_revision = rev;
                 }
                 Ok(())

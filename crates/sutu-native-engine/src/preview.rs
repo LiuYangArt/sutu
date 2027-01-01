@@ -1,6 +1,6 @@
 //! Non-authoritative live-stroke input. There is no transaction ticket here
 //! and no method that converts preview output into a publication candidate.
-use crate::{LayerId, Limits, RequestId, Snapshot, Stroke, TileData};
+use crate::{brush::PaintStroke, LayerId, Limits, RequestId, Snapshot, TileData};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -36,7 +36,7 @@ impl PreviewKey {
 pub struct PreviewWork<T: TileData> {
     pub(crate) key: PreviewKey,
     pub(crate) snapshot: Snapshot<T>,
-    pub(crate) strokes: Vec<Arc<Stroke>>,
+    pub(crate) strokes: Vec<Arc<PaintStroke>>,
     pub(crate) limits: Limits,
 }
 impl<T: TileData> PreviewWork<T> {
@@ -46,10 +46,10 @@ impl<T: TileData> PreviewWork<T> {
     pub fn snapshot(&self) -> &Snapshot<T> {
         &self.snapshot
     }
-    pub fn stroke(&self) -> &Stroke {
+    pub fn stroke(&self) -> &PaintStroke {
         self.strokes.last().expect("validated preview is nonempty")
     }
-    pub fn strokes(&self) -> impl ExactSizeIterator<Item = &Stroke> {
+    pub fn strokes(&self) -> impl ExactSizeIterator<Item = &PaintStroke> {
         self.strokes.iter().map(Arc::as_ref)
     }
     pub fn limits(&self) -> Limits {

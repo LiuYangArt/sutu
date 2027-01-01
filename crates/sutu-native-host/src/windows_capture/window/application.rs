@@ -1,8 +1,8 @@
 //! First native canvas application entry. The HWND owns only capture and
 //! message dispatch; LiveCanvas owns document, GPU and recovery receipts.
 use crate::{
-    windows_capture::NativeInputBackend, CanvasGeometry, CloseGuard, CloseState, LiveCanvas,
-    LiveRecovery,
+    windows_capture::{NativeBrushMode, NativeInputBackend, NativePaintMode},
+    CanvasGeometry, CloseGuard, CloseState, LiveCanvas, LiveRecovery,
 };
 use std::{
     path::PathBuf,
@@ -36,7 +36,7 @@ struct Application {
     recovery: LiveRecovery,
     close: CloseGuard,
     last_title: String,
-    backend: NativeInputBackend,
+    mode: NativePaintMode,
     capture_warning: Option<String>,
     started: bool,
     frozen: Option<String>,
@@ -62,12 +62,12 @@ impl Application {
         targets: (Option<PathBuf>, Option<PathBuf>),
         startup: (
             Option<sutu_native_engine::Snapshot<GpuTile>>,
-            NativeInputBackend,
+            NativePaintMode,
         ),
         #[cfg(feature = "gpu-psd-copy")] opened: Option<OpenedMeta>,
     ) -> Result<Self> {
         let (export, save_target) = targets;
-        let (root, backend) = startup;
+        let (root, mode) = startup;
         let geom = CanvasGeometry::new(1, placement(hwnd)?).map_err(|e| format!("{e:?}"))?;
         #[cfg(feature = "gpu-psd-copy")]
         let has_source = opened.is_some();
@@ -94,7 +94,7 @@ impl Application {
                 profile,
             )
         };
-        let live = LiveCanvas::with_backend(engine, geom, has_source, backend);
+        let live = LiveCanvas::with_mode(engine, geom, has_source, mode);
         let hwnd_value = hwnd.0;
         let recovery = LiveRecovery::create(path, RecoveryBudget::default(), move || {
             unsafe { PostMessageW(HWND(hwnd_value), WAKE, WPARAM(0), LPARAM(0)) }.is_ok()
@@ -106,7 +106,7 @@ impl Application {
             recovery,
             close: CloseGuard::new(7, 0),
             last_title: String::new(),
-            backend,
+            mode,
             capture_warning: None,
             started: false,
             frozen: None,
@@ -193,11 +193,15 @@ impl Application {
             .or(self.live.warning())
             .or(self.capture_warning.as_deref())
             .unwrap_or("");
-        let input = match self.backend {
+        let input = match self.mode.input {
             NativeInputBackend::Pointer => "Pointer",
             NativeInputBackend::WinTab => "WinTab (pen only)",
         };
-        let next = format!("Sutu Native Canvas prototype | {input} | {status} {warning}");
+        let brush = match self.mode.brush {
+            NativeBrushMode::Reference => "Reference",
+            NativeBrushMode::Round => "Round V1",
+        };
+        let next = format!("Sutu Native Canvas prototype | {input} | {brush} | {status} {warning}");
         #[cfg(feature = "gpu-psd-copy")]
         let mut next = next;
         #[cfg(feature = "gpu-psd-copy")]
@@ -521,7 +525,13 @@ fn run_loop(
                                 path.clone(),
                                 launch.clone(),
                                 (export.clone(), save_as_target.clone()),
-                                (root, ctx.backend),
+                                (
+                                    root,
+                                    NativePaintMode {
+                                        input: ctx.backend,
+                                        brush: ctx.brush,
+                                    },
+                                ),
                                 #[cfg(feature = "gpu-psd-copy")]
                                 opened.clone(),
                             )?;
@@ -543,14 +553,14 @@ fn run_loop(
         }
     }
 }
-pub fn run_native_paint(path: PathBuf, backend: NativeInputBackend) -> Result<()> {
-    run(path, false, None, None, None, None, backend)
+pub fn run_native_paint(path: PathBuf, mode: NativePaintMode) -> Result<()> {
+    run(path, false, None, None, None, None, mode)
 }
 pub fn run_native_paint_with_panel(
     path: PathBuf,
     panel: PathBuf,
     dev_mode: bool,
-    backend: NativeInputBackend,
+    mode: NativePaintMode,
 ) -> Result<()> {
     run(
         path,
@@ -564,7 +574,7 @@ pub fn run_native_paint_with_panel(
         None,
         None,
         None,
-        backend,
+        mode,
     )
 }
 #[cfg(feature = "gpu-psd-copy")]
@@ -573,7 +583,7 @@ pub fn run_native_paint_with_export(
     panel: Option<PathBuf>,
     dev_mode: bool,
     target: PathBuf,
-    backend: NativeInputBackend,
+    mode: NativePaintMode,
 ) -> Result<()> {
     if !target.is_absolute()
         || !target
@@ -595,7 +605,7 @@ pub fn run_native_paint_with_export(
         Some(target),
         None,
         None,
-        backend,
+        mode,
     )
 }
 #[cfg(feature = "gpu-psd-copy")]
@@ -606,7 +616,7 @@ pub fn run_native_paint_open_psd(
     export: Option<PathBuf>,
     source: PathBuf,
     save_as_target: Option<PathBuf>,
-    backend: NativeInputBackend,
+    mode: NativePaintMode,
 ) -> Result<()> {
     if !source.is_absolute() {
         return Err("explicit absolute PSD source expected".into());
@@ -642,7 +652,7 @@ pub fn run_native_paint_open_psd(
         export,
         Some(source),
         save_as_target,
-        backend,
+        mode,
     )
 }
 #[cfg(feature = "gpu-psd-copy")]
@@ -652,7 +662,7 @@ pub fn run_native_paint_new_psd8(
     dev_mode: bool,
     export: Option<PathBuf>,
     target: PathBuf,
-    backend: NativeInputBackend,
+    mode: NativePaintMode,
 ) -> Result<()> {
     if !target.is_absolute()
         || !target
@@ -684,7 +694,7 @@ pub fn run_native_paint_new_psd8(
         export,
         None,
         Some(target),
-        backend,
+        mode,
     )
 }
 #[cfg(feature = "gpu-psd-copy")]
@@ -724,6 +734,31 @@ pub fn run_hidden_native_window_probe() -> Result<()> {
 }
 pub fn run_hidden_native_wintab_window_probe() -> Result<()> {
     probe::run_hidden_wintab()
+}
+#[cfg(feature = "gpu-psd-copy")]
+pub fn run_hidden_native_round_psd8_probe() -> Result<()> {
+    probe::run_hidden_round_psd8(false)
+}
+#[cfg(feature = "gpu-psd-copy")]
+pub fn run_hidden_native_round_layered_psd8_probe() -> Result<()> {
+    probe::run_hidden_round_psd8(true)
+}
+pub fn run_hidden_native_round_window_probe() -> Result<()> {
+    probe::run_hidden_round(NativeInputBackend::Pointer, None)
+}
+pub fn run_hidden_native_round_wintab_window_probe() -> Result<()> {
+    probe::run_hidden_round(NativeInputBackend::WinTab, None)
+}
+pub fn run_hidden_native_round_layer_panel_window_probe(panel: PathBuf) -> Result<()> {
+    probe::run_hidden_round(
+        NativeInputBackend::Pointer,
+        Some(PanelLaunch {
+            path: panel,
+            dev_mode: false,
+            probe: true,
+            layer_probe: true,
+        }),
+    )
 }
 pub fn run_hidden_native_layer_panel_window_probe(panel: PathBuf) -> Result<()> {
     run_hidden(

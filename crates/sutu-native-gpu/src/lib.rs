@@ -68,3 +68,6 @@ mod round;
 mod round_proof;
 #[cfg(all(windows, feature = "runtime"))]
 pub use round_proof::run_gpu_round_probe;
+
+#[cfg(all(windows, feature = "runtime"))]
+mod round_owner_proof;
