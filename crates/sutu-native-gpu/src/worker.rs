@@ -1,7 +1,7 @@
 #[cfg(feature = "recovery-runtime")]
 use crate::recovery_capture::{CaptureTask, RecoveryCaptureCompletion, RecoveryCaptureRequest};
 use crate::{
-    document::{cold_rgba8, execute, GpuTile},
+    document::{cold_layer_rgba8, cold_rgba8, execute, GpuTile},
     executor::Executor,
     preview::{execute_preview, PreviewFrame},
     surface::SurfaceOutput,
@@ -42,6 +42,7 @@ enum Command {
     // Deliberate cold validation path. No panel or live input calls this.
     Readback(
         Snapshot<GpuTile>,
+        bool,
         SyncSender<std::result::Result<Vec<u8>, String>>,
     ),
 }
@@ -281,9 +282,13 @@ impl GpuWorker {
                                 }
                             }
                         }
-                        Command::Readback(snapshot, reply) => {
-                            let _ =
-                                reply.send(cold_rgba8(&gpu, &snapshot).map_err(|e| e.to_string()));
+                        Command::Readback(snapshot, layer_only, reply) => {
+                            let result = if layer_only {
+                                cold_layer_rgba8(&gpu, &snapshot)
+                            } else {
+                                cold_rgba8(&gpu, &snapshot)
+                            };
+                            let _ = reply.send(result.map_err(|e| e.to_string()));
                         }
                     }
                 }
@@ -463,6 +468,20 @@ impl GpuWorker {
         &self,
         snapshot: Snapshot<GpuTile>,
     ) -> std::result::Result<Vec<u8>, Box<dyn std::error::Error>> {
+        self.readback_impl(snapshot, false)
+    }
+    /// Explicit targeted-layer diagnostic, never a whole-document file save.
+    pub fn readback_layer_for_validation(
+        &self,
+        snapshot: Snapshot<GpuTile>,
+    ) -> std::result::Result<Vec<u8>, Box<dyn std::error::Error>> {
+        self.readback_impl(snapshot, true)
+    }
+    fn readback_impl(
+        &self,
+        snapshot: Snapshot<GpuTile>,
+        layer_only: bool,
+    ) -> std::result::Result<Vec<u8>, Box<dyn std::error::Error>> {
         if self.edit_pending.get() || self.preview_pending.get() || self.frame_pending.get() {
             return Err("worker has pending GPU results".into());
         }
@@ -474,7 +493,7 @@ impl GpuWorker {
         self.tx
             .as_ref()
             .ok_or("worker closed")?
-            .try_send(Command::Readback(snapshot, send))
+            .try_send(Command::Readback(snapshot, layer_only, send))
             .map_err(|_| "worker busy or closed")?;
         Ok(receive.recv_timeout(TIMEOUT)??)
     }

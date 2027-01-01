@@ -39,7 +39,7 @@ pub(super) struct HiddenProbe {
     #[cfg(feature = "gpu-psd-copy")]
     open_verified: bool,
     #[cfg(feature = "gpu-psd-copy")]
-    save_expected: Option<Vec<u8>>,
+    save_expected: Option<Vec<sutu_native_storage::NativeRasterLayer>>,
     #[cfg(feature = "gpu-psd-copy")]
     new_verified: bool,
 }
@@ -87,12 +87,22 @@ impl HiddenProbe {
             {
                 return Err("imported root did not reach clean editable initial frame".into());
             }
-            let actual = gpu.readback_for_validation(owner.live.snapshot())?;
-            if actual != open_fixture_pixels() {
-                return Err("opened source GPU pixels differ".into());
+            let actual = readback_layers(gpu, &owner.live.snapshot())?;
+            let expected = if actual.len() > 1 {
+                open_fixture_layers()
+            } else {
+                vec![sutu_native_storage::NativeRasterLayer {
+                    name: "Brush 画稿".into(),
+                    opacity: 255,
+                    visible: true,
+                    rgba8: open_fixture_pixels(),
+                }]
+            };
+            if actual != expected {
+                return Err("opened GPU source layers differ".into());
             }
             self.open_verified = true;
-            println!("PASS native PSD open: first committed root rev0; saved=Some(0); exact RGBA8 bytes={}; no history",actual.len());
+            println!("PASS native PSD open: first committed root rev0; saved=Some(0); exact RGBA8 bytes={} across {} layers; no history",actual.iter().map(|v|v.rgba8.len()).sum::<usize>(),actual.len());
         }
         #[cfg(feature = "gpu-psd-copy")]
         if self.phase == Probe::Start
@@ -148,7 +158,7 @@ impl HiddenProbe {
                 {
                     return Ok(());
                 }
-                self.save_expected = Some(gpu.readback_for_validation(owner.live.snapshot())?);
+                self.save_expected = Some(readback_layers(gpu, &owner.live.snapshot())?);
                 post(hwnd, WM_KEYDOWN, super::lifetime::SAVE_AS)?;
                 self.phase = Probe::CopyRequested;
             }
@@ -264,7 +274,7 @@ impl HiddenProbe {
             } else {
                 if receipt.token.revision != 1
                     || receipt.token.document != 7
-                    || receipt.token.save_as_profile.is_none()
+                    || receipt.token.save_as_dpi.is_none()
                     || receipt.result.is_err()
                     || receipt
                         .written_source
@@ -286,13 +296,18 @@ impl HiddenProbe {
                     .save_expected
                     .as_deref()
                     .ok_or("missing pinned Save As reference")?;
-                sutu_native_storage::verify_generated_psd_copy(
+                let target = sutu_native_storage::open_native_raster_psd(
                     &save.target,
-                    owner.live.snapshot().size(),
-                    expected,
-                    16 * 1024 * 1024,
+                    32 * 1024 * 1024,
+                    32 * 1024 * 1024,
                 )?;
-                println!("PASS actual application Save As: saved=1 committed=2 recoverable=2 target_changed=true full_rev1_rgba8_exact={} newer_edit_still_unsaved=true",expected.len());
+                if target.layers != expected
+                    || target.size != owner.live.snapshot().size()
+                    || Some(target.dpi) != receipt.token.save_as_dpi
+                {
+                    return Err("saved target did not match pinned ordered layer oracle".into());
+                }
+                println!("PASS actual application Save As: saved=1 committed=2 recoverable=2 target_changed=true full_rev1_rgba8_exact={} layers={} newer_edit_still_unsaved=true",expected.iter().map(|v|v.rgba8.len()).sum::<usize>(),expected.len());
             }
         }
         #[cfg(feature = "gpu-psd-copy")]
@@ -326,27 +341,79 @@ fn open_fixture_pixels() -> Vec<u8> {
     rgba
 }
 #[cfg(feature = "gpu-psd-copy")]
+fn open_fixture_layers() -> Vec<sutu_native_storage::NativeRasterLayer> {
+    use sutu_native_storage::NativeRasterLayer;
+    let mut upper = vec![0; 1024 * 768 * 4];
+    upper[4 * (10 * 1024 + 10)..4 * (10 * 1024 + 10) + 4].copy_from_slice(&[19, 201, 71, 180]);
+    let mut hidden = vec![0; 1024 * 768 * 4];
+    hidden[4 * (450 * 1024 + 500)..4 * (450 * 1024 + 500) + 4].copy_from_slice(&[55, 34, 209, 111]);
+    vec![
+        NativeRasterLayer {
+            name: "Lower 画稿".into(),
+            opacity: 255,
+            visible: true,
+            rgba8: open_fixture_pixels(),
+        },
+        NativeRasterLayer {
+            name: "Upper".into(),
+            opacity: 128,
+            visible: true,
+            rgba8: upper,
+        },
+        NativeRasterLayer {
+            name: "Hidden".into(),
+            opacity: 77,
+            visible: false,
+            rgba8: hidden,
+        },
+    ]
+}
+#[cfg(feature = "gpu-psd-copy")]
+fn readback_layers(
+    gpu: &GpuWorker,
+    root: &sutu_native_engine::Snapshot<sutu_native_gpu::GpuTile>,
+) -> Result<Vec<sutu_native_storage::NativeRasterLayer>> {
+    root.layer_info()
+        .map(|v| {
+            Ok(sutu_native_storage::NativeRasterLayer {
+                name: v.name.clone(),
+                opacity: v.opacity,
+                visible: v.visible,
+                rgba8: gpu.readback_layer_for_validation(root.for_layer(v.id)?)?,
+            })
+        })
+        .collect()
+}
+#[cfg(feature = "gpu-psd-copy")]
+pub(super) fn run_hidden_layered_save_collision() -> Result<()> {
+    run_hidden_inner(None, false, true, true, true, true)
+}
+#[cfg(feature = "gpu-psd-copy")]
+pub(super) fn run_hidden_layered_save_as() -> Result<()> {
+    run_hidden_inner(None, false, true, true, false, true)
+}
+#[cfg(feature = "gpu-psd-copy")]
 pub(super) fn run_hidden_new_psd8_collision() -> Result<()> {
-    run_hidden_inner(None, false, false, true, true)
+    run_hidden_inner(None, false, false, true, true, false)
 }
 #[cfg(feature = "gpu-psd-copy")]
 pub(super) fn run_hidden_new_psd8() -> Result<()> {
-    run_hidden_inner(None, false, false, true, false)
+    run_hidden_inner(None, false, false, true, false, false)
 }
 #[cfg(feature = "gpu-psd-copy")]
 pub(super) fn run_hidden_save_collision() -> Result<()> {
-    run_hidden_inner(None, false, true, true, true)
+    run_hidden_inner(None, false, true, true, true, false)
 }
 #[cfg(feature = "gpu-psd-copy")]
 pub(super) fn run_hidden_save_as() -> Result<()> {
-    run_hidden_inner(None, false, true, true, false)
+    run_hidden_inner(None, false, true, true, false, false)
 }
 #[cfg(feature = "gpu-psd-copy")]
 pub(super) fn run_hidden_open() -> Result<()> {
-    run_hidden_inner(None, false, true, false, false)
+    run_hidden_inner(None, false, true, false, false, false)
 }
 pub(super) fn run_hidden(launch: Option<PanelLaunch>, copy_enabled: bool) -> Result<()> {
-    run_hidden_inner(launch, copy_enabled, false, false, false)
+    run_hidden_inner(launch, copy_enabled, false, false, false, false)
 }
 fn run_hidden_inner(
     launch: Option<PanelLaunch>,
@@ -354,6 +421,7 @@ fn run_hidden_inner(
     open_enabled: bool,
     save_enabled: bool,
     save_collision: bool,
+    layered: bool,
 ) -> Result<()> {
     use std::time::{SystemTime, UNIX_EPOCH};
     let n = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
@@ -367,16 +435,26 @@ fn run_hidden_inner(
     #[cfg(feature = "gpu-psd-copy")]
     let source = if open_enabled {
         let source = dir.join("source.psd");
-        sutu_native_storage::write_new_psd8_document(
-            &source,
-            sutu_native_engine::CanvasSize::new(1024, 768)?,
-            &open_fixture_pixels(),
-            &sutu_native_storage::Psd8Profile {
-                dpi: 180,
-                layer_name: "Brush 画稿".into(),
-            },
-            16 * 1024 * 1024,
-        )?;
+        if layered {
+            sutu_native_storage::write_new_psd8_raster_document(
+                &source,
+                sutu_native_engine::CanvasSize::new(1024, 768)?,
+                180,
+                &open_fixture_layers(),
+                32 * 1024 * 1024,
+            )?;
+        } else {
+            sutu_native_storage::write_new_psd8_document(
+                &source,
+                sutu_native_engine::CanvasSize::new(1024, 768)?,
+                &open_fixture_pixels(),
+                &sutu_native_storage::Psd8Profile {
+                    dpi: 180,
+                    layer_name: "Brush 画稿".into(),
+                },
+                16 * 1024 * 1024,
+            )?;
+        }
         Some((source.clone(), std::fs::read(source)?))
     } else {
         None
@@ -384,7 +462,7 @@ fn run_hidden_inner(
     #[cfg(not(feature = "gpu-psd-copy"))]
     let source: Option<(std::path::PathBuf, Vec<u8>)> = None;
     #[cfg(not(feature = "gpu-psd-copy"))]
-    let _ = open_enabled;
+    let _ = (open_enabled, layered);
     let save_target = save_enabled.then(|| {
         dir.join(if save_collision {
             "collision.psd"
@@ -417,30 +495,21 @@ fn run_hidden_inner(
         }
         #[cfg(feature = "gpu-psd-copy")]
         if save_enabled && !save_collision {
-            let target = sutu_native_storage::open_native_single_layer_psd(
-                &dir.join("saved.psd"),
-                16 * 1024 * 1024,
-                16 * 1024 * 1024,
-            )?;
-            let (dpi, name) = if open_enabled {
-                (180, "Brush 画稿")
+            let target=sutu_native_storage::open_native_raster_psd(&dir.join("saved.psd"),32*1024*1024,32*1024*1024)?;
+            let dpi=if open_enabled {180}else{72};
+            if target.dpi!=dpi {return Err("Save As DPI lost".into());}
+            if layered {
+                let original=open_fixture_layers();
+                if target.layers.len()!=3 || target.layers[0]!=original[0] || target.layers[2]!=original[2] || target.layers[1].rgba8==original[1].rgba8 || target.layers[1].name!=original[1].name || target.layers[1].opacity!=original[1].opacity || !target.layers[1].visible {return Err("multi layer Save As lost untouched layers or active edit".into());}
             } else {
-                (72, "Layer 1")
-            };
-            if target.dpi != dpi
-                || target.layer_name != name
-                || target.rgba8.iter().all(|&v| v == 0)
-                || (open_enabled && target.rgba8 == open_fixture_pixels())
-            {
-                return Err("Save As metadata or edits missing".into());
+                let name=if open_enabled {"Brush 画稿"}else{"Layer 1"};
+                if target.layers.len()!=1 || target.layers[0].name!=name || target.layers[0].rgba8.iter().all(|&v|v==0) || (open_enabled && target.layers[0].rgba8==open_fixture_pixels()) {return Err("Save As metadata or edits missing".into());}
             }
-            println!(
-                "PASS reopened new PSD target after worker shutdown: DPI={dpi}, correct layer name"
-            );
+            println!("PASS reopened new PSD target after worker shutdown: DPI={dpi}, {} layer names/metadata and pixels",target.layers.len());
         }
         let image = sutu_native_storage::recovery::read_recovery(&path, RecoveryBudget::default())?
             .ok_or("no recovery")?;
-        if image.head.document != 7 || image.head.revision != 2 || image.tiles.is_empty() {
+        if image.head.document != 7 || image.head.revision != 2 || image.tiles.is_empty() || (layered && image.manifest.layers.len()!=3) {
             return Err("wrong final recovery".into());
         }
         println!(

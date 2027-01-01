@@ -7,10 +7,13 @@ use std::{
     thread::{self, JoinHandle},
 };
 use sutu_native_engine::{EngineError, Snapshot};
-use sutu_native_gpu::{compatibility_rgba8, GpuTile, GpuWorker, RecoveryCaptureRequest};
+use sutu_native_gpu::{
+    compatibility_rgba8, declared_psd8_layers_rgba8, GpuTile, GpuWorker, RecoveryCaptureRequest,
+};
 use sutu_native_storage::{
     recovery::{RecoveryBudget, RecoveryImage},
-    write_new_psd8_document, write_new_psd_rgba8_copy, Psd8Profile, PsdCopyReceipt, PsdSource,
+    write_new_psd8_raster_document, write_new_psd_rgba8_copy, NativeRasterLayer, PsdCopyReceipt,
+    PsdSource,
 };
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -19,7 +22,7 @@ pub struct CopyToken {
     pub document: u64,
     pub revision: u64,
     pub target: PathBuf,
-    pub save_as_profile: Option<Psd8Profile>,
+    pub save_as_dpi: Option<u32>,
 }
 #[derive(Debug)]
 pub struct CopyReceipt {
@@ -76,20 +79,31 @@ impl LivePsdCopy {
                             {
                                 return Err("PSD copy image identity mismatch".into());
                             }
-                            let rgba = compatibility_rgba8(&image, budget, byte_budget)?;
                             let size = image.head.size;
-                            drop(image); // release exact CPU staging before PSD encoding
-                            if let Some(profile) = &token.save_as_profile {
-                                let written = write_new_psd8_document(
+                            if let Some(dpi) = token.save_as_dpi {
+                                let layers =
+                                    declared_psd8_layers_rgba8(&image, budget, byte_budget)?
+                                        .into_iter()
+                                        .map(|(info, rgba8)| NativeRasterLayer {
+                                            name: info.name,
+                                            opacity: info.opacity,
+                                            visible: info.visible,
+                                            rgba8,
+                                        })
+                                        .collect::<Vec<_>>();
+                                drop(image);
+                                let written = write_new_psd8_raster_document(
                                     &token.target,
                                     size,
-                                    &rgba,
-                                    profile,
+                                    dpi,
+                                    &layers,
                                     byte_budget,
                                 )?;
                                 written_source = Some(written.source);
                                 Ok(written.file)
                             } else {
+                                let rgba = compatibility_rgba8(&image, budget, byte_budget)?;
+                                drop(image);
                                 Ok(write_new_psd_rgba8_copy(
                                     &token.target,
                                     size,
@@ -134,15 +148,15 @@ impl LivePsdCopy {
         &mut self,
         root: Snapshot<GpuTile>,
         target: PathBuf,
-        profile: Psd8Profile,
+        dpi: u32,
     ) -> Result<CopyToken> {
-        self.request_kind(root, target, Some(profile))
+        self.request_kind(root, target, Some(dpi))
     }
     fn request_kind(
         &mut self,
         root: Snapshot<GpuTile>,
         target: PathBuf,
-        save_as_profile: Option<Psd8Profile>,
+        save_as_dpi: Option<u32>,
     ) -> Result<CopyToken> {
         if self.pending.is_some()
             || self.tx.is_none()
@@ -165,7 +179,7 @@ impl LivePsdCopy {
             document: root.document(),
             revision: root.revision(),
             target,
-            save_as_profile,
+            save_as_dpi,
         };
         self.pending = Some(CopyPending::Queued {
             token: token.clone(),

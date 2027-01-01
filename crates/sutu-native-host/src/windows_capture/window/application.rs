@@ -188,6 +188,11 @@ impl Application {
         let mut next = next;
         #[cfg(feature = "gpu-psd-copy")]
         if let Some(source) = &self.opened {
+            let root = self.live.snapshot();
+            let name = root
+                .layer_info()
+                .find(|v| v.id == root.layer_id())
+                .map_or("", |v| v.name.as_str());
             next.push_str(&format!(
                 " | PSD 8-bit source protected: {} · {}dpi · {}",
                 source
@@ -197,7 +202,7 @@ impl Application {
                     .unwrap_or_default()
                     .to_string_lossy(),
                 source.dpi,
-                source.layer_name
+                name
             ));
         }
 
@@ -215,7 +220,7 @@ impl Application {
                 }
             } else if let Some(receipt) = copy.last_receipt() {
                 match &receipt.result {
-                    Ok(_) if receipt.token.save_as_profile.is_some() => {
+                    Ok(_) if receipt.token.save_as_dpi.is_some() => {
                         format!("PSD Save As file rev{} written", receipt.token.revision)
                     }
                     Ok(_) => format!("PSD copy rev{} written (not Save)", receipt.token.revision),
@@ -650,6 +655,14 @@ pub fn run_native_paint_new_psd8(
 #[cfg(feature = "gpu-psd-copy")]
 pub fn run_hidden_native_new_psd8_collision_probe() -> Result<()> {
     probe::run_hidden_new_psd8_collision()
+}
+#[cfg(feature = "gpu-psd-copy")]
+pub fn run_hidden_native_layered_psd8_collision_probe() -> Result<()> {
+    probe::run_hidden_layered_save_collision()
+}
+#[cfg(feature = "gpu-psd-copy")]
+pub fn run_hidden_native_layered_psd8_probe() -> Result<()> {
+    probe::run_hidden_layered_save_as()
 }
 #[cfg(feature = "gpu-psd-copy")]
 pub fn run_hidden_native_new_psd8_probe() -> Result<()> {

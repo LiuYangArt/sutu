@@ -3,27 +3,16 @@
 //! this owner-level matching receipt can establish the document save target.
 use super::{Application, GpuWorker, PathBuf, Result};
 use crate::{CopyToken, SaveToken};
-use sutu_native_storage::Psd8Profile;
 pub(super) struct SaveAs {
     pub target: PathBuf,
-    profile: Psd8Profile,
+    dpi: u32,
     pending: Option<(SaveToken, CopyToken)>,
 }
 impl SaveAs {
     pub fn new(target: PathBuf, opened: Option<&super::OpenedMeta>) -> Self {
-        let profile = opened.map_or_else(
-            || Psd8Profile {
-                dpi: 72,
-                layer_name: "Layer 1".into(),
-            },
-            |opened| Psd8Profile {
-                dpi: opened.dpi,
-                layer_name: opened.layer_name.clone(),
-            },
-        );
         Self {
             target,
-            profile,
+            dpi: opened.map_or(72, |v| v.dpi),
             pending: None,
         }
     }
@@ -40,11 +29,7 @@ impl Application {
         if save.pending.is_some() {
             return Ok(());
         }
-        let file = match copy.request_save_as(
-            self.live.snapshot(),
-            save.target.clone(),
-            save.profile.clone(),
-        ) {
+        let file = match copy.request_save_as(self.live.snapshot(), save.target.clone(), save.dpi) {
             Ok(file) => file,
             Err(error) => {
                 self.copy_status = Some(error.to_string());
@@ -101,8 +86,7 @@ impl Application {
                 )?;
                 self.opened = Some(super::OpenedMeta {
                     source: source.clone(),
-                    dpi: save.profile.dpi,
-                    layer_name: save.profile.layer_name.clone(),
+                    dpi: save.dpi,
                 });
                 let suffix = if had_target {
                     "; original retained"

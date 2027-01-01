@@ -289,6 +289,7 @@ pub use window::run_hidden_live_psd_copy_probe;
 
 #[cfg(feature = "gpu-psd-copy")]
 pub use window::{
+    run_hidden_native_layered_psd8_collision_probe, run_hidden_native_layered_psd8_probe,
     run_hidden_native_new_psd8_collision_probe, run_hidden_native_new_psd8_probe,
     run_hidden_native_open_psd_probe, run_hidden_native_psd_window_probe,
     run_hidden_native_save_as_probe, run_hidden_native_save_collision_probe,

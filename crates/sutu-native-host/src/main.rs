@@ -105,6 +105,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return sutu_native_host::windows_capture::run_hidden_native_new_psd8_collision_probe();
     }
     #[cfg(all(windows, feature = "gpu-psd-copy"))]
+    if std::env::args().nth(1).as_deref() == Some("--hidden-native-layered-psd8-collision-probe") {
+        return sutu_native_host::windows_capture::run_hidden_native_layered_psd8_collision_probe();
+    }
+    #[cfg(all(windows, feature = "gpu-psd-copy"))]
+    if std::env::args().nth(1).as_deref() == Some("--hidden-native-layered-psd8-probe") {
+        return sutu_native_host::windows_capture::run_hidden_native_layered_psd8_probe();
+    }
+    #[cfg(all(windows, feature = "gpu-psd-copy"))]
     if std::env::args().nth(1).as_deref() == Some("--hidden-native-new-psd8-probe") {
         return sutu_native_host::windows_capture::run_hidden_native_new_psd8_probe();
     }
