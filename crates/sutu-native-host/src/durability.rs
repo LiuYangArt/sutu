@@ -53,7 +53,7 @@ pub struct Durability {
     last_recovery: u64,
     last_save: u64,
     pending_recovery: Option<RecoveryToken>,
-    pending_save: Option<SaveToken>,
+    pending_save: Option<(SaveToken, bool)>,
 }
 impl Durability {
     pub fn new(document: u64, committed: u64) -> Self {
@@ -158,6 +158,23 @@ impl Durability {
         request: u64,
         revision: u64,
     ) -> Result<SaveToken, DurabilityError> {
+        self.begin_save_kind(request, revision, false)
+    }
+    /// The new target is only installed by its matching successful receipt.
+    /// A failed SaveAs retains the previous target generation and saved head.
+    pub fn begin_save_as(
+        &mut self,
+        request: u64,
+        revision: u64,
+    ) -> Result<SaveToken, DurabilityError> {
+        self.begin_save_kind(request, revision, true)
+    }
+    fn begin_save_kind(
+        &mut self,
+        request: u64,
+        revision: u64,
+        new_target: bool,
+    ) -> Result<SaveToken, DurabilityError> {
         if self.pending_save.is_some() {
             return Err(DurabilityError::Busy);
         }
@@ -167,14 +184,21 @@ impl Durability {
         if request <= self.last_save || self.saved.is_some_and(|v| v > revision) {
             return Err(DurabilityError::Stale);
         }
+        let target_generation = if new_target {
+            self.target_generation
+                .checked_add(1)
+                .ok_or(DurabilityError::Exhausted)?
+        } else {
+            self.target_generation
+        };
         let token = SaveToken {
             document: self.document,
             revision,
             request,
-            target_generation: self.target_generation,
+            target_generation,
         };
         self.last_save = request;
-        self.pending_save = Some(token);
+        self.pending_save = Some((token, new_target));
         Ok(token)
     }
     pub fn save_done(
@@ -182,7 +206,10 @@ impl Durability {
         token: SaveToken,
         written: Option<(u64, u64, u64)>,
     ) -> Result<(), DurabilityError> {
-        if self.pending_save != Some(token) {
+        let Some((expected, new_target)) = self.pending_save else {
+            return Err(DurabilityError::Stale);
+        };
+        if expected != token {
             return Err(DurabilityError::Stale);
         }
         self.pending_save = None;
@@ -194,6 +221,9 @@ impl Durability {
                     && target == token.target_generation
                     && revision <= self.committed =>
             {
+                if new_target {
+                    self.target_generation = target;
+                }
                 self.saved = Some(revision);
                 Ok(())
             }
@@ -204,6 +234,26 @@ impl Durability {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn save_as_failure_preserves_source_target_and_late_success_only_marks_pinned_revision() {
+        let mut d = Durability::opened(7, 0);
+        d.committed(1).unwrap();
+        let failed = d.begin_save_as(1, 1).unwrap();
+        assert_eq!(failed.target_generation, 1);
+        d.save_done(failed, None).unwrap();
+        assert_eq!(d.status().saved, Some(0));
+        let retry = d.begin_save_as(2, 1).unwrap();
+        assert_eq!(retry.target_generation, 1);
+        assert!(d.save_done(failed, Some((7, 1, 1))).is_err());
+        d.committed(2).unwrap();
+        d.save_done(retry, Some((7, 1, 1))).unwrap();
+        assert_eq!(d.status().saved, Some(1));
+        assert!(d.status().has_unsaved_changes());
+        let same = d.begin_save(3, 2).unwrap();
+        assert_eq!(same.target_generation, 1);
+        d.save_done(same, None).unwrap();
+        assert_eq!(d.status().saved, Some(1));
+    }
     #[test]
     fn delayed_durable_checkpoint_never_marks_unpublished_or_saved() {
         let mut d = Durability::new(7, 1);

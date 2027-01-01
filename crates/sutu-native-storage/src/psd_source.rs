@@ -37,6 +37,19 @@ pub struct PsdSource {
     digest: [u8; 32],
 }
 impl PsdSource {
+    pub(crate) fn from_written(
+        path: &Path,
+        encoded: &[u8],
+        budget: usize,
+    ) -> Result<Self, PsdOpenError> {
+        let source = Self {
+            path: path.to_path_buf(),
+            bytes: encoded.len(),
+            digest: digest(encoded),
+        };
+        source.revalidate_original(budget)?;
+        Ok(source)
+    }
     pub fn path(&self) -> &Path {
         &self.path
     }

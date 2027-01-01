@@ -38,6 +38,8 @@ pub(super) struct HiddenProbe {
     phase: Probe,
     #[cfg(feature = "gpu-psd-copy")]
     open_verified: bool,
+    #[cfg(feature = "gpu-psd-copy")]
+    save_expected: Option<Vec<u8>>,
 }
 impl Default for HiddenProbe {
     fn default() -> Self {
@@ -45,6 +47,8 @@ impl Default for HiddenProbe {
             phase: Probe::Start,
             #[cfg(feature = "gpu-psd-copy")]
             open_verified: false,
+            #[cfg(feature = "gpu-psd-copy")]
+            save_expected: None,
         }
     }
 }
@@ -86,6 +90,10 @@ impl HiddenProbe {
             self.open_verified = true;
             println!("PASS native PSD open: first committed root rev0; saved=Some(0); exact RGBA8 bytes={}; no history",actual.len());
         }
+        #[cfg(feature = "gpu-psd-copy")]
+        let has_save = owner.save_as.is_some();
+        #[cfg(not(feature = "gpu-psd-copy"))]
+        let has_save = false;
         match (self.phase, owner.close.state()) {
             (Probe::Start, CloseState::Open)
                 if owner.started && (!has_panel || owner.live.state().brush_size == 100) =>
@@ -99,13 +107,27 @@ impl HiddenProbe {
                 post(hwnd, WM_KEYDOWN, CANCEL)?;
                 self.phase = Probe::Cancelled;
             }
+            #[cfg(feature = "gpu-psd-copy")]
+            (Probe::Cancelled, CloseState::Open) if has_save => {
+                // Diagnostic-only independent readback of the exact pinned
+                // rev1 before initiating SaveAs, never done by the live path.
+                if !owner.live.display_idle()
+                    || owner.recovery.is_pending()
+                    || gpu.capture_pending()
+                {
+                    return Ok(());
+                }
+                self.save_expected = Some(gpu.readback_for_validation(owner.live.snapshot())?);
+                post(hwnd, WM_KEYDOWN, super::lifetime::SAVE_AS)?;
+                self.phase = Probe::CopyRequested;
+            }
             (Probe::Cancelled, CloseState::Open) if has_export => {
                 #[cfg(feature = "gpu-psd-copy")]
                 post(hwnd, WM_KEYDOWN, super::lifetime::EXPORT_COPY)?;
                 self.phase = Probe::CopyRequested;
             }
             (Probe::Cancelled, CloseState::Open) | (Probe::CopyRequested, CloseState::Open)
-                if !has_export || owner.copy_pending() =>
+                if !(has_export || has_save) || owner.copy_pending() =>
             {
                 unsafe {
                     SetWindowPos(
@@ -147,7 +169,17 @@ impl HiddenProbe {
             if !self.open_verified {
                 return Err("missing initial imported frame certificate".into());
             }
-            Some(0)
+            Some(
+                if owner
+                    .save_as
+                    .as_ref()
+                    .is_some_and(|s| s.target.file_name().is_some_and(|n| n != "collision.psd"))
+                {
+                    1
+                } else {
+                    0
+                },
+            )
         } else {
             None
         };
@@ -162,6 +194,70 @@ impl HiddenProbe {
             || unsafe { IsWindowVisible(hwnd).as_bool() }
         {
             return Err("hidden native application close state mismatch".into());
+        }
+        #[cfg(feature = "gpu-psd-copy")]
+        if let Some(save) = owner.save_as.as_ref() {
+            let receipt = owner
+                .copy
+                .as_ref()
+                .and_then(|copy| copy.last_receipt())
+                .ok_or("missing Save As receipt")?;
+            if save
+                .target
+                .file_name()
+                .is_some_and(|n| n == "collision.psd")
+            {
+                if receipt.token.revision != 1
+                    || receipt.result.is_ok()
+                    || receipt.written_source.is_some()
+                    || owner.opened.as_ref().is_none_or(|opened| {
+                        opened
+                            .source
+                            .path()
+                            .file_name()
+                            .is_none_or(|n| n != "source.psd")
+                    })
+                    || owner.live.durability().saved != Some(0)
+                    || std::fs::read(&save.target)? != b"external target"
+                {
+                    return Err(
+                        "failed Save As changed saved target, source or existing file".into(),
+                    );
+                }
+                println!("PASS Save As collision: original target retained; saved=0, committed=2, existing destination untouched");
+            } else {
+                if receipt.token.revision != 1
+                    || receipt.token.document != 7
+                    || receipt.token.save_as_profile.is_none()
+                    || receipt.result.is_err()
+                    || receipt
+                        .written_source
+                        .as_ref()
+                        .is_none_or(|source| source.path() != save.target)
+                    || owner
+                        .opened
+                        .as_ref()
+                        .is_none_or(|opened| opened.source.path() != save.target)
+                    || owner.live.durability().saved != Some(1)
+                    || owner.live.durability().committed != 2
+                {
+                    return Err(format!(
+                        "Save As did not establish expected new target: {receipt:?}"
+                    )
+                    .into());
+                }
+                let expected = self
+                    .save_expected
+                    .as_deref()
+                    .ok_or("missing pinned Save As reference")?;
+                sutu_native_storage::verify_generated_psd_copy(
+                    &save.target,
+                    owner.live.snapshot().size(),
+                    expected,
+                    16 * 1024 * 1024,
+                )?;
+                println!("PASS actual application Save As: saved=1 committed=2 recoverable=2 target_changed=true full_rev1_rgba8_exact={} newer_edit_still_unsaved=true",expected.len());
+            }
         }
         #[cfg(feature = "gpu-psd-copy")]
         if has_export {
@@ -194,16 +290,26 @@ fn open_fixture_pixels() -> Vec<u8> {
     rgba
 }
 #[cfg(feature = "gpu-psd-copy")]
+pub(super) fn run_hidden_save_collision() -> Result<()> {
+    run_hidden_inner(None, false, true, true, true)
+}
+#[cfg(feature = "gpu-psd-copy")]
+pub(super) fn run_hidden_save_as() -> Result<()> {
+    run_hidden_inner(None, false, true, true, false)
+}
+#[cfg(feature = "gpu-psd-copy")]
 pub(super) fn run_hidden_open() -> Result<()> {
-    run_hidden_inner(None, false, true)
+    run_hidden_inner(None, false, true, false, false)
 }
 pub(super) fn run_hidden(launch: Option<PanelLaunch>, copy_enabled: bool) -> Result<()> {
-    run_hidden_inner(launch, copy_enabled, false)
+    run_hidden_inner(launch, copy_enabled, false, false, false)
 }
 fn run_hidden_inner(
     launch: Option<PanelLaunch>,
     copy_enabled: bool,
     open_enabled: bool,
+    save_enabled: bool,
+    save_collision: bool,
 ) -> Result<()> {
     use std::time::{SystemTime, UNIX_EPOCH};
     let n = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
@@ -217,10 +323,14 @@ fn run_hidden_inner(
     #[cfg(feature = "gpu-psd-copy")]
     let source = if open_enabled {
         let source = dir.join("source.psd");
-        sutu_native_storage::write_new_psd_rgba8_copy(
+        sutu_native_storage::write_new_psd8_document(
             &source,
             sutu_native_engine::CanvasSize::new(1024, 768)?,
             &open_fixture_pixels(),
+            &sutu_native_storage::Psd8Profile {
+                dpi: 180,
+                layer_name: "Brush 画稿".into(),
+            },
             16 * 1024 * 1024,
         )?;
         Some((source.clone(), std::fs::read(source)?))
@@ -231,12 +341,26 @@ fn run_hidden_inner(
     let source: Option<(std::path::PathBuf, Vec<u8>)> = None;
     #[cfg(not(feature = "gpu-psd-copy"))]
     let _ = open_enabled;
+    let save_target = save_enabled.then(|| {
+        dir.join(if save_collision {
+            "collision.psd"
+        } else {
+            "saved.psd"
+        })
+    });
+    if save_collision {
+        std::fs::write(
+            save_target.as_ref().ok_or("missing collision target")?,
+            b"external target",
+        )?;
+    }
     let result = run(
         path.clone(),
         true,
         launch,
         export,
         source.as_ref().map(|pair| pair.0.clone()),
+        save_target,
     )
     .and_then(|()| {
         if let Some((source, original)) = source {
@@ -247,7 +371,15 @@ fn run_hidden_inner(
                 "PASS opened PSD source unchanged after editing and close; original file protected"
             );
         }
-        let image = sutu_native_storage::recovery::read_recovery(&path, RecoveryBudget::default())?
+        #[cfg(feature="gpu-psd-copy")]
+        if save_enabled && !save_collision {
+            let target=sutu_native_storage::open_native_single_layer_psd(&dir.join("saved.psd"),16*1024*1024,16*1024*1024)?;
+            if target.dpi!=180 || target.layer_name!="Brush 画稿" || target.rgba8==open_fixture_pixels() {
+                return Err("Save As metadata or edits missing".into());
+            }
+            println!("PASS reopened new PSD target after worker shutdown: DPI=180, original layer name preserved");
+        }
+                let image = sutu_native_storage::recovery::read_recovery(&path, RecoveryBudget::default())?
             .ok_or("no recovery")?;
         if image.head.document != 7 || image.head.revision != 2 || image.tiles.is_empty() {
             return Err("wrong final recovery".into());
@@ -266,6 +398,8 @@ fn run_hidden_inner(
         "canvas.sqlite-journal",
         "copy.psd",
         "source.psd",
+        "saved.psd",
+        "collision.psd",
     ] {
         let _ = std::fs::remove_file(dir.join(name));
     }

@@ -19,6 +19,8 @@ mod lifetime;
 use import::OpenedMeta;
 mod panel_bridge;
 mod probe;
+#[cfg(feature = "gpu-psd-copy")]
+mod save_as;
 use lifetime::{placement, run, title, Context, Event, PANEL_WAKE, WAKE};
 use panel_bridge::{PanelBridge, PanelLaunch};
 use probe::{run_hidden, HiddenProbe};
@@ -43,6 +45,8 @@ struct Application {
     copy_status: Option<String>,
     #[cfg(feature = "gpu-psd-copy")]
     opened: Option<OpenedMeta>,
+    #[cfg(feature = "gpu-psd-copy")]
+    save_as: Option<save_as::SaveAs>,
 }
 impl Application {
     fn create(
@@ -50,10 +54,11 @@ impl Application {
         gpu: &GpuWorker,
         path: PathBuf,
         launch: Option<PanelLaunch>,
-        export: Option<PathBuf>,
+        targets: (Option<PathBuf>, Option<PathBuf>),
         root: Option<sutu_native_engine::Snapshot<GpuTile>>,
         #[cfg(feature = "gpu-psd-copy")] opened: Option<OpenedMeta>,
     ) -> Result<Self> {
+        let (export, save_target) = targets;
         let geom = CanvasGeometry::new(1, placement(hwnd)?).map_err(|e| format!("{e:?}"))?;
         #[cfg(feature = "gpu-psd-copy")]
         let has_source = opened.is_some();
@@ -101,9 +106,11 @@ impl Application {
             copy_status: None,
             #[cfg(feature = "gpu-psd-copy")]
             opened,
+            #[cfg(feature = "gpu-psd-copy")]
+            save_as: save_target.clone().map(save_as::SaveAs::new),
         };
         #[cfg(feature = "gpu-psd-copy")]
-        if export.is_some() {
+        if export.is_some() || save_target.is_some() {
             let hwnd_value = hwnd.0;
             app.copy = Some(crate::LivePsdCopy::start(
                 RecoveryBudget::default(),
@@ -114,7 +121,7 @@ impl Application {
             )?);
         }
         #[cfg(not(feature = "gpu-psd-copy"))]
-        let _ = export;
+        let _ = (export, save_target);
         if let Some(launch) = launch {
             let hwnd_value = hwnd.0;
             let mut bridge = PanelBridge::start(launch, move || {
@@ -144,9 +151,12 @@ impl Application {
                 "Waiting for internal recovery initialization (input disabled)".into()
             }
             CloseState::Open => format!(
-                "revision {} | recovery {:?} | no target Save",
-                d.committed, d.recoverable
+                "revision {} | saved {:?} | recovery {:?}",
+                d.committed, d.saved, d.recoverable
             ),
+            CloseState::Settling if d.save_pending => {
+                "Finishing accepted Save As before exit".into()
+            }
             CloseState::Settling => "Finishing accepted stroke before exit".into(),
             CloseState::Choose { .. } => {
                 "Enter: keep internal recovery and exit | Esc: cancel exit (not Save)".into()
@@ -190,14 +200,25 @@ impl Application {
         #[cfg(feature = "gpu-psd-copy")]
         if let Some(copy) = &self.copy {
             let detail = if copy.is_pending() {
-                "PSD compatibility copy pending".into()
+                if d.save_pending {
+                    "PSD 8bit Save As pending".into()
+                } else {
+                    "PSD compatibility copy pending".into()
+                }
             } else if let Some(receipt) = copy.last_receipt() {
                 match &receipt.result {
+                    Ok(_) if receipt.token.save_as_profile.is_some() => {
+                        format!("PSD Save As file rev{} written", receipt.token.revision)
+                    }
                     Ok(_) => format!("PSD copy rev{} written (not Save)", receipt.token.revision),
                     Err(error) => format!("PSD copy failed: {error}"),
                 }
             } else {
-                "F8: export new PSD compatibility copy (not Save)".into()
+                if self.save_as.is_some() {
+                    "F9: Save As new PSD (8bit)".into()
+                } else {
+                    "F8: export new PSD compatibility copy (not Save)".into()
+                }
             };
             next.push_str(" | ");
             next.push_str(&detail);
@@ -280,11 +301,13 @@ impl Application {
             self.close
                 .fail_edit(self.live.durability(), self.live.state().drawing);
         }
-        self.close.observe(
-            self.live.durability(),
-            self.live.state().drawing,
-            self.recovery.warning().is_some(),
-        )?;
+        if !self.live.durability().save_pending || self.close.state() != CloseState::Settling {
+            self.close.observe(
+                self.live.durability(),
+                self.live.state().drawing,
+                self.recovery.warning().is_some(),
+            )?;
+        }
         self.update_title(hwnd)?;
         self.publish_panel();
         Ok(matches!(self.close.state(), CloseState::Ready { .. }) && !self.copy_pending())
@@ -306,12 +329,16 @@ impl Application {
             Event::PanelWake => self.panel_wake(gpu)?,
             #[cfg(feature = "gpu-psd-copy")]
             Event::ExportCopy => self.request_copy(gpu)?,
+            #[cfg(feature = "gpu-psd-copy")]
+            Event::SaveAs => self.request_save_as(gpu)?,
             Event::Wake => {
                 self.live.gpu_wake(gpu)?;
                 #[cfg(feature = "gpu-psd-copy")]
                 if let Some(copy) = self.copy.as_mut() {
                     copy.poll(gpu)?;
                 }
+                #[cfg(feature = "gpu-psd-copy")]
+                self.finish_save_as()?;
                 self.recovery.poll(&mut self.live, gpu)?;
                 if !self.started && self.recovery.is_ready() {
                     self.started = true;
@@ -379,6 +406,7 @@ struct RunOptions {
     hidden: bool,
     launch: Option<PanelLaunch>,
     export: Option<PathBuf>,
+    save_as_target: Option<PathBuf>,
     #[cfg(feature = "gpu-psd-copy")]
     opened: Option<OpenedMeta>,
 }
@@ -395,6 +423,7 @@ fn run_loop(
         hidden,
         launch,
         export,
+        save_as_target,
         #[cfg(feature = "gpu-psd-copy")]
         opened,
     } = options;
@@ -459,7 +488,7 @@ fn run_loop(
                                 gpu,
                                 path.clone(),
                                 launch.clone(),
-                                export.clone(),
+                                (export.clone(), save_as_target.clone()),
                                 root,
                                 #[cfg(feature = "gpu-psd-copy")]
                                 opened.clone(),
@@ -483,7 +512,7 @@ fn run_loop(
     }
 }
 pub fn run_native_paint(path: PathBuf) -> Result<()> {
-    run(path, false, None, None, None)
+    run(path, false, None, None, None, None)
 }
 pub fn run_native_paint_with_panel(path: PathBuf, panel: PathBuf, dev_mode: bool) -> Result<()> {
     run(
@@ -494,6 +523,7 @@ pub fn run_native_paint_with_panel(path: PathBuf, panel: PathBuf, dev_mode: bool
             dev_mode,
             probe: false,
         }),
+        None,
         None,
         None,
     )
@@ -523,6 +553,7 @@ pub fn run_native_paint_with_export(
         }),
         Some(target),
         None,
+        None,
     )
 }
 #[cfg(feature = "gpu-psd-copy")]
@@ -532,6 +563,7 @@ pub fn run_native_paint_open_psd(
     dev_mode: bool,
     export: Option<PathBuf>,
     source: PathBuf,
+    save_as_target: Option<PathBuf>,
 ) -> Result<()> {
     if !source.is_absolute() {
         return Err("explicit absolute PSD source expected".into());
@@ -545,6 +577,16 @@ pub fn run_native_paint_open_psd(
     }) {
         return Err("explicit absolute PSD compatibility target expected".into());
     }
+    if save_as_target.as_ref().is_some_and(|p| {
+        !p.is_absolute()
+            || p == &source
+            || !p
+                .extension()
+                .and_then(|v| v.to_str())
+                .is_some_and(|v| v.eq_ignore_ascii_case("psd"))
+    }) {
+        return Err("Save As requires explicit different absolute PSD target".into());
+    }
     run(
         path,
         false,
@@ -555,7 +597,16 @@ pub fn run_native_paint_open_psd(
         }),
         export,
         Some(source),
+        save_as_target,
     )
+}
+#[cfg(feature = "gpu-psd-copy")]
+pub fn run_hidden_native_save_collision_probe() -> Result<()> {
+    probe::run_hidden_save_collision()
+}
+#[cfg(feature = "gpu-psd-copy")]
+pub fn run_hidden_native_save_as_probe() -> Result<()> {
+    probe::run_hidden_save_as()
 }
 #[cfg(feature = "gpu-psd-copy")]
 pub fn run_hidden_native_open_psd_probe() -> Result<()> {

@@ -1,4 +1,4 @@
-//! Explicit compatibility export from a pinned committed root. The capture
+//! Explicit compatibility export or declared 8-bit SaveAs file write from a pinned committed root. The capture
 //! shares the GPU worker's idle staging slot; CPU encoding and file I/O live
 //! on their own worker. Never writes Durability::saved or ::recoverable.
 use std::{
@@ -10,7 +10,7 @@ use sutu_native_engine::{EngineError, Snapshot};
 use sutu_native_gpu::{compatibility_rgba8, GpuTile, GpuWorker, RecoveryCaptureRequest};
 use sutu_native_storage::{
     recovery::{RecoveryBudget, RecoveryImage},
-    write_new_psd_rgba8_copy, PsdCopyReceipt,
+    write_new_psd8_document, write_new_psd_rgba8_copy, Psd8Profile, PsdCopyReceipt, PsdSource,
 };
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -19,11 +19,13 @@ pub struct CopyToken {
     pub document: u64,
     pub revision: u64,
     pub target: PathBuf,
+    pub save_as_profile: Option<Psd8Profile>,
 }
 #[derive(Debug)]
 pub struct CopyReceipt {
     pub token: CopyToken,
     pub result: std::result::Result<PsdCopyReceipt, String>,
+    pub written_source: Option<PsdSource>,
 }
 struct WriteRequest {
     token: CopyToken,
@@ -67,6 +69,7 @@ impl LivePsdCopy {
                 let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     while let Ok(request) = requests.recv() {
                         let WriteRequest { token, image } = request;
+                        let mut written_source = None;
                         let result = (|| -> Result<PsdCopyReceipt> {
                             if image.head.document != token.document
                                 || image.head.revision != token.revision
@@ -76,15 +79,35 @@ impl LivePsdCopy {
                             let rgba = compatibility_rgba8(&image, budget, byte_budget)?;
                             let size = image.head.size;
                             drop(image); // release exact CPU staging before PSD encoding
-                            Ok(write_new_psd_rgba8_copy(
-                                &token.target,
-                                size,
-                                &rgba,
-                                byte_budget,
-                            )?)
+                            if let Some(profile) = &token.save_as_profile {
+                                let written = write_new_psd8_document(
+                                    &token.target,
+                                    size,
+                                    &rgba,
+                                    profile,
+                                    byte_budget,
+                                )?;
+                                written_source = Some(written.source);
+                                Ok(written.file)
+                            } else {
+                                Ok(write_new_psd_rgba8_copy(
+                                    &token.target,
+                                    size,
+                                    &rgba,
+                                    byte_budget,
+                                )?)
+                            }
                         })()
                         .map_err(|error| error.to_string());
-                        if responses.try_send(CopyReceipt { token, result }).is_err() || !wake() {
+                        if responses
+                            .try_send(CopyReceipt {
+                                token,
+                                result,
+                                written_source,
+                            })
+                            .is_err()
+                            || !wake()
+                        {
                             break;
                         }
                     }
@@ -105,6 +128,22 @@ impl LivePsdCopy {
     /// The owner's currently published snapshot is pinned at request time;
     /// a later edit or recovery receipt cannot retarget this copy.
     pub fn request(&mut self, root: Snapshot<GpuTile>, target: PathBuf) -> Result<CopyToken> {
+        self.request_kind(root, target, None)
+    }
+    pub fn request_save_as(
+        &mut self,
+        root: Snapshot<GpuTile>,
+        target: PathBuf,
+        profile: Psd8Profile,
+    ) -> Result<CopyToken> {
+        self.request_kind(root, target, Some(profile))
+    }
+    fn request_kind(
+        &mut self,
+        root: Snapshot<GpuTile>,
+        target: PathBuf,
+        save_as_profile: Option<Psd8Profile>,
+    ) -> Result<CopyToken> {
         if self.pending.is_some()
             || self.tx.is_none()
             || self.handle.as_ref().is_none_or(JoinHandle::is_finished)
@@ -126,6 +165,7 @@ impl LivePsdCopy {
             document: root.document(),
             revision: root.revision(),
             target,
+            save_as_profile,
         };
         self.pending = Some(CopyPending::Queued {
             token: token.clone(),
@@ -134,11 +174,20 @@ impl LivePsdCopy {
         self.last = None;
         Ok(token)
     }
+    pub fn cancel_queued(&mut self, token: &CopyToken) -> bool {
+        if matches!(&self.pending,Some(CopyPending::Queued{token:queued,..}) if queued==token) {
+            self.pending = None;
+            true
+        } else {
+            false
+        }
+    }
     fn fail(&mut self, token: CopyToken, error: String) {
         self.pending = None;
         self.last = Some(CopyReceipt {
             token,
             result: Err(error),
+            written_source: None,
         });
     }
     pub fn refresh(&mut self, worker: &GpuWorker) -> Result<()> {

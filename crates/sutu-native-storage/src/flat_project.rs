@@ -8,6 +8,18 @@ pub(crate) fn one_layer(
     pixels: &[u8],
     byte_budget: usize,
 ) -> Option<ProjectDataCore> {
+    one_layer_named(size, pixels, byte_budget, 72, "Layer 1")
+}
+pub(crate) fn one_layer_named(
+    size: CanvasSize,
+    pixels: &[u8],
+    byte_budget: usize,
+    dpi: u32,
+    layer_name: &str,
+) -> Option<ProjectDataCore> {
+    if dpi == 0 || dpi > 65535 || layer_name.len() > 255 {
+        return None;
+    }
     let expected = (size.width() as usize)
         .checked_mul(size.height() as usize)?
         .checked_mul(4)?;
@@ -18,10 +30,10 @@ pub(crate) fn one_layer(
     Some(ProjectDataCore {
         width: size.width(),
         height: size.height(),
-        dpi: 72,
+        dpi,
         layers: vec![LayerDataCore {
             id: "raster-1".into(),
-            name: "Layer 1".into(),
+            name: layer_name.to_owned(),
             layer_type: "raster".into(),
             visible: true,
             locked: false,

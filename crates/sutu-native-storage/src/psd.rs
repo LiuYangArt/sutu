@@ -19,6 +19,7 @@ pub enum PsdCopyError {
     Io(io::Error),
     InvalidExtension,
     Verification,
+    Source(crate::PsdOpenError),
 }
 impl fmt::Display for PsdCopyError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -195,6 +196,57 @@ fn publish_new(path: &Path, bytes: &[u8]) -> Result<PsdCopyReceipt, PsdCopyError
         retained_staging,
     })
 }
+/// An explicitly opened supported PSD's declared 8-bit output semantics.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Psd8Profile {
+    pub dpi: u32,
+    pub layer_name: String,
+}
+#[derive(Debug)]
+pub struct Psd8SaveAsReceipt {
+    pub file: PsdCopyReceipt,
+    pub source: crate::PsdSource,
+}
+/// Writes a *new* named PSD target. The owner must decide when this matches
+/// a declared 8-bit document SaveAs intent; this is never an overwrite API.
+pub fn write_new_psd8_document(
+    path: &Path,
+    size: CanvasSize,
+    rgba: &[u8],
+    profile: &Psd8Profile,
+    byte_budget: usize,
+) -> Result<Psd8SaveAsReceipt, PsdCopyError> {
+    let project = crate::flat_project::one_layer_named(
+        size,
+        rgba,
+        byte_budget,
+        profile.dpi,
+        &profile.layer_name,
+    )
+    .ok_or(PsdCopyError::Budget)?;
+    let bytes =
+        save_project_core_to_bytes(FileFormat::Psd, &project).map_err(PsdCopyError::Format)?;
+    if bytes.len() > byte_budget {
+        return Err(PsdCopyError::Budget);
+    }
+    // This strict read verifies the actual editable pixels, composite, DPI
+    // and UTF-8 layer name using the same conservative source profile.
+    let check = sutu_core_formats::read_native_single_layer_psd(&bytes, byte_budget)
+        .map_err(PsdCopyError::Format)?;
+    if check.width != size.width()
+        || check.height != size.height()
+        || check.dpi != profile.dpi
+        || check.layer_name != profile.layer_name
+        || check.rgba8 != rgba
+    {
+        return Err(PsdCopyError::Verification);
+    }
+    drop(check);
+    let file = publish_new(path, &bytes)?;
+    let source =
+        crate::PsdSource::from_written(path, &bytes, byte_budget).map_err(PsdCopyError::Source)?;
+    Ok(Psd8SaveAsReceipt { file, source })
+}
 /// Only an explicit compatibility file, not a durable exact root or Save receipt.
 pub fn write_new_psd_rgba8_copy(
     path: &Path,
@@ -273,6 +325,19 @@ mod tests {
         fs::remove_file(&staged).unwrap();
         assert!(publish_new(&collision, b"replacement").is_err());
         assert_eq!(fs::read(&collision).unwrap(), b"external");
+        let named = dir.join("named.psd");
+        let profile = Psd8Profile {
+            dpi: 180,
+            layer_name: "Brush 画稿".into(),
+        };
+        let saved = write_new_psd8_document(&named, size, &pixels, &profile, 4096).unwrap();
+        saved.source.revalidate_original(4096).unwrap();
+        let reopened = crate::open_native_single_layer_psd(&named, 4096, 4096).unwrap();
+        assert_eq!(reopened.layer_name, profile.layer_name);
+        assert_eq!(reopened.dpi, profile.dpi);
+        assert_eq!(reopened.rgba8, pixels);
+        assert!(write_new_psd8_document(&named, size, &[0; 16], &profile, 4096).is_err());
+        fs::remove_file(named).unwrap();
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
         fs::remove_file(&path).unwrap();
         fs::remove_file(&collision).unwrap();

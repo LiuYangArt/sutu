@@ -221,6 +221,7 @@ pub use drawable_probe::run_hidden_live_psd_copy_probe;
 #[cfg(feature = "gpu-psd-copy")]
 pub use application::{
     run_hidden_native_open_psd_probe, run_hidden_native_psd_window_probe,
+    run_hidden_native_save_as_probe, run_hidden_native_save_collision_probe,
     run_native_paint_open_psd, run_native_paint_with_export,
 };
 

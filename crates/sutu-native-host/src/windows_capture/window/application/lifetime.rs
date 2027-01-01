@@ -36,7 +36,9 @@ pub(super) const PANEL_WAKE: u32 = WM_APP + 21;
 pub(super) const CONFIRM: usize = 13;
 pub(super) const CANCEL: usize = 27;
 #[cfg(feature = "gpu-psd-copy")]
-pub(super) const EXPORT_COPY: usize = 0x77; // prototype F8; not a production shortcut registration
+pub(super) const EXPORT_COPY: usize = 0x77;
+#[cfg(feature = "gpu-psd-copy")]
+pub(super) const SAVE_AS: usize = 0x78; // prototype F8; not a production shortcut registration
 
 pub(super) enum Event {
     Wake,
@@ -50,6 +52,8 @@ pub(super) enum Event {
     Cancel,
     #[cfg(feature = "gpu-psd-copy")]
     ExportCopy,
+    #[cfg(feature = "gpu-psd-copy")]
+    SaveAs,
     Fault(String),
     Timeout,
 }
@@ -195,6 +199,11 @@ unsafe extern "system" fn procedure(
                 ctx.deliver(Event::ExportCopy);
                 return LRESULT(0);
             }
+            #[cfg(feature = "gpu-psd-copy")]
+            WM_KEYDOWN if wparam.0 == SAVE_AS => {
+                ctx.deliver(Event::SaveAs);
+                return LRESULT(0);
+            }
             WM_KEYDOWN if wparam.0 == CANCEL => {
                 ctx.deliver(Event::Cancel);
                 return LRESULT(0);
@@ -282,6 +291,7 @@ pub(super) fn run(
     launch: Option<PanelLaunch>,
     export: Option<PathBuf>,
     source: Option<PathBuf>,
+    save_as_target: Option<PathBuf>,
 ) -> Result<()> {
     #[cfg(not(feature = "gpu-psd-copy"))]
     if source.is_some() {
@@ -379,6 +389,7 @@ pub(super) fn run(
                     hidden,
                     launch: launch.clone(),
                     export,
+                    save_as_target,
                     #[cfg(feature = "gpu-psd-copy")]
                     opened,
                 },

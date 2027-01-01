@@ -72,6 +72,16 @@ impl LiveCanvas {
     ) -> Result<()> {
         Ok(self.durability.recovery_done(token, durable)?)
     }
+    pub fn begin_save_as(&mut self, id: u64, revision: u64) -> Result<crate::SaveToken> {
+        Ok(self.durability.begin_save_as(id, revision)?)
+    }
+    pub fn save_done(
+        &mut self,
+        token: crate::SaveToken,
+        written: Option<(u64, u64, u64)>,
+    ) -> Result<()> {
+        Ok(self.durability.save_done(token, written)?)
+    }
     pub fn edit_failure(&self) -> Option<&str> {
         self.edit_failure.as_deref()
     }
