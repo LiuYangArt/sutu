@@ -24,7 +24,7 @@ pub fn run() -> Result<()> {
     let gallery = ElementGallery::new()?;
     gallery
         .window()
-        .set_size(slint::PhysicalSize::new(360, 220));
+        .set_size(slint::PhysicalSize::new(360, 626));
     gallery.show()?;
     let w = gallery.window();
     for (x, expected) in [(0., 1), (0.25, 51), (0.5, 100), (0.75, 966), (1., 5000)] {
@@ -146,6 +146,75 @@ pub fn run() -> Result<()> {
         return Err("external value did not cancel numeric draft".into());
     }
     key(w, Key::Escape.into());
+    // The gallery uses the very same Select as the product layer panel.
+
+    tap(w, 190., 508.);
+    // Menu is above the trigger: Normal, Multiply, Screen, Overlay.
+    tap(w, 190., 444.);
+    if gallery.get_sample_blend() != 2 {
+        return Err(format!(
+            "actual gallery Select mouse choice failed: {}",
+            gallery.get_sample_blend()
+        )
+        .into());
+    }
+    tap(w, 190., 508.);
+    pointer(w, 280., 416., None);
+    let image = w.take_snapshot()?;
+    let rgb = |x: usize, y: usize| {
+        let p = image.as_slice()[y * image.width() as usize + x];
+        [p.r, p.g, p.b]
+    };
+    if rgb(280, 416) != [65, 65, 65] || rgb(280, 444) != [36, 36, 36] {
+        return Err(format!(
+            "menu hover must be single neutral grey, got {:?} / {:?}",
+            rgb(280, 416),
+            rgb(280, 444)
+        )
+        .into());
+    }
+    key(w, Key::DownArrow.into());
+    key(w, Key::Escape.into());
+    if gallery.get_sample_blend() != 2 {
+        return Err("Select Escape applied a draft choice".into());
+    }
+    tap(w, 190., 508.);
+    key(w, Key::DownArrow.into());
+    key(w, Key::Return.into());
+    if gallery.get_sample_blend() != 3 {
+        return Err(format!(
+            "actual Select keyboard failed: {}",
+            gallery.get_sample_blend()
+        )
+        .into());
+    }
+    tap(w, 190., 508.);
+    tap(w, 350., 260.);
+    if gallery.get_sample_blend() != 3 {
+        return Err("Select click outside committed an item".into());
+    }
+    // All four choices, no duplicate commits, and disabling a held menu.
+    tap(w, 190., 508.);
+    tap(w, 190., 388.);
+    if gallery.get_sample_blend() != 0 {
+        return Err("Select Normal choice failed".into());
+    }
+    tap(w, 190., 508.);
+    tap(w, 190., 416.);
+    if gallery.get_sample_blend() != 1 {
+        return Err("Select Multiply choice failed".into());
+    }
+    tap(w, 190., 508.);
+    pointer(w, 190., 444., Some(true));
+    gallery.set_layer_controls_enabled(false);
+    slint::platform::update_timers_and_animations();
+    pointer(w, 190., 444., Some(false));
+    tap(w, 190., 508.);
+    tap(w, 190., 472.);
+    if gallery.get_sample_blend() != 1 {
+        return Err("disabled or retired menu committed".into());
+    }
+    gallery.set_layer_controls_enabled(true);
     gallery.hide()?;
 
     let panel = Panel::new()?;
@@ -164,6 +233,6 @@ pub fn run() -> Result<()> {
         return Err("Dev library entry did not activate".into());
     }
     panel.hide()?;
-    println!("PASS shared Slint gallery: button variants, disabled, nonlinear map, drag outside release, Escape/disable cancel, numeric commit, Dev Mode gate; no document writes");
+    println!("PASS shared Slint gallery: button variants, disabled, nonlinear map, drag outside release, Escape/disable cancel, numeric commit, Select mouse/keyboard/Escape/outside, single neutral hover, Dev Mode gate; no document writes");
     Ok(())
 }

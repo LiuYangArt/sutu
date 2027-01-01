@@ -6,7 +6,7 @@ import { RoundBrushControls, RoundBrushView } from "components/round-brush-contr
 export { LayerRow, RoundBrushView }
 export component Panel inherits Window {
     title: "Sutu Native Panel";
-    width: 300px; height: root.has-round ? 1020px : 678px;
+    width: 300px; height: root.has-round ? 1056px : 714px;
     background: SutuTheme.background;
     in property <int> brush-size;
     in property <string> brush-state-token;
@@ -32,6 +32,7 @@ export component Panel inherits Window {
     in property <string> active-layer-id;
     in property <int> active-layer-index:-1;
     in property <int> active-layer-opacity:100;
+    in property <int> active-layer-blend:0;
     callback layer-action(string,string,int);
     callback command(string);
     callback brush-committed(int);
@@ -46,28 +47,30 @@ export component Panel inherits Window {
     Text { x:14px; y:240px; width:272px; height:20px; color:SutuTheme.secondary; text:root.status-text; overflow:elide; }
     if root.dev-mode : SutuButton { x:14px; y:208px; width:272px; height:28px; label:"UI Element Library"; activated => { root.open-library(); } }
     LayerPanel {
-        x:14px;y:268px;width:272px;height:366px;
+        x:14px;y:268px;width:272px;height:402px;
         rows:root.layer-rows;view-token:root.layer-state-token;total:root.layer-count;page-start:root.layer-page-start;
-        active-id:root.active-layer-id;active-index:root.active-layer-index;active-opacity:root.active-layer-opacity;
+        active-id:root.active-layer-id;active-index:root.active-layer-index;active-opacity:root.active-layer-opacity;active-blend:root.active-layer-blend;
         commands-enabled:!root.command-pending;
         mutations-enabled:!root.command-pending&&!root.drawing;
         action(kind,id,value)=>{root.layer-action(kind,id,value);}
     }
-    SutuButton { x:14px; y:root.has-round ? 984px : 642px; width:96px; height:28px; label:"Rect Select"; selected:root.rectangle-tool; identity:root.selection-token; enabled:!root.command-pending && !root.drawing; activated => { root.command("rectangle"); } }
-    SutuButton { x:115px; y:root.has-round ? 984px : 642px; width:81px; height:28px; label:"Deselect"; identity:root.selection-token; enabled:!root.command-pending && !root.drawing && root.has-pixel-selection; activated => { root.command("deselect"); } }
-    SutuButton { x:201px; y:root.has-round ? 984px : 642px; width:85px; height:28px; label:"Clear Sel."; identity:root.selection-token; enabled:!root.command-pending && !root.drawing && root.can-delete-selection; activated => { root.command("delete-selection"); } }
+    SutuButton { x:14px; y:root.has-round ? 1020px : 678px; width:96px; height:28px; label:"Rect Select"; selected:root.rectangle-tool; identity:root.selection-token; enabled:!root.command-pending && !root.drawing; activated => { root.command("rectangle"); } }
+    SutuButton { x:115px; y:root.has-round ? 1020px : 678px; width:81px; height:28px; label:"Deselect"; identity:root.selection-token; enabled:!root.command-pending && !root.drawing && root.has-pixel-selection; activated => { root.command("deselect"); } }
+    SutuButton { x:201px; y:root.has-round ? 1020px : 678px; width:85px; height:28px; label:"Clear Sel."; identity:root.selection-token; enabled:!root.command-pending && !root.drawing && root.can-delete-selection; activated => { root.command("delete-selection"); } }
     if root.has-round : RoundBrushControls {
-        x:14px;y:642px;width:272px;height:336px;
+        x:14px;y:678px;width:272px;height:336px;
         state:root.round-brush;identity:root.brush-state-token;enabled:!root.command-pending;
         edit(kind,value)=>{root.round-edit(kind,value);}
     }
 }
 export component ElementGallery inherits Window {
     title:"Sutu · UI Element Library (Dev Mode)";
-    width: 360px; height: 590px;
+    width: 360px; height: 626px;
     background:SutuTheme.canvas;
     in-out property <int> brush-size:100;
     in-out property <int> sample-opacity:50;
+    in-out property <int> sample-blend:0;
+    in property <bool> layer-controls-enabled:true;
     in property <bool> slider-enabled:true;
     out property <int> commits;
     out property <int> buttons;
@@ -92,9 +95,9 @@ export component ElementGallery inherits Window {
     }
     Text { x:14px; y:146px; color:SutuTheme.secondary; text:"Opacity · linear"; }
     SliderField { x:14px; y:171px; width:330px; height:30px; value:root.sample-opacity; unit:"%"; label:"Opacity"; committed(v) => { root.sample-opacity = v; } }
-    LayerPanel {x:14px;y:212px;width:330px;height:366px;
-        view-token:"gallery";total:3;page-start:0;active-id:"2";active-index:1;active-opacity:root.sample-opacity;
+    LayerPanel {x:14px;y:212px;width:330px;height:402px;
+        view-token:"gallery";total:3;page-start:0;active-id:"2";active-index:1;active-opacity:root.sample-opacity;active-blend:root.sample-blend;mutations-enabled:root.layer-controls-enabled;
         rows:[{id:"3",name:"Highlights",opacity:255,visible:true,locked:false,selected:false},{id:"2",name:"Paint",opacity:128,visible:true,locked:false,selected:true},{id:"1",name:"Background",opacity:255,visible:true,locked:true,selected:false}];
-        action(kind,id,value)=>{if kind=="opacity" {root.sample-opacity=value;}}
+        action(kind,id,value)=>{if kind=="opacity" {root.sample-opacity=value;} else if kind=="blend" {root.sample-blend=value;}}
     }
 }

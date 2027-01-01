@@ -11,17 +11,30 @@ pub const LAYER_DISPLAY_NAME_BYTES: usize = 64;
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PanelLayer {
+    #[serde(default)]
+    pub blend: PanelBlendMode,
     pub id: u64,
     pub display_name: String,
     pub opacity: u8,
     pub visible: bool,
     pub locked: bool,
 }
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PanelBlendMode {
+    #[default]
+    Normal,
+    Multiply,
+    Screen,
+    Overlay,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PanelLayerEdit {
     Rename { name: String },
     Opacity { value: u8 },
+    Blend { value: PanelBlendMode },
     Visible { value: bool },
     Locked { value: bool },
     MoveTo { index: usize },
@@ -235,5 +248,33 @@ mod shared_rows {
             return Err(serde::de::Error::custom("layer page budget exceeded"));
         }
         Ok(Arc::new(rows))
+    }
+}
+
+#[cfg(test)]
+mod blend_tests {
+    use super::*;
+    #[test]
+    fn panel_modes_have_stable_wire_names_and_unknown_is_not_normal() {
+        for (mode, name) in [
+            (PanelBlendMode::Normal, "normal"),
+            (PanelBlendMode::Multiply, "multiply"),
+            (PanelBlendMode::Screen, "screen"),
+            (PanelBlendMode::Overlay, "overlay"),
+        ] {
+            let edit = PanelLayerEdit::Blend { value: mode };
+            let json = serde_json::to_string(&edit).unwrap();
+            assert_eq!(json, format!(r#"{{"operation":"blend","value":"{name}"}}"#));
+            assert_eq!(serde_json::from_str::<PanelLayerEdit>(&json).unwrap(), edit);
+        }
+        assert!(serde_json::from_str::<PanelLayerEdit>(
+            r#"{"operation":"blend","value":"soft_light"}"#
+        )
+        .is_err());
+        let row = serde_json::from_str::<PanelLayer>(
+            r#"{"id":1,"display_name":"Paint","opacity":255,"visible":true,"locked":false}"#,
+        )
+        .unwrap();
+        assert_eq!(row.blend, PanelBlendMode::Normal);
     }
 }

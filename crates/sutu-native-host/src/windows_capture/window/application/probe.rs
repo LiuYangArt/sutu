@@ -253,7 +253,7 @@ impl HiddenProbe {
                 if owner.started && (!has_panel || panel_brush_ready(&owner.live.state())) =>
             {
                 if self.layer_probe
-                    && (owner.live.state().doc_revision != 2
+                    && (owner.live.state().doc_revision != 3
                         || owner.live.state().layer_count != 2
                         || owner.live.state().active_layer == 1)
                 {
@@ -267,7 +267,7 @@ impl HiddenProbe {
                 self.phase = Probe::First;
             }
             (Probe::First, CloseState::Choose { revision })
-                if revision == baseline + if self.layer_probe { 3 } else { 1 } =>
+                if revision == baseline + if self.layer_probe { 4 } else { 1 } =>
             {
                 post(hwnd, WM_KEYDOWN, CANCEL)?;
                 self.phase = Probe::Cancelled;
@@ -335,7 +335,7 @@ impl HiddenProbe {
                 self.phase = Probe::Second;
             }
             (Probe::Second, CloseState::Choose { revision })
-                if revision == baseline + if self.layer_probe { 4 } else { 2 } =>
+                if revision == baseline + if self.layer_probe { 5 } else { 2 } =>
             {
                 post(hwnd, WM_KEYDOWN, CONFIRM)?;
                 self.phase = Probe::Finished;
@@ -376,7 +376,7 @@ impl HiddenProbe {
             .restored
             .as_ref()
             .map_or(0, |origin| origin.head.revision);
-        let edit_count = if self.layer_probe { 4 } else { 2 };
+        let edit_count = if self.layer_probe { 5 } else { 2 };
         let final_revision = baseline + edit_count;
         if self.phase != Probe::Finished
             || owner.live.durability().recoverable != Some(final_revision)
@@ -493,14 +493,14 @@ impl HiddenProbe {
                 || root.tile_count() == 0
                 || !root
                     .layer_info()
-                    .any(|v| v.id == root.layer_id() && (115..=140).contains(&v.opacity))
+                    .any(|v| super::probe_input::streamed_layer_matches(v, root.layer_id()))
             {
                 return Err(
                     "native layer command target was not preserved during actual GPU strokes"
                         .into(),
                 );
             }
-            println!("PASS native streamed layer panel: layer addition+opacity via actual Slint commands, then 2 GPU strokes on selected layer; base untouched, durable rev4");
+            println!("PASS native streamed layer panel: layer addition+opacity+Screen via actual Slint commands, then 2 GPU strokes on selected layer; base untouched, durable rev5");
         }
         if owner.mode.brush.is_class_a() {
             if owner.live.state().round_brush.is_none_or(|v| {
@@ -736,13 +736,13 @@ fn run_hidden_with_mode(
         }
         let image = sutu_native_storage::recovery::read_recovery(&path, RecoveryBudget::default())?
             .ok_or("no recovery")?;
-        let final_revision=if layer_probe {4}else{2};
+        let final_revision=if layer_probe {5}else{2};
         if image.head.document != 7 || image.head.revision != final_revision || image.tiles.is_empty() || (layered && image.manifest.layers.len()!=3) {
             return Err("wrong final recovery".into());
         }
         let expected_profile=if open_enabled {sutu_native_engine::DocumentProfile::psd8(180)?} else if save_enabled {sutu_native_engine::DocumentProfile::psd8(72)?} else {sutu_native_engine::DocumentProfile::native()};
         if image.head.profile!=expected_profile {return Err("durable declared document profile differs".into());}
-        if layer_probe && (image.manifest.layers.len()!=2 || image.tiles.keys().any(|key|key.layer!=image.manifest.active)) {
+        if layer_probe && (image.manifest.layers.len()!=2 || image.tiles.keys().any(|key|key.layer!=image.manifest.active) || !image.manifest.layers.iter().any(|v|super::probe_input::streamed_layer_matches(v,image.manifest.active))) {
             return Err("streamed layer recovery lost selected layer or modified base".into());
         }
         if mode.brush.is_class_a() && !open_enabled {

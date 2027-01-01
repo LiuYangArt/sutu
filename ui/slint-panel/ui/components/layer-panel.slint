@@ -1,6 +1,7 @@
 import { SutuTheme } from "theme.slint";
 import { SutuButton, ButtonVariant } from "button.slint";
 import { SliderField } from "slider-field.slint";
+import { SutuSelect } from "select.slint";
 
 export struct LayerRow { id: string, name: string, opacity: int, visible: bool, locked: bool, selected: bool }
 
@@ -14,6 +15,7 @@ export component LayerPanel inherits Rectangle {
     in property <string> active-id;
     in property <int> active-index: -1;
     in property <int> active-opacity: 100;
+    in property <int> active-blend: 0;
     in property <bool> mutations-enabled: true;
     in property <bool> commands-enabled: true;
     callback action(string,string,int);
@@ -27,9 +29,11 @@ export component LayerPanel inherits Rectangle {
         SutuButton { x:parent.width - 82px;y:0;width:38px;height:28px;label:row.visible ? "Vis" : "Hide";selected:row.visible;identity:root.view-token + "/" + row.id + "/visible";enabled:root.mutations-enabled;activated=>{root.action("visible",row.id,0);} }
         SutuButton { x:parent.width - 40px;y:0;width:40px;height:28px;label:row.locked ? "Lock" : "Edit";selected:row.locked;identity:root.view-token + "/" + row.id + "/lock";enabled:root.mutations-enabled;activated=>{root.action("lock",row.id,0);} }
     }
-    Text { x:10px; y:283px;color:SutuTheme.secondary;font-size:12px;text:root.active-index < 0 ? "Select a layer on this page" : "Layer opacity"; }
-    SliderField {x:8px;y:300px;width:root.width - 16px;height:28px; minimum:0;maximum:100;value:root.active-opacity;unit:"%";label:"Layer opacity";identity:root.view-token+"/"+root.active-id+"/opacity";enabled:root.mutations-enabled&&root.active-index>=0;committed(v)=>{root.action("opacity",root.active-id,v);} }
-    SutuButton {x:8px;y:332px;width:80px;height:28px;label:"Move up";identity:root.view-token+"/"+root.active-id+"/up";enabled:root.mutations-enabled&&root.active-index>=0&&root.active-index+1<root.total;activated=>{root.action("move-up",root.active-id,0);} }
-    SutuButton {x:92px;y:332px;width:90px;height:28px;label:"Move down";identity:root.view-token+"/"+root.active-id+"/down";enabled:root.mutations-enabled&&root.active-index>0;activated=>{root.action("move-down",root.active-id,0);} }
-    SutuButton {x:186px;y:332px;width:root.width - 194px;height:28px;label:"Delete";variant:ButtonVariant.danger;identity:root.view-token+"/"+root.active-id+"/delete";enabled:root.mutations-enabled&&root.active-index>=0&&root.total>1;activated=>{root.action("delete",root.active-id,0);} }
+    Text { x:10px; y:286px;width:50px;height:28px;vertical-alignment:center;horizontal-alignment:right;color:SutuTheme.secondary;font-size:12px;text:"Blend"; }
+    SutuSelect { x:68px;y:282px;width:root.width - 76px;height:28px;label:"Layer blend";options:["Normal","Multiply","Screen","Overlay"];current-index:root.active-blend;identity:root.view-token+"/"+root.active-id+"/blend";enabled:root.mutations-enabled&&root.active-index>=0;open-above:true;committed(v)=>{root.action("blend",root.active-id,v);} }
+    Text { x:10px; y:319px;color:SutuTheme.secondary;font-size:12px;text:root.active-index < 0 ? "Select a layer on this page" : "Layer opacity"; }
+    SliderField {x:8px;y:336px;width:root.width - 16px;height:28px; minimum:0;maximum:100;value:root.active-opacity;unit:"%";label:"Layer opacity";identity:root.view-token+"/"+root.active-id+"/opacity";enabled:root.mutations-enabled&&root.active-index>=0;committed(v)=>{root.action("opacity",root.active-id,v);} }
+    SutuButton {x:8px;y:368px;width:80px;height:28px;label:"Move up";identity:root.view-token+"/"+root.active-id+"/up";enabled:root.mutations-enabled&&root.active-index>=0&&root.active-index+1<root.total;activated=>{root.action("move-up",root.active-id,0);} }
+    SutuButton {x:92px;y:368px;width:90px;height:28px;label:"Move down";identity:root.view-token+"/"+root.active-id+"/down";enabled:root.mutations-enabled&&root.active-index>0;activated=>{root.action("move-down",root.active-id,0);} }
+    SutuButton {x:186px;y:368px;width:root.width - 194px;height:28px;label:"Delete";variant:ButtonVariant.danger;identity:root.view-token+"/"+root.active-id+"/delete";enabled:root.mutations-enabled&&root.active-index>=0&&root.total>1;activated=>{root.action("delete",root.active-id,0);} }
 }

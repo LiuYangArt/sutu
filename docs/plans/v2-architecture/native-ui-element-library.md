@@ -159,3 +159,8 @@
 - 渐变两轨位置和透明度、图像与压感曲线坐标复用同一 HTML SliderField，支持整数/小数步进，值随选中 marker/控制点实时同步；另一轨及中点选中时 stop 数值禁用。外部值/identity/disabled 变动先取消 draft，避免向错误 marker/点提交；业务校验决定最终坐标，保留现有曲线数学、端点规则、拖出删除逻辑。真实原生阶段沿这一合同迁移，当前仅 HTML 专用工具 UI。
 
 - Draft10 实际隐藏 Edge 19 个共享滑条；已验证渐变透明度键入/拖动预览与释放提交/Escape、位置移动和 inactive/midpoint 禁用、曲线坐标精确输入与另一轴保持、压感 0.01 键盘步进、删除点后禁用、原曲线 source hash 及此前交互、400px 宽度；截图证据 artifacts/v2/native-slint/ui-catalog/draft10/。
+
+## 实际 Slint Select · Round 62
+
+- Draft06 菜单 token 实际迁移共享 SutuSelect：trigger/popup 同 R10、4px inset、row R6、灰 #414141 唯一 hover 或键盘导航项，无已选色块；trigger 显示权威值。PopupWindow 支持上下布局、外部点击/Esc 取消、键盘上下与 Enter/Space 提交、可访问 combobox/list。菜单仅在 host enabled 且 identity 仍匹配时提交；值/选项/身份更新或 disabled 取消，不另存应用状态。LayerPanel 与 Dev Mode ElementGallery 引用同一组件，展厅假数据不进文档。
+- 真实 Slint 软件窗口像素快照验证当前 Screen 已选时，Multiply hover 为 RGB(65,65,65)，Screen 行为容器 RGB(36,36,36)，无重复选中高亮；四种菜单项真实点击、keyboard/Esc、外部点击、禁用中断均通过。实际独立 panel 进程 held menu item 期间修改 identity 后 release 不产生错误请求。生产 LayerPanel 只公开已验证的 Normal/Multiply/Screen/Overlay，owner revision/lease 与历史/恢复见 Round62。其他 Menu / Context Menu / Safe Triangle、Dock/PanelShell 与专用工具仍待落地。

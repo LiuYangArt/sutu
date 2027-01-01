@@ -15,8 +15,8 @@ use std::{
     },
 };
 use sutu_native_protocol::{
-    read_frame, write_frame, HostState, PanelAction, PanelLayerEdit, PanelReply, PanelRequest,
-    PanelUpdate, RoundBrushEdit, LAYER_PAGE_SIZE,
+    read_frame, write_frame, HostState, PanelAction, PanelBlendMode, PanelLayerEdit, PanelReply,
+    PanelRequest, PanelUpdate, RoundBrushEdit, LAYER_PAGE_SIZE,
 };
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 #[derive(Default)]
@@ -319,6 +319,15 @@ pub(crate) fn layer_action(
                         value: ((value * 255 + 50) / 100) as u8,
                     }
                 }
+                "blend" if layer == state.active_layer => PanelLayerEdit::Blend {
+                    value: match value {
+                        0 => PanelBlendMode::Normal,
+                        1 => PanelBlendMode::Multiply,
+                        2 => PanelBlendMode::Screen,
+                        3 => PanelBlendMode::Overlay,
+                        _ => return None,
+                    },
+                },
                 "move-up" if layer == state.active_layer && index + 1 < state.layer_count => {
                     PanelLayerEdit::MoveTo { index: index + 1 }
                 }
@@ -503,28 +512,28 @@ fn round_probe_step(panel: &Panel, step: i32) -> bool {
     };
     match step {
         2 => {
-            w.set_size(slint::PhysicalSize::new(300, 984));
-            super::enter_value(w, 200., 689., "80");
+            w.set_size(slint::PhysicalSize::new(300, 1020));
+            super::enter_value(w, 200., 725., "80");
         }
-        3 if v.flow == 80 => super::enter_value(w, 200., 721., "60"),
-        4 if v.opacity == 60 => super::enter_value(w, 200., 753., "70"),
+        3 if v.flow == 80 => super::enter_value(w, 200., 757., "60"),
+        4 if v.opacity == 60 => super::enter_value(w, 200., 789., "70"),
         5 if v.static_tip => {
             // This field is disabled, so the attempted edit must not
             // send a request or mutate the value before the spacing gesture.
-            super::enter_value(w, 200., 753., "70");
-            super::enter_value(w, 200., 785., "40");
+            super::enter_value(w, 200., 789., "70");
+            super::enter_value(w, 200., 821., "40");
         }
-        5 if v.hardness == 70 => super::enter_value(w, 200., 785., "40"),
-        6 if v.spacing == 40 => super::tap(w, 80., 820.),
-        7 if v.pressure_size => super::tap(w, 105., 689.),
-        8 if v.pressure_flow => super::tap(w, 105., 721.),
-        9 if !v.pressure_opacity => super::tap(w, 215., 820.),
-        10 if v.buildup => super::enter_value(w, 200., 856., "180"),
-        11 if v.red == 180 => super::enter_value(w, 200., 888., "60"),
-        12 if v.green == 60 => super::enter_value(w, 200., 920., "30"),
-        13 if v.blue == 30 && v.smoothing_available => super::tap(w, 200., 953.),
-        14 if v.smoothing_basic && !v.transparent_erase => super::tap(w, 210., 657.),
-        15 if v.transparent_erase => super::tap(w, 210., 657.),
+        5 if v.hardness == 70 => super::enter_value(w, 200., 821., "40"),
+        6 if v.spacing == 40 => super::tap(w, 80., 856.),
+        7 if v.pressure_size => super::tap(w, 105., 725.),
+        8 if v.pressure_flow => super::tap(w, 105., 757.),
+        9 if !v.pressure_opacity => super::tap(w, 215., 856.),
+        10 if v.buildup => super::enter_value(w, 200., 892., "180"),
+        11 if v.red == 180 => super::enter_value(w, 200., 924., "60"),
+        12 if v.green == 60 => super::enter_value(w, 200., 956., "30"),
+        13 if v.blue == 30 && v.smoothing_available => super::tap(w, 200., 989.),
+        14 if v.smoothing_basic && !v.transparent_erase => super::tap(w, 210., 693.),
+        15 if v.transparent_erase => super::tap(w, 210., 693.),
         16 if !v.transparent_erase => (),
         _ => return false,
     }
@@ -534,7 +543,7 @@ pub fn run_stream_probe(layer_probe: bool) -> Result<()> {
     let panel = Panel::new()?;
     panel.window().set_size(slint::PhysicalSize::new(
         300,
-        if layer_probe { 642 } else { 264 },
+        if layer_probe { 678 } else { 264 },
     ));
     panel.show()?;
     let model = Arc::new(Mutex::new(Client::default()));
@@ -543,8 +552,8 @@ pub fn run_stream_probe(layer_probe: bool) -> Result<()> {
     let mut input = BufReader::new(io::stdin().lock());
     let mut output = io::stdout().lock();
     let mut stage = 0;
-    let base_stage = if layer_probe { 2 } else { 0 };
-    let final_revision = if layer_probe { 4 } else { 2 };
+    let base_stage = if layer_probe { 3 } else { 0 };
+    let final_revision = if layer_probe { 5 } else { 2 };
     let mut saw_final = false;
     while let Some(update) = read_frame::<PanelUpdate>(&mut input)? {
         model
@@ -559,12 +568,22 @@ pub fn run_stream_probe(layer_probe: bool) -> Result<()> {
             super::tap(panel.window(), 265., 286.);
             stage = 1;
         } else if ready && layer_probe && stage == 1 && panel.get_layer_count() == 2 {
-            super::drag_value(panel.window(), 150., 582., 22.);
+            super::drag_value(panel.window(), 150., 618., 22.);
             stage = 2;
+        } else if ready
+            && layer_probe
+            && stage == 2
+            && (45..=55).contains(&panel.get_active_layer_opacity())
+        {
+            super::tap(panel.window(), 150., 564.);
+            super::tap(panel.window(), 150., 500.);
+            stage = 3;
         } else if ready
             && stage == base_stage
             && matches!(panel.get_brush_size(), 16 | 20)
-            && (!layer_probe || (45..=55).contains(&panel.get_active_layer_opacity()))
+            && (!layer_probe
+                || ((45..=55).contains(&panel.get_active_layer_opacity())
+                    && panel.get_active_layer_blend() == 2))
         {
             super::tap(panel.window(), 225., 57.);
             stage = base_stage + 1;
@@ -575,10 +594,10 @@ pub fn run_stream_probe(layer_probe: bool) -> Result<()> {
             if panel.get_has_round() {
                 if layer_probe
                     && stage == base_stage + 17
-                    && panel.get_revision() == "3"
+                    && panel.get_revision() == "4"
                     && !panel.get_round_brush().transparent_erase
                 {
-                    super::tap(panel.window(), 210., 657.);
+                    super::tap(panel.window(), 210., 693.);
                     stage += 1;
                 } else if round_probe_step(&panel, stage - base_stage) {
                     stage += 1;

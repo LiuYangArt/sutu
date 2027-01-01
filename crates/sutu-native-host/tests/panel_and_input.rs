@@ -1527,3 +1527,66 @@ fn static_tip_panel_state_disables_hardness_and_preserves_frozen_asset() {
     assert_eq!(held.settings().flow, 0.5);
     assert!(held.static_tip().unwrap().texture().same_asset(&asset));
 }
+
+#[test]
+fn layer_blend_panel_command_is_versioned_undoable_and_never_retargets() {
+    use sutu_native_protocol::{PanelBlendMode, PanelLayerEdit};
+    let mut h = host();
+    let lease = h.attach_panel().unwrap().panel_lease;
+    let edit = |doc, view, value| PanelAction::LayerEdit {
+        expected_doc_revision: doc,
+        expected_layer_view_revision: view,
+        layer: 1,
+        edit: PanelLayerEdit::Blend { value },
+    };
+    assert!(matches!(
+        h.panel(req(lease, 1, edit(0, 0, PanelBlendMode::Multiply))),
+        PanelReply::Accepted { .. }
+    ));
+    assert_eq!(h.state().layer_rows[0].blend, PanelBlendMode::Multiply);
+    assert_eq!(
+        h.snapshot().layer_info().next().unwrap().blend,
+        LayerBlend::Multiply
+    );
+    assert_eq!(h.state().undo, 1);
+    assert!(matches!(
+        h.panel(req(lease, 2, edit(0, 0, PanelBlendMode::Screen))),
+        PanelReply::Rejected {
+            error: PanelError::RevisionConflict,
+            ..
+        }
+    ));
+    h.input(0, event(1, Phase::Down, 12., 12.), viewport())
+        .unwrap();
+    assert!(matches!(
+        h.panel(req(lease, 3, edit(1, 1, PanelBlendMode::Overlay))),
+        PanelReply::Rejected {
+            error: PanelError::Busy,
+            ..
+        }
+    ));
+    h.fence().unwrap();
+    assert_eq!(h.state().layer_rows[0].blend, PanelBlendMode::Multiply);
+    assert!(matches!(
+        h.panel(req(
+            lease,
+            4,
+            PanelAction::Undo {
+                expected_doc_revision: 1
+            }
+        )),
+        PanelReply::Accepted { .. }
+    ));
+    assert_eq!(h.state().layer_rows[0].blend, PanelBlendMode::Normal);
+    assert!(matches!(
+        h.panel(req(
+            lease,
+            5,
+            PanelAction::Redo {
+                expected_doc_revision: 2
+            }
+        )),
+        PanelReply::Accepted { .. }
+    ));
+    assert_eq!(h.state().layer_rows[0].blend, PanelBlendMode::Multiply);
+}

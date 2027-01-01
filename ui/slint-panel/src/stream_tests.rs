@@ -1,4 +1,3 @@
-
 use super::*;
 fn state(revision: u64) -> HostState {
     HostState {
@@ -28,7 +27,7 @@ fn actual_selection_controls_emit_versioned_commands_and_gate_unselected_delete(
     use sutu_native_protocol::CanvasTool;
     slint::platform::set_platform(Box::new(crate::Offscreen)).unwrap();
     let panel = Panel::new().unwrap();
-    panel.window().set_size(slint::PhysicalSize::new(300, 678));
+    panel.window().set_size(slint::PhysicalSize::new(300, 714));
     panel.show().unwrap();
     let model = Arc::new(Mutex::new(Client::default()));
     let (tx, rx) = mpsc::sync_channel(1);
@@ -61,9 +60,9 @@ fn actual_selection_controls_emit_versioned_commands_and_gate_unselected_delete(
             .unwrap();
     };
     update(s.clone());
-    crate::tap(panel.window(), 241., 656.);
+    crate::tap(panel.window(), 241., 692.);
     assert!(rx.try_recv().is_err());
-    crate::tap(panel.window(), 58., 656.);
+    crate::tap(panel.window(), 58., 692.);
     let request = rx.try_recv().unwrap();
     assert_eq!(
         request.action,
@@ -82,7 +81,7 @@ fn actual_selection_controls_emit_versioned_commands_and_gate_unselected_delete(
     s.can_delete_selection = true;
     update(s.clone());
     // Change the active layer while the button is held: don't clear a new layer.
-    let position = slint::LogicalPosition::new(241., 656.);
+    let position = slint::LogicalPosition::new(241., 692.);
     let button = slint::platform::PointerEventButton::Left;
     panel
         .window()
@@ -97,7 +96,7 @@ fn actual_selection_controls_emit_versioned_commands_and_gate_unselected_delete(
         .window()
         .dispatch_event(slint::platform::WindowEvent::PointerReleased { position, button });
     assert!(rx.try_recv().is_err());
-    crate::tap(panel.window(), 241., 656.);
+    crate::tap(panel.window(), 241., 692.);
     let request = rx.try_recv().unwrap();
     assert_eq!(
         request.action,
@@ -109,7 +108,7 @@ fn actual_selection_controls_emit_versioned_commands_and_gate_unselected_delete(
     );
     s.doc_revision = 3;
     reply(request.request_id, s.clone());
-    crate::tap(panel.window(), 154., 656.);
+    crate::tap(panel.window(), 154., 692.);
     let request = rx.try_recv().unwrap();
     assert_eq!(
         request.action,
@@ -123,7 +122,7 @@ fn actual_selection_controls_emit_versioned_commands_and_gate_unselected_delete(
     s.has_pixel_selection = false;
     s.can_delete_selection = false;
     reply(request.request_id, s);
-    crate::tap(panel.window(), 154., 656.);
+    crate::tap(panel.window(), 154., 692.);
     assert!(rx.try_recv().is_err());
     panel.hide().unwrap();
 }

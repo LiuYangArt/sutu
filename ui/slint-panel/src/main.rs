@@ -100,6 +100,12 @@ fn show_state(panel: &Panel, state: &HostState) {
         panel.set_active_layer_opacity(active.map_or(100, |i| {
             (i32::from(state.layer_rows[i].opacity) * 100 + 127) / 255
         }));
+        panel.set_active_layer_blend(active.map_or(0, |i| match state.layer_rows[i].blend {
+            sutu_native_protocol::PanelBlendMode::Normal => 0,
+            sutu_native_protocol::PanelBlendMode::Multiply => 1,
+            sutu_native_protocol::PanelBlendMode::Screen => 2,
+            sutu_native_protocol::PanelBlendMode::Overlay => 3,
+        }));
         panel.set_layer_rows(ModelRc::new(VecModel::from(rows)));
         panel.set_layer_state_token(token.into());
     }
@@ -267,7 +273,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
     panel.window().set_size(slint::PhysicalSize::new(
         300,
-        if mode == "--probe-layers" { 642 } else { 244 },
+        if mode == "--probe-layers" { 678 } else { 244 },
     ));
     panel.show()?;
     if mode == "--probe-layers" {
@@ -293,14 +299,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if panel.get_layer_count() != 2 {
             return Err("layer add GUI failed".into());
         }
-        let p = LogicalPosition::new(111., 582.);
+        let p = LogicalPosition::new(111., 618.);
         w.dispatch_event(WindowEvent::PointerMoved { position: p });
         w.dispatch_event(WindowEvent::PointerPressed {
             position: p,
             button: PointerEventButton::Left,
         });
         w.dispatch_event(WindowEvent::PointerMoved {
-            position: LogicalPosition::new(70., 582.),
+            position: LogicalPosition::new(70., 618.),
         });
         panel.set_layer_state_token("opacity-fenced".into());
         slint::platform::update_timers_and_animations();
@@ -312,9 +318,37 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return Err("retired opacity drag committed".into());
         }
         show_state(&panel, &state.borrow());
-        drag_value(w, 150., 582., 22.); // relative -50% to opacity midpoint
+        drag_value(w, 150., 618., 22.); // relative -50% to opacity midpoint
         if !(45..=55).contains(&panel.get_active_layer_opacity()) {
             return Err("actual layer opacity slider failed".into());
+        }
+        // The menu's captured document/layer identity must survive neither
+        // a replaced token nor an active-layer switch while the menu is open.
+        tap(w, 150., 564.);
+        let p = LogicalPosition::new(150., 500.);
+        w.dispatch_event(WindowEvent::PointerMoved { position: p });
+        w.dispatch_event(WindowEvent::PointerPressed {
+            position: p,
+            button: PointerEventButton::Left,
+        });
+        panel.set_layer_state_token("blend-fenced".into());
+        slint::platform::update_timers_and_animations();
+        w.dispatch_event(WindowEvent::PointerReleased {
+            position: p,
+            button: PointerEventButton::Left,
+        });
+        if panel.get_active_layer_blend() != 0 {
+            return Err("retired Select changed layer blend".into());
+        }
+        show_state(&panel, &state.borrow());
+        tap(w, 150., 564.);
+        tap(w, 150., 500.); // Screen
+        if panel.get_active_layer_blend() != 2 {
+            return Err(format!(
+                "actual layer Blend Select failed: {}",
+                panel.get_active_layer_blend()
+            )
+            .into());
         }
         tap(w, 217., 320.); // visibility
         tap(w, 260., 320.); // lock
@@ -334,15 +368,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if panel.get_active_layer_id() != "1" {
             return Err("actual layer selection failed".into());
         }
-        tap(w, 55., 614.); // move bottom to top
-        tap(w, 240., 614.); // delete selected
+        tap(w, 55., 650.); // move bottom to top
+        tap(w, 240., 650.); // delete selected
         if panel.get_layer_count() != 1
             || panel.get_active_layer_id() == "1"
-            || panel.get_revision() != "6"
+            || panel.get_revision() != "7"
         {
             return Err("layer move/delete GUI failed".into());
         }
-        eprintln!("PASS actual Slint LayerPanel: add, opacity, visibility, lock, selection, move/delete, held identity cancellation");
+        eprintln!("PASS actual Slint LayerPanel: add, opacity, blend, visibility, lock, selection, move/delete, held identity cancellation");
     } else if mode == "--probe-first" {
         if !panel.get_drawing() || panel.get_brush_size() != 16 {
             return Err("initial in-flight state not restored".into());

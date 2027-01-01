@@ -156,3 +156,12 @@ pub(super) fn readback_layers(
         })
         .collect()
 }
+
+pub(super) fn streamed_layer_matches(
+    layer: &sutu_native_engine::LayerInfo,
+    active: sutu_native_engine::LayerId,
+) -> bool {
+    layer.id == active
+        && (115..=140).contains(&layer.opacity)
+        && layer.blend == sutu_native_engine::LayerBlend::Screen
+}

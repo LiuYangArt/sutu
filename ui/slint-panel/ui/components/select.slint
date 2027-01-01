@@ -1,0 +1,127 @@
+import { SutuTheme } from "theme.slint";
+
+// Host owns the current value. The menu is a transient interaction bound to
+// the identity captured on open, not a change to application state.
+export component SutuSelect inherits Rectangle {
+    in property <[string]> options;
+    in property <int> current-index: 0;
+    in property <string> identity;
+    in property <string> label;
+    in property <bool> enabled: true;
+    in property <bool> open-above: false;
+    callback committed(int);
+    private property <string> pressed-identity;
+    private property <string> opened-identity;
+    private property <int> keyboard-index: -1;
+    private property <bool> keyboard-mode: false;
+    private property <bool> popup-focused: false;
+    private property <length> row-height: 28px;
+    private property <length> menu-height: root.options.length * root.row-height + 2 * SutuTheme.menu-inset;
+    background: trigger.pressed ? SutuTheme.pressed : trigger.has-hover && root.enabled ? SutuTheme.hover : SutuTheme.field;
+    border-radius: SutuTheme.menu-radius;
+    accessible-role: combobox;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-value: root.current-index >= 0 && root.current-index < root.options.length ? root.options[root.current-index] : "";
+    accessible-expandable: true;
+    accessible-expanded: root.popup-focused;
+    accessible-action-expand => { root.open-menu(true); }
+    forward-focus: trigger-focus;
+    function open-menu(keyboard: bool) {
+        if root.enabled && root.options.length > 0 {
+            root.opened-identity = root.identity;
+            root.keyboard-mode = keyboard;
+            root.keyboard-index = root.current-index.clamp(0, root.options.length - 1);
+            popup.show();
+        }
+    }
+    function choose(index: int) {
+        popup.close();
+        if root.enabled && root.opened-identity == root.identity && index >= 0 && index < root.options.length && index != root.current-index {
+            root.committed(index);
+        }
+    }
+    changed identity => { popup.close(); }
+    changed options => { popup.close(); }
+    changed current-index => { popup.close(); }
+    changed enabled => { if !root.enabled { popup.close(); } }
+    Text {
+        x:10px; width:root.width - 36px; height:root.height;
+        text:root.current-index >= 0 && root.current-index < root.options.length ? root.options[root.current-index] : "";
+        color:root.enabled ? SutuTheme.text : SutuTheme.disabled;
+        font-size:SutuTheme.font; overflow:elide; vertical-alignment:center;
+    }
+    Text {
+        x:root.width - 28px; width:20px; height:root.height;
+        text:"⌄"; color:root.enabled ? SutuTheme.text : SutuTheme.disabled;
+        horizontal-alignment:center; vertical-alignment:center;
+    }
+    trigger := TouchArea { x:0;y:0;width:root.width;height:root.height;
+        enabled:root.enabled;
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                root.pressed-identity=root.identity;
+                trigger-focus.focus();
+            }
+        }
+        clicked => { if root.pressed-identity == root.identity { root.open-menu(false); } }
+    }
+    trigger-focus := FocusScope { x:0;y:0;width:0px;height:0px;
+        enabled:root.enabled;
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == " " || event.text == Key.DownArrow || event.text == Key.UpArrow {
+                root.open-menu(true);
+                return accept;
+            }
+            reject
+        }
+    }
+    popup := PopupWindow {
+        x:0;
+        y:root.open-above ? -root.menu-height - 4px : root.height + 4px;
+        width:root.width; height:root.menu-height;
+        close-policy:close-on-click-outside;
+        forward-focus: menu-focus;
+        menu-focus := FocusScope { x:0;y:0;width:popup.width;height:popup.height;
+            focus-changed-event => { root.popup-focused = self.has-focus; }
+            key-pressed(event) => {
+                if event.text == Key.Escape { popup.close(); return accept; }
+                if event.text == Key.Return || event.text == " " { root.choose(root.keyboard-index); return accept; }
+                if event.text == Key.UpArrow || event.text == Key.DownArrow {
+                    root.keyboard-mode = true;
+                    root.keyboard-index = (root.keyboard-index + (event.text == Key.UpArrow ? -1 : 1)).clamp(0, root.options.length - 1);
+                    return accept;
+                }
+                reject
+            }
+            Rectangle {
+                background:SutuTheme.panel; border-radius:SutuTheme.menu-radius; accessible-role:list;
+                for option[index] in root.options: Rectangle {
+                    x:SutuTheme.menu-inset; y:SutuTheme.menu-inset + index * root.row-height;
+                    height:root.row-height; width:parent.width - 2 * SutuTheme.menu-inset;
+                    border-radius:SutuTheme.menu-item-radius;
+                    accessible-role:list-item;
+                    accessible-label:option;
+                    accessible-enabled:root.enabled;
+                    accessible-action-default => { root.choose(index); }
+                    background:(root.keyboard-mode ? root.keyboard-index == index : item-touch.has-hover) ? SutuTheme.menu-hover : transparent;
+                    Text {
+                        x:6px; width:parent.width - 12px; height:parent.height;
+                        text:option; color:SutuTheme.text; font-size:SutuTheme.font;
+                        overflow:elide; vertical-alignment:center;
+                    }
+                    item-touch := TouchArea { x:0;y:0;width:parent.width;height:parent.height;
+                        changed has-hover => {
+                            if self.has-hover {
+                                root.keyboard-mode=false;
+                                root.keyboard-index=index;
+                            }
+                        }
+                        moved => { root.keyboard-mode=false; root.keyboard-index=index; }
+                        clicked => { root.choose(index); }
+                    }
+                }
+            }
+        }
+    }
+}
