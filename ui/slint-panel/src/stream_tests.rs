@@ -142,8 +142,37 @@ fn actual_selection_controls_emit_versioned_commands_and_gate_unselected_delete(
     s.pixel_selection_revision = 4;
     s.has_pixel_selection = false;
     s.can_delete_selection = false;
-    reply(request.request_id, s);
+    reply(request.request_id, s.clone());
     crate::tap(panel.window(), 154., 162.);
+    crate::tap(panel.window(), 210., 260.);
+    assert!(rx.try_recv().is_err()); // invert without a selection
+    crate::tap(panel.window(), 84., 260.);
+    let request = rx.try_recv().unwrap();
+    assert_eq!(
+        request.action,
+        PanelAction::SelectAll {
+            expected_doc_revision: 4,
+            expected_selection_revision: 4
+        }
+    );
+    s.doc_revision = 5;
+    s.pixel_selection_revision = 5;
+    s.has_pixel_selection = true;
+    s.can_delete_selection = true;
+    reply(request.request_id, s.clone());
+    crate::tap(panel.window(), 210., 260.);
+    let request = rx.try_recv().unwrap();
+    assert_eq!(
+        request.action,
+        PanelAction::InvertSelection {
+            expected_doc_revision: 5,
+            expected_selection_revision: 5
+        }
+    );
+    s.doc_revision = 6;
+    s.pixel_selection_revision = 6;
+    s.can_delete_selection = false; // inverted entire canvas becomes empty, not unrestricted
+    reply(request.request_id, s);
     assert!(rx.try_recv().is_err());
     panel.hide().unwrap();
 }

@@ -13,6 +13,7 @@ pub(crate) fn pan_key_pressed() -> bool {
 pub(crate) fn canvas_key(wparam: WPARAM, lparam: LPARAM) -> Option<crate::CanvasCommand> {
     use crate::{CanvasCommand, CanvasKey};
     let key = match wparam.0 {
+        0x41 => CanvasKey::A,
         0x42 => CanvasKey::B,
         0x45 => CanvasKey::E,
         0x47 => CanvasKey::G,

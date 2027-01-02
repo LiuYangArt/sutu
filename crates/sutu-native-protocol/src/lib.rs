@@ -219,6 +219,14 @@ pub enum PanelAction {
         expected_config_revision: u64,
         tool: CanvasTool,
     },
+    SelectAll {
+        expected_doc_revision: u64,
+        expected_selection_revision: u64,
+    },
+    InvertSelection {
+        expected_doc_revision: u64,
+        expected_selection_revision: u64,
+    },
     Deselect {
         expected_doc_revision: u64,
         expected_selection_revision: u64,

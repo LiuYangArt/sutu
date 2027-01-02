@@ -384,6 +384,45 @@ fn prove_lasso(gpu: &Executor) -> Result<()> {
             return Err("lasso recovery differs".into());
         }
     }
+    let inverted = shape.inverted(size)?;
+    let PixelSelection::Mask(inverse) = inverted.clone() else {
+        return Err("expected inverse mask".into());
+    };
+    b.set_pixel_selection(b.snapshot().revision(), inverted.clone())?;
+    apply(gpu, &mut b, 2, RasterEdit::ClearMask(inverse))?;
+    let kept = bits(gpu, &b.snapshot())?;
+    let mut inverse_channels = 0;
+    for (&coord, values) in &full {
+        for y in 0..EDGE {
+            for x in 0..EDGE {
+                let p = [coord.0 * EDGE + x, coord.1 * EDGE + y];
+                let w = shape.coverage(p, size);
+                let i = ((y * EDGE + x) * 4) as usize;
+                for c in 0..4 {
+                    let got = kept.get(&coord).map_or(0, |v| v[i + c]);
+                    let expected =
+                        f16::from_f32(f16::from_bits(values[i + c]).to_f32() * f32::from(w) / 255.)
+                            .to_f32();
+                    if (f16::from_bits(got).to_f32() - expected).abs() > 0.0005
+                        || (w == 0 && got != 0)
+                        || (w == 255 && got != values[i + c])
+                    {
+                        return Err(format!("inverse mask clear differs at {p:?}").into());
+                    }
+                    inverse_channels += 1;
+                }
+            }
+        }
+    }
+    b.undo()?;
+    if bits(gpu, &b.snapshot())? != full || b.snapshot().pixel_selection().shape != inverted {
+        return Err("inverse selection clear undo differs".into());
+    }
+    b.redo()?;
+    if bits(gpu, &b.snapshot())? != kept {
+        return Err("inverse selection clear redo differs".into());
+    }
+    println!("PASS GPU inverted lasso: {inverse_channels} channels; delete preserves original soft coverage, undo/redo exact");
     println!("PASS GPU lasso: fractional channels={fractional}, covered channels={nonzero}, display-only changed pixels={changed}, delete/undo exact within F16 tolerance");
     Ok(())
 }

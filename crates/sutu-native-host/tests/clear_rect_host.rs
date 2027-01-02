@@ -341,6 +341,81 @@ fn local_commands_share_document_gate_and_do_not_require_panel_lease() {
 }
 
 #[test]
+fn select_all_invert_preserve_exact_coverage_history_and_owner_gate() {
+    use sutu_native_host::CanvasCommand as Cmd;
+    use sutu_native_protocol::{PanelAction, PanelError, PanelReply, PanelRequest};
+    let size = CanvasSize::new(520, 260).unwrap();
+    let mut h = HostSession::new(Engine::new(9, size, Limits::default()), Backend::WinTab);
+    let v = Viewport {
+        revision: 1,
+        physical_origin_x: 0.,
+        physical_origin_y: 0.,
+        physical_per_document_pixel: 1.,
+    };
+    h.local_command(Cmd::InvertSelection).unwrap();
+    assert_eq!(h.state().doc_revision, 0);
+    h.admit_input(0, pt(1, 1, Phase::Down, 100., 100.), v)
+        .unwrap();
+    assert_eq!(h.local_command(Cmd::SelectAll), Err(PanelError::Busy));
+    h.input(0, pt(2, 1, Phase::Up, 100., 100.), v).unwrap();
+    let before = h.snapshot().pixel(100, 100).unwrap();
+    h.local_command(Cmd::SelectAll).unwrap();
+    assert_eq!(
+        h.snapshot().pixel_selection().shape,
+        PixelSelection::select_all(size)
+    );
+    assert_eq!(h.state().doc_revision, 2);
+    h.local_command(Cmd::SelectAll).unwrap();
+    assert_eq!(h.state().doc_revision, 2);
+    h.local_command(Cmd::InvertSelection).unwrap();
+    assert_eq!(h.snapshot().pixel_selection().shape, PixelSelection::Empty);
+    assert!(h.state().has_pixel_selection && !h.state().can_delete_selection);
+    h.local_command(Cmd::ClearSelection).unwrap();
+    assert_eq!(h.state().doc_revision, 3);
+    assert_eq!(h.snapshot().pixel(100, 100).unwrap(), before);
+    h.local_command(Cmd::Undo).unwrap();
+    assert_eq!(
+        h.snapshot().pixel_selection().shape,
+        PixelSelection::select_all(size)
+    );
+    h.local_command(Cmd::Redo).unwrap();
+    assert_eq!(h.snapshot().pixel_selection().shape, PixelSelection::Empty);
+    let rect = PixelSelection::Rect(PixelRect::new([90, 90], [110, 110]).unwrap());
+    h.set_pixel_selection(h.state().doc_revision, rect.clone())
+        .unwrap();
+    let state = h.attach_panel().unwrap();
+    let req = |id, expected_selection_revision| PanelRequest {
+        panel_lease: state.panel_lease,
+        document: 9,
+        request_id: id,
+        action: PanelAction::InvertSelection {
+            expected_doc_revision: state.doc_revision,
+            expected_selection_revision,
+        },
+    };
+    assert!(matches!(
+        h.panel(req(1, state.pixel_selection_revision - 1)),
+        PanelReply::Rejected {
+            error: PanelError::RevisionConflict,
+            ..
+        }
+    ));
+    let command = req(2, state.pixel_selection_revision);
+    let reply = h.panel(command.clone());
+    assert!(matches!(reply, PanelReply::Accepted { .. }));
+    assert_eq!(h.panel(command), reply);
+    assert_eq!(h.state().doc_revision, state.doc_revision + 1);
+    let inverted = h.snapshot().pixel_selection().shape;
+    assert_eq!(inverted.coverage([100, 100], size), 0);
+    assert_eq!(inverted.coverage([0, 0], size), 255);
+    h.local_command(Cmd::Undo).unwrap();
+    assert_eq!(h.snapshot().pixel_selection().shape, rect);
+    h.local_command(Cmd::Redo).unwrap();
+    assert_eq!(h.snapshot().pixel_selection().shape, inverted);
+    assert_eq!(h.snapshot().pixel(100, 100).unwrap(), before);
+}
+
+#[test]
 fn lasso_capture_is_one_selection_transaction_and_keeps_paint_off() {
     use sutu_native_protocol::{CanvasTool, PanelAction, PanelReply, PanelRequest};
     use Phase::*;

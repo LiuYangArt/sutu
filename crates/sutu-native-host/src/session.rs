@@ -201,7 +201,9 @@ impl<T: TileData> HostSession<T> {
             can_transform: self.layer_editable
                 && matches!(
                     snapshot.pixel_selection().shape,
-                    PixelSelection::Rect(_) | PixelSelection::Mask(_) | PixelSelection::Unrestricted
+                    PixelSelection::Rect(_)
+                        | PixelSelection::Mask(_)
+                        | PixelSelection::Unrestricted
                 ),
             can_delete_selection: matches!(
                 snapshot.pixel_selection().shape,
@@ -509,6 +511,18 @@ impl<T: TileData> HostSession<T> {
                 expected_config_revision,
                 sample_size,
             } => self.set_pick_size(expected_config_revision, sample_size),
+            PanelAction::SelectAll {
+                expected_doc_revision,
+                expected_selection_revision,
+            } => {
+                self.select_all_or_invert(expected_doc_revision, expected_selection_revision, false)
+            }
+            PanelAction::InvertSelection {
+                expected_doc_revision,
+                expected_selection_revision,
+            } => {
+                self.select_all_or_invert(expected_doc_revision, expected_selection_revision, true)
+            }
             PanelAction::Deselect {
                 expected_doc_revision,
                 expected_selection_revision,

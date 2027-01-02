@@ -7,6 +7,8 @@ use sutu_native_protocol::{CanvasTool, HostState, PanelAction};
 pub enum CanvasCommand {
     Undo,
     Redo,
+    SelectAll,
+    InvertSelection,
     Deselect,
     ClearSelection,
     Rectangle,
@@ -21,6 +23,7 @@ pub enum CanvasCommand {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CanvasKey {
+    A,
     B,
     D,
     E,
@@ -50,6 +53,8 @@ impl CanvasCommand {
         match (key, mods.control, mods.shift) {
             (CanvasKey::Z, true, false) => Some(Self::Undo),
             (CanvasKey::Z, true, true) | (CanvasKey::Y, true, false) => Some(Self::Redo),
+            (CanvasKey::A, true, false) => Some(Self::SelectAll),
+            (CanvasKey::I, true, true) => Some(Self::InvertSelection),
             (CanvasKey::D, true, false) => Some(Self::Deselect),
             (CanvasKey::Delete, false, false) => Some(Self::ClearSelection),
             (CanvasKey::M, false, false) => Some(Self::Rectangle),
@@ -73,6 +78,14 @@ impl CanvasCommand {
             },
             Self::Redo if s.redo > 0 => PanelAction::Redo {
                 expected_doc_revision: s.doc_revision,
+            },
+            Self::SelectAll => PanelAction::SelectAll {
+                expected_doc_revision: s.doc_revision,
+                expected_selection_revision: s.pixel_selection_revision,
+            },
+            Self::InvertSelection if s.has_pixel_selection => PanelAction::InvertSelection {
+                expected_doc_revision: s.doc_revision,
+                expected_selection_revision: s.pixel_selection_revision,
             },
             Self::Deselect if s.has_pixel_selection => PanelAction::Deselect {
                 expected_doc_revision: s.doc_revision,
@@ -149,6 +162,18 @@ mod tests {
         assert_eq!(
             CanvasCommand::resolve(CanvasKey::Y, ctrl, false),
             Some(CanvasCommand::Redo)
+        );
+        assert_eq!(
+            CanvasCommand::resolve(CanvasKey::A, ctrl, false),
+            Some(CanvasCommand::SelectAll)
+        );
+        assert_eq!(
+            CanvasCommand::resolve(CanvasKey::I, ctrl_shift, false),
+            Some(CanvasCommand::InvertSelection)
+        );
+        assert_eq!(
+            CanvasCommand::resolve(CanvasKey::A, ctrl_shift, false),
+            None
         );
         assert_eq!(
             CanvasCommand::resolve(CanvasKey::D, ctrl, false),

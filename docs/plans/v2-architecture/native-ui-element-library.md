@@ -208,3 +208,5 @@
 - **R134** Brush/Eraser 静态 tip geometry：紧凑 Tip/RGB 切换，Roundness 1–100%、Angle 0–360° 共用 SliderField、版本化编辑/持笔冻结，保留静态 ABR asset；当前 cursor 仍按原圆形指示、静态 tip crosshair，下一步处理形状光标，不宣称完整 Shape Dynamics。
 
 - **R135** Round/eraser 圆度与角度同步 OS brush cursor，保留 2048 physical px 界限、静态纹理 crosshair fallback；移动无重新创建，参数变更/zoom/DPI 更新。圆笔原样，资源像素验证通过。
+
+- **R136** Rect/Lasso 工具页共享 Selection 控件：Select all、Invert，保留 Deselect/Clear，owner revision 双校验；旧 Ctrl+A/Ctrl+Shift+I，未选区反选无效，显式空选区仍可反选。实际 Slint 点击、15K 稀疏覆盖与 GPU soft-mask 通过。

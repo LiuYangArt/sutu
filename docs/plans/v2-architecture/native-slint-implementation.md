@@ -944,3 +944,8 @@ macOS hosted 53148110040 旧 .sutu fixture 并行创建时同一时钟粒度/同
 ### R135 — 圆度/角度联动实际 Win32 画笔光标
 - 椭圆笔尖跟随当前 Brush/Eraser roundness 与 angle、物理尺寸/zoom/DPI，在现有独立 HCURSOR 上更新；角度变化不让 100% 圆笔重建资源。仅参数/geometry 改变才生成，鼠标移动保持 OS 独立 光标，不回到 GPU 绘制路径；>2048 physical px、静态贴图笔尖继续原系统 crosshair fallback（旧贴图真实 outline 后续单独迁）。未增加任何每笔/每帧文档处理。
 - 椭圆 outline 采用有界亚像素 chord segments，按局部有限宽 stroke 距离光栅，不扫描满画布也不重复混色；圆笔保留原 sparse ring 像素方程完全不变。Win32 测试实建 HCURSOR，不安装用户光标：水平/垂直/45°和 2048px 斜椭圆，透明中心、正确 hotspot 和 2055×2055 原生 bitmap、缓存同形状 reuse 均通过，4项光标回归。组合 native strict 与 audit 通过，无新测试包（非真实笔感/Present）。
+
+### R136 — 原生全选/反选及选择工具属性页
+- Ctrl+A / Ctrl+Shift+I 复用旧 registry，Slint Rect/Lasso 的 Tool 页使用共享按钮；不再显示无关画笔参数。owner 同时校验 document 与 selection revision、按住捕获/在途编辑时拒绝，保持 Deselect、Clear、undo/redo 单入口。Unrestricted 反选无动作，显式全选反选为 Empty（不等于无选区），Empty 反选为全画布 Rect。全选不分配。矩形/任意软 mask 反选逐像素 255-alpha，原覆盖与选择历史不变。
+- 15K canvas 小矩形反选只有 3481 个 symbolic/sparse tiles，4 partial alpha 共256KiB；debug CPU mask 构建 7.33ms。实际测到现有满 tile 轮廓扫描 511.73ms，新增 full-to-full 跳过、full-to-empty 直接边线，只有 partial 邻接边检查，debug 同244段 11.91ms；独立逐像素阈值边 oracle 完全一致，不改覆盖、不在笔刷 hot path。未声称实际 Present 延迟。
+- Engine 18 tests、owner 6 selection tests（真实 Down/Up、旧 revision、幂等、全选→空选→undo redo）、Slint 14（实际点击和禁用）。RTX5090 反选 lasso 1,048,576 channels 以原覆盖为独立 oracle，软边 alpha 保持、硬覆盖 exact、delete/undo/redo exact；旧 GPU 4,980,736 hard rectangle、lasso outline、recovery regressions 通过。默认/组合 host、GPU all-target、Slint native-window strict+audit 通过，无依赖/新测试包。

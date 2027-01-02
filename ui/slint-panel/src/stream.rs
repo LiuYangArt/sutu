@@ -218,6 +218,14 @@ fn setup(panel: &Panel, model: Arc<Mutex<Client>>, tx: SyncSender<PanelRequest>)
                     sutu_native_protocol::CanvasTool::RectangleSelect
                 },
             },
+            "select-all" => PanelAction::SelectAll {
+                expected_doc_revision: state.doc_revision,
+                expected_selection_revision: state.pixel_selection_revision,
+            },
+            "invert-selection" => PanelAction::InvertSelection {
+                expected_doc_revision: state.doc_revision,
+                expected_selection_revision: state.pixel_selection_revision,
+            },
             "deselect" => PanelAction::Deselect {
                 expected_doc_revision: state.doc_revision,
                 expected_selection_revision: state.pixel_selection_revision,

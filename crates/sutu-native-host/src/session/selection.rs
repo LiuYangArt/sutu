@@ -42,6 +42,29 @@ impl<T: TileData> HostSession<T> {
             .set_pixel_selection(expected_revision, shape)
             .map_err(HostError::Engine)
     }
+    pub(super) fn select_all_or_invert(
+        &mut self,
+        expected_doc: u64,
+        expected_selection: u64,
+        invert: bool,
+    ) -> Result<(), PanelError> {
+        if self.ingress.held() || self.engine.queue_len() != 0 || self.in_flight.is_some() {
+            return Err(PanelError::Busy);
+        }
+        let root = self.snapshot();
+        let current = root.pixel_selection();
+        if root.revision() != expected_doc || current.revision != expected_selection {
+            return Err(PanelError::RevisionConflict);
+        }
+        let shape = if invert {
+            current.shape.inverted(root.size()).map_err(layer_error)?
+        } else {
+            PixelSelection::select_all(root.size())
+        };
+        self.set_pixel_selection(expected_doc, shape)
+            .map_err(host_panel_error)?;
+        Ok(())
+    }
     /// Delete only an explicitly selected rectangle. Unrestricted and empty
     /// are not permission to clear the whole layer: the separate legacy layer
     /// deletion command is intentionally not part of this primitive.
