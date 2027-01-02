@@ -35,7 +35,7 @@ impl ClosePrompt {
                             HWND(owner),
                             w!("Save changes before closing?"),
                             w!("Sutu"),
-                            MB_YESNOCANCEL | MB_ICONQUESTION | MB_DEFBUTTON2,
+                            MB_YESNOCANCEL | MB_ICONQUESTION | MB_DEFBUTTON3,
                         ) {
                             IDYES => Choice::Save,
                             IDNO => Choice::Discard,
