@@ -45,3 +45,6 @@ pub use live_recovery::LiveRecovery;
 mod live_psd_copy;
 #[cfg(all(windows, feature = "gpu-psd-copy"))]
 pub use live_psd_copy::{CopyReceipt, CopyToken, LivePsdCopy};
+
+#[cfg(feature = "gpu-brush-assets")]
+pub mod static_tip_catalog;

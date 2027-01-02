@@ -2,6 +2,7 @@
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{Platform, PlatformError, PointerEventButton, WindowAdapter, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, ModelRc, VecModel};
+mod brush_tip_picker;
 mod gallery_probe;
 mod legacy_picker;
 mod startup_dialog;
@@ -190,6 +191,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             &std::env::args()
                 .nth(2)
                 .ok_or("missing legacy picker probe choice")?,
+        );
+    }
+    #[cfg(feature = "native-window")]
+    if mode == "--brush-tip-picker" {
+        return brush_tip_picker::live();
+    }
+    if mode == "--brush-tip-picker-probe" {
+        slint::platform::set_platform(Box::new(Offscreen))?;
+        return brush_tip_picker::probe(
+            &std::env::args().nth(2).ok_or("missing tip picker choice")?,
         );
     }
     #[cfg(feature = "native-window")]

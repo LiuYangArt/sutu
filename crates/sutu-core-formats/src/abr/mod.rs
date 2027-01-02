@@ -33,6 +33,8 @@ pub mod import_shared;
 mod parser;
 pub mod patt;
 mod samp;
+mod static_tips;
+pub use static_tips::{parse_static_tips, StaticTipSample, MAX_STATIC_TIPS, MAX_STATIC_TIP_SOURCE};
 mod types;
 
 pub use cursor::{
