@@ -181,3 +181,71 @@ fn eyedropper_keeps_latest_point_and_quick_release_but_not_stale_results() {
         Err(PanelError::Rejected)
     );
 }
+
+#[test]
+fn temporary_pick_preserves_held_tool_and_restores_independent_eraser() {
+    use Phase::*;
+    let recipe = BrushRecipe::round_v1(
+        RoundBrushSettings {
+            color: [8, 9, 10],
+            ..RoundBrushSettings::default()
+        },
+        PressureLut::linear(),
+    )
+    .unwrap();
+    let mut h = HostSession::new_round(
+        Engine::new(8, CanvasSize::new(520, 260).unwrap(), Limits::default()),
+        Backend::WinTab,
+        recipe,
+    );
+    let v = viewport();
+    h.input(0, event(1, 1, Down, 30., 40.), v).unwrap();
+    h.set_pick_modifier(true);
+    assert!(!h.state().temporary_eyedropper);
+    h.input(0, event(2, 1, Move, 50., 60.), v).unwrap();
+    h.input(0, event(3, 1, Up, 50., 60.), v).unwrap();
+    assert_eq!(h.snapshot().revision(), 1);
+    assert!(h.state().temporary_eyedropper);
+    h.input(0, event(4, 2, Down, 55., 60.), v).unwrap();
+    h.set_pick_modifier(false);
+    assert!(h.state().temporary_eyedropper);
+    let point = h.queued_pick().unwrap();
+    h.handled_pick(point);
+    h.input(0, event(5, 2, Up, 55., 60.), v).unwrap();
+    assert!(!h.state().temporary_eyedropper);
+    assert_eq!(h.state().tool, CanvasTool::Brush);
+    assert!(h.commit_pick(point, [50, 60, 70]).unwrap());
+    assert_eq!(h.state().round_brush.unwrap().rgb, [50, 60, 70]);
+    assert_eq!(h.snapshot().revision(), 1);
+    h.local_command(CanvasCommand::Eraser).unwrap();
+    h.set_pick_modifier(true);
+    assert_eq!(h.state().round_brush.unwrap().rgb, [50, 60, 70]);
+    h.input(0, event(6, 3, Down, 55., 60.), v).unwrap();
+    h.input(0, event(7, 3, Up, 55., 60.), v).unwrap();
+    let point = h.queued_pick().unwrap();
+    h.handled_pick(point);
+    h.set_pick_modifier(false);
+    assert_eq!(h.state().tool, CanvasTool::Eraser);
+    assert!(h.commit_pick(point, [80, 90, 100]).unwrap());
+    assert_eq!(h.state().round_brush.unwrap().rgb, [0, 0, 0]);
+    assert!(h.state().round_brush.unwrap().transparent_erase);
+    h.local_command(CanvasCommand::Brush).unwrap();
+    assert_eq!(h.state().round_brush.unwrap().rgb, [80, 90, 100]);
+    h.set_pick_modifier(true);
+    h.input(0, event(8, 4, Down, 55., 60.), v).unwrap();
+    h.input(0, event(9, 4, Up, 55., 60.), v).unwrap();
+    let stale = h.queued_pick().unwrap();
+    h.handled_pick(stale);
+    h.set_pick_modifier(false);
+    // A new paint contact freezes the already accepted foreground; a late
+    // pick may not mutate it or the next recipe unexpectedly.
+    h.input(0, event(10, 5, Down, 100., 110.), v).unwrap();
+    assert!(!h.commit_pick(stale, [255, 0, 0]).unwrap());
+    h.input(0, event(11, 5, Up, 100., 110.), v).unwrap();
+    assert_eq!(h.snapshot().pixel(100, 110).unwrap(), [80, 90, 100, 255]);
+    h.set_pick_modifier(true);
+    h.local_command(CanvasCommand::Rectangle).unwrap();
+    assert!(!h.pick_modifier());
+    h.set_pick_modifier(true);
+    assert!(!h.state().temporary_eyedropper);
+}

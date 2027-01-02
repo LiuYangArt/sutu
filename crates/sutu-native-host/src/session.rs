@@ -61,6 +61,7 @@ pub struct HostSession<T: TileData = CpuTile> {
     tool: CanvasTool,
     pick: tools::PickInbox,
     pan_modifier: bool,
+    pick_modifier: bool,
     pan_delta: [f64; 2],
     config_revision: u64,
     canvas_units_per_logical_pixel: f64,
@@ -114,6 +115,7 @@ impl<T: TileData> HostSession<T> {
             tool: CanvasTool::Brush,
             pick: tools::PickInbox::default(),
             pan_modifier: false,
+            pick_modifier: false,
             pan_delta: [0.; 2],
             config_revision: 0,
             canvas_units_per_logical_pixel,
@@ -153,6 +155,7 @@ impl<T: TileData> HostSession<T> {
             brush_size: self.brush.active().diameter(),
             max_brush_size: self.brush.active().max_diameter(),
             eyedropper_sample_size: self.pick.sample_size,
+            temporary_eyedropper: self.temporary_eyedropper(),
             tool: self.tool,
             pixel_selection_revision: snapshot.pixel_selection().revision,
             has_pixel_selection: snapshot.pixel_selection().shape != PixelSelection::Unrestricted,
@@ -160,10 +163,12 @@ impl<T: TileData> HostSession<T> {
                 snapshot.pixel_selection().shape,
                 PixelSelection::Rect(_)
             ) && self.layer_editable,
-            round_brush: self
-                .brush
-                .active()
-                .round_state(self.ingress.backend() == InputSourceV3::PointerEvent),
+            round_brush: (if self.temporary_eyedropper() {
+                self.brush.foreground()
+            } else {
+                self.brush.active()
+            })
+            .round_state(self.ingress.backend() == InputSourceV3::PointerEvent),
             undo,
             redo,
             drawing: self.ingress.held() || self.engine.queue_len() != 0,
@@ -266,6 +271,7 @@ impl<T: TileData> HostSession<T> {
     }
     pub fn fence(&mut self) -> Result<u64, HostError> {
         self.pan_modifier = false;
+        self.pick_modifier = false;
         self.pan_delta = [0.; 2];
         self.pick.clear();
         self.ingress.fence().map_err(HostError::Input)
@@ -294,7 +300,8 @@ impl<T: TileData> HostSession<T> {
         }
         let snap = self.engine.snapshot();
         let rectangle = self.tool == CanvasTool::RectangleSelect;
-        let pick = self.tool == CanvasTool::Eyedropper;
+        let pick = self.tool == CanvasTool::Eyedropper || self.pick_modifier();
+        let down = event.phase == sutu_input::types::InputPhaseV3::Down;
         let capture_ids = (event.stroke_id, event.seq);
         let tool = if self.pan_modifier {
             CaptureTool::Pan
@@ -324,6 +331,9 @@ impl<T: TileData> HostSession<T> {
                 return Err(HostError::Input(error));
             }
         };
+        if down && matches!(route, Route::Buffered) {
+            self.pick.clear();
+        }
         let stroke = match route {
             Route::Finished(stroke) => stroke,
             Route::PickPoint(point) => {

@@ -117,6 +117,38 @@ impl LiveCanvas {
     pub fn acknowledge_edit_failure(&mut self) {
         self.edit_failure = None;
     }
+    pub fn pick_modifier(&self) -> bool {
+        self.session.pick_modifier()
+    }
+    pub fn supports_temporary_pick(&self) -> bool {
+        self.session.supports_temporary_pick()
+    }
+    pub fn set_pick_modifier(&mut self, held: bool) {
+        self.session.set_pick_modifier(held);
+    }
+    // Only a WinTab idle Alt edge can use this specialized fence. A focus,
+    // resize, capture loss or close still invalidates every pending pick.
+    pub fn fence_pick_modifier(
+        &mut self,
+        worker: &GpuWorker,
+        epoch: u64,
+        held: bool,
+    ) -> Result<()> {
+        let terminal = if !held {
+            self.session.terminal_pick()
+        } else {
+            None
+        };
+        self.input
+            .fence_to(&mut self.session, epoch)
+            .map_err(|e| format!("{e:?}"))?;
+        if let Some((old, queued)) = terminal {
+            let new = self.session.resume_terminal_pick(old, queued);
+            self.pick.rebind_terminal(old, new);
+        }
+        self.session.set_pick_modifier(held);
+        self.refresh(worker)
+    }
     pub fn set_pan_modifier(&mut self, held: bool) {
         self.session.set_pan_modifier(held);
     }

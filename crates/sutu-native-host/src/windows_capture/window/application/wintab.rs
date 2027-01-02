@@ -33,6 +33,8 @@ impl Application {
             // or capture fence. An admitted paint/pan contact stays frozen.
             self.live
                 .set_pan_modifier(super::lifetime::pan_key_pressed());
+            self.live
+                .set_pick_modifier(super::lifetime::pick_key_pressed());
         }
         // PacketStream has a 512-point bound and reads at most 32 at once.
         // A fixed budget prevents input from monopolizing the window message loop.

@@ -240,7 +240,7 @@ fn setup(panel: &Panel, model: Arc<Mutex<Client>>, tx: SyncSender<PanelRequest>)
     });
 }
 pub(crate) fn round_action(state: &HostState, kind: &str, value: i32) -> Option<PanelAction> {
-    if state.tool == sutu_native_protocol::CanvasTool::Eyedropper {
+    if state.tool == sutu_native_protocol::CanvasTool::Eyedropper || state.temporary_eyedropper {
         if kind != "pick-size" {
             return None;
         }

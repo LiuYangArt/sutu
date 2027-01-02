@@ -6,6 +6,7 @@ use sutu_native_protocol::RoundBrushEdit;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PickIntent {
     pub document: u64,
+    pub tool: CanvasTool,
     pub revision: u64,
     pub config: u64,
     pub viewport: u64,
@@ -67,13 +68,14 @@ impl<T: TileData> HostSession<T> {
             return Err(PanelError::RevisionConflict);
         }
         self.check_tool_idle()?;
-        if tool != self.tool {
+        if tool != self.tool || self.pick_modifier() {
             let rev = self.config_next(expected)?;
             self.brush
                 .select(tool, self.canvas_units_per_logical_pixel)
                 .map_err(layer_error)?;
             self.config_revision = rev;
             self.tool = tool;
+            self.pick_modifier = false;
             self.pick.clear();
         }
         Ok(())
@@ -82,7 +84,7 @@ impl<T: TileData> HostSession<T> {
         if expected != self.config_revision {
             return Err(PanelError::RevisionConflict);
         }
-        if self.tool != CanvasTool::Eyedropper
+        if (self.tool != CanvasTool::Eyedropper && !self.temporary_eyedropper())
             || !sutu_native_protocol::EYEDROPPER_SAMPLE_SIZES.contains(&size)
         {
             return Err(PanelError::Rejected);
@@ -102,6 +104,9 @@ impl<T: TileData> HostSession<T> {
     ) -> Result<(), PanelError> {
         if expected != self.config_revision {
             return Err(PanelError::RevisionConflict);
+        }
+        if self.tool == CanvasTool::Eyedropper || self.temporary_eyedropper() {
+            return Err(PanelError::Rejected);
         }
         if !(1..=self.brush.active().max_diameter()).contains(&diameter) {
             return Err(PanelError::Rejected);
@@ -124,6 +129,9 @@ impl<T: TileData> HostSession<T> {
         if expected != self.config_revision {
             return Err(PanelError::RevisionConflict);
         }
+        if self.tool == CanvasTool::Eyedropper || self.temporary_eyedropper() {
+            return Err(PanelError::Rejected);
+        }
         // The ingress has frozen any held paint recipe.
         self.brush.validate_edit(&edit).map_err(layer_error)?;
         let mut next = self.brush.active().clone();
@@ -141,6 +149,42 @@ impl<T: TileData> HostSession<T> {
         }
         Ok(())
     }
+    pub fn supports_temporary_pick(&self) -> bool {
+        matches!(self.tool, CanvasTool::Brush | CanvasTool::Eraser)
+            && matches!(self.brush.active(), Brush::Round(_))
+    }
+    pub fn pick_modifier(&self) -> bool {
+        self.pick_modifier && self.supports_temporary_pick()
+    }
+    pub fn temporary_eyedropper(&self) -> bool {
+        self.supports_temporary_pick()
+            && (self.ingress.pick_active() || (self.pick_modifier() && !self.ingress.held()))
+    }
+    pub fn set_pick_modifier(&mut self, held: bool) {
+        self.pick_modifier = held && self.supports_temporary_pick();
+    }
+    // A WinTab-only idle modifier fence retires ambiguous old raw packets.
+    // Preserve only a known terminal sample, not an in-progress contact.
+    #[cfg(all(windows, feature = "gpu-runtime"))]
+    pub(crate) fn terminal_pick(&self) -> Option<(PickIntent, bool)> {
+        if self.ingress.held() {
+            return None;
+        }
+        self.pick
+            .latest
+            .filter(|i| i.tool != CanvasTool::Eyedropper && self.current_pick(*i))
+            .map(|i| (i, self.pick.queued))
+    }
+    #[cfg(all(windows, feature = "gpu-runtime"))]
+    pub(crate) fn resume_terminal_pick(&mut self, old: PickIntent, queued: bool) -> PickIntent {
+        let new = PickIntent {
+            generation: self.ingress.generation(),
+            ..old
+        };
+        self.pick.latest = Some(new);
+        self.pick.queued = queued;
+        new
+    }
     pub(super) fn record_pick(
         &mut self,
         generation: u64,
@@ -151,6 +195,7 @@ impl<T: TileData> HostSession<T> {
         let root = self.engine.snapshot();
         self.pick.note(PickIntent {
             document: root.document(),
+            tool: self.tool,
             revision: root.revision(),
             config: self.config_revision,
             viewport,
@@ -163,7 +208,8 @@ impl<T: TileData> HostSession<T> {
     }
     pub fn current_pick(&self, intent: PickIntent) -> bool {
         let root = self.engine.snapshot();
-        self.tool == CanvasTool::Eyedropper
+        self.tool == intent.tool
+            && (self.tool == CanvasTool::Eyedropper || self.supports_temporary_pick())
             && self.ingress.generation() == intent.generation
             && self.config_revision == intent.config
             && root.document() == intent.document
@@ -183,7 +229,19 @@ impl<T: TileData> HostSession<T> {
             return Ok(false);
         }
         let before = self.config_revision;
-        self.edit_round_brush(intent.config, RoundBrushEdit::Color { rgb })?;
+        let mut next = self.brush.foreground().clone();
+        if next
+            .edit_round(
+                RoundBrushEdit::Color { rgb },
+                self.ingress.backend() == InputSourceV3::PointerEvent,
+                self.canvas_units_per_logical_pixel,
+            )
+            .map_err(layer_error)?
+        {
+            let rev = self.config_next(intent.config)?;
+            *self.brush.foreground_mut() = next;
+            self.config_revision = rev;
+        }
         // Subsequent same-pixel Move/Up remains deduplicated despite our own
         // foreground update changing the config revision.
         self.pick.latest = Some(PickIntent {

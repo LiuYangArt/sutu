@@ -39,9 +39,7 @@ use windows::{
                 SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
             },
             Input::{
-                KeyboardAndMouse::{
-                    GetKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT, VK_SPACE,
-                },
+                KeyboardAndMouse::{VK_MENU, VK_SPACE},
                 Pointer::EnableMouseInPointer,
             },
             WindowsAndMessaging::*,
@@ -60,6 +58,13 @@ pub(super) const SAVE_AS: usize = 0x78; // diagnostic F9 preselected target
 #[cfg(feature = "gpu-psd-copy")]
 pub(super) const PICK_SAVE_AS_PROBE: u32 = WM_APP + 23;
 
+#[path = "lifetime_keys.rs"]
+mod keys;
+use keys::{canvas_key, key_modifiers};
+pub(super) use keys::{pan_key_pressed, pick_key_pressed};
+#[cfg(feature = "gpu-psd-copy")]
+use keys::{save_as_key, save_key};
+
 pub(super) enum Event {
     Wake,
     PanelWake,
@@ -74,6 +79,7 @@ pub(super) enum Event {
     Command(u64, crate::CanvasCommand),
     Wheel(u64, [f32; 2], i16),
     PanModifier(u64, bool),
+    PickModifier(u64, bool),
     #[cfg(feature = "gpu-psd-copy")]
     ExportCopy,
     #[cfg(feature = "gpu-psd-copy")]
@@ -197,6 +203,10 @@ unsafe extern "system" fn procedure(
                         Ok(Some(batch)) => {
                             if message == WM_POINTERDOWN && !ctx.hidden {
                                 ctx.deliver(Event::PanModifier(ctx.epoch.get(), pan_key_pressed()));
+                                ctx.deliver(Event::PickModifier(
+                                    ctx.epoch.get(),
+                                    pick_key_pressed(),
+                                ));
                             }
                             ctx.deliver(Event::Pen(ctx.epoch.get(), batch));
                         }
@@ -307,6 +317,22 @@ unsafe extern "system" fn procedure(
                 ctx.deliver(Event::Cancel);
                 return LRESULT(0);
             }
+            WM_KEYDOWN | WM_SYSKEYDOWN if wparam.0 == usize::from(VK_MENU.0) => {
+                let mods = key_modifiers();
+                if ctx.input.get() && !mods.control && !mods.system {
+                    if lparam.0 & (1 << 30) == 0 {
+                        ctx.deliver(Event::PickModifier(ctx.epoch.get(), true));
+                    }
+                    return LRESULT(0);
+                }
+            }
+            WM_KEYUP | WM_SYSKEYUP if wparam.0 == usize::from(VK_MENU.0) => {
+                ctx.deliver(Event::PickModifier(ctx.epoch.get(), false));
+                let mods = key_modifiers();
+                if ctx.input.get() && !mods.control && !mods.system {
+                    return LRESULT(0);
+                }
+            }
             WM_KEYDOWN if wparam.0 == usize::from(VK_SPACE.0) => {
                 if ctx.input.get() && lparam.0 & (1 << 30) == 0 {
                     // No global key hook. Space is a temporary local capture
@@ -410,49 +436,6 @@ fn wheel_fields(wparam: WPARAM, lparam: LPARAM) -> ([f32; 2], i16) {
         ],
         (wparam.0 >> 16) as i16,
     )
-}
-
-pub(super) fn pan_key_pressed() -> bool {
-    unsafe { GetKeyState(i32::from(VK_SPACE.0)) < 0 }
-}
-
-fn canvas_key(wparam: WPARAM, lparam: LPARAM) -> Option<crate::CanvasCommand> {
-    use crate::{CanvasCommand, CanvasKey};
-    let key = match wparam.0 {
-        0x42 => CanvasKey::B,
-        0x45 => CanvasKey::E,
-        0x49 => CanvasKey::I,
-        0x44 => CanvasKey::D,
-        0x4D => CanvasKey::M,
-        0x59 => CanvasKey::Y,
-        0x5A => CanvasKey::Z,
-        0x2E => CanvasKey::Delete,
-        _ => return None,
-    };
-    CanvasCommand::resolve(key, key_modifiers(), lparam.0 & (1 << 30) != 0)
-}
-fn key_modifiers() -> crate::KeyModifiers {
-    let down = |v: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY| unsafe {
-        GetKeyState(i32::from(v.0)) < 0
-    };
-    crate::KeyModifiers {
-        control: down(VK_CONTROL),
-        shift: down(VK_SHIFT),
-        alt: down(VK_MENU),
-        system: down(VK_LWIN) || down(VK_RWIN),
-    }
-}
-#[cfg(feature = "gpu-psd-copy")]
-fn save_as_key(wparam: WPARAM, lparam: LPARAM, mods: crate::KeyModifiers) -> bool {
-    mods.shift && save_chord(wparam, lparam, mods)
-}
-#[cfg(feature = "gpu-psd-copy")]
-fn save_key(wparam: WPARAM, lparam: LPARAM, mods: crate::KeyModifiers) -> bool {
-    !mods.shift && save_chord(wparam, lparam, mods)
-}
-#[cfg(feature = "gpu-psd-copy")]
-fn save_chord(wparam: WPARAM, lparam: LPARAM, mods: crate::KeyModifiers) -> bool {
-    wparam.0 == 0x53 && lparam.0 & (1 << 30) == 0 && mods.control && !mods.alt && !mods.system
 }
 
 /// Windows rejects posting reserved WM_POINTERWHEEL messages. Exercise the

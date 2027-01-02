@@ -264,6 +264,8 @@ pub struct HostState {
     #[serde(default = "default_pick_size")]
     pub eyedropper_sample_size: u16,
     #[serde(default)]
+    pub temporary_eyedropper: bool,
+    #[serde(default)]
     pub tool: CanvasTool,
     #[serde(default)]
     pub pixel_selection_revision: u64,

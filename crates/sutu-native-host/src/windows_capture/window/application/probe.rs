@@ -19,6 +19,7 @@ mod psd_fixture;
 #[cfg(feature = "gpu-psd-copy")]
 mod save_proof;
 mod shortcut;
+mod temporary_pick;
 mod wintab_pan;
 #[cfg(feature = "gpu-psd-copy")]
 use psd_fixture::{open_fixture_layers, open_fixture_pixels};
@@ -41,6 +42,7 @@ pub(super) struct HiddenProbe {
     retired_wintab: Option<u64>,
     shortcut_stage: u8,
     pick: pick::PickProof,
+    temporary_pick: temporary_pick::TempPickProof,
     camera: camera::CameraProof,
     wintab_pan: wintab_pan::WinTabPanProof,
     #[cfg(feature = "gpu-psd-copy")]
@@ -60,6 +62,7 @@ impl Default for HiddenProbe {
             retired_wintab: None,
             shortcut_stage: 0,
             pick: Default::default(),
+            temporary_pick: Default::default(),
             camera: Default::default(),
             wintab_pan: Default::default(),
             layer_probe: false,
@@ -211,6 +214,17 @@ impl HiddenProbe {
             && !has_save
             && owner.restored.is_none()
             && !self.pick.advance(owner, hwnd, ctx, gpu)?
+        {
+            return Ok(());
+        }
+        if self.phase == Probe::Cancelled
+            && owner.close.state() == CloseState::Open
+            && matches!(ctx.brush, NativeBrushMode::Round)
+            && !has_panel
+            && !has_export
+            && !has_save
+            && owner.restored.is_none()
+            && !self.temporary_pick.advance(owner, hwnd, ctx, gpu)?
         {
             return Ok(());
         }

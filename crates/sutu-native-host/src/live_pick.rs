@@ -12,6 +12,13 @@ pub(crate) struct LivePick {
     pub warning: Option<String>,
 }
 impl LivePick {
+    pub fn rebind_terminal(&mut self, old: PickIntent, new: PickIntent) {
+        if let Some((id, intent)) = self.in_flight {
+            if intent == old {
+                self.in_flight = Some((id, new));
+            }
+        }
+    }
     pub fn refresh(
         &mut self,
         session: &mut HostSession<GpuTile>,

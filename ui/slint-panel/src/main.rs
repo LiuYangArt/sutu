@@ -27,8 +27,8 @@ fn show_state(panel: &Panel, state: &HostState) {
     panel.set_brush_size(i32::from(state.brush_size));
     panel.set_brush_size_limit(i32::from(state.max_brush_size));
     let brush_token = format!(
-        "{}:{}:{}",
-        state.panel_lease, state.document, state.config_revision
+        "{}:{}:{}:{}",
+        state.panel_lease, state.document, state.config_revision, state.temporary_eyedropper
     );
     if panel.get_brush_state_token().as_str() != brush_token {
         // Invalidate old gesture identity before displaying a new recipe.
@@ -57,8 +57,12 @@ fn show_state(panel: &Panel, state: &HostState) {
     panel.set_revision(state.doc_revision.to_string().into());
     panel.set_drawing(state.drawing);
     panel.set_rectangle_tool(state.tool == sutu_native_protocol::CanvasTool::RectangleSelect);
-    panel.set_eraser_tool(state.tool == sutu_native_protocol::CanvasTool::Eraser);
-    panel.set_eyedropper_tool(state.tool == sutu_native_protocol::CanvasTool::Eyedropper);
+    panel.set_eraser_tool(
+        state.tool == sutu_native_protocol::CanvasTool::Eraser && !state.temporary_eyedropper,
+    );
+    panel.set_eyedropper_tool(
+        state.tool == sutu_native_protocol::CanvasTool::Eyedropper || state.temporary_eyedropper,
+    );
     panel.set_pick_index(
         sutu_native_protocol::EYEDROPPER_SAMPLE_SIZES
             .iter()

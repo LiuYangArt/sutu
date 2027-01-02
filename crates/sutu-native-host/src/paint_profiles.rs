@@ -32,6 +32,24 @@ impl PaintProfiles {
     pub fn active(&self) -> &Brush {
         &self.active
     }
+    pub fn foreground(&self) -> &Brush {
+        if self.eraser {
+            self.alternate
+                .as_ref()
+                .expect("eraser requires brush profile")
+        } else {
+            &self.active
+        }
+    }
+    pub fn foreground_mut(&mut self) -> &mut Brush {
+        if self.eraser {
+            self.alternate
+                .as_mut()
+                .expect("eraser requires brush profile")
+        } else {
+            &mut self.active
+        }
+    }
     pub fn active_mut(&mut self) -> &mut Brush {
         &mut self.active
     }

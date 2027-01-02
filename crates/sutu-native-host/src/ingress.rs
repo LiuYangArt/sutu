@@ -438,6 +438,11 @@ impl Ingress {
             _ => None,
         }
     }
+    pub(crate) fn pick_active(&self) -> bool {
+        self.active
+            .as_ref()
+            .is_some_and(|a| matches!(a.capture, ActiveCapture::Pick(_)))
+    }
     pub(crate) fn pan_active(&self) -> bool {
         self.active
             .as_ref()

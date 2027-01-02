@@ -8,6 +8,7 @@ fn state(revision: u64) -> HostState {
         brush_size: 16,
         max_brush_size: 512,
         eyedropper_sample_size: 1,
+        temporary_eyedropper: false,
         tool: Default::default(),
         pixel_selection_revision: 0,
         has_pixel_selection: false,
@@ -604,4 +605,64 @@ fn actual_eyedropper_button_and_sample_select_emit_versioned_commands() {
             sample_size: 101
         }
     );
+}
+
+#[test]
+fn temporary_pick_retires_stale_control_identity_without_permanent_tool_change() {
+    use sutu_native_protocol::{CanvasTool, RoundBrushState};
+    slint::platform::set_platform(Box::new(crate::Offscreen)).unwrap();
+    let panel = Panel::new().unwrap();
+    panel.window().set_size(slint::PhysicalSize::new(300, 1056));
+    panel.show().unwrap();
+    let model = Arc::new(Mutex::new(Client::default()));
+    let (tx, rx) = mpsc::sync_channel(1);
+    setup(&panel, model.clone(), tx);
+    let mut s = state(0);
+    s.tool = CanvasTool::Eraser;
+    s.round_brush = Some(RoundBrushState {
+        spacing_percent: 25,
+        flow_percent: 100,
+        opacity_percent: 100,
+        hardness_percent: 100,
+        rgb: [0, 0, 0],
+        pressure_size: false,
+        pressure_flow: false,
+        pressure_opacity: true,
+        buildup: false,
+        transparent_erase: true,
+        smoothing_basic: false,
+        smoothing_available: false,
+        static_tip: false,
+    });
+    let update = |s: HostState| {
+        model
+            .lock()
+            .unwrap()
+            .apply(
+                &panel,
+                PanelUpdate::State {
+                    state: s,
+                    accepting_commands: true,
+                },
+            )
+            .unwrap()
+    };
+    update(s.clone());
+    assert!(panel.get_eraser_tool());
+    let before = panel.get_brush_state_token();
+    s.temporary_eyedropper = true;
+    s.round_brush.as_mut().unwrap().transparent_erase = false;
+    s.round_brush.as_mut().unwrap().rgb = [50, 60, 70];
+    update(s.clone());
+    assert!(!panel.get_eraser_tool());
+    assert!(panel.get_eyedropper_tool());
+    assert_ne!(panel.get_brush_state_token(), before);
+    assert_eq!(panel.get_round_brush().red, 50);
+    assert!(rx.try_recv().is_err());
+    s.temporary_eyedropper = false;
+    s.round_brush.as_mut().unwrap().transparent_erase = true;
+    s.round_brush.as_mut().unwrap().rgb = [0, 0, 0];
+    update(s);
+    assert!(panel.get_eraser_tool() && !panel.get_eyedropper_tool());
+    assert_eq!(panel.get_round_brush().red, 0);
 }

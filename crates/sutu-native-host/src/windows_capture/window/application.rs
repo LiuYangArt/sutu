@@ -596,6 +596,21 @@ impl Application {
                 self.live.set_pan_modifier(held);
             }
             Event::PanModifier(..) => {}
+            Event::PickModifier(epoch, held)
+                if self.admits_edit()
+                    && epoch == ctx.epoch.get()
+                    && self.live.supports_temporary_pick() =>
+            {
+                if ctx.backend == NativeInputBackend::WinTab
+                    && !self.live.capture_held()
+                    && self.live.pick_modifier() != held
+                {
+                    self.live.fence_pick_modifier(gpu, ctx.bump(), held)?;
+                } else {
+                    self.live.set_pick_modifier(held);
+                }
+            }
+            Event::PickModifier(..) => {}
             Event::Fence(epoch) => self.live.fence(gpu, epoch)?,
             Event::Geometry(epoch, placement) => {
                 let geom = self
