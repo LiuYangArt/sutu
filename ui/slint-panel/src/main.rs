@@ -58,6 +58,13 @@ fn show_state(panel: &Panel, state: &HostState) {
     panel.set_drawing(state.drawing);
     panel.set_rectangle_tool(state.tool == sutu_native_protocol::CanvasTool::RectangleSelect);
     panel.set_eraser_tool(state.tool == sutu_native_protocol::CanvasTool::Eraser);
+    panel.set_eyedropper_tool(state.tool == sutu_native_protocol::CanvasTool::Eyedropper);
+    panel.set_pick_index(
+        sutu_native_protocol::EYEDROPPER_SAMPLE_SIZES
+            .iter()
+            .position(|v| *v == state.eyedropper_sample_size)
+            .unwrap_or(0) as i32,
+    );
     panel.set_has_pixel_selection(state.has_pixel_selection);
     panel.set_can_delete_selection(state.can_delete_selection);
     panel.set_selection_token(
@@ -250,10 +257,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     panel.on_command(move |command| {
         let old = action_state.borrow().clone();
         let action = match command.as_str() {
-            "brush" | "eraser" => PanelAction::SetTool {
+            "brush" | "eraser" | "pick" => PanelAction::SetTool {
                 expected_config_revision: old.config_revision,
                 tool: if command == "eraser" {
                     sutu_native_protocol::CanvasTool::Eraser
+                } else if command == "pick" {
+                    sutu_native_protocol::CanvasTool::Eyedropper
                 } else {
                     sutu_native_protocol::CanvasTool::Brush
                 },

@@ -7,6 +7,7 @@ fn state(revision: u64) -> HostState {
         config_revision: 0,
         brush_size: 16,
         max_brush_size: 512,
+        eyedropper_sample_size: 1,
         tool: Default::default(),
         pixel_selection_revision: 0,
         has_pixel_selection: false,
@@ -448,7 +449,7 @@ fn actual_brush_eraser_buttons_emit_versioned_actions_and_gate_erase_toggle() {
             },
         )
         .unwrap();
-    crate::tap(panel.window(), 255., 95.);
+    crate::tap(panel.window(), 194., 95.);
     let request = rx.try_recv().unwrap();
     assert_eq!(
         request.action,
@@ -477,7 +478,7 @@ fn actual_brush_eraser_buttons_emit_versioned_actions_and_gate_erase_toggle() {
     crate::tap(panel.window(), 211., 694.);
     crate::tap(panel.window(), 266., 694.);
     assert!(rx.try_recv().is_err());
-    crate::tap(panel.window(), 194., 95.);
+    crate::tap(panel.window(), 135., 95.);
     let request = rx.try_recv().unwrap();
     assert_eq!(
         request.action,
@@ -517,6 +518,90 @@ fn actual_size_slider_uses_owner_advertised_limit() {
         PanelAction::SetBrushSize {
             expected_config_revision: 4,
             diameter: 1000
+        }
+    );
+}
+
+#[test]
+fn actual_eyedropper_button_and_sample_select_emit_versioned_commands() {
+    use sutu_native_protocol::{CanvasTool, RoundBrushState};
+    slint::platform::set_platform(Box::new(crate::Offscreen)).unwrap();
+    let panel = Panel::new().unwrap();
+    panel.window().set_size(slint::PhysicalSize::new(300, 1056));
+    panel.show().unwrap();
+    let model = Arc::new(Mutex::new(Client::default()));
+    let (tx, rx) = mpsc::sync_channel(1);
+    setup(&panel, model.clone(), tx);
+    let mut s = state(0);
+    s.round_brush = Some(RoundBrushState {
+        spacing_percent: 25,
+        flow_percent: 100,
+        opacity_percent: 100,
+        hardness_percent: 100,
+        rgb: [10, 20, 30],
+        pressure_size: false,
+        pressure_flow: false,
+        pressure_opacity: true,
+        buildup: false,
+        transparent_erase: false,
+        smoothing_basic: false,
+        smoothing_available: false,
+        static_tip: false,
+    });
+    model
+        .lock()
+        .unwrap()
+        .apply(
+            &panel,
+            PanelUpdate::State {
+                state: s.clone(),
+                accepting_commands: true,
+            },
+        )
+        .unwrap();
+    crate::tap(panel.window(), 255., 95.);
+    let first = rx.try_recv().unwrap();
+    assert_eq!(
+        first.action,
+        PanelAction::SetTool {
+            expected_config_revision: 0,
+            tool: CanvasTool::Eyedropper
+        }
+    );
+    s.tool = CanvasTool::Eyedropper;
+    s.config_revision = 1;
+    model
+        .lock()
+        .unwrap()
+        .apply(
+            &panel,
+            PanelUpdate::Reply {
+                request_id: first.request_id,
+                reply: PanelReply::Accepted { state: s.clone() },
+            },
+        )
+        .unwrap();
+    assert!(panel.get_eyedropper_tool());
+    assert_eq!(panel.get_pick_index(), 0);
+    crate::tap(panel.window(), 225., 57.);
+    assert!(rx.try_recv().is_err());
+    // Actual shared selector supports keyboard selection.
+    crate::tap(panel.window(), 245., 185.);
+    for text in [slint::platform::Key::End, slint::platform::Key::Return] {
+        let text: slint::SharedString = text.into();
+        panel
+            .window()
+            .dispatch_event(slint::platform::WindowEvent::KeyPressed { text: text.clone() });
+        panel
+            .window()
+            .dispatch_event(slint::platform::WindowEvent::KeyReleased { text });
+    }
+    let request = rx.try_recv().expect("actual size selector command");
+    assert_eq!(
+        request.action,
+        PanelAction::SetEyedropperSize {
+            expected_config_revision: 1,
+            sample_size: 101
         }
     );
 }

@@ -249,12 +249,14 @@ pub enum Route {
     Finished(CapturedStroke),
     SelectionFinished(PixelSelection),
     PanMoved([f64; 2]),
+    PickPoint(Option<[u32; 2]>),
 }
 
 #[derive(Clone, Copy)]
 pub enum CaptureTool<'a> {
     Paint(&'a Brush),
     Rectangle,
+    Pick,
     Pan,
 }
 struct RectDrag {
@@ -295,6 +297,7 @@ enum ActiveCapture {
     Paint(Brush),
     Rectangle(RectDrag),
     Pan(PanDrag),
+    Pick(Option<[u32; 2]>),
 }
 
 struct Active {
@@ -327,6 +330,14 @@ impl Active {
                 drag.advance(&event)?;
                 return Ok(());
             }
+            ActiveCapture::Pick(point) => {
+                *point = match self.viewport.point(&event, size) {
+                    Ok(p) => Some([p.x, p.y]),
+                    Err(IngressError::OutsideReferenceCanvas) => None,
+                    Err(e) => return Err(e),
+                };
+                return Ok(());
+            }
         }
         self.events.push(event);
         Ok(())
@@ -352,6 +363,7 @@ impl Active {
             ActiveCapture::Paint(brush) => brush,
             ActiveCapture::Rectangle(drag) => return Route::SelectionFinished(drag.selection()),
             ActiveCapture::Pan(drag) => return Route::PanMoved(drag.delta),
+            ActiveCapture::Pick(point) => return Route::PickPoint(point),
         };
         let stroke = match brush {
             Brush::Reference { diameter, color } => Stroke {
@@ -510,6 +522,7 @@ impl Ingress {
                     viewport,
                     capture: match tool {
                         CaptureTool::Paint(brush) => ActiveCapture::Paint(brush.clone()),
+                        CaptureTool::Pick => ActiveCapture::Pick(None),
                         CaptureTool::Pan => ActiveCapture::Pan(PanDrag {
                             last: PanDrag::position(&event)?,
                             delta: [0.; 2],
@@ -528,8 +541,13 @@ impl Ingress {
                     round_samples: Vec::new(),
                 };
                 active.push(event, size)?;
+                let route = if let ActiveCapture::Pick(point) = &active.capture {
+                    Route::PickPoint(*point)
+                } else {
+                    Route::Buffered
+                };
                 self.active = Some(active);
-                Ok(Route::Buffered)
+                Ok(route)
             }
             Phase::Move | Phase::Up if self.active.is_some() => {
                 let active = self.active.as_mut().ok_or(IngressError::UnexpectedPhase)?;
@@ -543,6 +561,8 @@ impl Ingress {
                     Ok(active.finish())
                 } else if let ActiveCapture::Pan(drag) = &active.capture {
                     Ok(Route::PanMoved(drag.delta))
+                } else if let ActiveCapture::Pick(point) = &active.capture {
+                    Ok(Route::PickPoint(*point))
                 } else {
                     Ok(Route::Buffered)
                 }

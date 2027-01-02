@@ -16,6 +16,7 @@ pub struct LiveCanvas {
     input: PointerOwner,
     geometry: CanvasGeometry,
     display: LiveDisplay,
+    pick: crate::live_pick::LivePick,
     durability: Durability,
     edit_failure: Option<String>,
 }
@@ -60,6 +61,7 @@ impl LiveCanvas {
             session,
             geometry,
             display: LiveDisplay::default(),
+            pick: crate::live_pick::LivePick::default(),
             durability: if opened {
                 Durability::opened(root.document(), root.revision())
             } else {
@@ -142,6 +144,7 @@ impl LiveCanvas {
         self.edit_failure
             .as_deref()
             .or(self.display.warning.as_deref())
+            .or(self.pick.warning.as_deref())
     }
     pub fn attach_panel(&mut self) -> Result<HostState> {
         self.session
@@ -283,7 +286,9 @@ impl LiveCanvas {
                 return Err(error.into());
             }
         }
-        self.display.refresh(&self.session, self.geometry, worker)
+        self.display.refresh(&self.session, self.geometry, worker)?;
+        self.pick
+            .refresh(&mut self.session, self.geometry.revision(), worker)
     }
     /// Multiple completions may be ready on a wake, and a later wake may be
     /// empty; all accepted document commits remain sequenced by the owner.
@@ -311,6 +316,8 @@ impl LiveCanvas {
         if let Some(frame) = worker.poll_frame()? {
             self.display.frame_done(frame)?;
         }
+        self.pick
+            .poll(&mut self.session, self.geometry.revision(), worker)?;
         self.refresh(worker)
     }
 }

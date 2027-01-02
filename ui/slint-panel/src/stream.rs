@@ -141,10 +141,12 @@ fn setup(panel: &Panel, model: Arc<Mutex<Client>>, tx: SyncSender<PanelRequest>)
             return;
         };
         let action = match command.as_str() {
-            "brush" | "eraser" => PanelAction::SetTool {
+            "brush" | "eraser" | "pick" => PanelAction::SetTool {
                 expected_config_revision: state.config_revision,
                 tool: if command == "eraser" {
                     sutu_native_protocol::CanvasTool::Eraser
+                } else if command == "pick" {
+                    sutu_native_protocol::CanvasTool::Eyedropper
                 } else {
                     sutu_native_protocol::CanvasTool::Brush
                 },
@@ -238,6 +240,17 @@ fn setup(panel: &Panel, model: Arc<Mutex<Client>>, tx: SyncSender<PanelRequest>)
     });
 }
 pub(crate) fn round_action(state: &HostState, kind: &str, value: i32) -> Option<PanelAction> {
+    if state.tool == sutu_native_protocol::CanvasTool::Eyedropper {
+        if kind != "pick-size" {
+            return None;
+        }
+        let sample_size =
+            *sutu_native_protocol::EYEDROPPER_SAMPLE_SIZES.get(usize::try_from(value).ok()?)?;
+        return Some(PanelAction::SetEyedropperSize {
+            expected_config_revision: state.config_revision,
+            sample_size,
+        });
+    }
     let current = state.round_brush?;
     let edit = match kind {
         "spacing" if (1..=1000).contains(&value) => RoundBrushEdit::Spacing {

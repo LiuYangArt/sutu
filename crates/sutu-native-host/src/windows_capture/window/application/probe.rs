@@ -13,6 +13,7 @@ use crate::windows_capture::{
 use sutu_input::types::{InputPhaseV3, InputSourceV3};
 use windows::Win32::UI::WindowsAndMessaging::*;
 mod camera;
+mod pick;
 #[cfg(feature = "gpu-psd-copy")]
 mod psd_fixture;
 #[cfg(feature = "gpu-psd-copy")]
@@ -39,6 +40,7 @@ pub(super) struct HiddenProbe {
     erase: EraseWindowProof,
     retired_wintab: Option<u64>,
     shortcut_stage: u8,
+    pick: pick::PickProof,
     camera: camera::CameraProof,
     wintab_pan: wintab_pan::WinTabPanProof,
     #[cfg(feature = "gpu-psd-copy")]
@@ -57,6 +59,7 @@ impl Default for HiddenProbe {
             erase: Default::default(),
             retired_wintab: None,
             shortcut_stage: 0,
+            pick: Default::default(),
             camera: Default::default(),
             wintab_pan: Default::default(),
             layer_probe: false,
@@ -196,6 +199,18 @@ impl HiddenProbe {
             && !has_save
             && owner.restored.is_none()
             && !self.wintab_pan.advance(owner, hwnd, ctx, gpu)?
+        {
+            return Ok(());
+        }
+        if self.phase == Probe::Cancelled
+            && owner.close.state() == CloseState::Open
+            && ctx.backend == NativeInputBackend::Pointer
+            && matches!(ctx.brush, NativeBrushMode::Round)
+            && !has_panel
+            && !has_export
+            && !has_save
+            && owner.restored.is_none()
+            && !self.pick.advance(owner, hwnd, ctx, gpu)?
         {
             return Ok(());
         }

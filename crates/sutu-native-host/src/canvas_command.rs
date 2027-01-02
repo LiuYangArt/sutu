@@ -12,6 +12,7 @@ pub enum CanvasCommand {
     Rectangle,
     Brush,
     Eraser,
+    Eyedropper,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -19,6 +20,7 @@ pub enum CanvasKey {
     B,
     D,
     E,
+    I,
     M,
     Y,
     Z,
@@ -46,6 +48,7 @@ impl CanvasCommand {
             (CanvasKey::M, false, false) => Some(Self::Rectangle),
             (CanvasKey::B, false, false) => Some(Self::Brush),
             (CanvasKey::E, false, false) => Some(Self::Eraser),
+            (CanvasKey::I, false, false) => Some(Self::Eyedropper),
             _ => None,
         }
     }
@@ -81,6 +84,10 @@ impl CanvasCommand {
             Self::Eraser if s.tool != CanvasTool::Eraser => PanelAction::SetTool {
                 expected_config_revision: s.config_revision,
                 tool: CanvasTool::Eraser,
+            },
+            Self::Eyedropper if s.tool != CanvasTool::Eyedropper => PanelAction::SetTool {
+                expected_config_revision: s.config_revision,
+                tool: CanvasTool::Eyedropper,
             },
             _ => return None,
         };
@@ -136,6 +143,12 @@ mod tests {
         );
         assert_eq!(CanvasCommand::resolve(CanvasKey::E, ctrl, false), None);
         assert_eq!(CanvasCommand::resolve(CanvasKey::E, none, true), None);
+        assert_eq!(
+            CanvasCommand::resolve(CanvasKey::I, none, false),
+            Some(CanvasCommand::Eyedropper)
+        );
+        assert_eq!(CanvasCommand::resolve(CanvasKey::I, ctrl, false), None);
+        assert_eq!(CanvasCommand::resolve(CanvasKey::I, none, true), None);
         for mods in [
             ctrl,
             ctrl_shift,

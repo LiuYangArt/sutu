@@ -6,7 +6,7 @@ export { LegacyPicker }
 import { SutuButton, ButtonVariant } from "components/button.slint";
 import { SliderField } from "components/slider-field.slint";
 import { SutuSelect } from "components/select.slint";
-import { SutuHSVPicker } from "components/hsv-picker.slint";
+import { SutuHSVPicker, SutuColorPopover } from "components/hsv-picker.slint";
 import { LayerPanel, LayerRow } from "components/layer-panel.slint";
 import { RoundBrushControls, RoundBrushView } from "components/round-brush-controls.slint";
 export { LayerRow, RoundBrushView }
@@ -24,6 +24,8 @@ export component Panel inherits Window {
     in property <bool> drawing;
     in property <bool> rectangle-tool;
     in property <bool> eraser-tool;
+    in property <bool> eyedropper-tool;
+    in property <int> pick-index;
     in property <bool> has-pixel-selection;
     in property <bool> can-delete-selection;
     in property <string> selection-token;
@@ -46,14 +48,16 @@ export component Panel inherits Window {
     callback brush-committed(int);
     callback open-library();
     Text { x:14px; y:14px; color:SutuTheme.text; text:"Sutu · " + root.build-label; font-size:18px; }
-    Text { x:14px; y:47px; color:SutuTheme.secondary; text:(root.eraser-tool ? "Eraser size: " : "Brush size: ") + root.brush-size + " px"; }
-    SutuButton { x:174px; y:41px; width:112px; height:32px; label:"+ 8"; enabled:!root.command-pending && root.brush-size <= root.brush-size-limit - 8; activated => { root.command("plus"); } }
-    Text { x:14px; y:86px; width:144px; overflow:elide; color:SutuTheme.secondary; text:"Document rev " + root.revision + (root.drawing ? " (drawing)" : ""); }
-    SutuButton { x:164px; y:82px; width:60px; height:29px; label:"Brush"; selected:!root.rectangle-tool&&!root.eraser-tool; identity:root.brush-state-token; enabled:!root.command-pending&&!root.drawing; activated=>{root.command("brush");} }
-    SutuButton { x:227px; y:82px; width:59px; height:29px; label:"Eraser"; selected:root.eraser-tool; identity:root.brush-state-token; enabled:root.has-round&&!root.command-pending&&!root.drawing; activated=>{root.command("eraser");} }
+    Text { x:14px; y:47px; color:SutuTheme.secondary; text:root.eyedropper-tool?"Eyedropper · visible layers":(root.eraser-tool ? "Eraser size: " : "Brush size: ") + root.brush-size + " px"; }
+    SutuButton { x:174px; y:41px; width:112px; height:32px; label:"+ 8"; enabled:!root.eyedropper-tool&&!root.command-pending && root.brush-size <= root.brush-size-limit - 8; activated => { root.command("plus"); } }
+    Text { x:14px; y:86px; width:88px; overflow:elide; color:SutuTheme.secondary; text:"Document rev " + root.revision + (root.drawing ? " (drawing)" : ""); }
+    SutuButton { x:106px; y:82px; width:58px; height:29px; label:"Brush"; selected:!root.rectangle-tool&&!root.eraser-tool&&!root.eyedropper-tool; identity:root.brush-state-token; enabled:!root.command-pending&&!root.drawing; activated=>{root.command("brush");} }
+    SutuButton { x:166px; y:82px; width:58px; height:29px; label:"Eraser"; selected:root.eraser-tool; identity:root.brush-state-token; enabled:root.has-round&&!root.command-pending&&!root.drawing; activated=>{root.command("eraser");} }
+    SutuButton { x:226px; y:82px; width:60px; height:29px; label:"Pick"; selected:root.eyedropper-tool; identity:root.brush-state-token; enabled:root.has-round&&!root.command-pending&&!root.drawing; activated=>{root.command("pick");} }
     SutuButton { x:14px; y:120px; width:126px; height:39px; label:"Undo " + root.undo-count; enabled:!root.drawing && !root.command-pending && root.undo-count > 0; activated => { root.command("undo"); } }
     SutuButton { x:160px; y:120px; width:126px; height:39px; label:"Redo " + root.redo-count; enabled:!root.drawing && !root.command-pending && root.redo-count > 0; activated => { root.command("redo"); } }
-    SliderField { x:14px; y:170px; width:272px; height:30px; minimum:1; maximum:root.brush-size-limit; midpoint:100; exponent:2.5; value:root.brush-size; unit:"px"; label:"Brush size"; identity:root.brush-state-token; enabled:!root.command-pending; committed(v) => { root.brush-committed(v); } }
+    if !root.eyedropper-tool : SliderField { x:14px; y:170px; width:272px; height:30px; minimum:1; maximum:root.brush-size-limit; midpoint:100; exponent:2.5; value:root.brush-size; unit:"px"; label:"Brush size"; identity:root.brush-state-token; enabled:!root.command-pending; committed(v) => { root.brush-committed(v); } }
+    if root.eyedropper-tool : SutuSelect { x:14px; y:170px; width:272px; height:30px; label:"Sample size"; options:["1 × 1","3 × 3","5 × 5","11 × 11","31 × 31","51 × 51","101 × 101"]; current-index:root.pick-index; identity:root.brush-state-token; enabled:!root.command-pending&&!root.drawing; committed(v)=>{root.round-edit("pick-size",v);} }
     Text { x:14px; y:240px; width:272px; height:20px; color:SutuTheme.secondary; text:root.status-text; overflow:elide; }
     if root.dev-mode : SutuButton { x:14px; y:208px; width:272px; height:28px; label:"UI Element Library"; activated => { root.open-library(); } }
     LayerPanel {
@@ -67,7 +71,13 @@ export component Panel inherits Window {
     SutuButton { x:14px; y:root.has-round ? 1020px : 678px; width:96px; height:28px; label:"Rect Select"; selected:root.rectangle-tool; identity:root.selection-token; enabled:!root.command-pending && !root.drawing; activated => { root.command("rectangle"); } }
     SutuButton { x:115px; y:root.has-round ? 1020px : 678px; width:81px; height:28px; label:"Deselect"; identity:root.selection-token; enabled:!root.command-pending && !root.drawing && root.has-pixel-selection; activated => { root.command("deselect"); } }
     SutuButton { x:201px; y:root.has-round ? 1020px : 678px; width:85px; height:28px; label:"Clear Sel."; identity:root.selection-token; enabled:!root.command-pending && !root.drawing && root.can-delete-selection; activated => { root.command("delete-selection"); } }
-    if root.has-round : RoundBrushControls {
+    if root.eyedropper-tool : Rectangle {
+        x:14px;y:678px;width:272px;height:74px;background:SutuTheme.panel;border-radius:SutuTheme.shell-radius;
+        Text {x:8px;y:7px;color:SutuTheme.text;font-size:13px;text:"FOREGROUND · PICK";}
+        SutuColorPopover {x:8px;y:32px;width:36px;height:28px;rgb:root.round-brush.red*65536+root.round-brush.green*256+root.round-brush.blue;identity:root.brush-state-token;enabled:false;}
+        Text {x:52px;y:36px;color:SutuTheme.secondary;text:"Committed visible color";}
+    }
+    if root.has-round&&!root.eyedropper-tool : RoundBrushControls {
         x:14px;y:678px;width:272px;height:336px;
         state:root.round-brush;identity:root.brush-state-token;enabled:!root.command-pending&&!root.rectangle-tool;eraser-tool:root.eraser-tool;
         edit(kind,value)=>{root.round-edit(kind,value);}

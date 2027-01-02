@@ -157,6 +157,7 @@ pub enum CanvasTool {
     #[default]
     Brush,
     Eraser,
+    Eyedropper,
     RectangleSelect,
 }
 
@@ -180,6 +181,10 @@ pub enum PanelAction {
     SetBrushSize {
         expected_config_revision: u64,
         diameter: u16,
+    },
+    SetEyedropperSize {
+        expected_config_revision: u64,
+        sample_size: u16,
     },
     EditRoundBrush {
         expected_config_revision: u64,
@@ -237,6 +242,12 @@ pub enum PanelError {
     Rejected,
 }
 
+pub const EYEDROPPER_SAMPLE_SIZES: [u16; 7] = [1, 3, 5, 11, 31, 51, 101];
+
+fn default_pick_size() -> u16 {
+    1
+}
+
 fn legacy_brush_limit() -> u16 {
     512
 }
@@ -250,6 +261,8 @@ pub struct HostState {
     pub brush_size: u16,
     #[serde(default = "legacy_brush_limit")]
     pub max_brush_size: u16,
+    #[serde(default = "default_pick_size")]
+    pub eyedropper_sample_size: u16,
     #[serde(default)]
     pub tool: CanvasTool,
     #[serde(default)]

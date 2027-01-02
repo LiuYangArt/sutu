@@ -12,6 +12,10 @@ use sutu_native_protocol::{
     CanvasTool, PanelLayer, PanelLayerEdit, LAYER_DISPLAY_NAME_BYTES, LAYER_PAGE_SIZE,
 };
 
+#[path = "session/tools.rs"]
+mod tools;
+pub use tools::PickIntent;
+
 const PANEL_REQUEST_LIMIT: usize = 1024;
 
 fn bounded_layer_label(name: &str) -> String {
@@ -55,6 +59,7 @@ pub struct HostSession<T: TileData = CpuTile> {
     ingress: Ingress,
     brush: crate::paint_profiles::PaintProfiles,
     tool: CanvasTool,
+    pick: tools::PickInbox,
     pan_modifier: bool,
     pan_delta: [f64; 2],
     config_revision: u64,
@@ -107,6 +112,7 @@ impl<T: TileData> HostSession<T> {
             ingress: Ingress::new(source, 4096),
             brush: crate::paint_profiles::PaintProfiles::new(brush),
             tool: CanvasTool::Brush,
+            pick: tools::PickInbox::default(),
             pan_modifier: false,
             pan_delta: [0.; 2],
             config_revision: 0,
@@ -146,6 +152,7 @@ impl<T: TileData> HostSession<T> {
             config_revision: self.config_revision,
             brush_size: self.brush.active().diameter(),
             max_brush_size: self.brush.active().max_diameter(),
+            eyedropper_sample_size: self.pick.sample_size,
             tool: self.tool,
             pixel_selection_revision: snapshot.pixel_selection().revision,
             has_pixel_selection: snapshot.pixel_selection().shape != PixelSelection::Unrestricted,
@@ -260,6 +267,7 @@ impl<T: TileData> HostSession<T> {
     pub fn fence(&mut self) -> Result<u64, HostError> {
         self.pan_modifier = false;
         self.pan_delta = [0.; 2];
+        self.pick.clear();
         self.ingress.fence().map_err(HostError::Input)
     }
 
@@ -286,31 +294,42 @@ impl<T: TileData> HostSession<T> {
         }
         let snap = self.engine.snapshot();
         let rectangle = self.tool == CanvasTool::RectangleSelect;
+        let pick = self.tool == CanvasTool::Eyedropper;
+        let capture_ids = (event.stroke_id, event.seq);
         let tool = if self.pan_modifier {
             CaptureTool::Pan
+        } else if pick {
+            CaptureTool::Pick
         } else if rectangle {
             CaptureTool::Rectangle
         } else {
             CaptureTool::Paint(self.brush.active())
         };
-        let editable = if self.pan_modifier || rectangle {
+        let editable = if self.pan_modifier || rectangle || pick {
             self.engine.queue_len() == 0
         } else {
             self.layer_editable && !self.engine.has_pending_discrete()
         };
-        let route = self
-            .ingress
-            .route(
-                generation,
-                event,
-                viewport,
-                snap.size(),
-                tool,
-                editable && allow_new_contact,
-            )
-            .map_err(HostError::Input)?;
+        let route = match self.ingress.route(
+            generation,
+            event,
+            viewport,
+            snap.size(),
+            tool,
+            editable && allow_new_contact,
+        ) {
+            Ok(route) => route,
+            Err(error) => {
+                self.pick.clear();
+                return Err(HostError::Input(error));
+            }
+        };
         let stroke = match route {
             Route::Finished(stroke) => stroke,
+            Route::PickPoint(point) => {
+                self.record_pick(generation, viewport.revision, capture_ids, point);
+                return Ok(None);
+            }
             Route::PanMoved(delta) => {
                 for (i, d) in delta.into_iter().enumerate() {
                     self.pan_delta[i] += d;
@@ -497,26 +516,11 @@ impl<T: TileData> HostSession<T> {
             PanelAction::SetTool {
                 expected_config_revision,
                 tool,
-            } => {
-                if expected_config_revision != self.config_revision {
-                    return Err(PanelError::RevisionConflict);
-                }
-                if self.ingress.held() || self.engine.queue_len() != 0 || self.in_flight.is_some() {
-                    return Err(PanelError::Busy);
-                }
-                if tool != self.tool {
-                    let rev = self
-                        .config_revision
-                        .checked_add(1)
-                        .ok_or(PanelError::Budget)?;
-                    self.brush
-                        .select(tool, self.canvas_units_per_logical_pixel)
-                        .map_err(layer_error)?;
-                    self.config_revision = rev;
-                    self.tool = tool;
-                }
-                Ok(())
-            }
+            } => self.set_tool(expected_config_revision, tool),
+            PanelAction::SetEyedropperSize {
+                expected_config_revision,
+                sample_size,
+            } => self.set_pick_size(expected_config_revision, sample_size),
             PanelAction::Deselect {
                 expected_doc_revision,
                 expected_selection_revision,
@@ -545,54 +549,11 @@ impl<T: TileData> HostSession<T> {
             PanelAction::SetBrushSize {
                 expected_config_revision,
                 diameter,
-            } => {
-                if expected_config_revision != self.config_revision {
-                    return Err(PanelError::RevisionConflict);
-                }
-                if !(1..=self.brush.active().max_diameter()).contains(&diameter) {
-                    return Err(PanelError::Rejected);
-                }
-                if self.brush.active().diameter() != diameter {
-                    let rev = self
-                        .config_revision
-                        .checked_add(1)
-                        .ok_or(PanelError::Budget)?;
-                    self.brush
-                        .active_mut()
-                        .set_diameter(diameter)
-                        .map_err(layer_error)?;
-                    self.config_revision = rev;
-                }
-                Ok(())
-            }
+            } => self.set_brush_size(expected_config_revision, diameter),
             PanelAction::EditRoundBrush {
                 expected_config_revision,
                 edit,
-            } => {
-                if expected_config_revision != self.config_revision {
-                    return Err(PanelError::RevisionConflict);
-                }
-                // The ingress owns the frozen recipe of any held contact.
-                // Editing the next recipe never mutates that stroke or history.
-                self.brush.validate_edit(&edit).map_err(layer_error)?;
-                let mut next = self.brush.active().clone();
-                if next
-                    .edit_round(
-                        edit,
-                        self.ingress.backend() == InputSourceV3::PointerEvent,
-                        self.canvas_units_per_logical_pixel,
-                    )
-                    .map_err(layer_error)?
-                {
-                    let rev = self
-                        .config_revision
-                        .checked_add(1)
-                        .ok_or(PanelError::Budget)?;
-                    *self.brush.active_mut() = next;
-                    self.config_revision = rev;
-                }
-                Ok(())
-            }
+            } => self.edit_round_brush(expected_config_revision, edit),
             PanelAction::Undo {
                 expected_doc_revision,
             }

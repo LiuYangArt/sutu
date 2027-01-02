@@ -421,6 +421,7 @@ fn canvas_key(wparam: WPARAM, lparam: LPARAM) -> Option<crate::CanvasCommand> {
     let key = match wparam.0 {
         0x42 => CanvasKey::B,
         0x45 => CanvasKey::E,
+        0x49 => CanvasKey::I,
         0x44 => CanvasKey::D,
         0x4D => CanvasKey::M,
         0x59 => CanvasKey::Y,

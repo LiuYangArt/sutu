@@ -39,6 +39,9 @@ impl PaintProfiles {
         if tool == CanvasTool::RectangleSelect {
             return Ok(());
         }
+        if tool == CanvasTool::Eyedropper && self.alternate.is_none() {
+            return Err(EngineError::InvalidStroke);
+        }
         let eraser = tool == CanvasTool::Eraser;
         if eraser != self.eraser {
             let mut next = self.alternate.clone().ok_or(EngineError::InvalidStroke)?;

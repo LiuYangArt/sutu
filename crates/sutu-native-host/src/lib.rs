@@ -16,7 +16,7 @@ pub use ingress::{Brush, CaptureTool, CapturedStroke, Ingress, IngressError, Rou
 pub use panel::{
     parse_panel_request, HostState, PanelAction, PanelError, PanelReply, PanelRequest,
 };
-pub use session::{HostError, HostSession};
+pub use session::{HostError, HostSession, PickIntent};
 
 mod close_guard;
 pub use close_guard::{CloseGuard, CloseState};
@@ -27,6 +27,8 @@ pub use durability::{Durability, DurabilityError, DurabilityStatus, RecoveryToke
 mod live_canvas;
 #[cfg(all(windows, feature = "gpu-runtime"))]
 mod live_display;
+#[cfg(all(windows, feature = "gpu-runtime"))]
+mod live_pick;
 #[cfg(all(windows, feature = "gpu-runtime"))]
 pub use live_canvas::LiveCanvas;
 #[cfg(all(windows, feature = "gpu-runtime"))]
