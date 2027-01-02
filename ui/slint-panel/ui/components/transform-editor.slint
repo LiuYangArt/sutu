@@ -1,7 +1,7 @@
 import { SutuTheme } from "theme.slint";
 import { SutuButton, ButtonVariant } from "button.slint";
 import { SliderField } from "slider-field.slint";
-export struct TransformView { token:string, source:string, dx:int, dy:int, sx:int, sy:int, angle:int, linked:bool, dragging:bool, rejected:bool }
+export struct TransformView { token:string, source:string, dx:int, dy:int, sx:int, sy:int, angle:int, linked:bool, flip-x:bool, flip-y:bool, selected-region:bool, dragging:bool, rejected:bool }
 component TransformRow inherits Rectangle {
     in property <string> label; in property <int> value; in property <int> minimum; in property <int> maximum; in property <string> unit; in property <string> token; in property <bool> enabled;
     callback committed(int);
@@ -16,18 +16,20 @@ export component TransformEditor inherits Rectangle {
     private property <bool> linked:root.view.linked;
     background:SutuTheme.background;
     TouchArea {width:root.width;height:root.height;}
-    Text {x:14px;y:14px;font-size:18px;color:SutuTheme.text;text:"Layer Transform";}
-    Text {x:14px;y:44px;width:272px;wrap:word-wrap;color:SutuTheme.secondary;text:"Whole layer · allocated tile bounds";}
+    Text {x:14px;y:14px;font-size:18px;color:SutuTheme.text;text:"Free Transform";}
+    Text {x:14px;y:44px;width:272px;wrap:word-wrap;color:SutuTheme.secondary;text:root.view.selected-region?"Selected region":"Whole layer · allocated tile bounds";}
     Text {x:14px;y:70px;width:272px;color:SutuTheme.secondary;text:root.view.source;}
     Rectangle {x:14px;y:102px;width:272px;height:232px;background:SutuTheme.panel;border-radius:SutuTheme.shell-radius;
         TransformRow {x:6px;y:10px;width:260px;height:30px;label:"X";value:root.view.dx;minimum:-15000;maximum:15000;unit:"px";token:root.view.token;enabled:!root.pending&&!root.view.dragging;committed(v)=>{root.edit("dx",v);}}
         TransformRow {x:6px;y:46px;width:260px;height:30px;label:"Y";value:root.view.dy;minimum:-15000;maximum:15000;unit:"px";token:root.view.token;enabled:!root.pending&&!root.view.dragging;committed(v)=>{root.edit("dy",v);}}
         SutuButton {x:8px;y:83px;width:82px;height:28px;label:root.linked?"Linked":"Unlinked";selected:root.linked;enabled:!root.pending&&!root.view.dragging;activated=>{root.edit("link",root.linked?0:1);}}
+        SutuButton {x:96px;y:83px;width:78px;height:28px;label:"Flip H";selected:root.view.flip-x;enabled:!root.pending&&!root.view.dragging;activated=>{root.edit("flip-x",1);}}
+        SutuButton {x:180px;y:83px;width:78px;height:28px;label:"Flip V";selected:root.view.flip-y;enabled:!root.pending&&!root.view.dragging;activated=>{root.edit("flip-y",1);}}
         TransformRow {x:6px;y:116px;width:260px;height:30px;label:"Scale X";value:root.view.sx;minimum:1;maximum:400;unit:"%";token:root.view.token;enabled:!root.pending&&!root.view.dragging;committed(v)=>{root.edit(root.linked?"sx-linked":"sx",v);}}
         TransformRow {x:6px;y:152px;width:260px;height:30px;label:"Scale Y";value:root.view.sy;minimum:1;maximum:400;unit:"%";token:root.view.token;enabled:!root.pending&&!root.view.dragging;committed(v)=>{root.edit(root.linked?"sy-linked":"sy",v);}}
         TransformRow {x:6px;y:188px;width:260px;height:30px;label:"Angle";value:root.view.angle;minimum:-180;maximum:180;unit:"°";token:root.view.token;enabled:!root.pending&&!root.view.dragging;committed(v)=>{root.edit("angle",v);}}
     }
-    Text {x:14px;y:350px;width:272px;color:SutuTheme.secondary;wrap:word-wrap;text:"Drag the layer, scale handles, or rotate handle. Space pans; Shift toggles the scale link. On canvas, Enter applies; Escape cancels. Pixel selection / Warp not yet supported.";}
+    Text {x:14px;y:350px;width:272px;color:SutuTheme.secondary;wrap:word-wrap;text:"Drag to move, scale or rotate. Space pans; Shift toggles the scale link. Enter applies; Escape cancels. Warp is not yet available.";}
     Rectangle {x:14px;y:442px;width:272px;height:48px;background:SutuTheme.panel;border-radius:SutuTheme.shell-radius;
         SutuButton {x:6px;y:6px;width:126px;height:36px;label:"Cancel";variant:ButtonVariant.secondary;enabled:!root.pending&&!root.view.dragging;activated=>{root.edit("cancel",0);}}
         SutuButton {x:140px;y:6px;width:126px;height:36px;label:"Apply";variant:ButtonVariant.primary;enabled:!root.pending&&!root.view.dragging;activated=>{root.edit("apply",0);}}

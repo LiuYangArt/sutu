@@ -68,6 +68,9 @@ fn show_state(panel: &Panel, state: &HostState) {
             sy: i32::from(t.settings.scale_y),
             angle: i32::from(t.settings.angle),
             linked: t.settings.linked,
+            flip_x: t.settings.flip_x,
+            flip_y: t.settings.flip_y,
+            selected_region: state.has_pixel_selection,
             dragging: t.dragging,
             rejected: t.drag_rejected,
         });

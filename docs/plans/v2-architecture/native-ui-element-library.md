@@ -196,5 +196,5 @@
 `PanelTabFrame` 为共享轻量双标签容器，正式 Tool/Layers 与 Dev Mode 展厅 Layers/Color 同用。选中 tab 与面板相接，内侧凹圆角由主题 radius 和 tab-gap 派生；非选中 hover 中性实心灰，四角圆滑，鼠标点击无额外描边，键盘焦点仍可见。两页改为 300×650 logical px，固定顶部工具与历史栏、切换不触碰业务状态；150% DPI 软件渲染和实际交互、独立进程以及 hidden GPU 工作流通过。任意可停靠/分组/拖出/折叠、布局持久化、跨屏仍按 DockLayout 后续实现，不将此小型框架视为完整 docking。
 
 
-### 原生图层变换（R126）
-正式 Tool 弹层与实际 Slint Dev Mode 展厅共享 `TransformEditor`：X/Y、比例、Link、角度用统一 SliderField，取消实心灰/主操作强调色，右对齐标签，画布原生轮廓8缩放点和1旋转点采用固定逻辑尺寸。数值/拖动与owner同一会话并最终一次提交；旧 transform 几何/math复用，单图层保守tile范围且无选区，Warp/透视/翻转/精确alpha bounds/任意大图层及最终gizmo样式未迁。基于真实 offscreen 渲染与hidden GPU frame/事务验证，仍待物理可见和实际绘画验收。
+### 原生 Free Transform（R126–R129）
+正式 Tool 弹层与实际 Slint Dev Mode 展厅共享 TransformEditor：X/Y、比例、Link、角度用统一 SliderField，取消实心灰/主操作强调色，右对齐标签，画布原生轮廓8缩放点和1旋转点采用固定逻辑尺寸。R127/R128 同一工具可变换矩形、套索和羽化选区，图像与覆盖原子提交；标题统一 Free Transform，明确区分 Selected region 与 Whole layer（后者暂为保守瓦片范围）；R129 通过共用按钮 Flip H/V 复用旧按照文档X/Y轴绕中心翻转行为，几何手柄不另外复制，不改原 UI token。数值/拖动与owner同一会话并最终一次提交；Warp/透视UI、精确alpha bounds、任意大图层及最终gizmo样式未迁。基于真实 offscreen 渲染与hidden GPU frame/事务验证，仍待物理可见和实际绘画验收。

@@ -101,11 +101,12 @@ impl TransformPipeline {
         let mask_view = mask_view.as_ref().unwrap_or(&atlas_view);
         let mut changed = BTreeMap::new();
         let blank = gpu.blank([0, 0])?;
-        let offset = if !matches!(selection, PixelSelection::Unrestricted) {
-            0.5f32
-        } else {
-            0.
-        };
+        let offset =
+            if edit.uses_cell_centers() || !matches!(selection, PixelSelection::Unrestricted) {
+                0.5f32
+            } else {
+                0.
+            };
         for &coord in &plan.tiles {
             let origin = [coord.0 * EDGE, coord.1 * EDGE];
             let base = root.tile(coord).map_or(&blank, |v| v.tile());

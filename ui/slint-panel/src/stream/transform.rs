@@ -35,6 +35,8 @@ pub(super) fn wire(panel: &Panel, model: Arc<Mutex<Client>>, tx: SyncSender<Pane
                     }
                 }
                 "link" if (0..=1).contains(&value) => settings.linked = value == 1,
+                "flip-x" if value == 1 => settings.flip_horizontal(),
+                "flip-y" if value == 1 => settings.flip_vertical(),
                 "angle" => {
                     let Ok(v) = i16::try_from(value) else { return };
                     settings.angle = v;

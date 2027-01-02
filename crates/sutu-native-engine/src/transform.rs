@@ -219,6 +219,7 @@ pub struct TransformEdit {
     source: PixelRect,
     destination: Quad,
     inverse: Homography,
+    cell_centers: bool,
 }
 impl TransformEdit {
     pub fn new(source: PixelRect, destination: Quad) -> Result<Self, EngineError> {
@@ -240,7 +241,17 @@ impl TransformEdit {
             source,
             destination,
             inverse,
+            cell_centers: false,
         })
+    }
+    /// Native free-transform handles refer to pixel-cell boundaries, not
+    /// integer texel centers. Keep legacy/import math explicit at its callers.
+    pub fn with_cell_centers(mut self) -> Self {
+        self.cell_centers = true;
+        self
+    }
+    pub fn uses_cell_centers(&self) -> bool {
+        self.cell_centers
     }
     pub fn source(&self) -> PixelRect {
         self.source
@@ -456,9 +467,11 @@ fn transform_pixel_selected(
     };
     let dest = premul(base).map(|v| v * (1. - cut));
     let cut_only = || if cut == 0. { base } else { straight(dest) };
-    let Some((points, fraction)) =
-        samples(edit, p, !matches!(selection, PixelSelection::Unrestricted))
-    else {
+    let Some((points, fraction)) = samples(
+        edit,
+        p,
+        edit.uses_cell_centers() || !matches!(selection, PixelSelection::Unrestricted),
+    ) else {
         return cut_only();
     };
     // Mask before interpolation, not after. Unselected colors cannot bleed

@@ -156,7 +156,7 @@ export component ElementGallery inherits Window {
     out property <int> preview-color: hsv-picker.preview-rgb;
     out property <int> color-commits;
     out property <bool> panel-second-active:tab-sample.second-active;
-    in-out property <TransformView> sample-transform: {token:"gallery-transform",source:"512 × 384 px · (0, 0)",dx:0,dy:0,sx:100,sy:100,angle:0,linked:true,dragging:false,rejected:false};
+    in-out property <TransformView> sample-transform: {token:"gallery-transform",source:"512 × 384 px · (0, 0)",dx:0,dy:0,sx:100,sy:100,angle:0,linked:true,flip-x:false,flip-y:false,selected-region:true,dragging:false,rejected:false};
     out property <int> transform-sample-edits;
     public pure function hsv-color(h:float,s:float,v:float)->int {return hsv-picker.rgb-for(h,s,v);}
     out property <int> long-first-row: long-select.first-visible-row;
@@ -187,7 +187,9 @@ export component ElementGallery inherits Window {
             else if kind=="sy-linked" {root.sample-transform.sx=v;root.sample-transform.sy=v;}
             else if kind=="angle" {root.sample-transform.angle=v;}
             else if kind=="link" {root.sample-transform.linked=v==1;}
-            else if kind=="cancel" {root.sample-transform.dx=0;root.sample-transform.dy=0;root.sample-transform.sx=100;root.sample-transform.sy=100;root.sample-transform.angle=0;}
+            else if kind=="flip-x" {root.sample-transform.flip-x=!root.sample-transform.flip-x;root.sample-transform.angle=-root.sample-transform.angle;}
+            else if kind=="flip-y" {root.sample-transform.flip-y=!root.sample-transform.flip-y;root.sample-transform.angle=-root.sample-transform.angle;}
+            else if kind=="cancel" {root.sample-transform.dx=0;root.sample-transform.dy=0;root.sample-transform.sx=100;root.sample-transform.sy=100;root.sample-transform.angle=0;root.sample-transform.flip-x=false;root.sample-transform.flip-y=false;}
             root.transform-sample-edits+=1;
         }
     }

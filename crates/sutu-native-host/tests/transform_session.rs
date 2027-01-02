@@ -429,3 +429,55 @@ fn rectangular_transform_uses_selection_not_layer_tiles() {
         mask.coverage([60, 70], size)
     );
 }
+
+#[test]
+fn whole_layer_flip_keeps_exclusive_edge_pixels_and_roundtrips_history() {
+    let size = CanvasSize::new(256, 256).unwrap();
+    let mut image = vec![0; 256 * 256 * 4];
+    for (x, y, color) in [
+        (0, 0, [255, 10, 20, 255]),
+        (255, 0, [10, 255, 20, 255]),
+        (0, 255, [60, 90, 240, 255]),
+        (255, 255, [90, 80, 60, 255]),
+    ] {
+        let i = (y * 256 + x) * 4;
+        image[i..i + 4].copy_from_slice(&color);
+    }
+    let root = Snapshot::from_rgba8(8, size, &image, 16).unwrap();
+    let mut h = HostSession::new(
+        Engine::from_recovered_root(root, Limits::default()).unwrap(),
+        Backend::WinTab,
+    );
+    h.attach_panel().unwrap();
+    begin(&mut h);
+    let t = h.state().transform.unwrap();
+    let mut settings = t.settings;
+    settings.flip_horizontal();
+    accepted(panel(
+        &mut h,
+        1,
+        PanelAction::UpdateTransform {
+            session: t.session,
+            expected_sequence: t.sequence,
+            settings,
+        },
+    ));
+    finish(&mut h, 2, true);
+    let job = h.dispatch_next().unwrap().unwrap();
+    assert_eq!(
+        h.complete_job(job.ticket(), rasterize_cpu(&job)).unwrap(),
+        Complete::Published(1)
+    );
+    assert_eq!(h.snapshot().pixel(255, 0), Ok([255, 10, 20, 255]));
+    assert_eq!(h.snapshot().pixel(0, 0), Ok([10, 255, 20, 255]));
+    assert_eq!(h.snapshot().pixel(255, 255), Ok([60, 90, 240, 255]));
+    assert_eq!(h.snapshot().pixel(0, 255), Ok([90, 80, 60, 255]));
+    accepted(panel(
+        &mut h,
+        3,
+        PanelAction::Undo {
+            expected_doc_revision: 1,
+        },
+    ));
+    assert_eq!(h.snapshot().rgba8(image.len()).unwrap(), image);
+}

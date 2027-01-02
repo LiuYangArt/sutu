@@ -355,6 +355,166 @@ pub fn run_gpu_transform_probe() -> Result<()> {
     );
     assert_eq!(cold_layer_rgba8(&gpu, &a.snapshot())?, actual);
     println!("PASS feathered-mask GPU transform with excluded-hole preservation, coverage resampling, exact undo/redo: alpha {al}, premul {pm}");
+    a.undo()?; // restore original pixels; then exercise the native whole-layer convention
+    a.set_pixel_selection(a.snapshot().revision(), PixelSelection::Unrestricted)?;
+    let source = PixelRect::new([260, 115], [263, 117])?;
+    let flip = TransformEdit::new(
+        source,
+        [[263., 115.], [260., 115.], [260., 117.], [263., 117.]],
+    )?
+    .with_cell_centers();
+    let rev = a.snapshot().revision();
+    a.submit(
+        102,
+        rev,
+        Source::Human,
+        RasterEdit::Transform(Arc::new(flip)),
+    )?;
+    let job = a.next_job()?.ok_or("whole-layer flip job")?;
+    assert_eq!(
+        a.complete(job.ticket(), execute(&gpu, &job)),
+        Complete::Published(rev + 1)
+    );
+    let flipped = cold_layer_rgba8(&gpu, &a.snapshot())?;
+    for y in 115..117 {
+        for x in 260..263 {
+            let src = at(x, y);
+            let dst = at(262 - (x - 260), y);
+            assert_eq!(&flipped[dst..dst + 4], &before[src..src + 4]);
+        }
+    }
+    a.undo()?;
+    assert_eq!(cold_layer_rgba8(&gpu, &a.snapshot())?, before);
+    println!("PASS native whole-layer cell-centered reflection: six texels exact, undo exact");
+    soft_overlap_parity(&gpu)?;
     println!("PASS actual DX12 transform: cross-tile translation/rotation/perspective/reflection, {total} RGBA8 bytes, max alpha delta={alpha}, max premul delta={premul}, preview==commit, exact immutable source and undo/redo, metadata old-tile removal");
+    Ok(())
+}
+
+/// Parity with old soft-irregular split + source-over, including an overlapping
+/// 128/255 plateau. Identity is not rasterized; a nonzero move has cut/paste
+/// semantics (191 alpha at the interior), not an opacity-conserving dissolve.
+fn soft_overlap_parity(gpu: &Executor) -> Result<()> {
+    let size = CanvasSize::new(16, 16)?;
+    let mut a = Engine::<GpuTile>::new_with_tiles(123, size, Limits::default());
+    a.submit(
+        1,
+        0,
+        Source::Human,
+        Stroke {
+            diameter: 40,
+            color: [200, 80, 40, 255],
+            points: vec![Point {
+                x: 8,
+                y: 8,
+                pressure: u16::MAX,
+            }],
+        },
+    )?;
+    let job = a.next_job()?.ok_or("soft overlap GPU fixture")?;
+    assert_eq!(
+        a.complete(job.ticket(), execute(gpu, &job)),
+        Complete::Published(1)
+    );
+    let before = cold_layer_rgba8(gpu, &a.snapshot())?;
+    let mut b = Engine::from_recovered_root(
+        Snapshot::from_rgba8(124, size, &before, 16)?,
+        Limits::default(),
+    )?;
+    let i = (8 * 16 + 8) * 4;
+    assert_eq!(before[i + 3], 255);
+    let mut coverage = vec![0; MASK_TILE_BYTES];
+    for y in 2..14 {
+        for x in 2..14 {
+            coverage[y * 256 + x] = 128;
+        }
+    }
+    let mask = SelectionMask::new(
+        size,
+        std::collections::BTreeMap::from([(TileCoord(0, 0), MaskTile::Alpha(Arc::from(coverage)))]),
+    )?
+    .ok_or("soft overlap mask")?;
+    let source = mask.bounds();
+    a.set_pixel_selection(1, PixelSelection::Mask(mask.clone()))?;
+    b.set_pixel_selection(b.snapshot().revision(), PixelSelection::Mask(mask.clone()))?;
+    let original = a.snapshot();
+    let identity = Arc::new(TransformEdit::new(source, rect_quad(source))?.with_cell_centers());
+    a.submit(
+        2,
+        original.revision(),
+        Source::Human,
+        RasterEdit::Transform(identity),
+    )?;
+    let job = a.next_job()?.ok_or("soft overlap identity")?;
+    assert_eq!(
+        a.complete(job.ticket(), execute(gpu, &job)),
+        Complete::NoChange(original.revision())
+    );
+    let edit = Arc::new(
+        TransformEdit::new(source, translate(rect_quad(source), [1., 0.]))?.with_cell_centers(),
+    );
+    let key = PreviewKey {
+        domain: PreviewDomain::Transform,
+        document: original.document(),
+        revision: original.revision(),
+        layer: original.layer_id(),
+        generation: 1,
+        pending: None,
+        active: true,
+        stroke: 3,
+        stroke_start: 3,
+        sequence: 1,
+    };
+    let frame = execute_preview(gpu, &a.preview_transform(key, edit.clone())?)?;
+    let mut renderer = DisplayRenderer::new(gpu, wgpu::TextureFormat::Rgba8Unorm)?;
+    let view = RenderView {
+        geometry_revision: 1,
+        extent: [16, 16],
+        document_origin: [0., 0.],
+        zoom: 1.,
+    };
+    renderer.expect(FrameIdentity::new(&original, 1));
+    let (preview, _) =
+        renderer.capture_preview_for_validation(gpu, &frame, key, view, wgpu::Color::WHITE)?;
+    a.submit(
+        3,
+        original.revision(),
+        Source::Human,
+        RasterEdit::Transform(edit.clone()),
+    )?;
+    b.submit(
+        3,
+        b.snapshot().revision(),
+        Source::Human,
+        RasterEdit::Transform(edit),
+    )?;
+    let ga = a.next_job()?.ok_or("overlap GPU job")?;
+    let gb = b.next_job()?.ok_or("overlap CPU job")?;
+    assert!(matches!(
+        a.complete(ga.ticket(), execute(gpu, &ga)),
+        Complete::Published(_)
+    ));
+    assert!(matches!(
+        b.complete(gb.ticket(), rasterize_cpu(&gb)),
+        Complete::Published(_)
+    ));
+    let root = a.snapshot();
+    let after = cold_layer_rgba8(gpu, &root)?;
+    let expected = b.snapshot().rgba8(after.len())?;
+    assert_eq!(after[i + 3], 191);
+    assert_eq!(expected[i + 3], 191);
+    compare(&after, &expected)?;
+    renderer.expect(FrameIdentity::new(&root, 1));
+    let (display, _) = renderer.capture_for_validation(gpu, &root, view, wgpu::Color::WHITE)?;
+    assert_eq!(preview, display);
+    a.undo()?;
+    assert_eq!(cold_layer_rgba8(gpu, &a.snapshot())?, before);
+    assert_eq!(
+        a.snapshot().pixel_selection().shape,
+        PixelSelection::Mask(mask)
+    );
+    a.redo()?;
+    assert_eq!(cold_layer_rgba8(gpu, &a.snapshot())?, after);
+    println!("PASS native soft overlap matches legacy: interior alpha 191, identity 255, preview==commit, exact undo/redo");
     Ok(())
 }

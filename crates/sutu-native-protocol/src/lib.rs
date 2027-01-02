@@ -288,7 +288,7 @@ pub enum PanelError {
     Rejected,
 }
 
-/// Versioned whole-layer transform controls. Values are fixed-point/UI
+/// Versioned free-transform controls. Values are fixed-point/UI
 /// integers, not arbitrary untrusted floating-point matrices.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -299,6 +299,22 @@ pub struct TransformSettings {
     pub scale_y: u16,
     pub angle: i16,
     pub linked: bool,
+    #[serde(default)]
+    pub flip_x: bool,
+    #[serde(default)]
+    pub flip_y: bool,
+}
+impl TransformSettings {
+    /// Flip the current transformed quad in document X about its pivot.
+    pub fn flip_horizontal(&mut self) {
+        self.flip_x = !self.flip_x;
+        self.angle = self.angle.saturating_neg();
+    }
+    /// Flip the current transformed quad in document Y about its pivot.
+    pub fn flip_vertical(&mut self) {
+        self.flip_y = !self.flip_y;
+        self.angle = self.angle.saturating_neg();
+    }
 }
 impl Default for TransformSettings {
     fn default() -> Self {
@@ -309,6 +325,8 @@ impl Default for TransformSettings {
             scale_y: 100,
             angle: 0,
             linked: true,
+            flip_x: false,
+            flip_y: false,
         }
     }
 }

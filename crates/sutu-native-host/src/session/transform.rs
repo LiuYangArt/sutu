@@ -1,4 +1,4 @@
-//! Bounded, immutable-root whole-layer transform session. Its draft never
+//! Bounded, immutable-root free-transform session. Its draft never
 //! publishes a document change; Apply submits exactly one existing edit.
 use super::*;
 use sutu_native_engine::{
@@ -76,11 +76,21 @@ fn make_edit(source: PixelRect, settings: TransformSettings) -> Result<Transform
         height: h,
     }
     .quad();
-    let rotated = transform::rotate(scaled, pivot, f64::from(settings.angle).to_radians());
+    let reflected = scaled.map(|mut p| {
+        if settings.flip_x {
+            p[0] = 2. * pivot[0] - p[0];
+        }
+        if settings.flip_y {
+            p[1] = 2. * pivot[1] - p[1];
+        }
+        p
+    });
+    let rotated = transform::rotate(reflected, pivot, f64::from(settings.angle).to_radians());
     TransformEdit::new(
         source,
         transform::translate(rotated, [f64::from(settings.dx), f64::from(settings.dy)]),
     )
+    .map(TransformEdit::with_cell_centers)
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Handle {
@@ -506,5 +516,47 @@ impl<T: TileData> HostSession<T> {
         self.transform = None;
         self.config_revision = config;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod reflection_tests {
+    use super::*;
+    #[test]
+    fn document_axis_flips_match_legacy_reflection_of_rotated_quad() {
+        let source = PixelRect::new([17, 29], [154, 112]).unwrap();
+        let original = TransformSettings {
+            dx: 17,
+            dy: 9,
+            scale_x: 130,
+            scale_y: 74,
+            angle: 37,
+            linked: false,
+            ..Default::default()
+        };
+        let q = make_edit(source, original).unwrap().destination();
+        let pivot = transform::center(q);
+        for horizontal in [true, false] {
+            let mut settings = original;
+            if horizontal {
+                settings.flip_horizontal();
+            } else {
+                settings.flip_vertical();
+            }
+            let reflected = make_edit(source, settings).unwrap().destination();
+            let axis = usize::from(!horizontal);
+            for (mut a, b) in q.into_iter().zip(reflected) {
+                a[axis] = 2. * pivot[axis] - a[axis];
+                for i in 0..2 {
+                    assert!((a[i] - b[i]).abs() < 1e-8);
+                }
+            }
+            if horizontal {
+                settings.flip_horizontal();
+            } else {
+                settings.flip_vertical();
+            }
+            assert_eq!(settings, original);
+        }
     }
 }

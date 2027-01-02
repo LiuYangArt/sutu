@@ -135,13 +135,31 @@ fn actual_slint_transform_panel_edits_authoritative_settings_and_applies() {
     s.transform.as_mut().unwrap().sequence = 4;
     s.config_revision = 5;
     reply(scale_y.request_id, &s);
+    // Actual shared buttons reflect current orientation and preserve the
+    // versioned owner command, including angle sign for a document-axis flip.
+    crate::tap(panel.window(), 149., 199.);
+    let flip = rx.try_recv().unwrap();
+    expected.flip_horizontal();
+    assert_eq!(
+        flip.action,
+        PanelAction::UpdateTransform {
+            session: 4,
+            expected_sequence: 4,
+            settings: expected
+        }
+    );
+    s.transform.as_mut().unwrap().settings = expected;
+    s.transform.as_mut().unwrap().sequence = 5;
+    s.config_revision = 5;
+    reply(flip.request_id, &s);
+    assert!(panel.get_transform_view().flip_x);
     crate::tap(panel.window(), 220., 466.);
     let apply = rx.try_recv().unwrap();
     assert_eq!(
         apply.action,
         PanelAction::FinishTransform {
             session: 4,
-            expected_sequence: 4,
+            expected_sequence: 5,
             apply: true
         }
     );
