@@ -820,3 +820,6 @@ macOS hosted 53148110040 旧 .sutu fixture 并行创建时同一时钟粒度/同
 ### R112 — 已确认退出后的画布反馈（2027-01-02 16:45）
 - 代码复核发现 HWND 要等 GPU、恢复写入与独立 Slint 子进程全部回收才销毁，明确选择退出后仍显示不再接受编辑的画布。正常 owner 已返回成功、释放真实 WinTab context 后立即隐藏主画布；保留 HWND 直到原有清理完成，未提前销毁 surface/回调，Cancel 不进入 teardown，异常及 hidden probe 路径不变。
 - combined strict Clippy 和 4 项已有 close 状态机回归通过；R111 的两项 GitHub CI 已 success。此次仅退出视觉反馈，不宣称真人关闭/实笔问题已验收。20040938 候选仍无新诊断日志，不覆盖、不催重测。
+### R113 — 独立控制面板关闭后可恢复（2027-01-02 17:15）
+- 原型面板通过 X 退出子进程，但画布没有重新打开的入口。复用旧 F5 Brush Settings 快捷键：画布标题在控制面板已退出时显示 F5 提示；仅 plain nonrepeat F5 在开放画布恢复已退出的同一组控制面板，不启动第二个正在运行的面板，不另开文档或 WinTab context。沿用 PanelLease 更新、命令序号与已有状态发布，被退役面板的请求仍拒绝；若重启子进程失败，画布保持可绘制。当前为原型恢复入口，不冒充最终 dock/tab 系统。
+- 快捷键 exact/nonrepeat 及既有 panel replacement 活跃笔触、旧 lease 拒绝、undo/redo 像素一致回归通过；combined 与 GPU-recovery strict Clippy 通过。实际打开/关闭/reopen 可见面板仍待合适的人机会话验收；无需另唤起用户或覆盖已交付包。

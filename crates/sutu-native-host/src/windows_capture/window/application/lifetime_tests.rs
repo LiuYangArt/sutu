@@ -124,3 +124,28 @@ fn sent_message_wakes_waiting_owner_without_another_input() {
         UnregisterClassW(class, instance).unwrap();
     }
 }
+
+#[test]
+fn show_panel_requires_plain_nonrepeat_f5() {
+    let plain = crate::KeyModifiers::default();
+    assert!(keys::show_panel_key(WPARAM(0x74), LPARAM(0), plain));
+    assert!(!keys::show_panel_key(WPARAM(0x74), LPARAM(1 << 30), plain));
+    assert!(!keys::show_panel_key(WPARAM(0x75), LPARAM(0), plain));
+    for mods in [
+        crate::KeyModifiers {
+            control: true,
+            ..plain
+        },
+        crate::KeyModifiers {
+            shift: true,
+            ..plain
+        },
+        crate::KeyModifiers { alt: true, ..plain },
+        crate::KeyModifiers {
+            system: true,
+            ..plain
+        },
+    ] {
+        assert!(!keys::show_panel_key(WPARAM(0x74), LPARAM(0), mods));
+    }
+}

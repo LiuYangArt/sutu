@@ -71,6 +71,7 @@ use keys::{save_as_key, save_key};
 pub(super) enum Event {
     Wake,
     PanelWake,
+    ShowPanel,
     WinTabWake,
     Pen(u64, PointerBatch),
     Fence(u64),
@@ -422,6 +423,12 @@ unsafe extern "system" fn procedure(
             WM_KEYDOWN if save_key(wparam, lparam, key_modifiers()) => {
                 if ctx.input.get() {
                     ctx.deliver(Event::PickSaveAs(ctx.epoch.get(), true));
+                }
+                return LRESULT(0);
+            }
+            WM_KEYDOWN if keys::show_panel_key(wparam, lparam, key_modifiers()) => {
+                if ctx.input.get() {
+                    ctx.deliver(Event::ShowPanel);
                 }
                 return LRESULT(0);
             }

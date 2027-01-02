@@ -66,8 +66,7 @@ struct Application {
     panel: Option<PanelBridge>,
     #[cfg(all(feature = "gpu-psd-copy", feature = "gpu-brush-assets"))]
     brush_picker: Option<brush_picker::BrushPicker>,
-    #[cfg(all(feature = "gpu-psd-copy", feature = "gpu-brush-assets"))]
-    panel_path: Option<PathBuf>,
+    panel_launch: Option<PanelLaunch>,
     #[cfg(feature = "gpu-psd-copy")]
     copy: Option<crate::LivePsdCopy>,
     #[cfg(feature = "gpu-psd-copy")]
@@ -189,8 +188,7 @@ impl Application {
             panel: None,
             #[cfg(all(feature = "gpu-psd-copy", feature = "gpu-brush-assets"))]
             brush_picker: None,
-            #[cfg(all(feature = "gpu-psd-copy", feature = "gpu-brush-assets"))]
-            panel_path: launch.as_ref().map(|l| l.path.clone()),
+            panel_launch: launch.clone(),
             #[cfg(feature = "gpu-psd-copy")]
             copy: None,
             #[cfg(feature = "gpu-psd-copy")]
@@ -220,12 +218,7 @@ impl Application {
         #[cfg(not(feature = "gpu-psd-copy"))]
         let _ = (export, save_target);
         if let Some(launch) = launch {
-            let hwnd_value = hwnd.0;
-            let mut bridge = PanelBridge::start(launch, move || {
-                unsafe { PostMessageW(HWND(hwnd_value), PANEL_WAKE, WPARAM(0), LPARAM(0)) }.is_ok()
-            })?;
-            bridge.publish(app.live.attach_panel()?, false);
-            app.panel = Some(bridge);
+            app.start_panel(hwnd, launch)?;
         }
         app.live.refresh(gpu)?;
         Ok(app)
@@ -382,6 +375,8 @@ impl Application {
         if self.file_picker_pending() {
             next.push_str(" | File or brush chooser (input paused)");
         }
+        let panel_hint = self.panel_hint();
+        next.push_str(panel_hint);
         if self.last_title != next {
             let mut document_name = String::from("Untitled");
             #[cfg(feature = "gpu-psd-copy")]
@@ -400,7 +395,7 @@ impl Application {
             }
             let dirty = if self.close.is_dirty(d) { " *" } else { "" };
             // Keep actionable save/failure status visible; normal painting uses a document title.
-            let plain = format!("Sutu · {document_name}{dirty}");
+            let plain = format!("Sutu · {document_name}{dirty}{panel_hint}");
             let status_needs_attention = !self.started
                 || !self.close.admits_input()
                 || !warning.is_empty()
@@ -530,6 +525,8 @@ impl Application {
         }
         match event {
             Event::PanelWake => self.panel_wake(hwnd, ctx, gpu)?,
+            Event::ShowPanel if !ctx.hidden && self.admits_edit() => self.show_panel(hwnd, gpu)?,
+            Event::ShowPanel => {}
             Event::WinTabWake => self.wintab_wake(hwnd, ctx, gpu)?,
             #[cfg(feature = "gpu-psd-copy")]
             Event::ExportCopy => self.request_copy(gpu)?,

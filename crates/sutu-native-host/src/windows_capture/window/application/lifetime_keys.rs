@@ -51,6 +51,17 @@ fn save_chord(wparam: WPARAM, lparam: LPARAM, mods: crate::KeyModifiers) -> bool
     wparam.0 == 0x53 && lparam.0 & (1 << 30) == 0 && mods.control && !mods.alt && !mods.system
 }
 
+pub(crate) fn show_panel_key(wparam: WPARAM, lparam: LPARAM, mods: crate::KeyModifiers) -> bool {
+    // F5 is the existing brush-settings shortcut. In the independent native
+    // panel prototype it restores the closed tools group, not another instance.
+    wparam.0 == 0x74
+        && lparam.0 & (1 << 30) == 0
+        && !mods.control
+        && !mods.shift
+        && !mods.alt
+        && !mods.system
+}
+
 pub(crate) fn pick_key_pressed() -> bool {
     let mods = key_modifiers();
     mods.alt && !mods.control && !mods.system

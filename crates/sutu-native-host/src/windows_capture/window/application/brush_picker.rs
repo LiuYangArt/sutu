@@ -36,7 +36,7 @@ impl Application {
                 Some("Finish current input or file operation before choosing a tip".into());
             return Ok(());
         }
-        let Some(panel) = self.panel_path.clone() else {
+        let Some(panel) = self.panel_launch.as_ref().map(|launch| launch.path.clone()) else {
             return Ok(());
         };
         // Only an explicit user action opens a real chooser; hidden tests may supply a fixture.
