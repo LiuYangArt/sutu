@@ -270,6 +270,19 @@ fn coords(rect: PixelRect) -> impl Iterator<Item = TileCoord> {
     (y / TILE_EDGE..=(b - 1) / TILE_EDGE)
         .flat_map(move |yy| (x / TILE_EDGE..=(r - 1) / TILE_EDGE).map(move |xx| TileCoord(xx, yy)))
 }
+/// Validate the dense source atlas independently of the destination. The
+/// host can reject a transform that cannot fit before opening its session.
+pub(crate) fn source_scratch_tiles(
+    source: PixelRect,
+    limits: Limits,
+) -> Result<usize, EngineError> {
+    let [w, h] = std::array::from_fn(|i| source.max()[i] - source.min()[i]);
+    let count = (w.div_ceil(TILE_EDGE) * h.div_ceil(TILE_EDGE)) as usize;
+    if count > limits.max_changed_tiles || u64::from(w) * u64::from(h) > limits.max_raster_work {
+        return Err(EngineError::BudgetExceeded);
+    }
+    Ok(count)
+}
 pub fn plan_transform<T: TileData>(
     root: &Snapshot<T>,
     edit: &TransformEdit,
@@ -289,13 +302,7 @@ pub fn plan_transform<T: TileData>(
         });
     }
     let source = edit.source();
-    let [w, h] = std::array::from_fn(|i| source.max()[i] - source.min()[i]);
-    let scratch_tiles = (w.div_ceil(TILE_EDGE) * h.div_ceil(TILE_EDGE)) as usize;
-    if scratch_tiles > limits.max_changed_tiles
-        || u64::from(w) * u64::from(h) > limits.max_raster_work
-    {
-        return Err(EngineError::BudgetExceeded);
-    }
+    let scratch_tiles = source_scratch_tiles(source, limits)?;
     let mut tiles = coords(source)
         .filter(|&c| root.tile(c).is_some())
         .collect::<BTreeSet<_>>();

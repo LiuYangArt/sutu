@@ -1,6 +1,8 @@
 import { GradientEditor, GradientView, GradientMarker } from "components/gradient-editor.slint";
 export { GradientView, GradientMarker }
 import { SutuTheme } from "components/theme.slint";
+import { TransformEditor, TransformView } from "components/transform-editor.slint";
+export { TransformView }
 import { CurvesEditor, CurveAnchor } from "components/curve-editor.slint";
 import { CurveGraph } from "components/curve-graph.slint";
 export { CurveAnchor }
@@ -67,6 +69,10 @@ export component Panel inherits Window {
     callback command(string);
     callback brush-committed(int);
     callback open-library();
+    in property <bool> transform-active;
+    in property <bool> transform-available;
+    in property <TransformView> transform-view;
+    callback transform-edit(string,int);
     in property <bool> curves-active;
     in property <string> curves-token;
     in property <string> curve-path;
@@ -82,6 +88,7 @@ export component Panel inherits Window {
     in property <bool> curve-can-apply;
     callback curve-event(string,float,float);
     Text { x:14px; y:14px; color:SutuTheme.text; text:"Sutu · " + root.build-label; font-size:18px; }
+    SutuButton {x:126px;y:9px;width:82px;height:28px;label:"Transform";enabled:root.transform-available&&!root.command-pending&&!root.drawing;activated=>{root.command("transform");}}
     SutuButton {x:212px;y:9px;width:74px;height:28px;label:"Curves";enabled:!root.command-pending&&!root.drawing;activated=>{root.command("curves");}}
     Text { x:14px; y:47px; color:SutuTheme.secondary; text:root.gradient-tool?"Gradient (G)":root.eyedropper-tool?"Eyedropper · visible layers":(root.eraser-tool ? "Eraser size: " : "Brush size: ") + root.brush-size + " px"; }
     SutuButton { x:174px; y:41px; width:54px; height:32px; label:"+ 8"; enabled:!root.gradient-tool&&!root.eyedropper-tool&&!root.command-pending && root.brush-size <= root.brush-size-limit - 8; activated => { root.command("plus"); } }
@@ -123,6 +130,7 @@ export component Panel inherits Window {
         edit(kind,value)=>{root.round-edit(kind,value);}
     }
     if !root.layers-tab&&root.gradient-tool : GradientEditor {x:14px;y:212px;view:root.gradient-view;status-text:root.status-text;enabled:!root.command-pending&&!root.drawing;event(k,x,y)=>{root.gradient-event(k,x,y);}}
+    if root.transform-active : TransformEditor {width:root.width;height:root.height;view:root.transform-view;pending:root.command-pending;status-text:root.status-text;edit(k,v)=>{root.transform-edit(k,v);}}
     if root.curves-active : CurvesEditor {
         width:root.width;height:root.height;
         token:root.curves-token;path-data:root.curve-path;anchors:root.curve-anchors;channel:root.curve-channel;preview:root.curve-preview;selected:root.curve-selected;can-delete:root.curve-can-delete;input-value:root.curve-input;output-value:root.curve-output;can-undo:root.curve-can-undo;can-redo:root.curve-can-redo;can-apply:root.curve-can-apply;pending:root.command-pending;status-text:root.status-text;
@@ -131,7 +139,7 @@ export component Panel inherits Window {
 }
 export component ElementGallery inherits Window {
     title:"Sutu · UI Element Library (Dev Mode)";
-    width: 660px; height: 914px;
+    width: 970px; height: 914px;
     in property <string> curve-path;
     in property <[CurveAnchor]> curve-anchors;
     callback curve-sample(string,float,float);
@@ -148,6 +156,8 @@ export component ElementGallery inherits Window {
     out property <int> preview-color: hsv-picker.preview-rgb;
     out property <int> color-commits;
     out property <bool> panel-second-active:tab-sample.second-active;
+    in-out property <TransformView> sample-transform: {token:"gallery-transform",source:"512 × 384 px · (0, 0)",dx:0,dy:0,sx:100,sy:100,angle:0,linked:true,dragging:false,rejected:false};
+    out property <int> transform-sample-edits;
     public pure function hsv-color(h:float,s:float,v:float)->int {return hsv-picker.rgb-for(h,s,v);}
     out property <int> long-first-row: long-select.first-visible-row;
     out property <int> long-commits;
@@ -167,6 +177,21 @@ export component ElementGallery inherits Window {
     GradientEditor {x:370px;y:352px;view:root.gradient-view;event(k,x,y)=>{root.gradient-sample(k,x,y);}}
     tab-sample:=PanelTabFrame {x:370px;y:750px;width:272px;height:150px;first-label:"Layers";second-label:"Color";}
     Text {x:384px;y:800px;width:244px;height:72px;text:tab-sample.second-active?"Color · shared pane frame":"Layers · shared pane frame";color:SutuTheme.secondary;horizontal-alignment:center;vertical-alignment:center;}
+    TransformEditor {x:658px;y:14px;width:300px;height:650px;view:root.sample-transform;status-text:"Gallery only · no document writes";
+        edit(kind,v)=>{
+            if kind=="dx" {root.sample-transform.dx=v;}
+            else if kind=="dy" {root.sample-transform.dy=v;}
+            else if kind=="sx" {root.sample-transform.sx=v;}
+            else if kind=="sy" {root.sample-transform.sy=v;}
+            else if kind=="sx-linked" {root.sample-transform.sx=v;root.sample-transform.sy=v;}
+            else if kind=="sy-linked" {root.sample-transform.sx=v;root.sample-transform.sy=v;}
+            else if kind=="angle" {root.sample-transform.angle=v;}
+            else if kind=="link" {root.sample-transform.linked=v==1;}
+            else if kind=="cancel" {root.sample-transform.dx=0;root.sample-transform.dy=0;root.sample-transform.sx=100;root.sample-transform.sy=100;root.sample-transform.angle=0;}
+            root.transform-sample-edits+=1;
+        }
+    }
+
 
     Text { x:14px; y:10px; color:SutuTheme.text; font-size:18px; text:"Button · shared"; }
     SutuButton { x:14px; y:37px; width:62px; height:30px; label:"Normal"; activated => { root.buttons += 1; } }

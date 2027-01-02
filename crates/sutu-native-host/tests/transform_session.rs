@@ -1,0 +1,344 @@
+//! Real owner session/ingress/transaction regression for the native layer transform.
+use sutu_input::types::{InputPhaseV3 as Phase, InputSourceV3 as Backend, NativeTabletEventV3};
+use sutu_native_engine::*;
+use sutu_native_host::{CanvasCommand, HostSession, Viewport};
+use sutu_native_protocol::{PanelAction, PanelError, PanelReply, PanelRequest, TransformSettings};
+fn viewport() -> Viewport {
+    Viewport {
+        revision: 1,
+        physical_origin_x: 0.,
+        physical_origin_y: 0.,
+        physical_per_document_pixel: 1.,
+    }
+}
+fn sample(seq: u64, stroke: u64, phase: Phase, x: f32, y: f32) -> NativeTabletEventV3 {
+    NativeTabletEventV3 {
+        seq,
+        stroke_id: stroke,
+        pointer_id: 1,
+        device_id: "transform-fixture".into(),
+        source: Backend::WinTab,
+        phase,
+        x_px: x,
+        y_px: y,
+        pressure_0_1: if phase == Phase::Up { 0. } else { 1. },
+        raw_pressure: None,
+        raw_pressure_max: None,
+        tilt_x_deg: 0.,
+        tilt_y_deg: 0.,
+        rotation_deg: 0.,
+        host_time_us: seq * 1000,
+        device_time_us: None,
+        driver_time_us: None,
+        debug_coords: None,
+    }
+}
+fn panel<T: TileData>(h: &mut HostSession<T>, id: u64, action: PanelAction) -> PanelReply {
+    let s = h.state();
+    h.panel(PanelRequest {
+        document: s.document,
+        panel_lease: s.panel_lease,
+        request_id: id,
+        action,
+    })
+}
+fn accepted(r: PanelReply) {
+    assert!(matches!(r, PanelReply::Accepted { .. }), "{r:?}")
+}
+fn drag<T: TileData>(h: &mut HostSession<T>, seq: u64, stroke: u64, from: [f32; 2], to: [f32; 2]) {
+    for (i, phase, p) in [
+        (0, Phase::Down, from),
+        (1, Phase::Move, to),
+        (2, Phase::Up, to),
+    ] {
+        assert!(h
+            .admit_input(
+                h.generation(),
+                sample(seq + i, stroke, phase, p[0], p[1]),
+                viewport()
+            )
+            .unwrap()
+            .is_none());
+    }
+}
+fn begin<T: TileData>(h: &mut HostSession<T>) {
+    h.local_command(CanvasCommand::Transform).unwrap();
+    assert!(h.state().transform.is_some());
+}
+fn settings<T: TileData>(h: &HostSession<T>) -> TransformSettings {
+    h.state().transform.unwrap().settings
+}
+fn finish<T: TileData>(h: &mut HostSession<T>, request: u64, apply: bool) {
+    let t = h.state().transform.unwrap();
+    accepted(panel(
+        h,
+        request,
+        PanelAction::FinishTransform {
+            session: t.session,
+            expected_sequence: t.sequence,
+            apply,
+        },
+    ));
+}
+#[test]
+fn layer_transform_gizmos_freeze_draft_cancel_and_publish_one_edit() {
+    let size = CanvasSize::new(520, 520).unwrap();
+    let mut image = vec![0u8; 520 * 520 * 4];
+    for y in 66..74 {
+        for x in 56..64 {
+            let i = (y * 520 + x) * 4;
+            image[i..i + 4].copy_from_slice(&[200, 80, 20, 255]);
+        }
+    }
+    let root = Snapshot::from_rgba8(5, size, &image, 16).unwrap();
+    let mut h = HostSession::new(
+        Engine::from_recovered_root(root, Limits::default()).unwrap(),
+        Backend::WinTab,
+    );
+    h.attach_panel().unwrap();
+    begin(&mut h);
+    let first = h.state().transform.unwrap();
+    assert_eq!(first.source, [0, 0, 256, 256]);
+    assert!(h.preview_work().unwrap().is_none());
+    drag(&mut h, 1, 1, [128., 128.], [158., 228.]);
+    assert_eq!((settings(&h).dx, settings(&h).dy), (30, 100));
+    let old = h.preview_key().unwrap();
+    assert_eq!(old.domain, PreviewDomain::Transform);
+    // Right edge scales both axes, holding the opposite midpoint fixed.
+    drag(&mut h, 4, 2, [286., 228.], [350., 228.]);
+    let s = settings(&h);
+    assert_eq!((s.scale_x, s.scale_y, s.dx, s.dy), (125, 125, 62, 100));
+    // The visible outer rotation handle rotates clockwise about the same center.
+    drag(&mut h, 7, 3, [190., 44.], [374., 228.]);
+    assert_eq!(settings(&h).angle, 90);
+    assert!(!h.admits_preview(old));
+    // A held move canceled by focus/capture fence returns to the prior draft.
+    let prior = settings(&h);
+    let gen = h.generation();
+    h.admit_input(gen, sample(10, 4, Phase::Down, 190., 228.), viewport())
+        .unwrap();
+    h.admit_input(gen, sample(11, 4, Phase::Move, 202., 238.), viewport())
+        .unwrap();
+    assert_ne!(settings(&h), prior);
+    h.fence().unwrap();
+    assert_eq!(settings(&h), prior);
+    h.admit_input(gen, sample(12, 4, Phase::Up, 202., 238.), viewport())
+        .unwrap();
+    assert_eq!(settings(&h), prior);
+    h.set_pan_modifier(true);
+    drag(&mut h, 1, 10, [10., 10.], [25., 30.]);
+    assert_eq!(h.take_pan_delta(), [15., 20.]);
+    assert_eq!(settings(&h), prior);
+    h.set_pan_modifier(false);
+    assert_eq!(h.snapshot().rgba8(image.len()).unwrap(), image);
+    assert_eq!(h.state().undo, 0);
+    finish(&mut h, 1, false);
+    assert!(h.preview_key().is_none());
+    assert_eq!(h.snapshot().rgba8(image.len()).unwrap(), image);
+    h.fence().unwrap();
+    begin(&mut h);
+    let t = h.state().transform.unwrap();
+    assert_ne!(t.session, first.session);
+    assert!(matches!(
+        panel(
+            &mut h,
+            2,
+            PanelAction::FinishTransform {
+                session: first.session,
+                expected_sequence: 0,
+                apply: true
+            }
+        ),
+        PanelReply::Rejected {
+            error: PanelError::RevisionConflict,
+            ..
+        }
+    ));
+    drag(&mut h, 1, 5, [128., 128.], [168., 148.]);
+    let s = settings(&h);
+    assert_eq!((s.dx, s.dy), (40, 20));
+    let config = h.state().config_revision;
+    assert!(matches!(
+        panel(
+            &mut h,
+            3,
+            PanelAction::SetTool {
+                expected_config_revision: config,
+                tool: sutu_native_protocol::CanvasTool::Brush
+            }
+        ),
+        PanelReply::Rejected {
+            error: PanelError::Busy,
+            ..
+        }
+    ));
+    finish(&mut h, 4, true);
+    let job = h.dispatch_next().unwrap().unwrap();
+    assert_eq!(
+        h.complete_job(job.ticket(), rasterize_cpu(&job)).unwrap(),
+        Complete::Published(1)
+    );
+    assert_eq!(h.snapshot().pixel(60, 70).unwrap()[3], 0);
+    assert_eq!(h.snapshot().pixel(100, 90).unwrap(), [200, 80, 20, 255]);
+    assert_eq!(h.state().undo, 1);
+    accepted(panel(
+        &mut h,
+        5,
+        PanelAction::Undo {
+            expected_doc_revision: 1,
+        },
+    ));
+    assert_eq!(h.snapshot().rgba8(image.len()).unwrap(), image);
+    accepted(panel(
+        &mut h,
+        6,
+        PanelAction::Redo {
+            expected_doc_revision: 2,
+        },
+    ));
+    assert_eq!(h.snapshot().pixel(100, 90).unwrap(), [200, 80, 20, 255]);
+    // Explicit pixel selection is not yet transformed atomically: reject entry.
+    let revision = h.state().doc_revision;
+    h.set_pixel_selection(
+        revision,
+        PixelSelection::Rect(PixelRect::new([1, 1], [10, 10]).unwrap()),
+    )
+    .unwrap();
+    let rev = h.state().doc_revision;
+    assert!(matches!(
+        panel(
+            &mut h,
+            7,
+            PanelAction::BeginTransform {
+                expected_doc_revision: rev,
+                layer: 1
+            }
+        ),
+        PanelReply::Rejected {
+            error: PanelError::Rejected,
+            ..
+        }
+    ));
+}
+
+#[cfg(all(windows, feature = "gpu-runtime"))]
+#[test]
+#[ignore = "actual native GPU worker; synthetic contacts"]
+fn actual_gpu_transform_session_preview_commit_and_undo_match_cpu() {
+    use std::time::{Duration, Instant};
+    use sutu_native_gpu::{GpuTile, GpuWorker};
+    let size = CanvasSize::new(520, 520).unwrap();
+    let gpu = GpuWorker::start().unwrap();
+    let mut actual = HostSession::new(
+        Engine::<GpuTile>::new_with_tiles(5, size, Limits::default()),
+        Backend::WinTab,
+    );
+    let mut cpu = HostSession::new(Engine::new(5, size, Limits::default()), Backend::WinTab);
+    let complete = |h: &mut HostSession<GpuTile>| {
+        let job = h.dispatch_next().unwrap().unwrap();
+        gpu.dispatch(job).unwrap();
+        let start = Instant::now();
+        loop {
+            if let Some(done) = gpu.poll().unwrap() {
+                return h.complete_job(done.ticket, done.result).unwrap();
+            }
+            assert!(start.elapsed() < Duration::from_secs(30));
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    for (seq, phase) in [(1, Phase::Down), (2, Phase::Up)] {
+        actual
+            .admit_input(0, sample(seq, 1, phase, 60., 70.), viewport())
+            .unwrap();
+        cpu.admit_input(0, sample(seq, 1, phase, 60., 70.), viewport())
+            .unwrap();
+    }
+    assert_eq!(complete(&mut actual), Complete::Published(1));
+    let job = cpu.dispatch_next().unwrap().unwrap();
+    assert_eq!(
+        cpu.complete_job(job.ticket(), rasterize_cpu(&job)).unwrap(),
+        Complete::Published(1)
+    );
+    let before = gpu.readback_for_validation(actual.snapshot()).unwrap();
+    actual.attach_panel().unwrap();
+    cpu.attach_panel().unwrap();
+    begin(&mut actual);
+    begin(&mut cpu);
+    drag(&mut actual, 3, 2, [128., 128.], [158., 228.]);
+    drag(&mut cpu, 3, 2, [128., 128.], [158., 228.]);
+    drag(&mut actual, 6, 3, [286., 228.], [350., 228.]);
+    drag(&mut cpu, 6, 3, [286., 228.], [350., 228.]);
+    drag(&mut actual, 9, 4, [190., 44.], [374., 228.]);
+    drag(&mut cpu, 9, 4, [190., 44.], [374., 228.]);
+    assert_eq!(settings(&actual), settings(&cpu));
+    let key = actual.preview_key().unwrap();
+    gpu.dispatch_preview(actual.preview_work().unwrap().unwrap())
+        .unwrap();
+    let start = Instant::now();
+    loop {
+        if let Some(done) = gpu.poll_preview().unwrap() {
+            assert_eq!(done.key, key);
+            assert!(done.result.is_ok());
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(30));
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(
+        gpu.readback_for_validation(actual.snapshot()).unwrap(),
+        before
+    );
+    finish(&mut actual, 1, true);
+    finish(&mut cpu, 1, true);
+    assert_eq!(complete(&mut actual), Complete::Published(2));
+    let job = cpu.dispatch_next().unwrap().unwrap();
+    assert_eq!(
+        cpu.complete_job(job.ticket(), rasterize_cpu(&job)).unwrap(),
+        Complete::Published(2)
+    );
+    let result = gpu.readback_for_validation(actual.snapshot()).unwrap();
+    let expected = cpu.snapshot().rgba8(result.len()).unwrap();
+    let mut max_alpha = 0u8;
+    let mut max_pm = 0u16;
+    for (a, b) in result
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(expected.as_chunks::<4>().0)
+    {
+        max_alpha = max_alpha.max(a[3].abs_diff(b[3]));
+        for c in 0..3 {
+            max_pm = max_pm.max(
+                (u16::from(a[c]) * u16::from(a[3])).abs_diff(u16::from(b[c]) * u16::from(b[3])),
+            );
+        }
+    }
+    assert!(
+        max_alpha <= 1 && max_pm <= 255,
+        "alpha={max_alpha} premul={max_pm}"
+    );
+    assert_ne!(result, before);
+    accepted(panel(
+        &mut actual,
+        2,
+        PanelAction::Undo {
+            expected_doc_revision: 2,
+        },
+    ));
+    assert_eq!(
+        gpu.readback_for_validation(actual.snapshot()).unwrap(),
+        before
+    );
+    accepted(panel(
+        &mut actual,
+        3,
+        PanelAction::Redo {
+            expected_doc_revision: 3,
+        },
+    ));
+    assert_eq!(
+        gpu.readback_for_validation(actual.snapshot()).unwrap(),
+        result
+    );
+    println!("PASS native transform drag/scale/rotate GPU preview + single commit + exact undo/redo, alpha delta {max_alpha}, premul bound {max_pm}");
+}

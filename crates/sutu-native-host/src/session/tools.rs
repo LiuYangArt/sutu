@@ -268,7 +268,8 @@ impl<T: TileData> HostSession<T> {
     }
 
     pub fn supports_temporary_pick(&self) -> bool {
-        matches!(self.tool, CanvasTool::Brush | CanvasTool::Eraser)
+        self.transform.is_none()
+            && matches!(self.tool, CanvasTool::Brush | CanvasTool::Eraser)
             && matches!(self.brush.active(), Brush::Round(_))
     }
     pub fn pick_modifier(&self) -> bool {

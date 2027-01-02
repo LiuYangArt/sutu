@@ -11,6 +11,7 @@ pub(super) fn state(revision: u64) -> HostState {
         temporary_eyedropper: false,
         tool: Default::default(),
         curves: None,
+        transform: None,
         gradient: None,
         pixel_selection_revision: 0,
         has_pixel_selection: false,

@@ -1,0 +1,133 @@
+use super::tests::state;
+use super::*;
+use sutu_native_protocol::{TransformSettings, TransformState};
+#[test]
+fn actual_slint_transform_panel_edits_authoritative_settings_and_applies() {
+    slint::platform::set_platform(Box::new(crate::Offscreen)).unwrap();
+    let panel = Panel::new().unwrap();
+    panel.window().set_size(slint::PhysicalSize::new(300, 650));
+    panel.show().unwrap();
+    let m = Arc::new(Mutex::new(Client::default()));
+    let (tx, rx) = mpsc::sync_channel(1);
+    setup(&panel, m.clone(), tx);
+    let mut s = state(7);
+    m.lock()
+        .unwrap()
+        .apply(
+            &panel,
+            PanelUpdate::State {
+                state: s.clone(),
+                accepting_commands: true,
+            },
+        )
+        .unwrap();
+    crate::tap(panel.window(), 168., 22.);
+    let begin = rx.try_recv().unwrap();
+    assert_eq!(
+        begin.action,
+        PanelAction::BeginTransform {
+            expected_doc_revision: 7,
+            layer: 1
+        }
+    );
+    s.transform = Some(TransformState {
+        session: 4,
+        sequence: 0,
+        source: [0, 0, 256, 256],
+        settings: TransformSettings::default(),
+        dragging: false,
+        drag_rejected: false,
+    });
+    s.drawing = true;
+    s.config_revision = 1;
+    let reply = |request_id, s: &HostState| {
+        m.lock()
+            .unwrap()
+            .apply(
+                &panel,
+                PanelUpdate::Reply {
+                    request_id,
+                    reply: PanelReply::Accepted { state: s.clone() },
+                },
+            )
+            .unwrap();
+    };
+    reply(begin.request_id, &s);
+    assert!(panel.get_transform_active());
+
+    crate::enter_value(panel.window(), 200., 127., "40");
+    let dx = rx.try_recv().unwrap();
+    let mut expected = TransformSettings {
+        dx: 40,
+        ..Default::default()
+    };
+    assert_eq!(
+        dx.action,
+        PanelAction::UpdateTransform {
+            session: 4,
+            expected_sequence: 0,
+            settings: expected
+        }
+    );
+    s.transform.as_mut().unwrap().settings = expected;
+    s.transform.as_mut().unwrap().sequence = 1;
+    s.config_revision = 2;
+    reply(dx.request_id, &s);
+    crate::enter_value(panel.window(), 200., 233., "125");
+    let scale = rx.try_recv().unwrap();
+    expected.scale_x = 125;
+    expected.scale_y = 125;
+    assert_eq!(
+        scale.action,
+        PanelAction::UpdateTransform {
+            session: 4,
+            expected_sequence: 1,
+            settings: expected
+        }
+    );
+    s.transform.as_mut().unwrap().settings = expected;
+    s.transform.as_mut().unwrap().sequence = 2;
+    s.config_revision = 3;
+    reply(scale.request_id, &s);
+    crate::tap(panel.window(), 60., 199.);
+    let link = rx.try_recv().unwrap();
+    expected.linked = false;
+    assert_eq!(
+        link.action,
+        PanelAction::UpdateTransform {
+            session: 4,
+            expected_sequence: 2,
+            settings: expected
+        }
+    );
+    s.transform.as_mut().unwrap().settings = expected;
+    s.transform.as_mut().unwrap().sequence = 3;
+    s.config_revision = 4;
+    reply(link.request_id, &s);
+    crate::enter_value(panel.window(), 200., 269., "90");
+    let scale_y = rx.try_recv().unwrap();
+    expected.scale_y = 90;
+    assert_eq!(
+        scale_y.action,
+        PanelAction::UpdateTransform {
+            session: 4,
+            expected_sequence: 3,
+            settings: expected
+        }
+    );
+    s.transform.as_mut().unwrap().settings = expected;
+    s.transform.as_mut().unwrap().sequence = 4;
+    s.config_revision = 5;
+    reply(scale_y.request_id, &s);
+    crate::tap(panel.window(), 220., 466.);
+    let apply = rx.try_recv().unwrap();
+    assert_eq!(
+        apply.action,
+        PanelAction::FinishTransform {
+            session: 4,
+            expected_sequence: 4,
+            apply: true
+        }
+    );
+    assert!(rx.try_recv().is_err());
+}

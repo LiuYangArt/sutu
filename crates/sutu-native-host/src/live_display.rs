@@ -16,6 +16,8 @@ struct Scene {
     context: Option<PreviewKey>,
     overlay: Option<PixelRect>,
     lasso_draft: Option<(u64, u64, u64)>,
+    transform_session: Option<u64>,
+    awaiting_edit: bool,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SubmittedFrame {
@@ -24,7 +26,20 @@ pub struct SubmittedFrame {
     pub geometry: u64,
     pub preview: Option<PreviewKey>,
     pub selection_overlay: Option<PixelRect>,
+    pub transform_guide: bool,
     pub draws: usize,
+}
+/// A transform outline belongs to the same accepted preview sequence, so
+/// the renderer never draws a newer handle box over unrelated older pixels.
+#[derive(Clone)]
+struct DisplayPreview {
+    frame: Arc<PreviewFrame>,
+    transform_guide: Option<Arc<[[f32; 4]]>>,
+}
+impl DisplayPreview {
+    fn key(&self) -> PreviewKey {
+        self.frame.key()
+    }
 }
 #[derive(Default)]
 pub(crate) struct LiveDisplay {
@@ -32,8 +47,9 @@ pub(crate) struct LiveDisplay {
     gate: LivePreviewGate,
     requested: Option<PreviewKey>,
     preview_pending: bool,
-    ready: Option<Arc<PreviewFrame>>,
-    last_preview: Option<Arc<PreviewFrame>>,
+    ready: Option<DisplayPreview>,
+    last_preview: Option<DisplayPreview>,
+    pending_transform_guide: Option<(PreviewKey, Arc<[[f32; 4]]>)>,
     base_dirty: bool,
     frame_pending: Option<(u64, SubmittedFrame, Option<u64>)>,
     last_timed_preview: Option<PreviewKey>,
@@ -43,15 +59,16 @@ pub(crate) struct LiveDisplay {
 impl LiveDisplay {
     fn scene(host: &HostSession<GpuTile>, geometry: CanvasGeometry) -> Scene {
         let root = host.snapshot();
+        let key = host.preview_key();
         Scene {
             document: root.document(),
             revision: root.revision(),
             geometry: geometry.revision(),
             overlay: host.selection_overlay(),
             lasso_draft: host.lasso_draft_identity(),
-            context: host
-                .preview_key()
-                .map(|key| PreviewKey { sequence: 0, ..key }),
+            transform_session: host.transform_session_id(),
+            awaiting_edit: key.is_none() && host.edit_in_flight(),
+            context: key.map(|key| PreviewKey { sequence: 0, ..key }),
         }
     }
     /// Retire queued frames before any old-context preview can be considered.
@@ -69,7 +86,11 @@ impl LiveDisplay {
             self.requested = None;
             self.ready = None;
             self.last_preview = None;
-            self.base_dirty = scene.context.is_none();
+            // A discrete preview Apply may have queued the authoritative edit
+            // before it is published. Never enqueue the old root behind it.
+            // awaiting_edit changes even for no-change/failure, permitting a
+            // committed-root redraw afterward without requiring a revision bump.
+            self.base_dirty = scene.context.is_none() && !scene.awaiting_edit;
         }
         Ok(())
     }
@@ -79,6 +100,10 @@ impl LiveDisplay {
         result: GpuPreviewCompletion,
     ) -> Result<(), EngineError> {
         self.preview_pending = false;
+        let guide = self
+            .pending_transform_guide
+            .take()
+            .and_then(|(key, guide)| (key == result.key).then_some(guide));
         if matches!(result.result, Err(EngineError::DeviceLost)) {
             return Err(EngineError::DeviceLost);
         }
@@ -91,8 +116,12 @@ impl LiveDisplay {
                     return Err(EngineError::InvalidCandidate);
                 }
                 self.warning = None;
-                self.last_preview = Some(frame.clone());
-                self.ready = Some(frame);
+                let presentation = DisplayPreview {
+                    frame,
+                    transform_guide: guide,
+                };
+                self.last_preview = Some(presentation.clone());
+                self.ready = Some(presentation);
                 self.base_dirty = false;
             }
             Err(EngineError::DeviceLost) => return Err(EngineError::DeviceLost),
@@ -189,7 +218,13 @@ impl LiveDisplay {
             {
                 match host.preview_work() {
                     Ok(Some(work)) => {
+                        let guide = if key.domain == PreviewDomain::Transform {
+                            host.transform_guide().map(|g| (key, g))
+                        } else {
+                            None
+                        };
                         worker.dispatch_preview(work)?;
+                        self.pending_transform_guide = guide;
                         self.requested = Some(key);
                         self.preview_pending = true;
                     }
@@ -223,18 +258,26 @@ impl LiveDisplay {
             return Ok(());
         }
         let root = host.snapshot();
-        let (content, preview) = if let Some(frame) = self.ready.take() {
-            let key = frame.key();
+        let (content, preview, transform_guide) = if let Some(presentation) = self.ready.take() {
+            let key = presentation.key();
             (
                 FrameContent::Preview {
-                    frame,
+                    frame: presentation.frame,
                     expected: key,
                 },
                 Some(key),
+                presentation.transform_guide,
             )
         } else if self.base_dirty {
             self.base_dirty = false;
-            (FrameContent::Committed(root.clone()), None)
+            if self.scene.is_some_and(|s| s.awaiting_edit) {
+                return Ok(());
+            }
+            (
+                FrameContent::Committed(root.clone()),
+                None,
+                host.transform_guide(),
+            )
         } else {
             return Ok(());
         };
@@ -244,6 +287,7 @@ impl LiveDisplay {
         };
         let epoch = worker.reserve_frame_epoch()?;
         let (extent, document_origin, zoom) = geometry.render_parameters();
+        let has_transform_guide = transform_guide.is_some();
         worker.dispatch_frame(FrameRequest {
             epoch,
             view: RenderView {
@@ -254,23 +298,24 @@ impl LiveDisplay {
             },
             content,
             selection_overlay: host.selection_overlay(),
-            lasso_draft: host
-                .lasso_draft()
-                .map(|points| {
-                    points
-                        .windows(2)
-                        .map(|pair| {
-                            [
-                                pair[0][0] as f32,
-                                pair[0][1] as f32,
-                                pair[1][0] as f32,
-                                pair[1][1] as f32,
-                            ]
-                        })
-                        .collect::<Vec<_>>()
-                        .into()
-                })
-                .or_else(|| host.gradient_guide()),
+            lasso_draft: transform_guide.or_else(|| {
+                host.lasso_draft()
+                    .map(|points| {
+                        points
+                            .windows(2)
+                            .map(|pair| {
+                                [
+                                    pair[0][0] as f32,
+                                    pair[0][1] as f32,
+                                    pair[1][0] as f32,
+                                    pair[1][1] as f32,
+                                ]
+                            })
+                            .collect::<Vec<_>>()
+                            .into()
+                    })
+                    .or_else(|| host.gradient_guide())
+            }),
             cursor_ring: None,
         })?;
         self.frame_pending = Some((
@@ -281,6 +326,7 @@ impl LiveDisplay {
                 geometry: geometry.revision(),
                 preview,
                 selection_overlay: host.selection_overlay(),
+                transform_guide: has_transform_guide,
                 draws: 0,
             },
             sample_us,
@@ -440,6 +486,17 @@ mod tests {
             physical_origin_y: 0.,
             physical_per_document_pixel: 1.,
         };
+        let geometry = CanvasGeometry::new(
+            1,
+            crate::CanvasPlacement {
+                screen_origin: [0., 0.],
+                physical_extent: [520, 260],
+                document_origin: [0., 0.],
+                logical_zoom: 1.,
+                dpi_scale: 1.,
+            },
+        )
+        .unwrap();
         session.admit_input(0, event(1, Phase::Down), view).unwrap();
         session.admit_input(0, event(2, Phase::Move), view).unwrap();
         let mut display = LiveDisplay::default();
@@ -480,19 +537,45 @@ mod tests {
             "transient preview failure must not present the blank/committed root"
         );
         assert!(Arc::ptr_eq(
-            display.last_preview.as_ref().unwrap(),
-            &visible
+            &display.last_preview.as_ref().unwrap().frame,
+            &visible.frame
         ));
         assert!(display.ready.is_none());
         // An expose while the next preview is deferred must redraw that same
         // valid prefix rather than returning to the unpainted canvas.
         display.redraw(&session);
-        assert!(Arc::ptr_eq(display.ready.as_ref().unwrap(), &visible));
+        assert!(Arc::ptr_eq(
+            &display.ready.as_ref().unwrap().frame,
+            &visible.frame
+        ));
         session.admit_input(0, event(4, Phase::Move), view).unwrap();
         real_preview(&gpu, &session, &mut display);
         assert_eq!(display.ready.as_ref().unwrap().key().sequence, 4);
         assert!(display.warning.is_none());
         assert_eq!(session.snapshot().revision(), 0);
         println!("PASS live preview retains visible prefix across budget defer/expose, then accepts new actual GPU prefix without document mutation");
+        // A failed discrete edit must restore the committed root even if it
+        // never advances its revision. No old-root frame while it is pending.
+        session.fence().unwrap();
+        session
+            .admit_clear_rect(
+                0,
+                session.snapshot().layer_id(),
+                PixelRect::new([1, 1], [10, 10]).unwrap(),
+            )
+            .unwrap();
+        let job = session.dispatch_next().unwrap().unwrap();
+        display.align(&session, geometry, &gpu).unwrap();
+        assert!(!display.base_dirty && display.scene.unwrap().awaiting_edit);
+        assert_eq!(
+            session
+                .complete_job(job.ticket(), Err(EngineError::BudgetExceeded))
+                .unwrap(),
+            sutu_native_engine::Complete::Failed(EngineError::BudgetExceeded)
+        );
+        display.align(&session, geometry, &gpu).unwrap();
+        assert!(display.base_dirty && !display.scene.unwrap().awaiting_edit);
+        assert_eq!(session.snapshot().revision(), 0);
+        println!("PASS failed discrete edit restores committed root without a revision change");
     }
 }

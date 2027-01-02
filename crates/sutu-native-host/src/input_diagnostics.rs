@@ -70,7 +70,7 @@ impl Trace {
             Record::IgnoredDown(block) => {
                 self.ignored += 1;
                 let i = match block {
-                    Some(ContactBlock::CurvesModal) => 0,
+                    Some(ContactBlock::CurvesModal | ContactBlock::TransformModal) => 0,
                     Some(ContactBlock::OutsideClient) => 1,
                     Some(ContactBlock::OutsideDocument) => 2,
                     Some(ContactBlock::LayerNotEditable) => 3,
@@ -116,7 +116,7 @@ impl Trace {
         detail
     }
     fn summary(&self) {
-        eprintln!("Native input summary: records={} accepted_down={} ignored_down={} finished_up={} commits={} no_publication={} route_errors={} ignored_reasons(curves,client,document,layer,busy,router)={:?}; detail sampled after {} records",self.total,self.accepted,self.ignored,self.finished,self.commits,self.no_publication,self.errors,self.reasons,WINDOW);
+        eprintln!("Native input summary: records={} accepted_down={} ignored_down={} finished_up={} commits={} no_publication={} route_errors={} ignored_reasons(modal,client,document,layer,busy,router)={:?}; detail sampled after {} records",self.total,self.accepted,self.ignored,self.finished,self.commits,self.no_publication,self.errors,self.reasons,WINDOW);
     }
 }
 fn record(kind: Record) -> bool {

@@ -16,6 +16,7 @@ pub(crate) fn round_cursor_metrics(
     pan: bool,
 ) -> Option<RoundCursorMetrics> {
     if pan
+        || state.transform.is_some()
         || state.temporary_eyedropper
         || !matches!(state.tool, CanvasTool::Brush | CanvasTool::Eraser)
         || !state.round_brush.is_some_and(|r| !r.static_tip)

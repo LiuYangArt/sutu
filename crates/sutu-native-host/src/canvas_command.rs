@@ -13,6 +13,7 @@ pub enum CanvasCommand {
     Lasso,
     Gradient,
     Curves,
+    Transform,
     Brush,
     Eraser,
     Eyedropper,
@@ -27,6 +28,7 @@ pub enum CanvasKey {
     I,
     M,
     S,
+    T,
     Y,
     Z,
     Delete,
@@ -52,6 +54,7 @@ impl CanvasCommand {
             (CanvasKey::Delete, false, false) => Some(Self::ClearSelection),
             (CanvasKey::M, false, false) => Some(Self::Rectangle),
             (CanvasKey::M, true, false) => Some(Self::Curves),
+            (CanvasKey::T, true, false) => Some(Self::Transform),
             (CanvasKey::S, false, false) => Some(Self::Lasso),
             (CanvasKey::G, false, false) => Some(Self::Gradient),
             (CanvasKey::B, false, false) => Some(Self::Brush),
@@ -84,6 +87,12 @@ impl CanvasCommand {
                 expected_config_revision: s.config_revision,
                 tool: CanvasTool::RectangleSelect,
             },
+            Self::Transform if s.transform.is_none() && s.layer_editable => {
+                PanelAction::BeginTransform {
+                    expected_doc_revision: s.doc_revision,
+                    layer: s.active_layer,
+                }
+            }
             Self::Curves if s.curves.is_none() && s.layer_editable => PanelAction::BeginCurves {
                 expected_doc_revision: s.doc_revision,
                 layer: s.active_layer,
@@ -164,6 +173,15 @@ mod tests {
         assert_eq!(
             CanvasCommand::resolve(CanvasKey::E, none, false),
             Some(CanvasCommand::Eraser)
+        );
+        assert_eq!(
+            CanvasCommand::resolve(CanvasKey::T, ctrl, false),
+            Some(CanvasCommand::Transform)
+        );
+        assert_eq!(CanvasCommand::resolve(CanvasKey::T, none, false), None);
+        assert_eq!(
+            CanvasCommand::resolve(CanvasKey::T, ctrl_shift, false),
+            None
         );
         assert_eq!(CanvasCommand::resolve(CanvasKey::E, ctrl, false), None);
         assert_eq!(CanvasCommand::resolve(CanvasKey::E, none, true), None);

@@ -36,7 +36,10 @@ impl Application {
             self.live
                 .set_pick_modifier(super::lifetime::pick_key_pressed());
         }
-        if !ctx.hidden && self.live.gradient_tool_active() {
+        if !ctx.hidden && self.live.transform_active() {
+            self.live
+                .set_transform_shift(super::lifetime::gradient_shift_pressed());
+        } else if !ctx.hidden && self.live.gradient_tool_active() {
             self.live
                 .set_gradient_snap(super::lifetime::gradient_shift_pressed());
         }

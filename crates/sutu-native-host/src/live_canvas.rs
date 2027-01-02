@@ -83,6 +83,16 @@ impl LiveCanvas {
         self.session.clear_cursor();
         self.refresh(worker)
     }
+    pub fn can_navigate(&self) -> bool {
+        let s = self.session.state();
+        !s.drawing || (s.transform.is_some() && !self.session.capture_held())
+    }
+    pub fn transform_active(&self) -> bool {
+        self.session.transform_active()
+    }
+    pub fn set_transform_shift(&mut self, held: bool) {
+        self.session.set_transform_shift(held);
+    }
     pub fn display_idle(&self) -> bool {
         self.display.idle()
     }
@@ -319,15 +329,25 @@ impl LiveCanvas {
         self.refresh(worker)?;
         Ok(n)
     }
-    pub fn cancel_curves(&mut self, worker: &GpuWorker) -> Result<bool> {
+    pub fn cancel_modal_tools(&mut self, worker: &GpuWorker) -> Result<bool> {
         let cancelled = self
             .session
             .cancel_curves()
             .map_err(|e| format!("curves cancellation: {e:?}"))?;
+        let cancelled = self
+            .session
+            .cancel_transform()
+            .map_err(|e| format!("transform cancellation: {e:?}"))?
+            || cancelled;
         if cancelled {
             self.refresh(worker)?;
         }
         Ok(cancelled)
+    }
+    pub fn apply_transform(&mut self, worker: &GpuWorker) -> Result<Option<crate::PanelError>> {
+        let result = self.session.apply_current_transform();
+        self.refresh(worker)?;
+        Ok(result.err())
     }
     pub fn fence(&mut self, worker: &GpuWorker, epoch: u64) -> Result<()> {
         self.input

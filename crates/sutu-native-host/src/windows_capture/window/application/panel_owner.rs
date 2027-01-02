@@ -24,7 +24,7 @@ impl Application {
         }
         // The previous child has exited and its transport is retired. Reuse
         // the same owner, never rebuild the document or reacquire the tablet.
-        self.live.cancel_curves(gpu)?;
+        self.live.cancel_modal_tools(gpu)?;
         if let Err(error) = self.start_panel(hwnd, launch) {
             // The panel is optional; preserve the live canvas and allow retry.
             eprintln!("panel could not reopen: {error}");
@@ -68,7 +68,7 @@ impl Application {
             panel.reply(id, reply);
         }
         if panel.is_disconnected() {
-            self.live.cancel_curves(gpu)?;
+            self.live.cancel_modal_tools(gpu)?;
         }
 
         #[cfg(all(feature = "gpu-psd-copy", feature = "gpu-brush-assets"))]

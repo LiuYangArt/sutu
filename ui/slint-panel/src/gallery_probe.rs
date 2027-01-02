@@ -24,7 +24,7 @@ pub fn run() -> Result<()> {
     let gallery = ElementGallery::new()?;
     gallery
         .window()
-        .set_size(slint::PhysicalSize::new(660, 914));
+        .set_size(slint::PhysicalSize::new(970, 914));
     gallery.show()?;
     let w = gallery.window();
     for (x, expected) in [(0., 1), (0.25, 51), (0.5, 100), (0.75, 966), (1., 5000)] {
@@ -450,6 +450,10 @@ pub fn run() -> Result<()> {
     if gallery.get_panel_second_active() {
         return Err("shared frame first tab failed".into());
     }
+    super::enter_value(w, 858., 141., "35");
+    if gallery.get_sample_transform().dx != 35 || gallery.get_transform_sample_edits() != 1 {
+        return Err("shared transform editor sample failed".into());
+    }
     gallery.hide()?;
 
     let panel = Panel::new()?;
@@ -468,6 +472,6 @@ pub fn run() -> Result<()> {
         return Err("Dev library entry did not activate".into());
     }
     panel.hide()?;
-    println!("PASS shared Slint gallery: button variants, disabled, nonlinear map, drag outside release, Escape/disable cancel, numeric commit, Select mouse/keyboard/Escape/outside, single neutral hover, long Select wheel/scrollbar/keyboard/stale held row, HSV gradients/legacy math/gesture/gray hue memory, shared pane tabs, Dev Mode gate; no document writes");
+    println!("PASS shared Slint gallery: button variants, disabled, nonlinear map, drag outside release, Escape/disable cancel, numeric commit, Select mouse/keyboard/Escape/outside, single neutral hover, long Select wheel/scrollbar/keyboard/stale held row, HSV gradients/legacy math/gesture/gray hue memory, shared pane tabs, transform editor sample, Dev Mode gate; no document writes");
     Ok(())
 }

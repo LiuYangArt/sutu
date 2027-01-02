@@ -25,6 +25,9 @@ enum Phase {
     Deselect,
     SelectionUndo,
     SelectionRedo,
+    TransformGuide,
+    TransformPreview,
+    TransformCommit,
 }
 struct Reference {
     cpu: HostSession,
@@ -653,6 +656,105 @@ fn pump(
                                         return Err("native brush command changed document".into());
                                     }
                                     println!("PASS hidden owner local redo rev9 and brush tool, exact document bytes={}, no selection clear is no-op; synthetic command/input only",bytes.len());
+                                    if owner
+                                        .local_command(worker, crate::CanvasCommand::Transform)?
+                                        .is_some()
+                                    {
+                                        return Err("transform begin rejected".into());
+                                    }
+                                    reference
+                                        .cpu
+                                        .local_command(crate::CanvasCommand::Transform)
+                                        .map_err(|e| format!("{e:?}"))?;
+                                    phase = Phase::TransformGuide;
+                                }
+                                Phase::TransformGuide
+                                    if frame.revision == 9
+                                        && frame.preview.is_none()
+                                        && frame.transform_guide
+                                        && owner.display_idle() =>
+                                {
+                                    let a = owner.state();
+                                    let b = reference.cpu.state();
+                                    let tx = a.transform.ok_or("missing GPU transform")?;
+                                    let ty = b.transform.ok_or("missing CPU transform")?;
+                                    let settings = sutu_native_protocol::TransformSettings {
+                                        dx: 28,
+                                        dy: 20,
+                                        ..Default::default()
+                                    };
+                                    let req=|s:&crate::HostState,t:sutu_native_protocol::TransformState|PanelRequest{document:s.document,panel_lease:s.panel_lease,request_id:100,action:PanelAction::UpdateTransform{session:t.session,expected_sequence:t.sequence,settings}};
+                                    if !matches!(
+                                        owner.panel(worker, req(&a, tx))?,
+                                        PanelReply::Accepted { .. }
+                                    ) || !matches!(
+                                        reference.cpu.panel(req(&b, ty)),
+                                        PanelReply::Accepted { .. }
+                                    ) {
+                                        return Err("transform update rejected".into());
+                                    }
+                                    phase = Phase::TransformPreview;
+                                }
+                                Phase::TransformPreview
+                                    if frame.revision == 9
+                                        && frame.transform_guide
+                                        && frame.preview.is_some_and(|k| {
+                                            k.domain == sutu_native_engine::PreviewDomain::Transform
+                                        })
+                                        && owner.display_idle() =>
+                                {
+                                    let bytes = reference.compare(owner, worker)?;
+                                    if owner.durability().committed != 9 {
+                                        return Err("transform preview mutated document".into());
+                                    }
+                                    let a = owner.state();
+                                    let b = reference.cpu.state();
+                                    let tx = a.transform.ok_or("missing GPU transform")?;
+                                    let ty = b.transform.ok_or("missing CPU transform")?;
+                                    let req=|s:&crate::HostState,t:sutu_native_protocol::TransformState|PanelRequest{document:s.document,panel_lease:s.panel_lease,request_id:101,action:PanelAction::FinishTransform{session:t.session,expected_sequence:t.sequence,apply:true}};
+                                    if !matches!(
+                                        owner.panel(worker, req(&a, tx))?,
+                                        PanelReply::Accepted { .. }
+                                    ) || !matches!(
+                                        reference.cpu.panel(req(&b, ty)),
+                                        PanelReply::Accepted { .. }
+                                    ) {
+                                        return Err("transform apply rejected".into());
+                                    }
+                                    if !owner.display_idle() {
+                                        return Err("transform Apply queued an old committed-root frame behind the authoritative edit".into());
+                                    }
+                                    let job = reference
+                                        .cpu
+                                        .dispatch_next()
+                                        .map_err(|e| format!("{e:?}"))?
+                                        .ok_or("missing CPU transform job")?;
+                                    if !matches!(
+                                        reference
+                                            .cpu
+                                            .complete_job(job.ticket(), rasterize_cpu(&job))
+                                            .map_err(|e| format!("{e:?}"))?,
+                                        Complete::Published(10)
+                                    ) {
+                                        return Err("CPU transform edit failed".into());
+                                    }
+                                    println!("PASS transform preview frame and guide, document unchanged: {} bytes",bytes.len());
+                                    phase = Phase::TransformCommit;
+                                }
+                                Phase::TransformCommit
+                                    if frame.revision == 10
+                                        && !frame.transform_guide
+                                        && frame.preview.is_none()
+                                        && owner.display_idle() =>
+                                {
+                                    let bytes = reference.compare(owner, worker)?;
+                                    if owner.state().transform.is_some()
+                                        || owner.state().undo != 6
+                                        || owner.durability().committed != 10
+                                    {
+                                        return Err("transform commit state mismatch".into());
+                                    }
+                                    println!("PASS hidden LiveCanvas transform guide/preview/one edit, exact CPU/GPU {} bytes",bytes.len());
                                     return Ok(());
                                 }
                                 _ => {}

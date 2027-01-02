@@ -172,6 +172,20 @@ pub enum CanvasTool {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PanelAction {
     Inspect,
+    BeginTransform {
+        expected_doc_revision: u64,
+        layer: u64,
+    },
+    UpdateTransform {
+        session: u64,
+        expected_sequence: u64,
+        settings: TransformSettings,
+    },
+    FinishTransform {
+        session: u64,
+        expected_sequence: u64,
+        apply: bool,
+    },
     BeginCurves {
         expected_doc_revision: u64,
         layer: u64,
@@ -274,6 +288,40 @@ pub enum PanelError {
     Rejected,
 }
 
+/// Versioned whole-layer transform controls. Values are fixed-point/UI
+/// integers, not arbitrary untrusted floating-point matrices.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TransformSettings {
+    pub dx: i32,
+    pub dy: i32,
+    pub scale_x: u16,
+    pub scale_y: u16,
+    pub angle: i16,
+    pub linked: bool,
+}
+impl Default for TransformSettings {
+    fn default() -> Self {
+        Self {
+            dx: 0,
+            dy: 0,
+            scale_x: 100,
+            scale_y: 100,
+            angle: 0,
+            linked: true,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct TransformState {
+    pub session: u64,
+    pub sequence: u64,
+    pub source: [u32; 4],
+    pub settings: TransformSettings,
+    pub dragging: bool,
+    pub drag_rejected: bool,
+}
+
 pub const MAX_CURVE_POINTS: usize = 32;
 pub type CurvePoints = [Vec<[u8; 2]>; 4];
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -310,6 +358,8 @@ pub struct HostState {
     pub tool: CanvasTool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub curves: Option<CurvesState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transform: Option<TransformState>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gradient: Option<GradientState>,
     #[serde(default)]

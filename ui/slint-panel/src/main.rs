@@ -55,6 +55,23 @@ fn show_state(panel: &Panel, state: &HostState) {
             });
         }
     }
+    panel.set_transform_active(state.transform.is_some());
+    panel.set_transform_available(state.layer_editable && !state.has_pixel_selection);
+    if let Some(t) = state.transform {
+        let [x, y, r, b] = t.source;
+        panel.set_transform_view(TransformView {
+            token: format!("{}:{}", t.session, t.sequence).into(),
+            source: format!("{} × {} px · ({}, {})", r - x, b - y, x, y).into(),
+            dx: t.settings.dx,
+            dy: t.settings.dy,
+            sx: i32::from(t.settings.scale_x),
+            sy: i32::from(t.settings.scale_y),
+            angle: i32::from(t.settings.angle),
+            linked: t.settings.linked,
+            dragging: t.dragging,
+            rejected: t.drag_rejected,
+        });
+    }
     panel.set_revision(state.doc_revision.to_string().into());
     panel.set_drawing(state.drawing);
     panel.set_rectangle_tool(state.tool == sutu_native_protocol::CanvasTool::RectangleSelect);

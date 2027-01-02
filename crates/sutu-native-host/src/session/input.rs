@@ -32,13 +32,24 @@ impl<T: TileData> HostSession<T> {
         let down = event.phase == sutu_input::types::InputPhaseV3::Down;
         let capture_ids = (event.stroke_id, event.seq);
         let screen = [event.x_px, event.y_px];
-        let recipe = if gradient && down && !self.pan_modifier && !pick {
+        let transforming = self.transform.is_some();
+        let recipe = if !transforming && gradient && down && !self.pan_modifier && !pick {
             Some(self.gradient_recipe()?)
+        } else {
+            None
+        };
+        let transform_start = if transforming && !self.pan_modifier && down {
+            viewport
+                .unbounded_document_point(&event)
+                .ok()
+                .and_then(|p| self.transform_hit(p).map(|h| (h, p)))
         } else {
             None
         };
         let tool = if self.pan_modifier {
             CaptureTool::Pan
+        } else if transforming {
+            CaptureTool::Transform
         } else if pick {
             CaptureTool::Pick
         } else if lasso {
@@ -50,7 +61,8 @@ impl<T: TileData> HostSession<T> {
         } else {
             CaptureTool::Paint(self.brush.active())
         };
-        let scoped_tool = self.pan_modifier || rectangle || lasso || pick || gradient;
+        let scoped_tool =
+            transforming || self.pan_modifier || rectangle || lasso || pick || gradient;
         let inside_round_down = !down
             || !matches!(tool, CaptureTool::Paint(Brush::Round(_)))
             || viewport.contains_document(&event, snap.size());
@@ -58,10 +70,12 @@ impl<T: TileData> HostSession<T> {
             Some(ContactBlock::CurvesModal)
         } else if !allow_new_contact {
             Some(ContactBlock::OutsideClient)
+        } else if transforming && !self.pan_modifier && down && transform_start.is_none() {
+            Some(ContactBlock::TransformModal)
         } else if !inside_round_down {
             Some(ContactBlock::OutsideDocument)
         } else if !self.layer_editable
-            && (!scoped_tool || (gradient && !self.pan_modifier && !pick))
+            && (transforming || !scoped_tool || (gradient && !self.pan_modifier && !pick))
         {
             Some(ContactBlock::LayerNotEditable)
         } else if (scoped_tool && self.engine.queue_len() != 0)
@@ -86,6 +100,7 @@ impl<T: TileData> HostSession<T> {
         let route = match routed {
             Ok(route) => route,
             Err(error) => {
+                self.cancel_transform_drag().map_err(HostError::Input)?;
                 self.pick.clear();
                 self.cursor_screen = None;
                 return Err(HostError::Input(error));
@@ -95,6 +110,9 @@ impl<T: TileData> HostSession<T> {
             self.cursor_screen = screen.into_iter().all(f32::is_finite).then_some(screen);
         }
         if down && matches!(route, Route::Buffered) {
+            if let Some((handle, p)) = transform_start {
+                self.begin_transform_drag(handle, p);
+            }
             self.pick.clear();
         }
         let stroke = match route {
@@ -102,6 +120,10 @@ impl<T: TileData> HostSession<T> {
             Route::GradientFinished(fill) => return self.finish_gradient(fill),
             Route::PickPoint(point) => {
                 self.record_pick(generation, viewport.revision, capture_ids, point);
+                return Ok(None);
+            }
+            Route::TransformMoved { position, finished } => {
+                self.advance_transform_drag(position, finished);
                 return Ok(None);
             }
             Route::PanMoved(delta) => {

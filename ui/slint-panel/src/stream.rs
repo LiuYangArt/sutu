@@ -32,6 +32,11 @@ mod gradient;
 #[cfg(test)]
 #[path = "stream/gradient_tests.rs"]
 mod gradient_tests;
+#[path = "stream/transform.rs"]
+mod transform;
+#[cfg(test)]
+#[path = "stream/transform_tests.rs"]
+mod transform_tests;
 #[derive(Default)]
 struct Client {
     state: Option<HostState>,
@@ -147,6 +152,7 @@ impl Client {
 }
 fn setup(panel: &Panel, model: Arc<Mutex<Client>>, tx: SyncSender<PanelRequest>) {
     curves::wire(panel, model.clone(), tx.clone());
+    transform::wire(panel, model.clone(), tx.clone());
     gradient::wire(panel, model.clone(), tx.clone());
     panel.set_command_pending(true);
     panel.set_build_label(
@@ -187,6 +193,10 @@ fn setup(panel: &Panel, model: Arc<Mutex<Client>>, tx: SyncSender<PanelRequest>)
             "gradient" => PanelAction::SetTool {
                 expected_config_revision: state.config_revision,
                 tool: sutu_native_protocol::CanvasTool::Gradient,
+            },
+            "transform" => PanelAction::BeginTransform {
+                expected_doc_revision: state.doc_revision,
+                layer: state.active_layer,
             },
             "curves" => PanelAction::BeginCurves {
                 expected_doc_revision: state.doc_revision,

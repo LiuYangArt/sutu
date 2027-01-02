@@ -20,6 +20,7 @@ pub(crate) fn canvas_key(wparam: WPARAM, lparam: LPARAM) -> Option<crate::Canvas
         0x44 => CanvasKey::D,
         0x4D => CanvasKey::M,
         0x53 => CanvasKey::S,
+        0x54 => CanvasKey::T,
         0x59 => CanvasKey::Y,
         0x5A => CanvasKey::Z,
         0x2E => CanvasKey::Delete,

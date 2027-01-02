@@ -41,6 +41,12 @@ impl<T: TileData> Engine<T> {
         })
     }
 
+    pub fn validate_transform_source(&self, source: crate::PixelRect) -> Result<(), EngineError> {
+        self.ensure_live()?;
+        source.validate(self.current.size())?;
+        crate::transform::source_scratch_tiles(source, self.limits).map(|_| ())
+    }
+
     pub fn preview_transform(
         &self,
         key: crate::PreviewKey,

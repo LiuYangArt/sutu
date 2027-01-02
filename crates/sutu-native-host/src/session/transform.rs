@@ -1,0 +1,506 @@
+//! Bounded, immutable-root whole-layer transform session. Its draft never
+//! publishes a document change; Apply submits exactly one existing edit.
+use super::*;
+use sutu_native_engine::{
+    transform::{self, Bounds, TransformEdit},
+    PixelRect, PreviewDomain, PreviewKey, RasterEdit, TILE_EDGE,
+};
+use sutu_native_protocol::{TransformSettings, TransformState};
+
+pub(super) struct TransformSession {
+    id: u64,
+    sequence: u64,
+    document: u64,
+    revision: u64,
+    layer: LayerId,
+    lease: u64,
+    source: PixelRect,
+    settings: TransformSettings,
+    edit: Arc<TransformEdit>,
+    drag: Option<TransformGesture>,
+    drag_rejected: bool,
+    shift: bool,
+}
+impl TransformSession {
+    pub(super) fn state(&self) -> TransformState {
+        let [x, y] = self.source.min();
+        let [r, b] = self.source.max();
+        TransformState {
+            session: self.id,
+            sequence: self.sequence,
+            source: [x, y, r, b],
+            settings: self.settings,
+            dragging: self.drag.is_some(),
+            drag_rejected: self.drag_rejected,
+        }
+    }
+    fn key(&self, generation: u64) -> PreviewKey {
+        PreviewKey {
+            domain: PreviewDomain::Transform,
+            document: self.document,
+            revision: self.revision,
+            layer: self.layer,
+            generation,
+            pending: None,
+            active: true,
+            stroke: self.id,
+            stroke_start: self.id,
+            sequence: self.sequence,
+        }
+    }
+}
+fn make_edit(source: PixelRect, settings: TransformSettings) -> Result<TransformEdit, EngineError> {
+    if !(-15000..=15000).contains(&settings.dx)
+        || !(-15000..=15000).contains(&settings.dy)
+        || !(1..=400).contains(&settings.scale_x)
+        || !(1..=400).contains(&settings.scale_y)
+        || !(-180..=180).contains(&settings.angle)
+    {
+        return Err(EngineError::InvalidStroke);
+    }
+    let [x, y] = source.min().map(f64::from);
+    let [r, b] = source.max().map(f64::from);
+    let base = Bounds {
+        x,
+        y,
+        width: r - x,
+        height: b - y,
+    };
+    let pivot = transform::center(base.quad());
+    let w = base.width * f64::from(settings.scale_x) / 100.;
+    let h = base.height * f64::from(settings.scale_y) / 100.;
+    let scaled = Bounds {
+        x: pivot[0] - w / 2.,
+        y: pivot[1] - h / 2.,
+        width: w,
+        height: h,
+    }
+    .quad();
+    let rotated = transform::rotate(scaled, pivot, f64::from(settings.angle).to_radians());
+    TransformEdit::new(
+        source,
+        transform::translate(rotated, [f64::from(settings.dx), f64::from(settings.dy)]),
+    )
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Handle {
+    Move,
+    Scale(i8, i8),
+    Rotate,
+}
+struct TransformGesture {
+    handle: Handle,
+    start: [f64; 2],
+    original: TransformSettings,
+    original_edit: Arc<TransformEdit>,
+}
+fn source_metrics(source: PixelRect) -> ([f64; 2], [f64; 2]) {
+    let a = source.min().map(f64::from);
+    let b = source.max().map(f64::from);
+    (
+        std::array::from_fn(|i| (a[i] + b[i]) / 2.),
+        std::array::from_fn(|i| b[i] - a[i]),
+    )
+}
+fn axes(angle: i16) -> ([f64; 2], [f64; 2]) {
+    let a = f64::from(angle).to_radians();
+    ([a.cos(), a.sin()], [-a.sin(), a.cos()])
+}
+fn point_for(source: PixelRect, settings: TransformSettings, x: f64, y: f64) -> [f64; 2] {
+    let (c, d) = source_metrics(source);
+    let (u, v) = axes(settings.angle);
+    std::array::from_fn(|i| {
+        c[i] + f64::from(if i == 0 { settings.dx } else { settings.dy })
+            + u[i] * x * d[0] * f64::from(settings.scale_x) / 200.
+            + v[i] * y * d[1] * f64::from(settings.scale_y) / 200.
+    })
+}
+const SCALE_HANDLES: [(i8, i8); 8] = [
+    (-1, -1),
+    (0, -1),
+    (1, -1),
+    (1, 0),
+    (1, 1),
+    (0, 1),
+    (-1, 1),
+    (-1, 0),
+];
+fn rotate_handle(source: PixelRect, settings: TransformSettings, unit: f64) -> [f64; 2] {
+    let top = point_for(source, settings, 0., -1.);
+    let (_, v) = axes(settings.angle);
+    std::array::from_fn(|i| top[i] - v[i] * 24. * unit)
+}
+fn hit(
+    source: PixelRect,
+    settings: TransformSettings,
+    point: [f64; 2],
+    unit: f64,
+    edit: &TransformEdit,
+) -> Option<Handle> {
+    let near = |p: [f64; 2]| (p[0] - point[0]).hypot(p[1] - point[1]) <= 8. * unit;
+    if near(rotate_handle(source, settings, unit)) {
+        return Some(Handle::Rotate);
+    }
+    for (x, y) in SCALE_HANDLES {
+        if near(point_for(source, settings, f64::from(x), f64::from(y))) {
+            return Some(Handle::Scale(x, y));
+        }
+    }
+    let p = edit.inverse().project(point)?;
+    let lo = source.min().map(f64::from);
+    let hi = source.max().map(f64::from);
+    ((0..2).all(|i| p[i] >= lo[i] && p[i] <= hi[i])).then_some(Handle::Move)
+}
+fn drag_settings(
+    source: PixelRect,
+    g: &TransformGesture,
+    point: [f64; 2],
+    shift: bool,
+) -> TransformSettings {
+    let mut s = g.original;
+    let [dx, dy] = std::array::from_fn(|i| point[i] - g.start[i]);
+    let (c, d) = source_metrics(source);
+    let offset = |v: f64| v.round().clamp(-15000., 15000.) as i32;
+    match g.handle {
+        Handle::Move => {
+            s.dx = offset(f64::from(s.dx) + dx);
+            s.dy = offset(f64::from(s.dy) + dy);
+        }
+        Handle::Rotate => {
+            let p = point_for(source, s, 0., 0.);
+            let first = (g.start[1] - p[1]).atan2(g.start[0] - p[0]);
+            let now = (point[1] - p[1]).atan2(point[0] - p[0]);
+            s.angle = ((f64::from(s.angle) + (now - first).to_degrees() + 180.).rem_euclid(360.)
+                - 180.)
+                .round() as i16;
+        }
+        Handle::Scale(x, y) => {
+            let (u, v) = axes(s.angle);
+            let old_x = f64::from(s.scale_x);
+            let old_y = f64::from(s.scale_y);
+            let mut sx = old_x + f64::from(x) * (dx * u[0] + dy * u[1]) * 100. / d[0];
+            let mut sy = old_y + f64::from(y) * (dx * v[0] + dy * v[1]) * 100. / d[1];
+            if transform::aspect_locked(s.linked, shift) {
+                let rx = sx / old_x;
+                let ry = sy / old_y;
+                let ratio = if x == 0 {
+                    ry
+                } else if y == 0 || (rx - 1.).abs() >= (ry - 1.).abs() {
+                    rx
+                } else {
+                    ry
+                };
+                let ratio = ratio.clamp(
+                    (1. / old_x).max(1. / old_y),
+                    (400. / old_x).min(400. / old_y),
+                );
+                sx = old_x * ratio;
+                sy = old_y * ratio;
+            }
+            let original_anchor = point_for(source, s, -f64::from(x), -f64::from(y));
+            s.scale_x = sx.round().clamp(1., 400.) as u16;
+            s.scale_y = sy.round().clamp(1., 400.) as u16;
+            // Move the center so the opposite handle remains anchored, even
+            // when rotated. Zero axis means the opposite edge's midpoint.
+            let center_new: [f64; 2] = std::array::from_fn(|i| {
+                original_anchor[i]
+                    + u[i] * f64::from(x) * d[0] * f64::from(s.scale_x) / 200.
+                    + v[i] * f64::from(y) * d[1] * f64::from(s.scale_y) / 200.
+            });
+            s.dx = offset(center_new[0] - c[0]);
+            s.dy = offset(center_new[1] - c[1]);
+        }
+    }
+    s
+}
+
+impl<T: TileData> HostSession<T> {
+    #[cfg(all(windows, feature = "gpu-runtime"))]
+    pub(crate) fn transform_active(&self) -> bool {
+        self.transform.is_some()
+    }
+    #[cfg(all(windows, feature = "gpu-runtime"))]
+    pub(crate) fn set_transform_shift(&mut self, held: bool) {
+        if let Some(s) = self.transform.as_mut() {
+            s.shift = held;
+        }
+    }
+    pub(super) fn transform_hit(&self, p: [f64; 2]) -> Option<Handle> {
+        let s = self.transform.as_ref()?;
+        hit(
+            s.source,
+            s.settings,
+            p,
+            self.canvas_units_per_logical_pixel,
+            &s.edit,
+        )
+    }
+    pub(super) fn begin_transform_drag(&mut self, handle: Handle, p: [f64; 2]) {
+        if let Some(s) = self.transform.as_mut() {
+            s.drag = Some(TransformGesture {
+                handle,
+                start: p,
+                original: s.settings,
+                original_edit: s.edit.clone(),
+            });
+            s.drag_rejected = false;
+        }
+    }
+    pub(super) fn advance_transform_drag(&mut self, p: [f64; 2], finished: bool) {
+        let Some(s) = self.transform.as_ref() else {
+            return;
+        };
+        let Some(g) = s.drag.as_ref() else { return };
+        let settings = drag_settings(s.source, g, p, s.shift);
+        let result = self.update_transform(s.id, s.sequence, settings);
+        if let Some(s) = self.transform.as_mut() {
+            s.drag_rejected = result.is_err();
+            if finished {
+                s.drag = None;
+            }
+        }
+    }
+    pub(super) fn cancel_transform_drag(&mut self) -> Result<(), IngressError> {
+        if let Some(s) = self.transform.as_mut() {
+            if let Some(g) = s.drag.take() {
+                if s.settings != g.original {
+                    s.sequence = s
+                        .sequence
+                        .checked_add(1)
+                        .ok_or(IngressError::ResetRequired)?;
+                    self.config_revision = self
+                        .config_revision
+                        .checked_add(1)
+                        .ok_or(IngressError::ResetRequired)?;
+                    s.settings = g.original;
+                    s.edit = g.original_edit;
+                }
+                s.drag_rejected = false;
+            }
+        }
+        Ok(())
+    }
+    pub(super) fn transform_drag_active(&self) -> bool {
+        self.transform.as_ref().is_some_and(|s| s.drag.is_some())
+    }
+    #[cfg(all(windows, feature = "gpu-runtime"))]
+    pub(crate) fn transform_session_id(&self) -> Option<u64> {
+        self.transform.as_ref().map(|s| s.id)
+    }
+    #[cfg(all(windows, feature = "gpu-runtime"))]
+    pub(crate) fn transform_guide(&self) -> Option<Arc<[[f32; 4]]>> {
+        let s = self.transform.as_ref()?;
+        let q = s.edit.destination();
+        let mut lines = Vec::with_capacity(41);
+        let mut line = |a: [f64; 2], b: [f64; 2]| {
+            lines.push([a[0] as f32, a[1] as f32, b[0] as f32, b[1] as f32])
+        };
+        for i in 0..4 {
+            line(q[i], q[(i + 1) % 4]);
+        }
+        let unit = self.canvas_units_per_logical_pixel;
+        let r = 4. * unit;
+        let rotation = rotate_handle(s.source, s.settings, unit);
+        line(point_for(s.source, s.settings, 0., -1.), rotation);
+        for p in SCALE_HANDLES
+            .map(|(x, y)| point_for(s.source, s.settings, f64::from(x), f64::from(y)))
+            .into_iter()
+            .chain([rotation])
+        {
+            let corners = [
+                [p[0] - r, p[1] - r],
+                [p[0] + r, p[1] - r],
+                [p[0] + r, p[1] + r],
+                [p[0] - r, p[1] + r],
+            ];
+            for i in 0..4 {
+                line(corners[i], corners[(i + 1) % 4]);
+            }
+        }
+        Some(lines.into())
+    }
+    #[cfg(all(windows, feature = "gpu-runtime"))]
+    pub(crate) fn apply_current_transform(&mut self) -> Result<bool, PanelError> {
+        let Some(s) = self.transform.as_ref() else {
+            return Ok(false);
+        };
+        self.finish_transform(s.id, s.sequence, true)?;
+        Ok(true)
+    }
+    pub fn cancel_transform(&mut self) -> Result<bool, PanelError> {
+        if self.transform.is_none() {
+            return Ok(false);
+        }
+        self.config_revision = self
+            .config_revision
+            .checked_add(1)
+            .ok_or(PanelError::Budget)?;
+        self.transform = None;
+        Ok(true)
+    }
+    pub(super) fn begin_transform(&mut self, expected: u64, layer: u64) -> Result<(), PanelError> {
+        let root = self.snapshot();
+        if root.revision() != expected || root.layer_id().get() != layer {
+            return Err(PanelError::RevisionConflict);
+        }
+        if self.transform.is_some()
+            || self.curves.is_some()
+            || self.ingress.held()
+            || self.engine.queue_len() != 0
+            || self.in_flight.is_some()
+        {
+            return Err(PanelError::Busy);
+        }
+        if !root.target_editable()
+            || self.panel_lease == 0
+            || root.pixel_selection().shape != PixelSelection::Unrestricted
+        {
+            return Err(PanelError::Rejected);
+        }
+        // Allocated-tile bounds are an honest conservative extent, not exact
+        // alpha bounds. No synchronous GPU readback at tool entry.
+        let mut tiles = root.tiles();
+        let (first, _) = tiles.next().ok_or(PanelError::Rejected)?;
+        let mut lo = [first.0, first.1];
+        let mut hi = lo;
+        for (c, _) in tiles {
+            lo[0] = lo[0].min(c.0);
+            lo[1] = lo[1].min(c.1);
+            hi[0] = hi[0].max(c.0);
+            hi[1] = hi[1].max(c.1);
+        }
+        let source = PixelRect::new(
+            lo.map(|v| v * TILE_EDGE),
+            [(hi[0] + 1) * TILE_EDGE, (hi[1] + 1) * TILE_EDGE],
+        )
+        .map_err(layer_error)?;
+        let max = [
+            source.max()[0].min(root.size().width()),
+            source.max()[1].min(root.size().height()),
+        ];
+        let source = PixelRect::new(source.min(), max).map_err(layer_error)?;
+        // A dense source exceeding the existing production transform budget
+        // is rejected before entering a modal that could never apply.
+        self.engine
+            .validate_transform_source(source)
+            .map_err(layer_error)?;
+        let settings = TransformSettings::default();
+        let edit = Arc::new(make_edit(source, settings).map_err(layer_error)?);
+        let config = self
+            .config_revision
+            .checked_add(1)
+            .ok_or(PanelError::Budget)?;
+        let id = self
+            .transform_serial
+            .checked_add(1)
+            .ok_or(PanelError::Budget)?;
+        self.config_revision = config;
+        self.transform_serial = id;
+        self.pick.clear();
+        self.pick_modifier = false;
+        self.cursor_screen = None;
+        self.transform = Some(TransformSession {
+            id,
+            sequence: 0,
+            document: root.document(),
+            revision: root.revision(),
+            layer: root.layer_id(),
+            lease: self.panel_lease,
+            source,
+            settings,
+            edit,
+            drag: None,
+            drag_rejected: false,
+            shift: false,
+        });
+        Ok(())
+    }
+    fn validate_transform(&self, id: u64, seq: u64) -> Result<&TransformSession, PanelError> {
+        let s = self
+            .transform
+            .as_ref()
+            .ok_or(PanelError::RevisionConflict)?;
+        let root = self.snapshot();
+        if s.id != id
+            || s.sequence != seq
+            || s.document != root.document()
+            || s.revision != root.revision()
+            || s.layer != root.layer_id()
+            || s.lease != self.panel_lease
+        {
+            return Err(PanelError::RevisionConflict);
+        }
+        Ok(s)
+    }
+    pub(super) fn transform_preview_key(&self) -> Option<PreviewKey> {
+        let s = self.transform.as_ref()?;
+        if s.edit.identity() {
+            None
+        } else {
+            Some(s.key(self.ingress.generation()))
+        }
+    }
+    pub(super) fn transform_preview(
+        &self,
+        key: PreviewKey,
+    ) -> Result<sutu_native_engine::PreviewWork<T>, HostError> {
+        let s = self
+            .transform
+            .as_ref()
+            .ok_or(HostError::Engine(EngineError::RevisionConflict))?;
+        self.engine
+            .preview_transform(key, s.edit.clone())
+            .map_err(HostError::Engine)
+    }
+    pub(super) fn update_transform(
+        &mut self,
+        id: u64,
+        sequence: u64,
+        settings: TransformSettings,
+    ) -> Result<(), PanelError> {
+        let old = self.validate_transform(id, sequence)?;
+        if old.settings == settings {
+            return Ok(());
+        }
+        let next = sequence.checked_add(1).ok_or(PanelError::Budget)?;
+        let config = self
+            .config_revision
+            .checked_add(1)
+            .ok_or(PanelError::Budget)?;
+        let edit = Arc::new(make_edit(old.source, settings).map_err(layer_error)?);
+        let key = PreviewKey {
+            sequence: next,
+            ..old.key(self.ingress.generation())
+        };
+        self.engine
+            .preview_transform(key, edit.clone())
+            .map_err(layer_error)?;
+        let s = self.transform.as_mut().unwrap();
+        s.sequence = next;
+        s.settings = settings;
+        s.edit = edit;
+        s.drag_rejected = false;
+        self.config_revision = config;
+        Ok(())
+    }
+    pub(super) fn finish_transform(
+        &mut self,
+        id: u64,
+        sequence: u64,
+        apply: bool,
+    ) -> Result<(), PanelError> {
+        let old = self.validate_transform(id, sequence)?;
+        let config = self
+            .config_revision
+            .checked_add(1)
+            .ok_or(PanelError::Budget)?;
+        if apply && !old.edit.identity() {
+            let (revision, layer, edit) = (old.revision, old.layer, old.edit.clone());
+            self.admit_discrete(revision, layer, RasterEdit::Transform(edit))
+                .map_err(host_panel_error)?;
+        }
+        self.transform = None;
+        self.config_revision = config;
+        Ok(())
+    }
+}

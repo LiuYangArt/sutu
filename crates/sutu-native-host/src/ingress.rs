@@ -138,6 +138,7 @@ impl Brush {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ContactBlock {
     CurvesModal,
+    TransformModal,
     OutsideClient,
     OutsideDocument,
     LayerNotEditable,
@@ -202,7 +203,10 @@ impl Viewport {
             p[1].clamp(0., size.height() as f64),
         ])
     }
-    fn gradient_point(self, event: &NativeTabletEventV3) -> Result<[f64; 2], IngressError> {
+    pub(crate) fn unbounded_document_point(
+        self,
+        event: &NativeTabletEventV3,
+    ) -> Result<[f64; 2], IngressError> {
         let scale = f64::from(self.physical_per_document_pixel);
         if !scale.is_finite() || scale <= 0. {
             return Err(IngressError::InvalidSample);
@@ -281,6 +285,7 @@ pub enum Route {
     LassoFinished(Vec<[f64; 2]>),
     GradientFinished(GradientFill),
     PanMoved([f64; 2]),
+    TransformMoved { position: [f64; 2], finished: bool },
     PickPoint(Option<[u32; 2]>),
 }
 
@@ -292,6 +297,7 @@ pub enum CaptureTool<'a> {
     Gradient(Option<&'a Arc<GradientRecipe>>, bool),
     Pick,
     Pan,
+    Transform,
 }
 struct RectDrag {
     anchor: [f64; 2],
@@ -340,6 +346,7 @@ enum ActiveCapture {
     Lasso(Vec<[f64; 2]>),
     Gradient(GradientDrag),
     Pan(PanDrag),
+    Transform([f64; 2]),
     Pick(Option<[u32; 2]>),
 }
 
@@ -385,7 +392,7 @@ impl Active {
                 return Ok(());
             }
             ActiveCapture::Gradient(drag) => {
-                let p = self.viewport.gradient_point(&event)?;
+                let p = self.viewport.unbounded_document_point(&event)?;
                 drag.fill.end = if drag.snap {
                     let [dx, dy] = std::array::from_fn(|i| p[i] - drag.fill.start[i]);
                     let length = dx.hypot(dy);
@@ -400,6 +407,10 @@ impl Active {
                     p
                 };
                 drag.last = event.seq;
+                return Ok(());
+            }
+            ActiveCapture::Transform(p) => {
+                *p = self.viewport.unbounded_document_point(&event)?;
                 return Ok(());
             }
             ActiveCapture::Pan(drag) => {
@@ -450,6 +461,12 @@ impl Active {
             ActiveCapture::Lasso(points) => return Ok(Route::LassoFinished(points)),
             ActiveCapture::Gradient(drag) => return Ok(Route::GradientFinished(drag.fill)),
             ActiveCapture::Pan(drag) => return Ok(Route::PanMoved(drag.delta)),
+            ActiveCapture::Transform(p) => {
+                return Ok(Route::TransformMoved {
+                    position: p,
+                    finished: true,
+                })
+            }
             ActiveCapture::Pick(point) => return Ok(Route::PickPoint(point)),
         };
         Ok(Route::Finished(CapturedStroke { stroke }))
@@ -641,13 +658,16 @@ impl Ingress {
                             ))
                         }
                         CaptureTool::Pick => ActiveCapture::Pick(None),
+                        CaptureTool::Transform => {
+                            ActiveCapture::Transform(viewport.unbounded_document_point(&event)?)
+                        }
                         CaptureTool::Pan => ActiveCapture::Pan(PanDrag {
                             last: PanDrag::position(&event)?,
                             delta: [0.; 2],
                         }),
                         CaptureTool::Lasso => ActiveCapture::Lasso(Vec::new()),
                         CaptureTool::Gradient(recipe, snap) => {
-                            let anchor = viewport.gradient_point(&event)?;
+                            let anchor = viewport.unbounded_document_point(&event)?;
                             let recipe = recipe.ok_or(IngressError::InvalidSample)?.clone();
                             ActiveCapture::Gradient(GradientDrag {
                                 snap,
@@ -701,6 +721,11 @@ impl Ingress {
                     active.finish()
                 } else if let ActiveCapture::Pan(drag) = &active.capture {
                     Ok(Route::PanMoved(drag.delta))
+                } else if let ActiveCapture::Transform(position) = &active.capture {
+                    Ok(Route::TransformMoved {
+                        position: *position,
+                        finished: false,
+                    })
                 } else if let ActiveCapture::Pick(point) = &active.capture {
                     Ok(Route::PickPoint(*point))
                 } else {

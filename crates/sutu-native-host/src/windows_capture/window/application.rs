@@ -133,14 +133,20 @@ impl Application {
             return Err("expected imported GPU startup root missing or unexpected".into());
         }
         let restored_capacity = restored.as_ref().and_then(|origin| origin.capacity);
-        if (restored_capacity.is_some() || (has_source && new_capacity.is_some())) != seed.is_some() {
+        if (restored_capacity.is_some() || (has_source && new_capacity.is_some())) != seed.is_some()
+        {
             return Err("expected restore startup seed missing or unexpected".into());
         }
         let capacity = restored_capacity.or(new_capacity);
         #[cfg(feature = "gpu-psd-copy")]
         let capacity = if !hidden {
-            Some(native_capacity::interactive_admit(gpu.residency_stats().capacity_tiles, root.as_ref().map_or(0, |v| v.total_tile_count()))?)
-        } else { capacity };
+            Some(native_capacity::interactive_admit(
+                gpu.residency_stats().capacity_tiles,
+                root.as_ref().map_or(0, |v| v.total_tile_count()),
+            )?)
+        } else {
+            capacity
+        };
         let mut limits = capacity.map_or_else(
             Limits::default,
             sutu_native_gpu::RecoveryGpuCapacity::engine_limits,
@@ -384,6 +390,12 @@ impl Application {
         }
         let panel_hint = self.panel_hint();
         next.push_str(panel_hint);
+        let transform_hint = if self.live.transform_active() {
+            " | Transform · Enter Apply · Esc Cancel"
+        } else {
+            ""
+        };
+        next.push_str(transform_hint);
         if self.last_title != next {
             let mut document_name = String::from("Untitled");
             #[cfg(feature = "gpu-psd-copy")]
@@ -402,7 +414,7 @@ impl Application {
             }
             let dirty = if self.close.is_dirty(d) { " *" } else { "" };
             // Keep actionable save/failure status visible; normal painting uses a document title.
-            let plain = format!("Sutu · {document_name}{dirty}{panel_hint}");
+            let plain = format!("Sutu · {document_name}{dirty}{panel_hint}{transform_hint}");
             let status_needs_attention = !self.started
                 || !self.close.admits_input()
                 || !warning.is_empty()
@@ -597,7 +609,10 @@ impl Application {
                 }
             }
             Event::Pen(epoch, batch) if self.admits_edit() => {
-                if !ctx.hidden && self.live.gradient_tool_active() {
+                if !ctx.hidden && self.live.transform_active() {
+                    self.live
+                        .set_transform_shift(lifetime::gradient_shift_pressed());
+                } else if !ctx.hidden && self.live.gradient_tool_active() {
                     self.live
                         .set_gradient_snap(lifetime::gradient_shift_pressed());
                 }
@@ -629,7 +644,7 @@ impl Application {
                 if ctx.backend == NativeInputBackend::WinTab {
                     self.wintab_wake(hwnd, ctx, gpu)?;
                 }
-                if !self.live.state().drawing && epoch == ctx.epoch.get() {
+                if self.live.can_navigate() && epoch == ctx.epoch.get() {
                     let current = self.live.geometry();
                     let next = current
                         .wheel_zoom(point, delta)
@@ -681,7 +696,7 @@ impl Application {
             }
             Event::Redraw => self.live.redraw(gpu)?,
             Event::Fault(error) => {
-                self.live.cancel_curves(gpu)?;
+                self.live.cancel_modal_tools(gpu)?;
                 #[cfg(all(feature = "gpu-psd-copy", feature = "gpu-brush-assets"))]
                 if let Some(picker) = self.brush_picker.as_mut() {
                     picker.ticket = None;
@@ -694,7 +709,7 @@ impl Application {
                 }
                 if self.close.request() {
                     ctx.set_input(false);
-                    self.live.cancel_curves(gpu)?;
+                    self.live.cancel_modal_tools(gpu)?;
                     self.live.fence(gpu, ctx.bump())?;
                 }
             }
@@ -704,6 +719,11 @@ impl Application {
                     && self.close.keep_recovery()
                 {
                     self.recovery.retry();
+                }
+            }
+            Event::Confirm if self.admits_edit() && self.live.state().transform.is_some() => {
+                if let Some(error) = self.live.apply_transform(gpu)? {
+                    self.capture_warning = Some(format!("Transform rejected: {error:?}"));
                 }
             }
             Event::Confirm => {}
@@ -717,7 +737,7 @@ impl Application {
                     self.live.fence(gpu, ctx.bump())?;
                     self.ensure_wintab_available(ctx, gpu)?;
                     ctx.set_input(self.admits_edit());
-                } else if !self.live.cancel_curves(gpu)?
+                } else if !self.live.cancel_modal_tools(gpu)?
                     && (self.live.selection_drag_active() || self.live.pan_active())
                 {
                     self.live.fence(gpu, ctx.bump())?;

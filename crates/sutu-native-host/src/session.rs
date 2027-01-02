@@ -22,6 +22,8 @@ mod input;
 mod selection;
 #[path = "session/tools.rs"]
 mod tools;
+#[path = "session/transform.rs"]
+mod transform;
 #[cfg(feature = "gpu-brush-assets")]
 pub use tools::BrushTipTicket;
 pub use tools::PickIntent;
@@ -70,6 +72,8 @@ pub struct HostSession<T: TileData = CpuTile> {
     brush: crate::paint_profiles::PaintProfiles,
     tool: CanvasTool,
     curves: Option<curves::CurvesSession>,
+    transform: Option<transform::TransformSession>,
+    transform_serial: u64,
     gradient: gradient_tool::GradientTool,
     curves_serial: u64,
     pick: tools::PickInbox,
@@ -130,6 +134,8 @@ impl<T: TileData> HostSession<T> {
             brush: crate::paint_profiles::PaintProfiles::new(brush),
             tool: CanvasTool::Brush,
             curves: None,
+            transform: None,
+            transform_serial: 0,
             gradient: Default::default(),
             curves_serial: 0,
             pick: tools::PickInbox::default(),
@@ -166,6 +172,7 @@ impl<T: TileData> HostSession<T> {
             self.requested_tip = None;
         }
         self.curves = None;
+        self.transform = None;
         self.replies.clear();
         self.last_panel_request = 0;
         Ok(self.state())
@@ -185,6 +192,7 @@ impl<T: TileData> HostSession<T> {
             temporary_eyedropper: self.temporary_eyedropper(),
             tool: self.tool,
             curves: self.curves.as_ref().map(|s| s.state()),
+            transform: self.transform.as_ref().map(|s| s.state()),
             gradient: self.gradient_state(),
             pixel_selection_revision: snapshot.pixel_selection().revision,
             has_pixel_selection: snapshot.pixel_selection().shape != PixelSelection::Unrestricted,
@@ -195,7 +203,10 @@ impl<T: TileData> HostSession<T> {
             round_brush: self.panel_round_brush(),
             undo,
             redo,
-            drawing: self.curves.is_some() || self.ingress.held() || self.engine.queue_len() != 0,
+            drawing: self.curves.is_some()
+                || self.transform.is_some()
+                || self.ingress.held()
+                || self.engine.queue_len() != 0,
             layer_view_revision: self.layer_view_revision,
             layer_count: snapshot.layer_count(),
             layer_page_start: self.layer_page_start,
@@ -228,6 +239,9 @@ impl<T: TileData> HostSession<T> {
         }
         if self.curves.is_some() {
             return self.curves_preview_key();
+        }
+        if self.transform.is_some() {
+            return self.transform_preview_key();
         }
         if self.ingress.gradient_draft().is_some() {
             return self.gradient_preview_key();
@@ -263,6 +277,9 @@ impl<T: TileData> HostSession<T> {
                 .preview_curves(key, curves.luts.clone())
                 .map(Some)
                 .map_err(HostError::Engine);
+        }
+        if key.domain == sutu_native_engine::PreviewDomain::Transform {
+            return self.transform_preview(key).map(Some);
         }
         if key.domain == sutu_native_engine::PreviewDomain::Gradient {
             return self.gradient_preview(key).map(Some);
@@ -304,6 +321,7 @@ impl<T: TileData> HostSession<T> {
         self.ingress.held()
     }
     pub fn fence(&mut self) -> Result<u64, HostError> {
+        self.cancel_transform_drag().map_err(HostError::Input)?;
         self.pan_modifier = false;
         self.gradient.snap = false;
         self.pick_modifier = false;
@@ -331,6 +349,7 @@ impl<T: TileData> HostSession<T> {
     /// The owner receives a device-loss/disconnect event even without a job ticket.
     pub fn device_lost(&mut self) -> Result<(), HostError> {
         self.curves = None;
+        self.transform = None;
         self.in_flight = None;
         self.engine.device_lost().map_err(HostError::Engine)?;
         self.ingress.fence().map_err(HostError::Input)?;
@@ -423,9 +442,39 @@ impl<T: TileData> HostSession<T> {
         {
             return Err(PanelError::Busy);
         }
+        if self.transform.is_some()
+            && !matches!(
+                &action,
+                PanelAction::Inspect
+                    | PanelAction::UpdateTransform { .. }
+                    | PanelAction::FinishTransform { .. }
+            )
+        {
+            return Err(PanelError::Busy);
+        }
         let is_undo = matches!(action, PanelAction::Undo { .. });
         match action {
             PanelAction::Inspect => Ok(()),
+            PanelAction::BeginTransform {
+                expected_doc_revision,
+                layer,
+            } => self.begin_transform(expected_doc_revision, layer),
+            PanelAction::UpdateTransform {
+                session,
+                expected_sequence,
+                settings,
+            } => {
+                if self.transform_drag_active() {
+                    Err(PanelError::Busy)
+                } else {
+                    self.update_transform(session, expected_sequence, settings)
+                }
+            }
+            PanelAction::FinishTransform {
+                session,
+                expected_sequence,
+                apply,
+            } => self.finish_transform(session, expected_sequence, apply),
             PanelAction::BeginCurves {
                 expected_doc_revision,
                 layer,
