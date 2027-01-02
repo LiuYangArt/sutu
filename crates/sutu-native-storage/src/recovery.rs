@@ -1,4 +1,5 @@
 //! Versioned internal recovery store; no old workspace migration or UI dependency.
+mod closed_reader;
 mod model;
 mod snapshot_copy;
 mod sqlite;

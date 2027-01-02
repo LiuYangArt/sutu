@@ -31,6 +31,8 @@ impl Drop for Scratch {
             "new.sqlite",
             "occupied.sqlite",
             "default.sqlite",
+            "snapshot.sutr",
+            "reopened.sqlite",
         ] {
             for suffix in ["", "-wal", "-shm", "-journal"] {
                 let _ = std::fs::remove_file(self.0.join(format!("{name}{suffix}")));
@@ -159,4 +161,94 @@ fn run_mode(_automatic: bool) -> Result<()> {
     )?;
     println!("PASS dense SUTR hidden actual app: {} tiles, {} modified active tiles, {} unchanged, source byte exact, occupied/default paths protected, fresh document rev{}, elapsed_ms={elapsed:.1}; hidden surface submission not physical Present",saved.tiles.len(),changed,saved.tiles.len()-changed,saved.head.revision);
     Ok(())
+}
+
+#[cfg(all(test, feature = "gpu-psd-copy"))]
+#[test]
+#[ignore = "actual dense native Save As and independent GPU reopen; 520MiB synthetic F16 fixture"]
+fn automatic_dense_native_save_and_reopen() {
+    use sutu_native_storage::recovery::write_new_native_snapshot;
+    let capacity = RecoveryGpuCapacity::new(1040, 1152).unwrap();
+    let budget = capacity.recovery_budget();
+    let image = sutu_native_gpu::dense_fixture_for_validation().unwrap();
+    let scratch = Scratch::new().unwrap();
+    let source = scratch.path("source.sqlite");
+    let target = scratch.path("new.sqlite");
+    let snapshot = scratch.path("snapshot.sutr");
+    let reopened = scratch.path("reopened.sqlite");
+    let mut writer = RecoveryWriter::create(&source, budget).unwrap();
+    writer.checkpoint(None, &image).unwrap();
+    drop(writer);
+    let before = std::fs::read(&source).unwrap();
+    let mode = NativePaintMode {
+        input: NativeInputBackend::Pointer,
+        brush: NativeBrushMode::Round,
+    };
+    let start = std::time::Instant::now();
+    run_application(
+        target.clone(),
+        true,
+        None,
+        None,
+        Some(StartupSource::RecoveryAuto(source.clone())),
+        Some(snapshot.clone()),
+        mode.clone(),
+    )
+    .unwrap();
+    let save_ms = start.elapsed().as_secs_f64() * 1000.;
+    let saved = read_recovery(&snapshot, budget).unwrap().unwrap();
+    let live = read_recovery(&target, budget).unwrap().unwrap();
+    assert_eq!((saved.head.revision, live.head.revision), (2, 3));
+    assert_eq!(saved.head.document, live.head.document);
+    assert_eq!(saved.head.profile, image.head.profile);
+    assert_eq!(saved.head.size, image.head.size);
+    assert_eq!(saved.manifest, image.manifest);
+    assert_eq!(saved.tiles.len(), 1040);
+    assert_eq!(live.tiles.len(), 1040);
+    assert_ne!(saved.tiles, live.tiles);
+    for (key, raw) in &image.tiles {
+        if key.layer != LayerId::BASE {
+            assert_eq!(saved.tiles.get(key), Some(raw));
+            assert_eq!(live.tiles.get(key), Some(raw));
+        }
+    }
+    assert!(same_bytes(&source, &before).unwrap());
+    let snapshot_bytes = std::fs::read(&snapshot).unwrap();
+    // Automatic normal Open consumes its own bounded exact user snapshot, not
+    // the old internal recovery destination or a quantized format.
+    let start = std::time::Instant::now();
+    run_application(
+        reopened.clone(),
+        true,
+        None,
+        None,
+        Some(StartupSource::RecoveryAuto(snapshot.clone())),
+        None,
+        mode,
+    )
+    .unwrap();
+    let reopen_ms = start.elapsed().as_secs_f64() * 1000.;
+    let after = read_recovery(&reopened, budget).unwrap().unwrap();
+    assert_eq!(after.head.revision, 4);
+    assert_ne!(after.head.document, saved.head.document);
+    assert_eq!(after.head.profile, saved.head.profile);
+    assert_eq!(after.manifest, saved.manifest);
+    assert_eq!(after.tiles.len(), saved.tiles.len());
+    for (key, raw) in &saved.tiles {
+        if key.layer != LayerId::BASE {
+            assert_eq!(after.tiles.get(key), Some(raw));
+        }
+    }
+    assert!(same_bytes(&snapshot, &snapshot_bytes).unwrap());
+    assert!(same_bytes(&source, &before).unwrap());
+    for path in [&source, &snapshot] {
+        for suffix in ["-wal", "-shm", "-journal"] {
+            let mut side = path.as_os_str().to_os_string();
+            side.push(suffix);
+            assert!(!Path::new(&side).exists());
+        }
+    }
+    assert!(write_new_native_snapshot(&snapshot, &saved, budget).is_err());
+    assert!(same_bytes(&snapshot, &snapshot_bytes).unwrap());
+    println!("PASS dense actual auto Open -> exact SUTR Save As rev2, live rev3 newer unsaved, fresh auto Open rev4; 1040 tiles, both originals exact, save workflow ms={save_ms:.1}, reopen workflow ms={reopen_ms:.1}; diagnostic includes independent full oracle and synthetic input");
 }

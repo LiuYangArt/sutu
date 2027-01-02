@@ -25,8 +25,18 @@ impl Application {
             self.copy_status = Some("Finish the current stroke before Save As".into());
             return Ok(());
         }
-        if self.save_as.is_none() {
+        let Some(save) = self.save_as.as_ref() else {
             return Ok(());
+        };
+        if save.pending.is_some() {
+            return Ok(());
+        }
+        if crate::live_psd_copy::is_native_snapshot_target(&save.target) {
+            if let Err(error) = super::native_capacity::admit_snapshot_save(self.recovery.budget())
+            {
+                self.copy_status = Some(format!("Native Save As not started: {error}"));
+                return Ok(());
+            }
         }
         if self.copy.is_none() {
             let hwnd_value = hwnd.0;

@@ -2,7 +2,7 @@
 //! allocation, and an explicit upper profile is not an eviction system.
 use sutu_native_engine::{CanvasSize, TILE_EDGE};
 use sutu_native_gpu::RecoveryGpuCapacity;
-use sutu_native_storage::recovery::{RecoveryError, RecoveryResult};
+use sutu_native_storage::recovery::{RecoveryBudget, RecoveryError, RecoveryResult};
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 
 const SMALL_CANVAS_TILES: usize = 60;
@@ -28,13 +28,34 @@ fn profile(size: CanvasSize, actual_tiles: usize) -> RecoveryResult<Option<Recov
         .map(Some)
         .ok_or(RecoveryError::Budget)
 }
-fn require_cpu_ram(capacity: RecoveryGpuCapacity, available: u64) -> RecoveryResult<()> {
+fn require_cpu_ram(budget: RecoveryBudget, available: u64) -> RecoveryResult<()> {
     // A cold exact capture and staged verification may temporarily coexist
     // with another recovery image. This is a conservative one-time gate,
     // not a promise that RAM cannot change during subsequent work.
-    let required = 3 * (capacity.recovery_budget().max_raw_bytes as u64) + CPU_READ_WRITE_RESERVE;
+    let required = 3 * (budget.max_raw_bytes as u64) + CPU_READ_WRITE_RESERVE;
     if available < required {
         return Err(RecoveryError::Io(std::io::Error::other(format!("Native large document requires at least {required} available RAM bytes; currently {available}"))));
+    }
+    Ok(())
+}
+fn available_ram() -> RecoveryResult<u64> {
+    let mut info = MEMORYSTATUSEX {
+        dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+        ..Default::default()
+    };
+    unsafe { GlobalMemoryStatusEx(&mut info) }
+        .map_err(|e| RecoveryError::Io(std::io::Error::other(e.to_string())))?;
+    Ok(info.ullAvailPhys)
+}
+/// Only at a user-initiated exact native Save As, not the pen hot path.
+pub(super) fn admit_snapshot_save(budget: RecoveryBudget) -> RecoveryResult<()> {
+    if budget.max_raw_bytes > RecoveryBudget::default().max_raw_bytes {
+        let available = available_ram()?;
+        require_cpu_ram(budget, available)?;
+        eprintln!(
+            "Native snapshot save RAM admitted: budget={} available_ram_bytes={available}",
+            budget.max_raw_bytes
+        );
     }
     Ok(())
 }
@@ -44,14 +65,9 @@ pub(super) fn admit(
 ) -> RecoveryResult<Option<RecoveryGpuCapacity>> {
     let selected = profile(size, actual_tiles)?;
     if let Some(capacity) = selected {
-        let mut info = MEMORYSTATUSEX {
-            dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
-            ..Default::default()
-        };
-        unsafe { GlobalMemoryStatusEx(&mut info) }
-            .map_err(|e| RecoveryError::Io(std::io::Error::other(e.to_string())))?;
-        require_cpu_ram(capacity, info.ullAvailPhys)?;
-        eprintln!("Native capacity admitted: canvas={}x{}, actual_tiles={}, logical={}, resident={}, available_ram_bytes={}",size.width(),size.height(),actual_tiles,capacity.engine_limits().max_tiles,capacity.resident_tiles(),info.ullAvailPhys);
+        let available = available_ram()?;
+        require_cpu_ram(capacity.recovery_budget(), available)?;
+        eprintln!("Native capacity admitted: canvas={}x{}, actual_tiles={}, logical={}, resident={}, available_ram_bytes={available}",size.width(),size.height(),actual_tiles,capacity.engine_limits().max_tiles,capacity.resident_tiles());
     }
     Ok(selected)
 }
@@ -84,7 +100,7 @@ mod tests {
             .unwrap();
         assert_eq!(medium.engine_limits().max_tiles, 128);
         assert_eq!(medium.resident_tiles(), 240);
-        assert!(require_cpu_ram(dense, 1024 * 1024 * 1024).is_err());
-        assert!(require_cpu_ram(dense, 3 * 1024 * 1024 * 1024).is_ok());
+        assert!(require_cpu_ram(dense.recovery_budget(), 1024 * 1024 * 1024).is_err());
+        assert!(require_cpu_ram(dense.recovery_budget(), 3 * 1024 * 1024 * 1024).is_ok());
     }
 }

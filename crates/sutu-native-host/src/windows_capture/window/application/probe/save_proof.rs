@@ -21,7 +21,14 @@ pub(super) fn capture(owner: &Application, gpu: &GpuWorker) -> Result<Expected> 
         root: root.clone(),
         budget: owner.recovery.budget(),
     })?;
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let deadline = std::time::Instant::now()
+        + std::time::Duration::from_secs(
+            if owner.recovery.budget().max_raw_bytes > 128 * 1024 * 1024 {
+                120
+            } else {
+                20
+            },
+        );
     loop {
         if let Some(completion) = gpu.poll_capture()? {
             if completion.key.id != id

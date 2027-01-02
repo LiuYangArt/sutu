@@ -671,12 +671,25 @@ pub fn read_recovery_admitted(
     path: &Path,
     admit: impl FnOnce(RecoveryHead, usize) -> RecoveryResult<RecoveryBudget>,
 ) -> RecoveryResult<Option<RecoveryImage>> {
-    let mut conn = connection(path, true)?;
-    inspect(&conn)?;
-    let tx = conn.transaction()?;
-    let result = load_admitted(&tx, admit)?;
-    tx.commit()?;
-    Ok(result)
+    let closed = super::closed_reader::ClosedWalRead::prepare(path)?;
+    let result = (|| {
+        let mut conn = if let Some(reader) = closed.as_ref() {
+            reader.connect()?
+        } else {
+            connection(path, true)?
+        };
+        inspect(&conn)?;
+        let tx = conn.transaction()?;
+        let result = load_admitted(&tx, admit)?;
+        tx.commit()?;
+        Ok(result)
+    })();
+    // Verify even if decode/admission failed. Never remove an external
+    // journal to make a source appear clean.
+    if let Some(reader) = closed {
+        reader.verify()?;
+    }
+    result
 }
 
 #[cfg(test)]
