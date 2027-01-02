@@ -532,6 +532,10 @@ impl Application {
                 }
             }
             Event::Pen(epoch, batch) if self.admits_edit() => {
+                if !ctx.hidden && self.live.gradient_tool_active() {
+                    self.live
+                        .set_gradient_snap(lifetime::gradient_shift_pressed());
+                }
                 if let Err(error) = self.live.accept(gpu, epoch, batch) {
                     use crate::{windows_capture::PointerOwnerError, HostError};
                     match error.downcast_ref::<PointerOwnerError>() {

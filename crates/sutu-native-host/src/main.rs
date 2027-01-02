@@ -466,6 +466,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if std::env::args().nth(1).as_deref() == Some("--hidden-native-window-probe") {
         return sutu_native_host::windows_capture::run_hidden_native_window_probe();
     }
+    #[cfg(all(windows, feature = "gpu-recovery"))]
+    if std::env::args().nth(1).as_deref() == Some("--hidden-gradient-owner-probe") {
+        return sutu_native_host::windows_capture::run_hidden_gradient_owner_probe();
+    }
     #[cfg(all(windows, feature = "gpu-runtime"))]
     if std::env::args().nth(1).as_deref() == Some("--hidden-live-owner-probe") {
         return sutu_native_host::windows_capture::run_hidden_live_owner_probe();

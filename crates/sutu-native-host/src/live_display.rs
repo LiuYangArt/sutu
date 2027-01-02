@@ -262,20 +262,23 @@ impl LiveDisplay {
             },
             content,
             selection_overlay: host.selection_overlay(),
-            lasso_draft: host.lasso_draft().map(|points| {
-                points
-                    .windows(2)
-                    .map(|pair| {
-                        [
-                            pair[0][0] as f32,
-                            pair[0][1] as f32,
-                            pair[1][0] as f32,
-                            pair[1][1] as f32,
-                        ]
-                    })
-                    .collect::<Vec<_>>()
-                    .into()
-            }),
+            lasso_draft: host
+                .lasso_draft()
+                .map(|points| {
+                    points
+                        .windows(2)
+                        .map(|pair| {
+                            [
+                                pair[0][0] as f32,
+                                pair[0][1] as f32,
+                                pair[1][0] as f32,
+                                pair[1][1] as f32,
+                            ]
+                        })
+                        .collect::<Vec<_>>()
+                        .into()
+                })
+                .or_else(|| host.gradient_guide()),
             cursor_ring: self.cursor,
         })?;
         self.cursor_dirty = false;

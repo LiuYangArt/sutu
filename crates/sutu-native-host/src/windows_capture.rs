@@ -56,6 +56,8 @@ impl NativeInputBackend {
     }
 }
 
+#[cfg(feature = "gpu-recovery")]
+pub use window::run_hidden_gradient_owner_probe;
 pub use window::run_hidden_message_probe;
 #[cfg(feature = "gpu-runtime")]
 pub use window::{

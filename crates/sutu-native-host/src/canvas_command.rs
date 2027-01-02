@@ -11,6 +11,7 @@ pub enum CanvasCommand {
     ClearSelection,
     Rectangle,
     Lasso,
+    Gradient,
     Curves,
     Brush,
     Eraser,
@@ -22,6 +23,7 @@ pub enum CanvasKey {
     B,
     D,
     E,
+    G,
     I,
     M,
     S,
@@ -51,6 +53,7 @@ impl CanvasCommand {
             (CanvasKey::M, false, false) => Some(Self::Rectangle),
             (CanvasKey::M, true, false) => Some(Self::Curves),
             (CanvasKey::S, false, false) => Some(Self::Lasso),
+            (CanvasKey::G, false, false) => Some(Self::Gradient),
             (CanvasKey::B, false, false) => Some(Self::Brush),
             (CanvasKey::E, false, false) => Some(Self::Eraser),
             (CanvasKey::I, false, false) => Some(Self::Eyedropper),
@@ -88,6 +91,10 @@ impl CanvasCommand {
             Self::Lasso if s.tool != CanvasTool::LassoSelect => PanelAction::SetTool {
                 expected_config_revision: s.config_revision,
                 tool: CanvasTool::LassoSelect,
+            },
+            Self::Gradient if s.tool != CanvasTool::Gradient => PanelAction::SetTool {
+                expected_config_revision: s.config_revision,
+                tool: CanvasTool::Gradient,
             },
             // Return to the independent brush profile, including its erase flag.
             Self::Brush if s.tool != CanvasTool::Brush => PanelAction::SetTool {

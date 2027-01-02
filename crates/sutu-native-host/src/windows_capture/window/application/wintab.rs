@@ -36,6 +36,10 @@ impl Application {
             self.live
                 .set_pick_modifier(super::lifetime::pick_key_pressed());
         }
+        if !ctx.hidden && self.live.gradient_tool_active() {
+            self.live
+                .set_gradient_snap(super::lifetime::gradient_shift_pressed());
+        }
         // PacketStream has a 512-point bound and reads at most 32 at once.
         // A fixed budget prevents input from monopolizing the window message loop.
         for _ in 0..16 {

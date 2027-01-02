@@ -382,3 +382,8 @@ pub use live_owner_probe::run_hidden_live_recovery_probe;
 
 #[cfg(feature = "gpu-psd-copy")]
 pub use live_owner_probe::run_hidden_live_psd_copy_probe;
+
+#[cfg(feature = "gpu-recovery")]
+mod gradient_probe;
+#[cfg(feature = "gpu-recovery")]
+pub use gradient_probe::run_hidden_gradient_owner_probe;

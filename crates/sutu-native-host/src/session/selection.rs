@@ -13,7 +13,9 @@ impl<T: TileData> HostSession<T> {
         }
     }
     pub fn selection_drag_active(&self) -> bool {
-        self.ingress.selection_draft().is_some() || self.ingress.lasso_draft().is_some()
+        self.ingress.selection_draft().is_some()
+            || self.ingress.lasso_draft().is_some()
+            || self.ingress.gradient_draft().is_some()
     }
     #[cfg(all(windows, feature = "gpu-runtime"))]
     pub(crate) fn lasso_draft_identity(&self) -> Option<(u64, u64, u64)> {

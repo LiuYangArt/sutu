@@ -3,6 +3,9 @@ use super::{LPARAM, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT, VK_SPACE,
 };
+pub(crate) fn gradient_shift_pressed() -> bool {
+    key_modifiers().shift
+}
 pub(crate) fn pan_key_pressed() -> bool {
     unsafe { GetKeyState(i32::from(VK_SPACE.0)) < 0 }
 }
@@ -12,6 +15,7 @@ pub(crate) fn canvas_key(wparam: WPARAM, lparam: LPARAM) -> Option<crate::Canvas
     let key = match wparam.0 {
         0x42 => CanvasKey::B,
         0x45 => CanvasKey::E,
+        0x47 => CanvasKey::G,
         0x49 => CanvasKey::I,
         0x44 => CanvasKey::D,
         0x4D => CanvasKey::M,

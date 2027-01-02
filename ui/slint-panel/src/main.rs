@@ -59,6 +59,8 @@ fn show_state(panel: &Panel, state: &HostState) {
     panel.set_drawing(state.drawing);
     panel.set_rectangle_tool(state.tool == sutu_native_protocol::CanvasTool::RectangleSelect);
     panel.set_lasso_tool(state.tool == sutu_native_protocol::CanvasTool::LassoSelect);
+    panel.set_gradient_tool(state.tool == sutu_native_protocol::CanvasTool::Gradient);
+    panel.set_gradient_has_round(state.gradient.as_ref().is_some_and(|g| g.round_available));
     panel.set_eraser_tool(
         state.tool == sutu_native_protocol::CanvasTool::Eraser && !state.temporary_eyedropper,
     );

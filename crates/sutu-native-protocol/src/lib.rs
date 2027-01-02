@@ -1,5 +1,10 @@
 //! Stable panel protocol. No engine or GUI dependency.
 mod framing;
+mod gradient;
+pub use gradient::{
+    GradientColorStop, GradientOpacityStop, GradientSettings, GradientShape, GradientSource,
+    GradientState, MAX_GRADIENT_STOPS,
+};
 mod legacy_picker;
 pub use legacy_picker::{LegacyPickerDecision, LegacyPickerRow, MAX_LEGACY_PICKER_ROWS};
 mod new_document;
@@ -160,6 +165,7 @@ pub enum CanvasTool {
     Eyedropper,
     RectangleSelect,
     LassoSelect,
+    Gradient,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -180,6 +186,10 @@ pub enum PanelAction {
         session: u64,
         expected_sequence: u64,
         apply: bool,
+    },
+    SetGradient {
+        expected_config_revision: u64,
+        settings: GradientSettings,
     },
     SetTool {
         expected_config_revision: u64,
@@ -300,6 +310,8 @@ pub struct HostState {
     pub tool: CanvasTool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub curves: Option<CurvesState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gradient: Option<GradientState>,
     #[serde(default)]
     pub pixel_selection_revision: u64,
     #[serde(default)]

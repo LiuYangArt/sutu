@@ -24,6 +24,11 @@ mod curves;
 #[cfg(test)]
 #[path = "stream/curves_tests.rs"]
 mod curves_tests;
+#[path = "stream/gradient.rs"]
+mod gradient;
+#[cfg(test)]
+#[path = "stream/gradient_tests.rs"]
+mod gradient_tests;
 #[derive(Default)]
 struct Client {
     state: Option<HostState>,
@@ -31,6 +36,7 @@ struct Client {
     pending: Option<u64>,
     next_id: u64,
     curve_draft: curves::Draft,
+    gradient_draft: gradient::Draft,
     curve_tx: Option<SyncSender<PanelRequest>>,
 }
 impl Client {
@@ -40,6 +46,7 @@ impl Client {
         }
         panel.set_command_pending(!self.accepting || self.pending.is_some());
         self.curve_draft.show(panel);
+        self.gradient_draft.show(panel);
     }
     fn apply(&mut self, panel: &Panel, update: PanelUpdate) -> Result<()> {
         match update {
@@ -103,6 +110,8 @@ impl Client {
         }
         self.curve_draft
             .sync(self.state.as_ref().and_then(|s| s.curves));
+        self.gradient_draft
+            .sync(self.state.as_ref(), self.pending.is_some());
         self.flush_curve(panel);
         self.display(panel);
         Ok(())
@@ -135,6 +144,7 @@ impl Client {
 }
 fn setup(panel: &Panel, model: Arc<Mutex<Client>>, tx: SyncSender<PanelRequest>) {
     curves::wire(panel, model.clone(), tx.clone());
+    gradient::wire(panel, model.clone(), tx.clone());
     panel.set_command_pending(true);
     panel.set_build_label(
         option_env!("SUTU_NATIVE_PANEL_GENERATION")
@@ -170,6 +180,10 @@ fn setup(panel: &Panel, model: Arc<Mutex<Client>>, tx: SyncSender<PanelRequest>)
             },
             "reset-tip" if panel.get_static_tip_controls() => PanelAction::ResetBrushTip {
                 expected_config_revision: state.config_revision,
+            },
+            "gradient" => PanelAction::SetTool {
+                expected_config_revision: state.config_revision,
+                tool: sutu_native_protocol::CanvasTool::Gradient,
             },
             "curves" => PanelAction::BeginCurves {
                 expected_doc_revision: state.doc_revision,
@@ -453,6 +467,7 @@ pub fn run_live(dev_mode: bool, static_tip_controls: bool) -> Result<()> {
             match ElementGallery::new() {
                 Ok(g) => {
                     curves::wire_gallery(&g);
+                    gradient::wire_gallery(&g);
                     *gallery = Some(g);
                 }
                 Err(error) => {

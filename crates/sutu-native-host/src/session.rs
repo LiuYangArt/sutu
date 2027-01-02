@@ -14,6 +14,8 @@ use sutu_native_protocol::{
 
 #[path = "session/curves.rs"]
 mod curves;
+#[path = "session/gradient_tool.rs"]
+mod gradient_tool;
 #[path = "session/selection.rs"]
 mod selection;
 #[path = "session/tools.rs"]
@@ -66,6 +68,7 @@ pub struct HostSession<T: TileData = CpuTile> {
     brush: crate::paint_profiles::PaintProfiles,
     tool: CanvasTool,
     curves: Option<curves::CurvesSession>,
+    gradient: gradient_tool::GradientTool,
     curves_serial: u64,
     pick: tools::PickInbox,
     cursor_screen: Option<[f32; 2]>,
@@ -125,6 +128,7 @@ impl<T: TileData> HostSession<T> {
             brush: crate::paint_profiles::PaintProfiles::new(brush),
             tool: CanvasTool::Brush,
             curves: None,
+            gradient: Default::default(),
             curves_serial: 0,
             pick: tools::PickInbox::default(),
             cursor_screen: None,
@@ -179,18 +183,14 @@ impl<T: TileData> HostSession<T> {
             temporary_eyedropper: self.temporary_eyedropper(),
             tool: self.tool,
             curves: self.curves.as_ref().map(|s| s.state()),
+            gradient: self.gradient_state(),
             pixel_selection_revision: snapshot.pixel_selection().revision,
             has_pixel_selection: snapshot.pixel_selection().shape != PixelSelection::Unrestricted,
             can_delete_selection: matches!(
                 snapshot.pixel_selection().shape,
                 PixelSelection::Rect(_) | PixelSelection::Mask(_)
             ) && self.layer_editable,
-            round_brush: (if self.temporary_eyedropper() {
-                self.brush.foreground()
-            } else {
-                self.brush.active()
-            })
-            .round_state(self.ingress.backend() == InputSourceV3::PointerEvent),
+            round_brush: self.panel_round_brush(),
             undo,
             redo,
             drawing: self.curves.is_some() || self.ingress.held() || self.engine.queue_len() != 0,
@@ -227,6 +227,9 @@ impl<T: TileData> HostSession<T> {
         if self.curves.is_some() {
             return self.curves_preview_key();
         }
+        if self.ingress.gradient_draft().is_some() {
+            return self.gradient_preview_key();
+        }
         let pending = self.engine.pending_preview_key();
         let active = self.ingress.prefix_identity();
         if pending.is_none() && active.is_none() {
@@ -258,6 +261,9 @@ impl<T: TileData> HostSession<T> {
                 .preview_curves(key, curves.luts.clone())
                 .map(Some)
                 .map_err(HostError::Engine);
+        }
+        if key.domain == sutu_native_engine::PreviewDomain::Gradient {
+            return self.gradient_preview(key).map(Some);
         }
         let stroke = self.ingress.prefix();
         self.engine
@@ -297,6 +303,7 @@ impl<T: TileData> HostSession<T> {
     }
     pub fn fence(&mut self) -> Result<u64, HostError> {
         self.pan_modifier = false;
+        self.gradient.snap = false;
         self.pick_modifier = false;
         self.pan_delta = [0.; 2];
         self.pick.clear();
@@ -328,23 +335,32 @@ impl<T: TileData> HostSession<T> {
         let snap = self.engine.snapshot();
         let rectangle = self.tool == CanvasTool::RectangleSelect;
         let lasso = self.tool == CanvasTool::LassoSelect;
+        let gradient = self.tool == CanvasTool::Gradient;
         let pick = self.tool == CanvasTool::Eyedropper || self.pick_modifier();
         let down = event.phase == sutu_input::types::InputPhaseV3::Down;
         let capture_ids = (event.stroke_id, event.seq);
         let screen = [event.x_px, event.y_px];
+        let recipe = if gradient && down && !self.pan_modifier && !pick {
+            Some(self.gradient_recipe()?)
+        } else {
+            None
+        };
         let tool = if self.pan_modifier {
             CaptureTool::Pan
         } else if pick {
             CaptureTool::Pick
         } else if lasso {
             CaptureTool::Lasso
+        } else if gradient {
+            CaptureTool::Gradient(recipe.as_ref(), self.gradient.snap)
         } else if rectangle {
             CaptureTool::Rectangle
         } else {
             CaptureTool::Paint(self.brush.active())
         };
-        let editable = if self.pan_modifier || rectangle || lasso || pick {
+        let editable = if self.pan_modifier || rectangle || lasso || pick || gradient {
             self.engine.queue_len() == 0
+                && (!gradient || self.pan_modifier || pick || self.layer_editable)
         } else {
             self.layer_editable && !self.engine.has_pending_discrete()
         };
@@ -373,6 +389,7 @@ impl<T: TileData> HostSession<T> {
         }
         let stroke = match route {
             Route::Finished(stroke) => stroke,
+            Route::GradientFinished(fill) => return self.finish_gradient(fill),
             Route::PickPoint(point) => {
                 self.record_pick(generation, viewport.revision, capture_ids, point);
                 return Ok(None);
@@ -528,6 +545,10 @@ impl<T: TileData> HostSession<T> {
                 expected_sequence,
                 apply,
             } => self.finish_curves(session, expected_sequence, apply),
+            PanelAction::SetGradient {
+                expected_config_revision,
+                settings,
+            } => self.set_gradient(expected_config_revision, settings),
             PanelAction::SetTool {
                 expected_config_revision,
                 tool,

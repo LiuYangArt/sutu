@@ -64,7 +64,7 @@ mod cursor_context;
 #[path = "lifetime_keys.rs"]
 mod keys;
 use keys::{canvas_key, key_modifiers};
-pub(super) use keys::{pan_key_pressed, pick_key_pressed};
+pub(super) use keys::{gradient_shift_pressed, pan_key_pressed, pick_key_pressed};
 #[cfg(feature = "gpu-psd-copy")]
 use keys::{save_as_key, save_key};
 

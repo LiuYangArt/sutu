@@ -1,0 +1,65 @@
+import { SutuTheme } from "theme.slint";
+import { SutuButton, ButtonVariant } from "button.slint";
+import { SutuSelect } from "select.slint";
+import { SliderField } from "slider-field.slint";
+import { SutuColorPopover } from "hsv-picker.slint";
+
+export struct GradientMarker { position:float, top:bool, midpoint:bool, rgb:int, selected:bool }
+export struct GradientView {
+    token:string, shape:int, blend:int, opacity:int, reverse:bool, dither:bool, transparency:bool,
+    ramp:image, markers:[GradientMarker], selected:bool, selected-midpoint:bool, selected-opacity:bool,
+    location:int, value:int, source:int, rgb:int, can-delete:bool, budget-rejected:bool,
+}
+export component GradientRamp inherits Rectangle {
+    in property <image> ramp;
+    in property <[GradientMarker]> markers;
+    in property <bool> enabled:true;
+    callback gesture(string,float,float);
+    width:272px;height:142px;background:SutuTheme.panel;border-radius:SutuTheme.shell-radius;
+    Rectangle {
+        x:18px;y:50px;width:236px;height:38px;clip:true;border-radius:SutuTheme.small-radius;background:#737373;
+        for i in 90: Rectangle {x:mod(i,30)*8px;y:floor(i/30)*13px;width:8px;height:13px;background:mod(i+floor(i/30),2)==0?#a1a1a1:#666666;}
+        Image {width:parent.width;height:parent.height;source:root.ramp;image-fit:fill;}
+    }
+    for node in root.markers : Rectangle {
+        x:18px+node.position*236px-(node.midpoint?4px:9px);
+        y:node.midpoint?(node.top?35px:95px):(node.top?4px:102px);
+        width:node.midpoint?8px:18px;height:node.midpoint?8px:24px;background:transparent;
+        if node.midpoint : Rectangle {background:node.selected?SutuTheme.accent:SutuTheme.field;border-radius:4px;border-width:1px;border-color:node.selected?SutuTheme.accent:SutuTheme.secondary;}
+        if !node.midpoint : Path {
+            width:18px;height:24px;viewbox-width:18;viewbox-height:24;
+            commands:node.top?"M 4 1 Q 1 1 1 4 L 1 15 Q 1 17 3 18 L 7 22 Q 9 24 11 22 L 15 18 Q 17 17 17 15 L 17 4 Q 17 1 14 1 Z":"M 7 2 Q 9 0 11 2 L 15 6 Q 17 7 17 9 L 17 20 Q 17 23 14 23 L 4 23 Q 1 23 1 20 L 1 9 Q 1 7 3 6 Z";
+            fill:Colors.rgb(floor(node.rgb/65536),mod(floor(node.rgb/256),256),mod(node.rgb,256));
+            stroke:node.selected?SutuTheme.accent:SutuTheme.secondary;stroke-width:1.2px;
+        }
+    }
+    touch:=TouchArea {
+        width:root.width;height:root.height;enabled:root.enabled;
+        pointer-event(e)=>{
+            if e.kind==PointerEventKind.cancel {root.gesture("cancel",self.mouse-x/1px,self.mouse-y/1px);}
+            else if e.button==PointerEventButton.left && e.kind==PointerEventKind.down {root.gesture("down",self.mouse-x/1px,self.mouse-y/1px);}
+            else if e.button==PointerEventButton.left && e.kind==PointerEventKind.up {root.gesture("up",self.mouse-x/1px,self.mouse-y/1px);}
+        }
+        moved=>{if self.pressed {root.gesture("move",self.mouse-x/1px,self.mouse-y/1px);}}
+    }
+}
+export component GradientEditor inherits Rectangle {
+    in property <GradientView> view;
+    in property <string> status-text;
+    in property <bool> enabled:true;
+    callback event(string,float,float);
+    width:272px;height:386px;background:SutuTheme.panel;border-radius:SutuTheme.shell-radius;
+    SutuSelect {x:6px;y:6px;width:128px;height:28px;label:"Shape";options:["Linear","Radial","Angle","Reflected","Diamond"];current-index:root.view.shape;identity:root.view.token;enabled:root.enabled;committed(v)=>{root.event("shape",v,0);}}
+    SutuSelect {x:138px;y:6px;width:128px;height:28px;label:"Blend";options:["Normal","Multiply","Screen","Overlay","Darken","Lighten","Difference","Exclusion","Hard Light","Soft Light","Color Burn","Color Dodge","Linear Burn","Linear Dodge","Vivid Light","Linear Light","Pin Light","Subtract","Divide","Hard Mix","Darker Color","Lighter Color","Hue","Saturation","Color","Luminosity","Dissolve"];current-index:root.view.blend;identity:root.view.token;enabled:root.enabled;committed(v)=>{root.event("blend",v,0);}}
+    SliderField {x:6px;y:40px;width:260px;height:30px;minimum:0;maximum:100;value:root.view.opacity;unit:"%";label:"Opacity";identity:root.view.token;enabled:root.enabled;committed(v)=>{root.event("opacity",v,0);}}
+    SutuButton {x:6px;y:76px;width:80px;height:28px;label:"Reverse";selected:root.view.reverse;enabled:root.enabled;activated=>{root.event("reverse",0,0);}}
+    SutuButton {x:91px;y:76px;width:65px;height:28px;label:"Dither";selected:root.view.dither;enabled:root.enabled;activated=>{root.event("dither",0,0);}}
+    SutuButton {x:161px;y:76px;width:105px;height:28px;label:"Transparency";selected:root.view.transparency;enabled:root.enabled;activated=>{root.event("transparency",0,0);}}
+    GradientRamp {x:0px;y:110px;ramp:root.view.ramp;markers:root.view.markers;enabled:root.enabled;gesture(k,x,y)=>{root.event(k,x,y);}}
+    if root.view.selected && !root.view.selected-midpoint : SliderField {x:6px;y:258px;width:126px;height:30px;minimum:0;maximum:100;value:root.view.location;unit:"%";label:"Location";identity:root.view.token;enabled:root.enabled;committed(v)=>{root.event("location",v,0);}}
+    if root.view.selected && (root.view.selected-opacity || root.view.selected-midpoint) : SliderField {x:root.view.selected-midpoint?6px:138px;y:258px;width:126px;height:30px;minimum:root.view.selected-midpoint?5:0;maximum:root.view.selected-midpoint?95:100;value:root.view.value;unit:"%";label:root.view.selected-midpoint?"Midpoint":"Opacity stop";identity:root.view.token;enabled:root.enabled;committed(v)=>{root.event("value",v,0);}}
+    if root.view.selected && !root.view.selected-opacity && !root.view.selected-midpoint : SutuSelect {x:138px;y:258px;width:128px;height:30px;label:"Source";options:["Fixed","Foreground","Background"];current-index:root.view.source;identity:root.view.token;enabled:root.enabled;committed(v)=>{root.event("source",v,0);}}
+    if root.view.selected && !root.view.selected-opacity && !root.view.selected-midpoint : SutuColorPopover {x:6px;y:294px;width:126px;height:28px;rgb:root.view.rgb;identity:root.view.token;enabled:root.enabled;committed(v)=>{root.event("color",v,0);}}
+    SutuButton {x:138px;y:294px;width:128px;height:28px;label:"Delete stop";variant:ButtonVariant.danger;enabled:root.enabled&&root.view.can-delete;activated=>{root.event("delete",0,0);}}
+    Text {x:6px;y:330px;width:260px;color:root.view.budget-rejected?SutuTheme.danger:SutuTheme.secondary;font-size:12px;wrap:word-wrap;text:root.status-text!=""?root.status-text:root.view.budget-rejected?"Gradient exceeds current tile budget; select a smaller region.":"Upper opacity, lower color. Click to add; drag outside this editor to delete. Drag the canvas to apply.";}
+}

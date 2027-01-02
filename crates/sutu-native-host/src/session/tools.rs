@@ -61,6 +61,17 @@ pub struct BrushTipTicket {
 }
 
 impl<T: TileData> HostSession<T> {
+    pub(super) fn panel_round_brush(&self) -> Option<sutu_native_protocol::RoundBrushState> {
+        if self.tool == CanvasTool::Gradient {
+            return None;
+        }
+        (if self.temporary_eyedropper() {
+            self.brush.foreground()
+        } else {
+            self.brush.active()
+        })
+        .round_state(self.ingress.backend() == InputSourceV3::PointerEvent)
+    }
     fn config_next(&self, expected: u64) -> Result<u64, PanelError> {
         if expected != self.config_revision {
             return Err(PanelError::RevisionConflict);

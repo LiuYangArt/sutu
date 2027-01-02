@@ -1,4 +1,6 @@
+use std::sync::Arc;
 use sutu_input::types::{InputPhaseV3 as Phase, InputSourceV3 as Backend, NativeTabletEventV3};
+use sutu_native_engine::gradient::{GradientFill, GradientRecipe};
 use sutu_native_engine::{
     brush::{BrushPhase, BrushRecipe, BrushSample, PaintStroke, RoundStroke, StrokeComposite},
     CanvasSize, EngineError, PixelRect, PixelSelection, Point, Stroke,
@@ -186,6 +188,20 @@ impl Viewport {
             p[1].clamp(0., size.height() as f64),
         ])
     }
+    fn gradient_point(self, event: &NativeTabletEventV3) -> Result<[f64; 2], IngressError> {
+        let scale = f64::from(self.physical_per_document_pixel);
+        if !scale.is_finite() || scale <= 0. {
+            return Err(IngressError::InvalidSample);
+        }
+        let p = [
+            (f64::from(event.x_px) - f64::from(self.physical_origin_x)) / scale,
+            (f64::from(event.y_px) - f64::from(self.physical_origin_y)) / scale,
+        ];
+        if !p.into_iter().all(f64::is_finite) {
+            return Err(IngressError::InvalidSample);
+        }
+        Ok(p.map(|v| v.clamp(-65536., 65536.)))
+    }
     fn brush_sample(
         self,
         event: &NativeTabletEventV3,
@@ -250,6 +266,7 @@ pub enum Route {
     Finished(CapturedStroke),
     SelectionFinished(PixelSelection),
     LassoFinished(Vec<[f64; 2]>),
+    GradientFinished(GradientFill),
     PanMoved([f64; 2]),
     PickPoint(Option<[u32; 2]>),
 }
@@ -259,6 +276,7 @@ pub enum CaptureTool<'a> {
     Paint(&'a Brush),
     Rectangle,
     Lasso,
+    Gradient(Option<&'a Arc<GradientRecipe>>, bool),
     Pick,
     Pan,
 }
@@ -296,10 +314,17 @@ impl PanDrag {
         Ok(())
     }
 }
+struct GradientDrag {
+    fill: GradientFill,
+    snap: bool,
+    first: u64,
+    last: u64,
+}
 enum ActiveCapture {
     Paint(Brush),
     Rectangle(RectDrag),
     Lasso(Vec<[f64; 2]>),
+    Gradient(GradientDrag),
     Pan(PanDrag),
     Pick(Option<[u32; 2]>),
 }
@@ -340,6 +365,24 @@ impl Active {
                 }
                 return Ok(());
             }
+            ActiveCapture::Gradient(drag) => {
+                let p = self.viewport.gradient_point(&event)?;
+                drag.fill.end = if drag.snap {
+                    let [dx, dy] = std::array::from_fn(|i| p[i] - drag.fill.start[i]);
+                    let length = dx.hypot(dy);
+                    let step = std::f64::consts::FRAC_PI_4;
+                    let angle = (dy.atan2(dx) / step + 0.5).floor() * step;
+                    [
+                        drag.fill.start[0] + angle.cos() * length,
+                        drag.fill.start[1] + angle.sin() * length,
+                    ]
+                    .map(|v| v.clamp(-65536., 65536.))
+                } else {
+                    p
+                };
+                drag.last = event.seq;
+                return Ok(());
+            }
             ActiveCapture::Pan(drag) => {
                 drag.advance(&event)?;
                 return Ok(());
@@ -377,6 +420,7 @@ impl Active {
             ActiveCapture::Paint(brush) => brush,
             ActiveCapture::Rectangle(drag) => return Route::SelectionFinished(drag.selection()),
             ActiveCapture::Lasso(points) => return Route::LassoFinished(points),
+            ActiveCapture::Gradient(drag) => return Route::GradientFinished(drag.fill),
             ActiveCapture::Pan(drag) => return Route::PanMoved(drag.delta),
             ActiveCapture::Pick(point) => return Route::PickPoint(point),
         };
@@ -441,6 +485,13 @@ impl Ingress {
             active.events.first()?.seq,
             active.events.last()?.seq,
         ))
+    }
+    pub(crate) fn gradient_draft(&self) -> Option<(&GradientFill, u64, u64, u64)> {
+        let active = self.active.as_ref()?;
+        let ActiveCapture::Gradient(drag) = &active.capture else {
+            return None;
+        };
+        Some((&drag.fill, active.stroke, drag.first, drag.last))
     }
     pub(crate) fn prefix(&self) -> Option<PaintStroke> {
         self.active.as_ref().and_then(Active::prefix)
@@ -560,6 +611,20 @@ impl Ingress {
                             delta: [0.; 2],
                         }),
                         CaptureTool::Lasso => ActiveCapture::Lasso(Vec::new()),
+                        CaptureTool::Gradient(recipe, snap) => {
+                            let anchor = viewport.gradient_point(&event)?;
+                            let recipe = recipe.ok_or(IngressError::InvalidSample)?.clone();
+                            ActiveCapture::Gradient(GradientDrag {
+                                snap,
+                                fill: GradientFill {
+                                    recipe,
+                                    start: anchor,
+                                    end: anchor,
+                                },
+                                first: event.seq,
+                                last: event.seq,
+                            })
+                        }
                         CaptureTool::Rectangle => {
                             let anchor = viewport.selection_point(&event, size)?;
                             ActiveCapture::Rectangle(RectDrag {
@@ -588,6 +653,11 @@ impl Ingress {
                     return Err(IngressError::PointBudget);
                 }
                 let last = event.phase == Phase::Up;
+                if let (ActiveCapture::Gradient(drag), CaptureTool::Gradient(_, snap)) =
+                    (&mut active.capture, tool)
+                {
+                    drag.snap = snap;
+                }
                 active.push(event, size)?;
                 if last {
                     let active = self.active.take().ok_or(IngressError::UnexpectedPhase)?;

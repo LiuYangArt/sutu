@@ -156,6 +156,12 @@ impl LiveCanvas {
         self.session.set_pick_modifier(held);
         self.refresh(worker)
     }
+    pub fn gradient_tool_active(&self) -> bool {
+        self.session.gradient_tool_active()
+    }
+    pub fn set_gradient_snap(&mut self, held: bool) {
+        self.session.set_gradient_snap(held);
+    }
     pub fn set_pan_modifier(&mut self, held: bool) {
         self.session.set_pan_modifier(held);
     }

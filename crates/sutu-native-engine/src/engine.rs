@@ -434,6 +434,16 @@ impl<T: TileData> Engine<T> {
             limits: self.limits,
         })
     }
+    pub fn validate_gradient_fill(
+        &self,
+        fill: &crate::gradient::GradientFill,
+    ) -> Result<bool, EngineError> {
+        self.ensure_live()?;
+        if !self.current.target_editable() {
+            return Err(EngineError::LayerNotEditable);
+        }
+        Ok(!crate::gradient::plan_gradient(&self.current, fill, self.limits)?.is_empty())
+    }
     pub fn preview_gradient(
         &self,
         key: crate::PreviewKey,
