@@ -17,6 +17,11 @@ pub struct ResidencyStats {
     pub peak_tiles: usize,
     pub denied_allocations: usize,
     pub denied_work_plans: usize,
+    pub driver_remaining_tiles: Option<usize>,
+    pub driver_samples: usize,
+    pub driver_sample_failures: usize,
+    pub driver_denied_work_plans: usize,
+    pub driver_max_sample_us: usize,
 }
 impl ResidencyStats {
     pub fn logical_live_bytes(self) -> usize {
@@ -27,12 +32,55 @@ impl ResidencyStats {
     }
 }
 
+/// Large-profile work admission only. We count new allocations since
+/// the last sample, without crediting drops until the driver reports room.
+struct DriverAdmission {
+    serial: AtomicUsize,
+    quota: AtomicUsize,
+    samples: AtomicUsize,
+    failures: AtomicUsize,
+    denied: AtomicUsize,
+    max_sample_us: AtomicUsize,
+}
+impl DriverAdmission {
+    fn new() -> Self {
+        Self {
+            serial: AtomicUsize::new(0),
+            quota: AtomicUsize::new(0),
+            samples: AtomicUsize::new(0),
+            failures: AtomicUsize::new(0),
+            denied: AtomicUsize::new(0),
+            max_sample_us: AtomicUsize::new(0),
+        }
+    }
+    fn record_allocation(&self) {
+        let mut current = self.serial.load(Ordering::Acquire);
+        while current != usize::MAX {
+            match self.serial.compare_exchange_weak(
+                current,
+                current + 1,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => break,
+                Err(next) => current = next,
+            }
+        }
+    }
+    fn remaining(&self) -> usize {
+        self.quota
+            .load(Ordering::Acquire)
+            .saturating_sub(self.serial.load(Ordering::Acquire))
+    }
+}
+
 pub(crate) struct ResidentBudget {
     capacity: usize,
     live: AtomicUsize,
     peak: AtomicUsize,
     denied: AtomicUsize,
     denied_work: AtomicUsize,
+    driver: Option<DriverAdmission>,
 }
 impl ResidentBudget {
     pub fn new(capacity: usize) -> Option<Arc<Self>> {
@@ -43,6 +91,7 @@ impl ResidentBudget {
                 peak: AtomicUsize::new(0),
                 denied: AtomicUsize::new(0),
                 denied_work: AtomicUsize::new(0),
+                driver: (capacity > DEFAULT_RESIDENT_TILES).then(DriverAdmission::new),
             })
         })
     }
@@ -50,14 +99,50 @@ impl ResidentBudget {
         self.capacity
             .saturating_sub(self.live.load(Ordering::Acquire))
     }
+    pub(crate) fn allocation_serial(&self) -> usize {
+        self.driver
+            .as_ref()
+            .map_or(0, |d| d.serial.load(Ordering::Acquire))
+    }
+    /// Serial is captured before reading DXGI. Failed queries allow no further
+    /// planned output until a successful sample; recovery and release remain possible.
+    pub(crate) fn note_driver_sample(
+        &self,
+        serial: usize,
+        allowance: Option<usize>,
+        sample_us: usize,
+    ) {
+        if let Some(driver) = &self.driver {
+            driver.samples.fetch_add(1, Ordering::Relaxed);
+            if allowance.is_none() {
+                driver.failures.fetch_add(1, Ordering::Relaxed);
+            }
+            driver.max_sample_us.fetch_max(sample_us, Ordering::Relaxed);
+            driver.quota.store(
+                serial.saturating_add(allowance.unwrap_or(0)),
+                Ordering::Release,
+            );
+        }
+    }
     /// A candidate consumes only its output permits. Missing-tile blank
     /// scratch is transient, covered by the four protected permits.
     pub fn can_admit_work(&self, outputs: usize) -> bool {
-        if outputs == 0 || outputs.saturating_add(PROTECTED_TILES) <= self.available() {
+        if outputs == 0 {
             return true;
         }
-        self.denied_work.fetch_add(1, Ordering::Relaxed);
-        false
+        let required = outputs.saturating_add(PROTECTED_TILES);
+        if required > self.available() {
+            self.denied_work.fetch_add(1, Ordering::Relaxed);
+            return false;
+        }
+        if let Some(driver) = &self.driver {
+            if required > driver.remaining() {
+                self.denied_work.fetch_add(1, Ordering::Relaxed);
+                driver.denied.fetch_add(1, Ordering::Relaxed);
+                return false;
+            }
+        }
+        true
     }
     pub fn reserve(self: &Arc<Self>) -> Option<ResidentPermit> {
         let mut current = self.live.load(Ordering::Acquire);
@@ -73,6 +158,9 @@ impl ResidentBudget {
                 Ordering::Acquire,
             ) {
                 Ok(_) => {
+                    if let Some(driver) = &self.driver {
+                        driver.record_allocation();
+                    }
                     self.peak.fetch_max(current + 1, Ordering::AcqRel);
                     return Some(ResidentPermit(Arc::clone(self)));
                 }
@@ -88,6 +176,23 @@ impl ResidentBudget {
             peak_tiles: self.peak.load(Ordering::Acquire).max(live),
             denied_allocations: self.denied.load(Ordering::Relaxed),
             denied_work_plans: self.denied_work.load(Ordering::Relaxed),
+            driver_remaining_tiles: self.driver.as_ref().map(DriverAdmission::remaining),
+            driver_samples: self
+                .driver
+                .as_ref()
+                .map_or(0, |d| d.samples.load(Ordering::Relaxed)),
+            driver_sample_failures: self
+                .driver
+                .as_ref()
+                .map_or(0, |d| d.failures.load(Ordering::Relaxed)),
+            driver_denied_work_plans: self
+                .driver
+                .as_ref()
+                .map_or(0, |d| d.denied.load(Ordering::Relaxed)),
+            driver_max_sample_us: self
+                .driver
+                .as_ref()
+                .map_or(0, |d| d.max_sample_us.load(Ordering::Relaxed)),
         }
     }
 }
@@ -102,9 +207,42 @@ impl Drop for ResidentPermit {
 mod tests {
     use super::*;
     #[test]
+    fn pressure_never_credits_dropped_textures_until_fresh_sample() {
+        let budget = ResidentBudget::new(256).unwrap();
+        assert!(!budget.can_admit_work(1));
+        let serial = budget.allocation_serial();
+        budget.note_driver_sample(serial, Some(10), 25);
+        assert!(budget.can_admit_work(6));
+        assert!(!budget.can_admit_work(7));
+        let a = budget.reserve().unwrap();
+        let b = budget.reserve().unwrap();
+        drop(a);
+        drop(b);
+        assert_eq!(budget.available(), 256);
+        assert_eq!(budget.stats().driver_remaining_tiles, Some(8));
+        assert!(!budget.can_admit_work(5));
+        // Allocation during a sample is conservatively charged against it.
+        let serial = budget.allocation_serial();
+        drop(budget.reserve().unwrap());
+        budget.note_driver_sample(serial, Some(10), 30);
+        assert_eq!(budget.stats().driver_remaining_tiles, Some(9));
+        assert!(budget.can_admit_work(5));
+        budget.note_driver_sample(budget.allocation_serial(), None, 40);
+        assert!(!budget.can_admit_work(1));
+        // No-output operations and protected recovery/renderer scratch remain legal.
+        assert!(budget.can_admit_work(0));
+        assert!(budget.reserve().is_some());
+        assert_eq!(budget.stats().driver_sample_failures, 1);
+        budget.note_driver_sample(budget.allocation_serial(), Some(100), 30);
+        assert!(budget.can_admit_work(8));
+        assert_eq!(budget.stats().driver_max_sample_us, 40);
+    }
+    #[test]
     fn logical_bytes_are_unique_permits_not_reference_count_and_denial_is_nonmutating() {
         assert!(ResidentBudget::new(0).is_none());
         let budget = ResidentBudget::new(DEFAULT_RESIDENT_TILES).unwrap();
+        assert_eq!(budget.stats().driver_remaining_tiles, None);
+        assert_eq!(budget.stats().driver_samples, 0);
         let a = Arc::new(budget.reserve().unwrap());
         let shared = a.clone();
         assert_eq!(budget.stats().live_tiles, 1);

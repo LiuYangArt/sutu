@@ -61,7 +61,10 @@ pub fn run_gpu_residency_probe() -> Result<()> {
     let mut engine = Engine::<GpuTile>::new_with_tiles(91, size, Limits::default());
     let start_stats = worker.residency_stats();
     require(
-        start_stats.capacity_tiles == 128 && start_stats.live_tiles == 0,
+        start_stats.capacity_tiles == 128
+            && start_stats.live_tiles == 0
+            && start_stats.driver_samples == 0
+            && start_stats.driver_remaining_tiles.is_none(),
         "changed default budget",
     )?;
     let populated = start_stats.capacity_tiles - crate::residency::PROTECTED_TILES;
@@ -169,6 +172,10 @@ pub fn run_gpu_residency_probe() -> Result<()> {
     require(reopened == image, "pressure checkpoint F16 mismatch")?;
     let sqlite_ms = checkpoint_start.elapsed().as_secs_f64() * 1000.;
     let peak = worker.residency_stats();
+    require(
+        peak.driver_samples == 0 && peak.driver_denied_work_plans == 0,
+        "default worker unexpectedly sampled DXGI",
+    )?;
     println!("PASS actual 8K sparse DX12 worker: current={populated} / 1024 canvas tiles, 1 additional stroke rejected without allocation/publication, undo/redo untouched, logical live={} bytes, peak={} bytes, denied_plans={}, allocation_denials={}; explicit async F16 cold capture {raw_bytes} bytes + SQLite exact revision={}, edit_loop_ms={publish_ms:.1}, capture_ms={capture_ms:.1}, sqlite_write_and_reopen_ms={sqlite_ms:.1}", peak.logical_live_bytes(),peak.logical_peak_bytes(),peak.denied_work_plans,peak.denied_allocations,root.revision());
     drop(root);
     drop(full);

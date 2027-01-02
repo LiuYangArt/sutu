@@ -678,8 +678,16 @@ pub(super) fn run(
             if explicit_capacity {
                 drop(app);
                 let stats = gpu.residency_stats();
-                if result.is_ok() && stats.live_tiles != 0 {
-                    return Err("dense hidden app retained GPU permits after owner shutdown".into());
+                if result.is_ok()
+                    && (stats.live_tiles != 0
+                        || stats.driver_samples < 2
+                        || stats.driver_sample_failures != 0
+                        || stats.driver_denied_work_plans != 0)
+                {
+                    return Err(format!(
+                        "dense hidden app shutdown or driver monitor evidence mismatch: {stats:?}"
+                    )
+                    .into());
                 }
                 println!("Dense hidden app shutdown permits: {stats:?}");
             }

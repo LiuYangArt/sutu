@@ -69,7 +69,10 @@ fn stop(worker: &mut GpuWorker) -> Result<()> {
     worker.begin_shutdown();
     wait(|| Ok(worker.is_finished().then_some(())))?;
     require(
-        worker.residency_stats().live_tiles == 0,
+        worker.residency_stats().live_tiles == 0
+            && worker.residency_stats().driver_samples >= 2
+            && worker.residency_stats().driver_sample_failures == 0
+            && worker.residency_stats().driver_denied_work_plans == 0,
         "GPU worker retained dense permits",
     )
 }

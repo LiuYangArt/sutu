@@ -1,5 +1,5 @@
 //! Process-local memory measurement from the exact live wgpu DX12 adapter.
-//! Sampling is explicit; no per-stroke GPU/CPU query or readback.
+//! Startup/diagnostic/background sampling only; no per-stroke query or readback.
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const DRIVER_HEADROOM: u64 = 1024 * 1024 * 1024;
 
@@ -26,6 +26,13 @@ impl LocalMemoryBudget {
             reservation: info.CurrentReservation,
         })
     }
+    pub(crate) fn additional_tiles(self) -> usize {
+        let bytes = self
+            .budget
+            .saturating_sub(self.process_usage)
+            .saturating_sub(DRIVER_HEADROOM);
+        (bytes / crate::residency::RAW_TILE_BYTES as u64).min(usize::MAX as u64) as usize
+    }
     pub(crate) fn admits_capacity(self, resident_tiles: usize) -> bool {
         let Some(bytes) = (resident_tiles as u64)
             .checked_mul(crate::residency::RAW_TILE_BYTES as u64)
@@ -49,6 +56,23 @@ mod tests {
             reservation: 0,
         };
         assert!(info.admits_capacity(1152));
+        assert_eq!(info.additional_tiles(), 1152);
+        assert_eq!(
+            LocalMemoryBudget {
+                process_usage: 11,
+                ..info
+            }
+            .additional_tiles(),
+            1151
+        );
+        assert_eq!(
+            LocalMemoryBudget {
+                process_usage: u64::MAX,
+                ..info
+            }
+            .additional_tiles(),
+            0
+        );
         assert!(!LocalMemoryBudget {
             process_usage: 11,
             ..info

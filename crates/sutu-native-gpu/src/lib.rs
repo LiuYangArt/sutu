@@ -7,6 +7,8 @@ mod residency;
 #[cfg(all(windows, feature = "runtime"))]
 pub use residency::ResidencyStats;
 #[cfg(all(windows, feature = "runtime"))]
+mod budget_monitor;
+#[cfg(all(windows, feature = "runtime"))]
 mod dxgi_memory;
 #[cfg(all(windows, feature = "runtime"))]
 pub use dxgi_memory::LocalMemoryBudget;

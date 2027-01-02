@@ -124,6 +124,8 @@ pub(crate) struct PendingTile {
     submission: wgpu::SubmissionIndex,
 }
 pub(crate) struct Executor {
+    // Drop the sampler before the device and adapter.
+    _pressure_monitor: Option<crate::budget_monitor::BudgetMonitor>,
     pub(crate) device: wgpu::Device,
     pub(crate) queue: wgpu::Queue,
     pipeline: wgpu::ComputePipeline,
@@ -208,7 +210,16 @@ impl Executor {
         if let Some(error) = await_native(scope.pop()) {
             return Err(error.into());
         }
+        let pressure_monitor = if capacity > DEFAULT_RESIDENT_TILES {
+            Some(crate::budget_monitor::BudgetMonitor::start(
+                adapter,
+                residency.clone(),
+            )?)
+        } else {
+            None
+        };
         Ok(Self {
+            _pressure_monitor: pressure_monitor,
             device,
             queue,
             pipeline,
