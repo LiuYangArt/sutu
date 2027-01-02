@@ -99,10 +99,21 @@ pub(super) struct Context {
     pub(super) epoch: Cell<u64>,
     pub(super) placement: Cell<Option<CanvasPlacement>>,
     pub(super) input: Cell<bool>,
+    hardware_cursor: std::cell::RefCell<super::hardware_cursor::HardwareCursor>,
+    cursor_handle: Cell<HCURSOR>,
     stopping: Cell<bool>,
     pub(super) overflow: Arc<AtomicBool>,
 }
 impl Context {
+    pub(super) fn refresh_hardware_cursor(&self, owner: &Application) {
+        let handle = self.hardware_cursor.borrow_mut().update(
+            &owner.live.state(),
+            owner.live.geometry(),
+            owner.live.pan_modifier() || !self.input.get(),
+            self.hidden,
+        );
+        self.cursor_handle.set(handle);
+    }
     pub(super) fn set_input(&self, enabled: bool) {
         self.input.set(enabled);
         if let Some(stream) = self.wintab.get() {
@@ -197,6 +208,17 @@ unsafe extern "system" fn procedure(
     let ptr = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *const Context;
     if let Some(ctx) = unsafe { ptr.as_ref() } {
         match message {
+            WM_SETCURSOR
+                if (lparam.0 & 0xffff) == HTCLIENT as isize
+                    && !ctx.hidden
+                    && ctx.input.get()
+                    && !ctx.cursor_handle.get().is_invalid() =>
+            {
+                unsafe {
+                    SetCursor(ctx.cursor_handle.get());
+                }
+                return LRESULT(1);
+            }
             WM_POINTERDOWN | WM_POINTERUPDATE | WM_POINTERUP => {
                 if ctx.backend == NativeInputBackend::Pointer && ctx.input.get() {
                     match ctx.capture.copy_application_batch(message, wparam.0) {
@@ -533,6 +555,8 @@ pub(super) fn run(
         epoch: Cell::new(0),
         placement: Cell::new(None),
         input: Cell::new(false),
+        hardware_cursor: Default::default(),
+        cursor_handle: Cell::new(HCURSOR::default()),
         stopping: Cell::new(false),
         overflow: Arc::new(AtomicBool::new(false)),
     };

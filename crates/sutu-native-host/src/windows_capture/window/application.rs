@@ -25,6 +25,7 @@ mod legacy_import;
 mod native_capacity;
 #[cfg(feature = "gpu-psd-copy")]
 pub use launch::run_native_launch;
+mod hardware_cursor;
 mod lifetime;
 #[cfg(feature = "gpu-ora-import")]
 mod ora_import;
@@ -731,6 +732,7 @@ fn run_loop(
                         false
                     }
                 };
+                ctx.refresh_hardware_cursor(owner);
                 if close {
                     if hidden {
                         probe.verify(owner, hwnd, launch.is_some(), export.is_some())?;
@@ -774,6 +776,7 @@ fn run_loop(
                                     let _ = ShowWindow(hwnd, SW_SHOW);
                                 }
                             }
+                            ctx.refresh_hardware_cursor(&owner);
                             *app = Some(owner);
                         }
                     }
