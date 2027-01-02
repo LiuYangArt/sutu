@@ -182,7 +182,12 @@ fn maximal_gradient_and_eight_layer_rows_fit_existing_panel_frame() {
             })
             .collect(),
     );
-    state.layer_count = 8;
+    state.layer_count = 256;
+    state.layer_page_start = 248;
+    state.undo = 32;
+    state.redo = 32;
+    state.brush_size = state.max_brush_size;
+    state.eyedropper_sample_size = 101;
     assert!(state.round_brush.is_none());
     assert!(state.gradient.as_ref().unwrap().round_available);
     state.document = u64::MAX;
@@ -193,19 +198,37 @@ fn maximal_gradient_and_eight_layer_rows_fit_existing_panel_frame() {
     state.pixel_selection_revision = u64::MAX;
     state.active_layer = u64::MAX;
 
-    let mut bytes = vec![];
-    let result = sutu_native_protocol::write_frame(
-        &mut bytes,
-        &sutu_native_protocol::PanelUpdate::Reply {
+    // The new cold-selection state must not exhaust the existing 4KiB wire
+    // cap even with a maximal gradient, escaped layer names and active mask.
+    for (pending, error) in [
+        (false, None),
+        (true, None),
+        (false, Some(PanelError::RevisionConflict)),
+    ] {
+        let mut state = state.clone();
+        state.has_pixel_selection = true;
+        state.can_delete_selection = true;
+        state.selection_feather_pending = pending;
+        state.selection_feather_error = error;
+        state.drawing = pending;
+        let update = sutu_native_protocol::PanelUpdate::Reply {
             request_id: u64::MAX,
             reply: PanelReply::Rejected {
                 error: PanelError::RevisionConflict,
                 state,
             },
-        },
-    );
-    assert!(
-        result.is_ok(),
-        "maximal gradient frame did not fit: {result:?}"
-    );
+        };
+        let wire = serde_json::to_vec(&update).unwrap();
+        let len = wire.len();
+        assert_eq!(
+            serde_json::from_slice::<sutu_native_protocol::PanelUpdate>(&wire).unwrap(),
+            update
+        );
+        println!(
+            "maximal gradient+selection status: {len} bytes pending={pending} error={error:?}"
+        );
+        let mut bytes = vec![];
+        let result = sutu_native_protocol::write_frame(&mut bytes, &update);
+        assert!(result.is_ok(),"maximal gradient frame did not fit: {result:?} len={len} pending={pending} error={error:?}");
+    }
 }

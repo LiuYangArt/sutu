@@ -413,6 +413,10 @@ fn legacy_brush_limit() -> u16 {
     512
 }
 
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct HostState {
     pub panel_lease: u64,
@@ -424,7 +428,7 @@ pub struct HostState {
     pub max_brush_size: u16,
     #[serde(default = "default_pick_size")]
     pub eyedropper_sample_size: u16,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_false")]
     pub temporary_eyedropper: bool,
     #[serde(default)]
     pub tool: CanvasTool,
@@ -436,15 +440,29 @@ pub struct HostState {
     pub gradient: Option<GradientState>,
     #[serde(default)]
     pub pixel_selection_revision: u64,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_false")]
     pub has_pixel_selection: bool,
-    #[serde(default)]
+    // Optional cold-selection status uses compact wire keys so maximal
+    // gradient/layer pages still fit the original 4 KiB frame.
+    #[serde(
+        default,
+        rename = "fp",
+        alias = "feather_pending",
+        alias = "selection_feather_pending",
+        skip_serializing_if = "is_false"
+    )]
     pub selection_feather_pending: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        rename = "fe",
+        alias = "feather_error",
+        alias = "selection_feather_error",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub selection_feather_error: Option<PanelError>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_false")]
     pub can_transform: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_false")]
     pub can_delete_selection: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub round_brush: Option<RoundBrushState>,
