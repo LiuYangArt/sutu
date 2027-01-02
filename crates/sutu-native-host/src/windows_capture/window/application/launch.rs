@@ -25,7 +25,6 @@ enum Intent {
     Open,
     #[cfg(feature = "gpu-brush-assets")]
     BrushTip,
-    NewPsd,
     SaveAsPsd,
     SaveAsNative,
 }
@@ -132,13 +131,9 @@ fn choose_plan_with_legacy(
     let source = match choice {
         Choice::New(spec) => {
             spec.validate()?;
-            let Some(target) = pick(Intent::NewPsd)? else {
-                return Ok(None);
-            };
-            validate_new_psd(&target)?;
             return Ok(Some(Plan {
                 source: Some(StartupSource::NewPsd(spec)),
-                target: Some(target),
+                target: None,
             }));
         }
         Choice::NewNative(spec) => {
@@ -217,7 +212,6 @@ fn file_filter(intent: Intent) -> Vec<u16> {
     let entries = match intent {
         #[cfg(feature = "gpu-brush-assets")]
         Intent::BrushTip => "Adobe Photoshop brush sampled tip (*.abr)\0*.abr\0".to_owned(),
-        Intent::NewPsd => PSD_FILTER.to_owned(),
         Intent::SaveAsPsd => format!("{PSD_FILTER}{NATIVE_CANVAS_FILTER}"),
         Intent::SaveAsNative => NATIVE_CANVAS_FILTER.to_owned(),
         Intent::Open => unreachable!(),
@@ -286,7 +280,6 @@ fn pick_with_owner(intent: Intent, owner: HWND) -> Result<Option<PathBuf>> {
         Intent::Open => w!("Open a supported document (source retained)"),
         #[cfg(feature = "gpu-brush-assets")]
         Intent::BrushTip => w!("Choose an ABR static brush tip (source retained)"),
-        Intent::NewPsd => w!("Choose a new PSD target; no file is saved yet"),
         Intent::SaveAsPsd => w!("Save to a NEW PSD or Sutu native canvas (.sutr); no overwrite"),
         Intent::SaveAsNative => {
             w!("Save to a NEW Sutu native canvas (.sutr); no overwrite")
@@ -304,7 +297,6 @@ fn pick_with_owner(intent: Intent, owner: HWND) -> Result<Option<PathBuf>> {
             Intent::Open | Intent::SaveAsPsd => PCWSTR::null(),
             #[cfg(feature = "gpu-brush-assets")]
             Intent::BrushTip => w!("abr"),
-            Intent::NewPsd => w!("psd"),
             Intent::SaveAsNative => w!("sutr"),
         },
         Flags: OFN_EXPLORER

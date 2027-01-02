@@ -23,6 +23,38 @@ pub unsafe fn run_hidden_surface_probe(
     let budget = crate::residency::ResidentBudget::new(crate::residency::DEFAULT_RESIDENT_TILES)
         .ok_or("invalid GPU budget")?;
     let (gpu, mut output) = unsafe { SurfaceOutput::connect(hwnd, [520, 260], budget)? };
+    let workspace_root =
+        Engine::<GpuTile>::new_with_tiles(9, CanvasSize::new(64, 64)?, Limits::default())
+            .snapshot();
+    let mut renderer = crate::display::DisplayRenderer::new(&gpu, wgpu::TextureFormat::Rgba8Unorm)?;
+    let workspace = crate::RenderView {
+        geometry_revision: 1,
+        extent: [128, 128],
+        document_origin: [-32., -32.],
+        zoom: 1.,
+    };
+    renderer.expect(crate::display::FrameIdentity::new(
+        &workspace_root,
+        workspace.geometry_revision,
+    ));
+    let (pixels, _) =
+        renderer.capture_workspace_for_validation(&gpu, &workspace_root, workspace)?;
+    for y in 0..128usize {
+        for x in 0..128usize {
+            let pixel = &pixels[(y * 128 + x) * 4..][..4];
+            let expected = if (32..96).contains(&x) && (32..96).contains(&y) {
+                [255, 255, 255, 255]
+            } else {
+                [48, 48, 48, 255]
+            };
+            if pixel != expected {
+                return Err(
+                    format!("Visible document boundary mismatch ({x},{y}): {pixel:?}").into(),
+                );
+            }
+        }
+    }
+    println!("PASS 128x128 GPU display workspace: exact 64x64 white document and gray exterior, no document mutation");
     let mut engine = Engine::<GpuTile>::new_with_tiles(1, size, Limits::default());
     let empty = engine.snapshot();
     engine.submit(

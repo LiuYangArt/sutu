@@ -34,6 +34,7 @@ pub(crate) struct SurfaceOutput<'w> {
     surface: wgpu::Surface<'w>,
     config: wgpu::SurfaceConfiguration,
     renderer: DisplayRenderer,
+    exterior: crate::canvas_exterior::CanvasExterior,
     cursor_cache: Option<CursorCache>,
     cursor_blocked: Option<[u32; 2]>,
     suspended: bool,
@@ -115,10 +116,12 @@ impl<'w> SurfaceOutput<'w> {
         config.present_mode = wgpu::PresentMode::Fifo;
         config.alpha_mode = wgpu::CompositeAlphaMode::Opaque;
         let renderer = DisplayRenderer::new(&gpu, config.format)?;
+        let exterior = crate::canvas_exterior::CanvasExterior::new(&gpu, config.format)?;
         let mut output = Self {
             surface,
             config,
             renderer,
+            exterior,
             cursor_cache: None,
             cursor_blocked: None,
             suspended: false,
@@ -254,12 +257,18 @@ impl<'w> SurfaceOutput<'w> {
                         )
                 })();
                 match encoded {
-                    Ok(cached) => {
+                    Ok(mut cached) => {
                         if !is_current() {
                             return Ok(FrameOutcome::Stale);
                         }
                         let (draws, cursor_drawn, cursor_cache_hit) =
                             (cached.draws, cached.ring_drawn, cached.hit);
+                        cached.commands.extend(self.exterior.encode(
+                            gpu,
+                            &target,
+                            view,
+                            root.size(),
+                        ));
                         self.cursor_cache
                             .as_mut()
                             .expect("cache initialized")
@@ -306,7 +315,11 @@ impl<'w> SurfaceOutput<'w> {
         if !is_current() {
             return Ok(FrameOutcome::Stale);
         }
-        gpu.queue.submit(std::iter::once(commands).chain(outline));
+        gpu.queue.submit(
+            std::iter::once(commands)
+                .chain(outline)
+                .chain(self.exterior.encode(gpu, &target, view, root.size())),
+        );
         crate::runtime_timing::timed("surface present", || gpu.queue.present(frame));
         self.reconfigure = suboptimal;
         Ok(FrameOutcome::Submitted {

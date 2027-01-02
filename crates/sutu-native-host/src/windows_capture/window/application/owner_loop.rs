@@ -101,6 +101,7 @@ pub(super) fn run_loop(
                                 launch.clone(),
                                 (export.clone(), save_as_target.clone()),
                                 StartupRoot {
+                                    hidden,
                                     root,
                                     mode: NativePaintMode {
                                         input: ctx.backend,

@@ -29,24 +29,13 @@ fn new_open_cancel_invalid_and_protected_target() {
     let source = scratch.0.join("原稿.PSD");
     let target = scratch.0.join("副本.psd");
     std::fs::write(&source, b"original").unwrap();
-    assert!(
-        choose_plan(Choice::New(NewPsdSpec::default()), |_| Ok(None))
-            .unwrap()
-            .is_none()
-    );
+    let untitled = choose_plan(Choice::New(NewPsdSpec::default()), |_| {
+        panic!("New must not open a file chooser")
+    })
+    .unwrap()
+    .unwrap();
+    assert!(untitled.target.is_none());
     assert!(choose_plan(Choice::Open, |_| Ok(None)).unwrap().is_none());
-    assert!(choose_plan(Choice::New(NewPsdSpec::default()), |_| Ok(Some(
-        source.clone()
-    )))
-    .is_err());
-    assert!(choose_plan(Choice::New(NewPsdSpec::default()), |_| Ok(Some(
-        PathBuf::from("relative.psd")
-    )))
-    .is_err());
-    assert!(choose_plan(Choice::New(NewPsdSpec::default()), |_| Ok(Some(
-        scratch.0.join("wrong.png")
-    )))
-    .is_err());
     assert!(choice_from_decision(StartupDecision::Cancel {})
         .unwrap()
         .is_none());
@@ -64,16 +53,13 @@ fn new_open_cancel_invalid_and_protected_target() {
         "invalid spec opened file chooser"
     ))
     .is_err());
-    let new = choose_plan(Choice::New(NewPsdSpec::default()), |intent| {
-        assert_eq!(intent, Intent::NewPsd);
-        Ok(Some(target.clone()))
+    let new = choose_plan(Choice::New(NewPsdSpec::default()), |_| {
+        panic!("New must not choose a file")
     })
     .unwrap()
     .unwrap();
-    assert!(
-        matches!(new.source, Some(StartupSource::NewPsd(spec)) if spec == NewPsdSpec::default())
-    );
-    assert_eq!(new.target.as_ref(), Some(&target));
+    assert!(matches!(new.source,Some(StartupSource::NewPsd(spec)) if spec==NewPsdSpec::default()));
+    assert!(new.target.is_none());
     let open = choose_plan(Choice::Open, |intent| {
         assert_eq!(intent, Intent::Open);
         Ok(Some(source.clone()))
@@ -130,6 +116,44 @@ fn ora_is_an_unsaved_independent_source_without_a_psd_target() {
     assert_eq!(std::fs::read(source).unwrap(), b"fixture");
 }
 
+// Actual Slint startup decision and native hidden owner, without a user file target.
+#[test]
+#[ignore = "requires native GPU and hidden HWND; synthetic fresh document only"]
+fn gpu_new_untitled_without_user_file() {
+    let scratch = Scratch::new();
+    let choice = if let Some(panel) = std::env::var_os("SUTU_NATIVE_STARTUP_PROBE_PANEL") {
+        startup_choice(&PathBuf::from(panel), &["--startup-dialog-probe", "new"])
+            .unwrap()
+            .unwrap()
+    } else {
+        Choice::New(NewPsdSpec::default())
+    };
+    let plan = choose_plan(choice, |_| {
+        panic!("Untitled startup must not choose a path")
+    })
+    .unwrap()
+    .unwrap();
+    assert!(plan.target.is_none());
+    let recovery = recovery_path(&scratch.0, 43, 23).unwrap();
+    run(
+        recovery.clone(),
+        true,
+        None,
+        None,
+        plan.source,
+        plan.target,
+        NativePaintMode {
+            input: NativeInputBackend::Pointer,
+            brush: NativeBrushMode::Round,
+        },
+    )
+    .unwrap();
+    assert!(recovery.is_file());
+    assert!(!scratch.0.join("new.psd").exists());
+    assert!(!scratch.0.join("new.sutr").exists());
+    println!("PASS actual untitled hidden startup/painting/exit without user file target");
+}
+
 // Explicit real GPU diagnostic, with the startup plan and hidden HWND.
 #[test]
 #[ignore = "requires a native GPU and hidden HWND"]
@@ -160,12 +184,12 @@ fn gpu_new_psd_from_picker_plan() {
     } else {
         Choice::New(spec)
     };
-    let plan = choose_plan(choice, |intent| {
-        assert_eq!(intent, Intent::NewPsd);
-        Ok(Some(target.clone()))
-    })
-    .unwrap()
-    .unwrap();
+    let mut plan = choose_plan(choice, |_| panic!("New must be untitled"))
+        .unwrap()
+        .unwrap();
+    assert!(plan.target.is_none());
+    // The hidden diagnostic explicitly injects a future fresh Save As target.
+    plan.target = Some(target.clone());
     assert!(!target.exists());
     let recovery = recovery_path(&scratch.0, 42, 23).unwrap();
     let panel = std::env::var_os("SUTU_NATIVE_PICKER_PANEL").map(|path| PanelLaunch {
@@ -534,7 +558,4 @@ fn native_canvas_filter_matches_open_and_save_and_separates_recovery() {
     assert!(open
         .iter()
         .all(|(label, pattern)| pattern != "*.sutu" || label.contains("canvas copy")));
-    assert!(pairs(Intent::NewPsd)
-        .iter()
-        .all(|(_, pattern)| pattern == "*.psd"));
 }

@@ -77,6 +77,8 @@ enum CaptureOverlay {
     None,
     Rect(PixelRect),
     Mask,
+    #[cfg(windows)]
+    Workspace,
 }
 pub(crate) struct DisplayRenderer {
     pipeline: wgpu::RenderPipeline,
@@ -510,6 +512,22 @@ impl DisplayRenderer {
         self.capture(gpu, snapshot, None, view, clear, CaptureOverlay::Mask)
     }
 
+    #[cfg(windows)]
+    pub(crate) fn capture_workspace_for_validation(
+        &self,
+        gpu: &Executor,
+        snapshot: &Snapshot<GpuTile>,
+        view: RenderView,
+    ) -> Result<(Vec<u8>, usize)> {
+        self.capture(
+            gpu,
+            snapshot,
+            None,
+            view,
+            wgpu::Color::WHITE,
+            CaptureOverlay::Workspace,
+        )
+    }
     fn capture(
         &self,
         gpu: &Executor,
@@ -584,6 +602,12 @@ impl DisplayRenderer {
         );
         let outline = match overlay {
             CaptureOverlay::None => None,
+            #[cfg(windows)]
+            CaptureOverlay::Workspace => crate::canvas_exterior::CanvasExterior::new(
+                gpu,
+                self.format,
+            )?
+            .encode(gpu, &target_view, view, snapshot.size()),
             CaptureOverlay::Rect(rect) => Some(self.encode_outline(gpu, &target_view, view, rect)),
             CaptureOverlay::Mask => {
                 self.encode_selection(gpu, &target_view, view, snapshot, None, None)?

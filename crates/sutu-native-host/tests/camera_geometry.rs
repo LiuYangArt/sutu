@@ -246,3 +246,22 @@ mod capture {
         assert_eq!(g, moved);
     }
 }
+
+#[test]
+fn untitled_initial_view_shows_all_document_edges_and_round_trips_coordinates() {
+    let size = sutu_native_engine::CanvasSize::new(1024, 768).unwrap();
+    let g = fixture().fit_document(size).unwrap();
+    let (extent, origin, scale) = g.render_parameters();
+    let dims = [1024., 768.];
+    for i in 0..2 {
+        let start = -origin[i] * scale;
+        let end = (dims[i] - origin[i]) * scale;
+        assert!(start >= 35.9 && end <= extent[i] as f32 - 35.9);
+        assert!((start - (extent[i] as f32 - end)).abs() < 0.001);
+    }
+    let screen = std::array::from_fn(|i| {
+        g.placement().screen_origin[i] + (dims[i] * 0.5 - origin[i]) * scale
+    });
+    let mapped = anchor_doc(g, screen);
+    assert!((mapped[0] - 512.).abs() < 0.001 && (mapped[1] - 384.).abs() < 0.001);
+}

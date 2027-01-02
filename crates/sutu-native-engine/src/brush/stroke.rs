@@ -39,8 +39,15 @@ impl RoundStroke {
             if sample.phase != expected {
                 return Err(EngineError::InvalidStroke);
             }
-            if sample.position[0] >= f64::from(size.width())
-                || sample.position[1] >= f64::from(size.height())
+            // Only the fresh Down must be inside. Held Move/Up preserve
+            // signed document coordinates so the already bounded bin planner
+            // clips the footprint instead of canceling or painting a clamped
+            // path along the canvas edge.
+            if i == 0
+                && (sample.position[0] < 0.
+                    || sample.position[1] < 0.
+                    || sample.position[0] >= f64::from(size.width())
+                    || sample.position[1] >= f64::from(size.height()))
             {
                 return Err(EngineError::OutOfBounds);
             }

@@ -527,6 +527,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return sutu_native_gpu::run_gpu_clear_rect_probe();
     }
     #[cfg(all(windows, feature = "gpu-runtime"))]
+    if std::env::args().nth(1).as_deref() == Some("--gpu-round-edge-probe") {
+        return sutu_native_gpu::run_gpu_round_edge_probe();
+    }
+    #[cfg(all(windows, feature = "gpu-runtime"))]
     if std::env::args().nth(1).as_deref() == Some("--gpu-round-probe") {
         return sutu_native_gpu::run_gpu_round_probe();
     }

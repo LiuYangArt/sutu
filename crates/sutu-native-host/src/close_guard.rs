@@ -28,6 +28,9 @@ impl CloseGuard {
             state: CloseState::Open,
         }
     }
+    pub fn is_dirty(&self, status: DurabilityStatus) -> bool {
+        status.committed != self.clean_revision && status.saved != Some(status.committed)
+    }
     pub fn state(&self) -> CloseState {
         self.state
     }
@@ -105,6 +108,17 @@ impl CloseGuard {
             return false;
         };
         self.state = CloseState::Recovering { revision };
+        true
+    }
+    /// Explicitly close without saving to a user file, after admitted edits settle.
+    pub fn discard(&mut self) -> bool {
+        let (CloseState::Choose { revision }
+        | CloseState::RecoveryFailed { revision }
+        | CloseState::EditFailed { revision }) = self.state
+        else {
+            return false;
+        };
+        self.state = CloseState::Ready { revision };
         true
     }
     /// No teardown at this point: the same document and history remain live.

@@ -14,11 +14,9 @@ pub(in crate::windows_capture::window::application) fn run(
     let new_spec = match &source {
         Some(StartupSource::NewPsd(spec)) => {
             spec.validate()?;
-            super::super::launch::validate_new_psd(
-                save_as_target
-                    .as_ref()
-                    .ok_or("new PSD requires an explicit new target")?,
-            )?;
+            if let Some(target) = save_as_target.as_ref() {
+                super::super::launch::validate_new_psd(target)?;
+            }
             Some(*spec)
         }
         _ => None,

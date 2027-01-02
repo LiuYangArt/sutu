@@ -36,7 +36,7 @@ impl BrushSample {
         if self
             .position
             .into_iter()
-            .any(|v| !v.is_finite() || !(0. ..=15_000.).contains(&v))
+            .any(|v| !v.is_finite() || !(-15_000. ..=30_000.).contains(&v))
             || !self.pressure.is_finite()
             || !(0. ..=1.).contains(&self.pressure)
             || self

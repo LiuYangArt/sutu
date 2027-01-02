@@ -46,6 +46,22 @@ impl CanvasGeometry {
             placement,
         })
     }
+    /// Start with the whole document centered in a visible workspace margin.
+    pub fn fit_document(self, size: sutu_native_engine::CanvasSize) -> Result<Self, GeometryError> {
+        let mut p = self.placement;
+        let extent = p.physical_extent.map(|v| v as f32);
+        if extent.contains(&0.) {
+            return Ok(self);
+        }
+        let canvas = [size.width() as f32, size.height() as f32];
+        let margin = (24. * p.dpi_scale).min(extent[0].min(extent[1]) * 0.15);
+        let scale = ((extent[0] - 2. * margin) / canvas[0])
+            .min((extent[1] - 2. * margin) / canvas[1])
+            .clamp(0.01, 128.);
+        p.logical_zoom = scale / p.dpi_scale;
+        p.document_origin = std::array::from_fn(|i| (canvas[i] - extent[i] / scale) * 0.5);
+        self.update(p)
+    }
     pub fn revision(self) -> u64 {
         self.revision
     }

@@ -364,7 +364,10 @@ impl<T: TileData> HostSession<T> {
         } else {
             self.layer_editable && !self.engine.has_pending_discrete()
         };
-        let editable = self.curves.is_none() && editable && allow_new_contact;
+        let inside_round_down = !down
+            || !matches!(tool, CaptureTool::Paint(Brush::Round(_)))
+            || viewport.contains_document(&event, snap.size());
+        let editable = self.curves.is_none() && editable && allow_new_contact && inside_round_down;
         let trace =
             crate::input_diagnostics::Edge::begin(&event, self.engine.queue_len(), editable);
         let routed = self

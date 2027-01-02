@@ -233,3 +233,79 @@ fn prove_long_round(
     println!("PASS actual long round stroke dabs={} tiles={} binned_work={} old_minimum_tile_work={} sampled_channels={} submit_and_wait_ms={cpu_submit_and_wait_ms:.2} physical_pen=false present=false",dabs.len(),plan.tiles.len(),plan.work,old_naive,channels);
     Ok(())
 }
+
+/// Real GPU proof for a held Round stroke that leaves, re-enters and releases
+/// outside the document. The exterior path must not clamp into a false stripe.
+pub fn run_gpu_round_edge_probe() -> Result<(), Box<dyn std::error::Error>> {
+    use crate::document::{cold_layer_rgba8, execute, GpuTile};
+    use sutu_native_engine::{
+        brush::{BrushPhase, BrushSample, RoundStroke},
+        rasterize_cpu, Complete, Engine, Source,
+    };
+    let gpu = Executor::new()?;
+    let size = CanvasSize::new(128, 128)?;
+    let recipe = BrushRecipe::round_v1(
+        RoundBrushSettings {
+            size_px: 10.,
+            ..Default::default()
+        },
+        PressureLut::linear(),
+    )?;
+    let path = [
+        [20., 18.],
+        [-30., 18.],
+        [-30., 100.],
+        [18., 100.],
+        [-20., 100.],
+    ];
+    let samples = path
+        .into_iter()
+        .enumerate()
+        .map(|(i, position)| BrushSample {
+            position,
+            pressure: if i == 4 { 0. } else { 1. },
+            tilt_deg: [0.; 2],
+            rotation_deg: 0.,
+            time_us: (i as u64 + 1) * 1000,
+            phase: if i == 0 {
+                BrushPhase::Down
+            } else if i == 4 {
+                BrushPhase::Up
+            } else {
+                BrushPhase::Move
+            },
+        })
+        .collect();
+    let stroke = RoundStroke::new(recipe, samples);
+    let mut a = Engine::<GpuTile>::new_with_tiles(1, size, Limits::default());
+    let mut b = Engine::new(2, size, Limits::default());
+    a.submit(1, 0, Source::Human, stroke.clone())?;
+    b.submit(1, 0, Source::Human, stroke)?;
+    let ga = a.next_job()?.ok_or("GPU edge job")?;
+    let gb = b.next_job()?.ok_or("CPU edge job")?;
+    assert_eq!(
+        a.complete(ga.ticket(), execute(&gpu, &ga)),
+        Complete::Published(1)
+    );
+    assert_eq!(
+        b.complete(gb.ticket(), rasterize_cpu(&gb)),
+        Complete::Published(1)
+    );
+    let actual = cold_layer_rgba8(&gpu, &a.snapshot())?;
+    let expected = b.snapshot().rgba8(128 * 128 * 4)?;
+    let delta = actual
+        .iter()
+        .zip(&expected)
+        .map(|(a, b)| a.abs_diff(*b))
+        .max()
+        .unwrap_or(0);
+    if delta > 2
+        || actual[(58 * 128) * 4 + 3] != 0
+        || actual[(18 * 128) * 4 + 3] == 0
+        || actual[(100 * 128) * 4 + 3] == 0
+    {
+        return Err(format!("edge clip mismatch delta={delta}").into());
+    }
+    println!("PASS GPU round exterior path, {}, max channel delta {delta}, no clamped edge stripe, one commit",actual.len());
+    Ok(())
+}

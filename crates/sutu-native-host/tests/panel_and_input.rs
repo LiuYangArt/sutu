@@ -1590,3 +1590,22 @@ fn layer_blend_panel_command_is_versioned_undoable_and_never_retargets() {
     ));
     assert_eq!(h.state().layer_rows[0].blend, PanelBlendMode::Multiply);
 }
+
+#[test]
+fn explicit_dont_save_waits_for_admitted_edit_but_does_not_require_file_or_recovery() {
+    let mut d = Durability::new(7, 0);
+    let mut guard = CloseGuard::new(7, 0);
+    assert!(guard.request());
+    assert!(!guard.discard());
+    d.committed(1).unwrap();
+    guard.observe(d.status(), false, false).unwrap();
+    assert_eq!(guard.state(), CloseState::Choose { revision: 1 });
+    assert!(guard.cancel());
+    assert!(guard.admits_input());
+    assert!(guard.request());
+    guard.observe(d.status(), false, false).unwrap();
+    assert!(guard.discard());
+    assert_eq!(guard.state(), CloseState::Ready { revision: 1 });
+    assert_eq!(d.status().saved, None);
+    assert_eq!(d.status().recoverable, None);
+}

@@ -22,6 +22,7 @@ mod legacy_import;
 mod native_capacity;
 #[cfg(feature = "gpu-psd-copy")]
 pub use launch::run_native_launch;
+mod close_prompt;
 mod hardware_cursor;
 mod lifetime;
 #[cfg(feature = "gpu-ora-import")]
@@ -59,6 +60,9 @@ struct Application {
     restored: Option<RecoveryOrigin>,
     frozen: Option<String>,
     frozen_close: bool,
+    close_prompt: Option<close_prompt::ClosePrompt>,
+    #[cfg(feature = "gpu-psd-copy")]
+    close_after_save: Option<u64>,
     panel: Option<PanelBridge>,
     #[cfg(all(feature = "gpu-psd-copy", feature = "gpu-brush-assets"))]
     brush_picker: Option<brush_picker::BrushPicker>,
@@ -80,6 +84,7 @@ struct Application {
     save_picker: Option<save_picker::SavePicker>,
 }
 struct StartupRoot {
+    hidden: bool,
     root: Option<sutu_native_engine::Snapshot<GpuTile>>,
     mode: NativePaintMode,
     restored: Option<RecoveryOrigin>,
@@ -100,6 +105,7 @@ impl Application {
     ) -> Result<Self> {
         let (export, save_target) = targets;
         let StartupRoot {
+            hidden,
             root,
             mode,
             restored,
@@ -114,13 +120,10 @@ impl Application {
         if new_native.is_some() && (root.is_some() || new_spec.is_some()) {
             return Err("new native specification conflicts with another startup root".into());
         }
-        if new_spec.is_some() && (root.is_some() || save_target.is_none()) {
-            return Err(
-                "new PSD metadata is incompatible with restored/imported root or missing target"
-                    .into(),
-            );
+        if new_spec.is_some() && root.is_some() {
+            return Err("new PSD metadata is incompatible with restored/imported root".into());
         }
-        let geom = CanvasGeometry::new(1, placement(hwnd)?).map_err(|e| format!("{e:?}"))?;
+        let mut geom = CanvasGeometry::new(1, placement(hwnd)?).map_err(|e| format!("{e:?}"))?;
         #[cfg(feature = "gpu-psd-copy")]
         let has_source = opened.is_some();
         #[cfg(not(feature = "gpu-psd-copy"))]
@@ -154,6 +157,11 @@ impl Application {
             startup::blank_engine(new_spec, new_native, save_target.is_some(), limits)?
         };
         let initial = engine.snapshot();
+        if !hidden {
+            geom = geom
+                .fit_document(initial.size())
+                .map_err(|e| format!("{e:?}"))?;
+        }
         let live = LiveCanvas::with_mode(engine, geom, has_source, mode.clone());
         let hwnd_value = hwnd.0;
         let mut recovery = LiveRecovery::create(path, recovery_budget, move || {
@@ -175,6 +183,9 @@ impl Application {
             restored,
             frozen: None,
             frozen_close: false,
+            close_prompt: None,
+            #[cfg(feature = "gpu-psd-copy")]
+            close_after_save: None,
             panel: None,
             #[cfg(all(feature = "gpu-psd-copy", feature = "gpu-brush-assets"))]
             brush_picker: None,
@@ -223,7 +234,7 @@ impl Application {
         let d = self.live.durability();
         if let Some(error) = &self.frozen {
             let action = if self.frozen_close {
-                "Enter: close without further recovery; a pending copy may fail; existing checkpoint retained | Esc: cancel"
+                "Confirm close"
             } else {
                 "Input frozen; close to review exit"
             };
@@ -244,9 +255,7 @@ impl Application {
                 "Finishing accepted Save As before exit".into()
             }
             CloseState::Settling => "Finishing accepted stroke before exit".into(),
-            CloseState::Choose { .. } => {
-                "Enter: keep internal recovery and exit | Esc: cancel exit (not Save)".into()
-            }
+            CloseState::Choose { .. } => "Close confirmation".into(),
             CloseState::Recovering { .. } => "Waiting for exact recovery | Esc: cancel exit".into(),
             CloseState::RecoveryFailed { .. } if !self.recovery.can_retry() => {
                 "Recovery store unavailable | Esc: cancel exit; restart path not implemented".into()
@@ -374,7 +383,39 @@ impl Application {
             next.push_str(" | File or brush chooser (input paused)");
         }
         if self.last_title != next {
-            title(hwnd, &next)?;
+            let mut document_name = String::from("Untitled");
+            #[cfg(feature = "gpu-psd-copy")]
+            if let Some(name) = self
+                .native_saved_target
+                .as_deref()
+                .or_else(|| self.opened.as_ref().map(|v| v.source.path()))
+                .and_then(|p| p.file_name())
+            {
+                document_name = name.to_string_lossy().into_owned();
+            }
+            if let Some(origin) = &self.restored {
+                if let Some(name) = origin.path.file_name() {
+                    document_name = name.to_string_lossy().into_owned();
+                }
+            }
+            let dirty = if self.close.is_dirty(d) { " *" } else { "" };
+            // Keep actionable save/failure status visible; normal painting uses a document title.
+            let plain = format!("Sutu · {document_name}{dirty}");
+            let status_needs_attention = !self.started
+                || !self.close.admits_input()
+                || !warning.is_empty()
+                || self.file_picker_pending()
+                || self.copy_pending();
+            #[cfg(feature = "gpu-psd-copy")]
+            let status_needs_attention = status_needs_attention || self.copy_status.is_some();
+            title(
+                hwnd,
+                if status_needs_attention {
+                    &next
+                } else {
+                    &plain
+                },
+            )?;
             self.last_title = next;
         }
         Ok(())
@@ -432,6 +473,8 @@ impl Application {
             copy.refresh(gpu)?;
         }
         self.recovery.refresh(&mut self.live, gpu)?;
+        #[cfg(feature = "gpu-psd-copy")]
+        self.advance_close_save();
         if self.live.edit_failure().is_some() {
             self.close
                 .fail_edit(self.live.durability(), self.live.state().drawing);
@@ -453,14 +496,29 @@ impl Application {
         if self.frozen.is_some() {
             match event {
                 Event::PanelWake => self.panel_wake(hwnd, ctx, gpu)?,
-                Event::Close => self.frozen_close = true,
+                Event::Close => {
+                    self.frozen_close = true;
+                    if !ctx.hidden && self.close_prompt.is_none() && !self.file_picker_pending() {
+                        self.close_prompt = Some(close_prompt::ClosePrompt::start(hwnd, true)?);
+                    }
+                }
+                Event::Wake if self.close_prompt.is_some() => {
+                    if let Some(choice) = self.poll_close_prompt() {
+                        if choice == close_prompt::Choice::Discard {
+                            return Ok(true);
+                        }
+                        self.frozen_close = false;
+                    }
+                }
                 #[cfg(feature = "gpu-psd-copy")]
                 Event::Wake if self.file_picker_pending() => {
                     self.finish_runtime_picker(hwnd, ctx, gpu)?;
                     #[cfg(feature = "gpu-brush-assets")]
                     self.finish_brush_picker(hwnd, ctx, gpu)?;
                 }
-                Event::Confirm if self.frozen_close && !self.file_picker_pending() => {
+                Event::Confirm
+                    if ctx.hidden && self.frozen_close && !self.file_picker_pending() =>
+                {
                     return Ok(true)
                 }
                 Event::Cancel => self.frozen_close = false,
@@ -514,6 +572,9 @@ impl Application {
                 #[cfg(all(feature = "gpu-psd-copy", feature = "gpu-brush-assets"))]
                 self.finish_brush_picker(hwnd, ctx, gpu)?;
                 self.recovery.poll(&mut self.live, gpu)?;
+                if let Some(choice) = self.poll_close_prompt() {
+                    self.apply_close_choice(choice, hwnd, ctx, gpu)?;
+                }
                 if !self.started && self.restored.is_some() && self.recovery.warning().is_some() {
                     return Err(format!(
                         "Could not establish restored recovery baseline: {}",
@@ -624,12 +685,16 @@ impl Application {
                 self.capture_warning = Some(error);
             }
             Event::Close => {
+                if self.file_picker_pending() {
+                    return Ok(false);
+                }
                 if self.close.request() {
+                    ctx.set_input(false);
                     self.live.cancel_curves(gpu)?;
                     self.live.fence(gpu, ctx.bump())?;
                 }
             }
-            Event::Confirm => {
+            Event::Confirm if ctx.hidden => {
                 if !(matches!(self.close.state(), CloseState::RecoveryFailed { .. })
                     && !self.recovery.can_retry())
                     && self.close.keep_recovery()
@@ -637,6 +702,8 @@ impl Application {
                     self.recovery.retry();
                 }
             }
+            Event::Confirm => {}
+            Event::Cancel if self.close_prompt.is_some() => {}
             Event::Cancel => {
                 let failed = matches!(self.close.state(), CloseState::EditFailed { .. });
                 if self.close.cancel() {
@@ -654,7 +721,24 @@ impl Application {
             }
             Event::Timeout => return Err("native application hidden probe watchdog".into()),
         }
-        self.advance(hwnd, gpu)
+        let ready = self.advance(hwnd, gpu)?;
+        if !ready
+            && !ctx.hidden
+            && self.close_prompt.is_none()
+            && !self.file_picker_pending()
+            && matches!(
+                self.close.state(),
+                CloseState::Choose { .. }
+                    | CloseState::RecoveryFailed { .. }
+                    | CloseState::EditFailed { .. }
+            )
+        {
+            self.close_prompt = Some(close_prompt::ClosePrompt::start(
+                hwnd,
+                matches!(self.close.state(), CloseState::EditFailed { .. }),
+            )?);
+        }
+        Ok(ready)
     }
 }
 struct RunOptions {

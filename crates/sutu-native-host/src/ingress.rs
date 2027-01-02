@@ -202,11 +202,16 @@ impl Viewport {
         }
         Ok(p.map(|v| v.clamp(-65536., 65536.)))
     }
-    fn brush_sample(
-        self,
-        event: &NativeTabletEventV3,
-        size: CanvasSize,
-    ) -> Result<BrushSample, IngressError> {
+    pub(crate) fn contains_document(self, event: &NativeTabletEventV3, size: CanvasSize) -> bool {
+        let scale = f64::from(self.physical_per_document_pixel);
+        if !scale.is_finite() || scale <= 0. {
+            return false;
+        }
+        let x = (f64::from(event.x_px) - f64::from(self.physical_origin_x)) / scale;
+        let y = (f64::from(event.y_px) - f64::from(self.physical_origin_y)) / scale;
+        (0. ..f64::from(size.width())).contains(&x) && (0. ..f64::from(size.height())).contains(&y)
+    }
+    fn brush_sample(self, event: &NativeTabletEventV3) -> Result<BrushSample, IngressError> {
         if !self.physical_per_document_pixel.is_finite() || self.physical_per_document_pixel <= 0. {
             return Err(IngressError::InvalidSample);
         }
@@ -214,13 +219,6 @@ impl Viewport {
             / f64::from(self.physical_per_document_pixel);
         let y = (f64::from(event.y_px) - f64::from(self.physical_origin_y))
             / f64::from(self.physical_per_document_pixel);
-        if !x.is_finite()
-            || !y.is_finite()
-            || !(0. ..f64::from(size.width())).contains(&x)
-            || !(0. ..f64::from(size.height())).contains(&y)
-        {
-            return Err(IngressError::OutsideReferenceCanvas);
-        }
         let phase = match event.phase {
             Phase::Down => BrushPhase::Down,
             Phase::Move => BrushPhase::Move,
@@ -348,9 +346,9 @@ impl Active {
             ActiveCapture::Paint(Brush::Reference { .. }) => {
                 self.points.push(self.viewport.point(&event, size)?)
             }
-            ActiveCapture::Paint(Brush::Round(_)) => self
-                .round_samples
-                .push(self.viewport.brush_sample(&event, size)?),
+            ActiveCapture::Paint(Brush::Round(_)) => {
+                self.round_samples.push(self.viewport.brush_sample(&event)?)
+            }
             ActiveCapture::Rectangle(drag) => {
                 drag.current = self.viewport.selection_point(&event, size)?;
                 return Ok(());

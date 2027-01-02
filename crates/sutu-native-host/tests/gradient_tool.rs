@@ -61,12 +61,14 @@ fn gradient_gesture_frozen_preview_single_commit_and_cancel() {
         Backend::WinTab,
     );
     let lease = select(&mut h);
-    let mut s = GradientSettings::default();
-    s.colors = [
-        GradientColorStop(0, 5000, GradientSource::Fixed, [220, 20, 10]),
-        GradientColorStop(10000, 5000, GradientSource::Fixed, [10, 20, 200]),
-    ]
-    .into();
+    let mut s = GradientSettings {
+        colors: [
+            GradientColorStop(0, 5000, GradientSource::Fixed, [220, 20, 10]),
+            GradientColorStop(10000, 5000, GradientSource::Fixed, [10, 20, 200]),
+        ]
+        .into(),
+        ..Default::default()
+    };
     let request = |id, config, settings| PanelRequest {
         panel_lease: lease,
         document: 9,

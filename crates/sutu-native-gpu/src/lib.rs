@@ -110,6 +110,8 @@ mod selection_path;
 
 #[cfg(all(windows, feature = "runtime"))]
 mod surface;
+#[cfg(all(windows,feature="runtime"))]
+mod canvas_exterior;
 #[cfg(all(windows, feature = "runtime"))]
 mod surface_proof;
 #[cfg(all(windows, feature = "runtime"))]
@@ -161,7 +163,7 @@ mod round;
 #[cfg(all(windows, feature = "runtime"))]
 mod round_proof;
 #[cfg(all(windows, feature = "runtime"))]
-pub use round_proof::run_gpu_round_probe;
+pub use round_proof::{run_gpu_round_probe,run_gpu_round_edge_probe};
 
 #[cfg(all(windows, feature = "runtime"))]
 mod round_owner_proof;
