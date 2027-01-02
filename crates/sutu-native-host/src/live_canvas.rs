@@ -56,6 +56,7 @@ impl LiveCanvas {
         session
             .set_smoothing_geometry(geometry.placement().logical_zoom)
             .expect("valid initial canvas geometry");
+        session.enable_exact_transform_bounds();
         Self {
             input: PointerOwner::new(session.generation()),
             session,
@@ -391,6 +392,17 @@ impl LiveCanvas {
                 return Err(error.into());
             }
         }
+        if let Some(id) = self.session.pending_transform_bounds() {
+            if !worker.alpha_bounds_pending() {
+                match worker.dispatch_alpha_bounds(sutu_native_gpu::AlphaBoundsRequest {
+                    id,
+                    root: self.session.snapshot(),
+                }) {
+                    Ok(()) | Err(EngineError::Busy) => {}
+                    Err(error) => return Err(error.into()),
+                }
+            }
+        }
         self.display.refresh(&self.session, self.geometry, worker)?;
         self.pick
             .refresh(&mut self.session, self.geometry.revision(), worker)
@@ -419,6 +431,24 @@ impl LiveCanvas {
                     eprintln!("Native edit rejected: ticket={:?} error={error:?} resident={}/{} driver_available={:?}",
                         edit.ticket, stats.live_tiles, stats.capacity_tiles, stats.driver_remaining_tiles);
                     self.edit_failure = Some(format!("Raster edit did not publish: {error:?}"))
+                }
+            }
+        }
+        if let Some(bounds) = worker.poll_alpha_bounds()? {
+            if matches!(bounds.result, Err(EngineError::DeviceLost)) {
+                return Err(EngineError::DeviceLost.into());
+            }
+            let root = self.session.snapshot();
+            let current = (root.document(), root.revision(), root.layer_id())
+                == (bounds.document, bounds.revision, bounds.layer);
+            if current {
+                if let Err(error) = self
+                    .session
+                    .complete_transform_bounds(bounds.id, bounds.result)
+                {
+                    self.edit_failure = Some(format!(
+                        "Layer transform unavailable: {error:?} (empty layer or transform budget)"
+                    ));
                 }
             }
         }

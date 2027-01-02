@@ -53,6 +53,8 @@ fn actual_slint_transform_panel_edits_authoritative_settings_and_applies() {
         settings: TransformSettings::default(),
         dragging: false,
         drag_rejected: false,
+        bounds_pending: true,
+        exact_layer_bounds: false,
     });
     s.drawing = true;
     s.config_revision = 1;
@@ -70,6 +72,24 @@ fn actual_slint_transform_panel_edits_authoritative_settings_and_applies() {
     };
     reply(begin.request_id, &s);
     assert!(panel.get_transform_active());
+    assert!(panel.get_transform_view().bounds_pending);
+    crate::tap(panel.window(), 220., 466.);
+    assert!(rx.try_recv().is_err());
+    crate::tap(panel.window(), 149., 199.);
+    assert!(rx.try_recv().is_err());
+    s.transform.as_mut().unwrap().bounds_pending = false;
+    s.transform.as_mut().unwrap().exact_layer_bounds = true;
+    m.lock()
+        .unwrap()
+        .apply(
+            &panel,
+            PanelUpdate::State {
+                state: s.clone(),
+                accepting_commands: true,
+            },
+        )
+        .unwrap();
+    assert!(!panel.get_transform_view().bounds_pending);
 
     crate::enter_value(panel.window(), 200., 127., "40");
     let dx = rx.try_recv().unwrap();

@@ -338,6 +338,10 @@ pub struct TransformState {
     pub settings: TransformSettings,
     pub dragging: bool,
     pub drag_rejected: bool,
+    #[serde(default)]
+    pub bounds_pending: bool,
+    #[serde(default)]
+    pub exact_layer_bounds: bool,
 }
 
 pub const MAX_CURVE_POINTS: usize = 32;

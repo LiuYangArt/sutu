@@ -91,6 +91,10 @@ mod layer_blend;
 mod pick;
 #[cfg(all(windows, feature = "runtime"))]
 pub use pick::{PickCompletion, PickRequest, PickSample};
+#[cfg(all(windows, feature = "runtime"))]
+mod alpha_bounds;
+#[cfg(all(windows, feature = "runtime"))]
+pub use alpha_bounds::{AlphaBoundsRequest, AlphaBoundsCompletion};
 #[cfg(all(windows, feature = "recovery-runtime"))]
 mod layer_blend_proof;
 #[cfg(all(windows, feature = "runtime"))]

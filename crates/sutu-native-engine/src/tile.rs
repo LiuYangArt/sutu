@@ -242,6 +242,32 @@ impl<T: TileData> Snapshot<T> {
 }
 
 impl Snapshot<CpuTile> {
+    /// Exact nonzero alpha bounds of the active CPU layer (cold query/oracle).
+    pub fn alpha_bounds(&self) -> Option<crate::PixelRect> {
+        let mut lo = [self.size.width(), self.size.height()];
+        let mut hi = [0, 0];
+        for (coord, tile) in self.tiles() {
+            let origin = [coord.0 * TILE_EDGE, coord.1 * TILE_EDGE];
+            for (i, pixel) in tile.as_chunks::<4>().0.iter().enumerate() {
+                if pixel[3] == 0 {
+                    continue;
+                }
+                let p = [
+                    origin[0] + i as u32 % TILE_EDGE,
+                    origin[1] + i as u32 / TILE_EDGE,
+                ];
+                if !self.size.contains(p[0], p[1]) {
+                    continue;
+                }
+                for k in 0..2 {
+                    lo[k] = lo[k].min(p[k]);
+                    hi[k] = hi[k].max(p[k] + 1);
+                }
+            }
+        }
+        crate::PixelRect::new(lo, hi).ok()
+    }
+
     /// Load a new session from a bounded, already decoded RGBA8 image.
     /// Restore sparse CPU reference tiles into a fresh document session while
     /// retaining the known durable revision. This is not a GPU precision path.

@@ -10,6 +10,8 @@ use sutu_input::types::InputSourceV3;
 use sutu_native_engine::{rasterize_cpu, CanvasSize, Complete, Engine, Limits};
 use sutu_native_gpu::{GpuTile, GpuWorker};
 use windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::*};
+#[path = "check_bounds.rs"]
+mod check_bounds;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Phase {
@@ -678,6 +680,7 @@ fn pump(
                                     let b = reference.cpu.state();
                                     let tx = a.transform.ok_or("missing GPU transform")?;
                                     let ty = b.transform.ok_or("missing CPU transform")?;
+                                    check_bounds::exact(tx, &reference.cpu.snapshot())?;
                                     let settings = sutu_native_protocol::TransformSettings {
                                         dx: 28,
                                         dy: 20,

@@ -19,6 +19,8 @@ pub(super) struct TransformSession {
     edit: Arc<TransformEdit>,
     drag: Option<TransformGesture>,
     drag_rejected: bool,
+    bounds_pending: bool,
+    exact_layer_bounds: bool,
     shift: bool,
 }
 impl TransformSession {
@@ -32,6 +34,8 @@ impl TransformSession {
             settings: self.settings,
             dragging: self.drag.is_some(),
             drag_rejected: self.drag_rejected,
+            bounds_pending: self.bounds_pending,
+            exact_layer_bounds: self.exact_layer_bounds,
         }
     }
     fn key(&self, generation: u64) -> PreviewKey {
@@ -237,6 +241,9 @@ impl<T: TileData> HostSession<T> {
     }
     pub(super) fn transform_hit(&self, p: [f64; 2]) -> Option<Handle> {
         let s = self.transform.as_ref()?;
+        if s.bounds_pending {
+            return None;
+        }
         hit(
             s.source,
             s.settings,
@@ -295,11 +302,17 @@ impl<T: TileData> HostSession<T> {
     }
     #[cfg(all(windows, feature = "gpu-runtime"))]
     pub(crate) fn transform_session_id(&self) -> Option<u64> {
-        self.transform.as_ref().map(|s| s.id)
+        self.transform
+            .as_ref()
+            .filter(|s| !s.bounds_pending)
+            .map(|s| s.id)
     }
     #[cfg(all(windows, feature = "gpu-runtime"))]
     pub(crate) fn transform_guide(&self) -> Option<Arc<[[f32; 4]]>> {
         let s = self.transform.as_ref()?;
+        if s.bounds_pending {
+            return None;
+        }
         let q = s.edit.destination();
         let mut lines = Vec::with_capacity(41);
         let mut line = |a: [f64; 2], b: [f64; 2]| {
@@ -348,6 +361,63 @@ impl<T: TileData> HostSession<T> {
         self.transform = None;
         Ok(true)
     }
+    #[cfg(all(windows, feature = "gpu-runtime"))]
+    pub(crate) fn enable_exact_transform_bounds(&mut self) {
+        self.exact_transform_bounds = true;
+    }
+    #[cfg(all(windows, feature = "gpu-runtime"))]
+    pub(crate) fn pending_transform_bounds(&self) -> Option<u64> {
+        self.transform
+            .as_ref()
+            .filter(|s| s.bounds_pending)
+            .map(|s| s.id)
+    }
+    #[cfg(all(windows, feature = "gpu-runtime"))]
+    pub(crate) fn complete_transform_bounds(
+        &mut self,
+        id: u64,
+        result: Result<Option<PixelRect>, EngineError>,
+    ) -> Result<bool, PanelError> {
+        if self.pending_transform_bounds() != Some(id) {
+            return Ok(false);
+        }
+        let old = self.validate_transform(id, 0)?;
+        let provisional = old.source;
+        let prepared = (|| {
+            let source = result.map_err(layer_error)?.ok_or(PanelError::Rejected)?;
+            if (0..2).any(|i| {
+                source.min()[i] < provisional.min()[i] || source.max()[i] > provisional.max()[i]
+            }) {
+                return Err(PanelError::Rejected);
+            }
+            self.engine
+                .validate_transform_source(source)
+                .map_err(layer_error)?;
+            let edit =
+                Arc::new(make_edit(source, TransformSettings::default()).map_err(layer_error)?);
+            Ok((source, edit))
+        })();
+        match prepared {
+            Ok((source, edit)) => {
+                let config = self
+                    .config_revision
+                    .checked_add(1)
+                    .ok_or(PanelError::Budget)?;
+                let s = self.transform.as_mut().unwrap();
+                s.source = source;
+                s.edit = edit;
+                s.bounds_pending = false;
+                s.exact_layer_bounds = true;
+                s.sequence = 1;
+                self.config_revision = config;
+                Ok(true)
+            }
+            Err(error) => {
+                self.cancel_transform()?;
+                Err(error)
+            }
+        }
+    }
     pub(super) fn begin_transform(&mut self, expected: u64, layer: u64) -> Result<(), PanelError> {
         let root = self.snapshot();
         if root.revision() != expected || root.layer_id().get() != layer {
@@ -364,6 +434,8 @@ impl<T: TileData> HostSession<T> {
         if !root.target_editable() || self.panel_lease == 0 {
             return Err(PanelError::Rejected);
         }
+        let bounds_pending = self.exact_transform_bounds
+            && matches!(root.pixel_selection().shape, PixelSelection::Unrestricted);
         let source = match root.pixel_selection().shape {
             PixelSelection::Rect(rect) => rect,
             PixelSelection::Mask(mask) => mask.bounds(),
@@ -395,9 +467,11 @@ impl<T: TileData> HostSession<T> {
         };
         // A dense source exceeding the existing production transform budget
         // is rejected before entering a modal that could never apply.
-        self.engine
-            .validate_transform_source(source)
-            .map_err(layer_error)?;
+        if !bounds_pending {
+            self.engine
+                .validate_transform_source(source)
+                .map_err(layer_error)?;
+        }
         let settings = TransformSettings::default();
         let edit = Arc::new(make_edit(source, settings).map_err(layer_error)?);
         let config = self
@@ -425,6 +499,8 @@ impl<T: TileData> HostSession<T> {
             edit,
             drag: None,
             drag_rejected: false,
+            bounds_pending,
+            exact_layer_bounds: false,
             shift: false,
         });
         Ok(())
@@ -473,6 +549,9 @@ impl<T: TileData> HostSession<T> {
         settings: TransformSettings,
     ) -> Result<(), PanelError> {
         let old = self.validate_transform(id, sequence)?;
+        if old.bounds_pending {
+            return Err(PanelError::Busy);
+        }
         if old.settings == settings {
             return Ok(());
         }
@@ -504,6 +583,9 @@ impl<T: TileData> HostSession<T> {
         apply: bool,
     ) -> Result<(), PanelError> {
         let old = self.validate_transform(id, sequence)?;
+        if apply && old.bounds_pending {
+            return Err(PanelError::Busy);
+        }
         let config = self
             .config_revision
             .checked_add(1)
@@ -558,5 +640,60 @@ mod reflection_tests {
             }
             assert_eq!(settings, original);
         }
+    }
+}
+
+#[cfg(all(test, windows, feature = "gpu-runtime"))]
+mod bounds_tests {
+    use super::*;
+    #[test]
+    fn pending_bounds_cannot_edit_and_late_results_cannot_reopen_cancelled_modal() {
+        let size = sutu_native_engine::CanvasSize::new(520, 520).unwrap();
+        let mut image = vec![0u8; 520 * 520 * 4];
+        image[(70 * 520 + 60) * 4 + 3] = 255;
+        let root = Snapshot::from_rgba8(4, size, &image, 16).unwrap();
+        let mut h = HostSession::new(
+            Engine::from_recovered_root(root, sutu_native_engine::Limits::default()).unwrap(),
+            sutu_input::types::InputSourceV3::WinTab,
+        );
+        h.attach_panel().unwrap();
+        h.enable_exact_transform_bounds();
+        h.begin_transform(0, 1).unwrap();
+        let id = h.pending_transform_bounds().unwrap();
+        assert!(h.state().transform.unwrap().bounds_pending);
+        assert_eq!(
+            h.update_transform(
+                id,
+                0,
+                TransformSettings {
+                    dx: 10,
+                    ..Default::default()
+                }
+            ),
+            Err(PanelError::Busy)
+        );
+        assert_eq!(h.finish_transform(id, 0, true), Err(PanelError::Busy));
+        assert!(h.transform_hit([60., 70.]).is_none());
+        assert!(h.cancel_transform().unwrap());
+        let exact = PixelRect::new([60, 70], [61, 71]).unwrap();
+        assert!(!h.complete_transform_bounds(id, Ok(Some(exact))).unwrap());
+        h.begin_transform(0, 1).unwrap();
+        let next = h.pending_transform_bounds().unwrap();
+        assert_ne!(id, next);
+        assert!(!h.complete_transform_bounds(id, Ok(Some(exact))).unwrap());
+        assert!(h.complete_transform_bounds(next, Ok(Some(exact))).unwrap());
+        let state = h.state().transform.unwrap();
+        assert_eq!(state.source, [60, 70, 61, 71]);
+        assert_eq!(state.sequence, 1);
+        assert!(state.exact_layer_bounds && !state.bounds_pending);
+        assert_eq!(h.snapshot().revision(), 0);
+        h.cancel_transform().unwrap();
+        h.begin_transform(0, 1).unwrap();
+        let id = h.pending_transform_bounds().unwrap();
+        assert_eq!(
+            h.complete_transform_bounds(id, Ok(None)),
+            Err(PanelError::Rejected)
+        );
+        assert!(h.state().transform.is_none());
     }
 }

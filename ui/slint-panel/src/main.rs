@@ -71,6 +71,8 @@ fn show_state(panel: &Panel, state: &HostState) {
             flip_x: t.settings.flip_x,
             flip_y: t.settings.flip_y,
             selected_region: state.has_pixel_selection,
+            bounds_pending:t.bounds_pending,
+            exact_layer_bounds:t.exact_layer_bounds,
             dragging: t.dragging,
             rejected: t.drag_rejected,
         });

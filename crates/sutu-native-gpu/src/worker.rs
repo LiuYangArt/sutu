@@ -4,6 +4,7 @@ use crate::recovery_capture::{
     RecoveryCaptureRequest, RecoveryPatchCaptureCompletion, RecoveryPatchCaptureRequest,
 };
 use crate::{
+    alpha_bounds::{AlphaBoundsCompletion, AlphaBoundsPipeline, AlphaBoundsRequest},
     document::{cold_layer_rgba8, cold_rgba8, GpuTile},
     executor::Executor,
     pick::{PickCompletion, PickPipeline, PickRequest, PickTask},
@@ -28,6 +29,8 @@ use sutu_native_engine::{Candidate, EngineError, Job, PreviewKey, PreviewWork, S
 const TIMEOUT: Duration = Duration::from_secs(30);
 type Result<T> = std::result::Result<T, EngineError>;
 
+#[path = "worker_queries.rs"]
+mod queries;
 #[path = "worker_support.rs"]
 mod support;
 use support::{settle_preview, StartupContent, StartupReady, StartupResult};
@@ -36,6 +39,7 @@ enum Command {
     Preview(PreviewWork<GpuTile>),
     Frame(FrameRequest),
     Pick(PickRequest),
+    AlphaBounds(AlphaBoundsRequest),
     #[cfg(feature = "recovery-runtime")]
     Capture(CaptureWork),
     // Deliberate cold validation path. No panel or live input calls this.
@@ -58,6 +62,8 @@ pub struct GpuWorker {
     preview_rx: Receiver<GpuPreviewCompletion>,
     frame_rx: Receiver<GpuFrameCompletion>,
     pick_rx: Receiver<PickCompletion>,
+    alpha_bounds_rx: Receiver<AlphaBoundsCompletion>,
+    alpha_bounds_pending: Cell<bool>,
     pick_pending: Cell<bool>,
     last_pick_id: Cell<u64>,
     #[cfg(feature = "recovery-runtime")]
@@ -233,6 +239,7 @@ impl GpuWorker {
         let (capture_results, capture_rx) = mpsc::sync_channel(1);
         let (frame_results, frame_rx) = mpsc::sync_channel(1);
         let (pick_results, pick_rx) = mpsc::sync_channel(1);
+        let (alpha_bounds_results, alpha_bounds_rx) = mpsc::sync_channel(1);
         let frame_epoch = Arc::new(AtomicU64::new(0));
         let latest = frame_epoch.clone();
         let (preview_results, preview_rx) = mpsc::sync_channel(1);
@@ -298,6 +305,7 @@ impl GpuWorker {
                 let mut pick_pipeline: Option<PickPipeline> = None;
                 let mut preview_fence = None;
                 let mut round_cache = None;
+                let mut alpha_bounds_pipeline = None;
                 loop {
                     if let Some((id, task)) = pick.as_mut() {
                         let completed = match task.poll(&gpu) {
@@ -428,6 +436,38 @@ impl GpuWorker {
                                 }
                             }
                         }
+                        Command::AlphaBounds(request) => {
+                            let id = request.id;
+                            let result = (|| {
+                                if alpha_bounds_pipeline.is_none() {
+                                    alpha_bounds_pipeline = Some(AlphaBoundsPipeline::new(&gpu)?);
+                                }
+                                alpha_bounds_pipeline
+                                    .as_ref()
+                                    .unwrap()
+                                    .query(&gpu, &request.root)
+                            })()
+                            .map_err(|_| {
+                                if gpu.is_lost() {
+                                    EngineError::DeviceLost
+                                } else {
+                                    EngineError::InvalidCandidate
+                                }
+                            });
+                            if alpha_bounds_results
+                                .try_send(AlphaBoundsCompletion {
+                                    id,
+                                    document: request.root.document(),
+                                    revision: request.root.revision(),
+                                    layer: request.root.layer_id(),
+                                    result,
+                                })
+                                .is_err()
+                                || !wakeup()
+                            {
+                                break;
+                            }
+                        }
                         Command::Pick(request) => {
                             if pick.is_some() {
                                 break;
@@ -482,6 +522,8 @@ impl GpuWorker {
             preview_rx,
             frame_rx,
             pick_rx,
+            alpha_bounds_rx,
+            alpha_bounds_pending: Cell::new(false),
             pick_pending: Cell::new(false),
             last_pick_id: Cell::new(0),
             #[cfg(feature = "recovery-runtime")]
@@ -567,33 +609,6 @@ impl GpuWorker {
         match self.frame_rx.try_recv() {
             Ok(value) => {
                 self.frame_pending.set(false);
-                Ok(Some(value))
-            }
-            Err(TryRecvError::Empty) => Ok(None),
-            Err(TryRecvError::Disconnected) => Err(EngineError::DeviceLost),
-        }
-    }
-    /// One bounded explicit sample. No ordinary raster command invokes this.
-    pub fn dispatch_pick(&self, request: PickRequest) -> Result<()> {
-        if self.pick_pending.get() || self.edit_pending.get() {
-            return Err(EngineError::Busy);
-        }
-        if request.id <= self.last_pick_id.get() {
-            return Err(EngineError::RevisionConflict);
-        }
-        let id = request.id;
-        self.send(Command::Pick(request))?;
-        self.last_pick_id.set(id);
-        self.pick_pending.set(true);
-        Ok(())
-    }
-    pub fn pick_pending(&self) -> bool {
-        self.pick_pending.get()
-    }
-    pub fn poll_pick(&self) -> Result<Option<PickCompletion>> {
-        match self.pick_rx.try_recv() {
-            Ok(value) => {
-                self.pick_pending.set(false);
                 Ok(Some(value))
             }
             Err(TryRecvError::Empty) => Ok(None),
@@ -724,67 +739,6 @@ impl GpuWorker {
             Err(TryRecvError::Empty) => Ok(None),
             Err(TryRecvError::Disconnected) => Err(EngineError::DeviceLost),
         }
-    }
-    /// Explicit diagnostic only. No per-pen or frame sampling and no GPU readback.
-    pub fn memory_budget_for_validation(
-        &self,
-    ) -> std::result::Result<crate::LocalMemoryBudget, Box<dyn std::error::Error>> {
-        if self.edit_pending.get()
-            || self.preview_pending.get()
-            || self.frame_pending.get()
-            || self.pick_pending.get()
-        {
-            return Err("worker has pending GPU results".into());
-        }
-        #[cfg(feature = "recovery-runtime")]
-        if self.capture_pending.get() {
-            return Err("worker has pending recovery capture".into());
-        }
-        let (send, receive) = mpsc::sync_channel(1);
-        self.tx
-            .as_ref()
-            .ok_or("worker closed")?
-            .try_send(Command::MemoryBudget(send))
-            .map_err(|_| "worker busy or closed")?;
-        Ok(receive.recv_timeout(TIMEOUT)??)
-    }
-    /// Diagnostic only. Must be used after draining in-flight work, away from live input.
-    pub fn readback_for_validation(
-        &self,
-        snapshot: Snapshot<GpuTile>,
-    ) -> std::result::Result<Vec<u8>, Box<dyn std::error::Error>> {
-        self.readback_impl(snapshot, false)
-    }
-    /// Explicit targeted-layer diagnostic, never a whole-document file save.
-    pub fn readback_layer_for_validation(
-        &self,
-        snapshot: Snapshot<GpuTile>,
-    ) -> std::result::Result<Vec<u8>, Box<dyn std::error::Error>> {
-        self.readback_impl(snapshot, true)
-    }
-    fn readback_impl(
-        &self,
-        snapshot: Snapshot<GpuTile>,
-        layer_only: bool,
-    ) -> std::result::Result<Vec<u8>, Box<dyn std::error::Error>> {
-        if self.edit_pending.get()
-            || self.preview_pending.get()
-            || self.frame_pending.get()
-            || self.pick_pending.get()
-        {
-            return Err("worker has pending GPU results".into());
-        }
-        #[cfg(feature = "recovery-runtime")]
-        if self.capture_pending.get() {
-            return Err("worker has pending recovery capture".into());
-        }
-        let (send, receive) = mpsc::sync_channel(1);
-        self.tx
-            .as_ref()
-            .ok_or("worker closed")?
-            .try_send(Command::Readback(snapshot, layer_only, send))
-            .map_err(|_| "worker busy or closed")?;
-        Ok(receive.recv_timeout(TIMEOUT)??)
     }
 }
 impl Drop for GpuWorker {
