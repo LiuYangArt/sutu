@@ -8,7 +8,7 @@ pub const DEFAULT_RESIDENT_TILES: usize = 128;
 // Two persistent layer-composite scratch textures plus two remaining
 // permits needed by the existing cold-recovery pressure guard.
 pub(crate) const PROTECTED_TILES: usize = 4;
-const RAW_TILE_BYTES: usize = 256 * 256 * 8;
+pub(crate) const RAW_TILE_BYTES: usize = 256 * 256 * 8;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ResidencyStats {

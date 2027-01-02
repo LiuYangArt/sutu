@@ -6,6 +6,14 @@ mod executor;
 mod residency;
 #[cfg(all(windows, feature = "runtime"))]
 pub use residency::ResidencyStats;
+#[cfg(all(windows, feature = "runtime"))]
+mod dxgi_memory;
+#[cfg(all(windows, feature = "runtime"))]
+pub use dxgi_memory::LocalMemoryBudget;
+#[cfg(all(windows, feature = "recovery-runtime"))]
+mod capacity;
+#[cfg(all(windows, feature = "recovery-runtime"))]
+pub use capacity::RecoveryGpuCapacity;
 #[cfg(all(windows, feature = "recovery-runtime"))]
 mod residency_proof;
 #[cfg(all(windows, feature = "recovery-runtime"))]
@@ -18,6 +26,10 @@ pub use incremental_proof::run_gpu_incremental_recovery_probe;
 mod dense_document_proof;
 #[cfg(all(windows, feature = "recovery-runtime"))]
 pub use dense_document_proof::run_dense_document_probe;
+#[cfg(all(windows, feature = "recovery-runtime"))]
+mod dense_worker_proof;
+#[cfg(all(windows, feature = "recovery-runtime"))]
+pub use dense_worker_proof::run_dense_worker_probe;
 #[cfg(all(windows, feature = "recovery-runtime"))]
 mod checkpoint_latency_proof;
 #[cfg(all(windows, feature = "recovery-runtime"))]

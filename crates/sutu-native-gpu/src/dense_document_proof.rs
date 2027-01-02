@@ -14,7 +14,7 @@ use std::{
 };
 use sutu_native_engine::{
     CanvasSize, Complete, DocumentProfile, Engine, LayerBlend, LayerId, LayerInfo, LayerManifest,
-    LayerTileKey, Limits, Point, Source, Stroke, TileCoord,
+    LayerTileKey, Point, Source, Stroke, TileCoord,
 };
 use sutu_native_storage::recovery::{
     read_recovery, RecoveryBudget, RecoveryHead, RecoveryImage, RecoveryWriter, TileEncoding,
@@ -38,24 +38,18 @@ fn require(ok: bool, reason: &str) -> Result<()> {
 // vendor name or machine-wide nvidia-smi counter. HAL's Windows binding
 // defines DXGI_MEMORY_SEGMENT_GROUP_LOCAL as 0 (its Default value).
 fn budget_sample(adapter: &wgpu::Adapter, stage: &str) -> Result<u64> {
-    // SAFETY: borrow the live matching DX12 adapter for a read-only query;
-    // neither mutate nor destroy the underlying resource.
-    let hal = unsafe { adapter.as_hal::<wgpu::hal::api::Dx12>() }
-        .ok_or("missing matching DX12 adapter")?;
-    let local = hal
-        .raw_adapter()
-        .query_video_memory_info(Default::default())?;
+    let local = crate::LocalMemoryBudget::read(adapter)?;
     println!(
         "DXGI LOCAL {stage}: budget={} process_usage={} available_for_reservation={} reservation={}",
-        local.Budget, local.CurrentUsage, local.AvailableForReservation, local.CurrentReservation,
+        local.budget, local.process_usage, local.available_for_reservation, local.reservation,
     );
     require(
-        local.Budget > local.CurrentUsage,
+        local.budget > local.process_usage,
         "DXGI local budget exhausted",
     )?;
-    Ok(local.Budget - local.CurrentUsage)
+    Ok(local.budget - local.process_usage)
 }
-fn fixture() -> Result<RecoveryImage> {
+pub(crate) fn fixture() -> Result<RecoveryImage> {
     let mut manifest = LayerManifest::plain();
     let top = LayerId::from_raw(2)?;
     manifest.layers.push(LayerInfo {
@@ -111,14 +105,10 @@ pub fn run_dense_document_probe() -> Result<()> {
         compatible_surface: None,
         ..Default::default()
     }))?;
-    let budget = RecoveryBudget {
-        max_tiles: DOCUMENT_TILES,
-        max_raw_bytes: DOCUMENT_TILES * TILE_BYTES,
-    };
-    let limits = Limits {
-        max_tiles: DOCUMENT_TILES,
-        ..Limits::default()
-    };
+    let profile = crate::RecoveryGpuCapacity::new(DOCUMENT_TILES, RESIDENT_TILES)
+        .ok_or("inconsistent dense profile")?;
+    let budget = profile.recovery_budget();
+    let limits = profile.engine_limits();
     let residency = ResidentBudget::new(RESIDENT_TILES).ok_or("invalid dense residency")?;
     // Never use card capacity as an allocation promise. The opt-in fixture
     // requires 1 GiB beyond its entire logical cap before allocating anything.

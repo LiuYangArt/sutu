@@ -133,6 +133,7 @@ pub(crate) struct Executor {
     lost: Arc<AtomicBool>,
     residency: Arc<ResidentBudget>,
     pub info: wgpu::AdapterInfo,
+    adapter: wgpu::Adapter,
 }
 
 impl Executor {
@@ -169,10 +170,23 @@ impl Executor {
         if info.device_type == wgpu::DeviceType::Cpu || info.backend != wgpu::Backend::Dx12 {
             return Err("physical DX12 adapter required for hardware evidence".into());
         }
+        let capacity = residency.stats().capacity_tiles;
+        if capacity > DEFAULT_RESIDENT_TILES
+            && !crate::LocalMemoryBudget::read(adapter)?.admits_capacity(capacity)
+        {
+            return Err("DXGI budget cannot admit requested GPU capacity".into());
+        }
         let (device, queue) = await_native(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("Sutu native GPU"),
             ..Default::default()
         }))?;
+        if capacity > DEFAULT_RESIDENT_TILES
+            && !crate::LocalMemoryBudget::read(adapter)?.admits_capacity(capacity)
+        {
+            return Err(
+                "DXGI budget cannot admit requested GPU capacity after device creation".into(),
+            );
+        }
         let lost = Arc::new(AtomicBool::new(false));
         let event = lost.clone();
         device.set_device_lost_callback(move |_, _| {
@@ -204,6 +218,7 @@ impl Executor {
             lost,
             residency,
             info,
+            adapter: adapter.clone(),
         })
     }
 
@@ -217,6 +232,9 @@ impl Executor {
         Ok(self.round_pipeline.get().expect("installed round pipeline"))
     }
 
+    pub(crate) fn local_memory_budget(&self) -> Result<crate::LocalMemoryBudget> {
+        crate::LocalMemoryBudget::read(&self.adapter)
+    }
     pub fn is_lost(&self) -> bool {
         self.lost.load(Ordering::Acquire)
     }

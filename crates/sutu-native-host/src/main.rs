@@ -476,6 +476,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return sutu_native_gpu::run_gpu_round_probe();
     }
     #[cfg(all(windows, feature = "gpu-recovery"))]
+    if std::env::args().nth(1).as_deref() == Some("--gpu-dense-worker-probe") {
+        return sutu_native_gpu::run_dense_worker_probe();
+    }
+    #[cfg(all(windows, feature = "gpu-recovery"))]
     if std::env::args().nth(1).as_deref() == Some("--gpu-dense-document-probe") {
         return sutu_native_gpu::run_dense_document_probe();
     }

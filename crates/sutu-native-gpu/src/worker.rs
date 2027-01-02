@@ -44,6 +44,7 @@ enum Command {
     #[cfg(feature = "recovery-runtime")]
     Capture(CaptureWork),
     // Deliberate cold validation path. No panel or live input calls this.
+    MemoryBudget(SyncSender<std::result::Result<crate::LocalMemoryBudget, String>>),
     Readback(
         Snapshot<GpuTile>,
         bool,
@@ -92,7 +93,32 @@ impl GpuWorker {
     pub fn start_with_wakeup(
         wakeup: impl Fn() -> bool + Send + 'static,
     ) -> std::result::Result<Self, Box<dyn std::error::Error>> {
-        let mut worker = Self::spawn(None, StartupContent::Blank, wakeup)?;
+        let worker = Self::spawn(None, StartupContent::Blank, DEFAULT_RESIDENT_TILES, wakeup)?;
+        Self::wait_started(worker)
+    }
+
+    #[cfg(feature = "recovery-runtime")]
+    pub fn start_restored_with_capacity(
+        image: sutu_native_storage::recovery::RecoveryImage,
+        new_document: u64,
+        capacity: crate::RecoveryGpuCapacity,
+    ) -> std::result::Result<Self, Box<dyn std::error::Error>> {
+        let budget = capacity.recovery_budget();
+        image.validate(budget)?;
+        let worker = Self::spawn(
+            None,
+            StartupContent::Restore {
+                image,
+                new_document,
+                budget,
+            },
+            capacity.resident_tiles(),
+            || true,
+        )?;
+        Self::wait_started(worker)
+    }
+
+    fn wait_started(mut worker: Self) -> std::result::Result<Self, Box<dyn std::error::Error>> {
         worker.startup_root = worker
             .ready
             .take()
@@ -111,7 +137,12 @@ impl GpuWorker {
         extent: [u32; 2],
         wakeup: impl Fn() -> bool + Send + 'static,
     ) -> std::result::Result<Self, Box<dyn std::error::Error>> {
-        Self::spawn(Some((hwnd, extent)), StartupContent::Blank, wakeup)
+        Self::spawn(
+            Some((hwnd, extent)),
+            StartupContent::Blank,
+            DEFAULT_RESIDENT_TILES,
+            wakeup,
+        )
     }
 
     /// Start with an already validated exact CPU image; all GPU tile upload
@@ -134,12 +165,14 @@ impl GpuWorker {
                 new_document,
                 budget,
             },
+            DEFAULT_RESIDENT_TILES,
             wakeup,
         )
     }
     fn spawn(
         surface_window: Option<(NonZeroIsize, [u32; 2])>,
         startup: StartupContent,
+        resident_tiles: usize,
         wakeup: impl Fn() -> bool + Send + 'static,
     ) -> std::result::Result<Self, Box<dyn std::error::Error>> {
         // Reserve one queued edit, preview and display; none may consume another slot.
@@ -156,8 +189,7 @@ impl GpuWorker {
         let (preview_results, preview_rx) = mpsc::sync_channel(1);
         let (results, rx) = mpsc::sync_channel(1);
         let (init, ready) = mpsc::sync_channel(1);
-        let residency = ResidentBudget::new(DEFAULT_RESIDENT_TILES)
-            .ok_or("invalid default residency budget")?;
+        let residency = ResidentBudget::new(resident_tiles).ok_or("invalid residency budget")?;
         let worker_residency = residency.clone();
         let handle = thread::Builder::new()
             .name("sutu-gpu-worker".into())
@@ -289,6 +321,10 @@ impl GpuWorker {
                                     }
                                 }
                             }
+                        }
+                        Command::MemoryBudget(reply) => {
+                            let _ =
+                                reply.send(gpu.local_memory_budget().map_err(|e| e.to_string()));
                         }
                         Command::Readback(snapshot, layer_only, reply) => {
                             let result = if layer_only {
@@ -508,6 +544,25 @@ impl GpuWorker {
             Err(TryRecvError::Empty) => Ok(None),
             Err(TryRecvError::Disconnected) => Err(EngineError::DeviceLost),
         }
+    }
+    /// Explicit diagnostic only. No per-pen or frame sampling and no GPU readback.
+    pub fn memory_budget_for_validation(
+        &self,
+    ) -> std::result::Result<crate::LocalMemoryBudget, Box<dyn std::error::Error>> {
+        if self.edit_pending.get() || self.preview_pending.get() || self.frame_pending.get() {
+            return Err("worker has pending GPU results".into());
+        }
+        #[cfg(feature = "recovery-runtime")]
+        if self.capture_pending.get() {
+            return Err("worker has pending recovery capture".into());
+        }
+        let (send, receive) = mpsc::sync_channel(1);
+        self.tx
+            .as_ref()
+            .ok_or("worker closed")?
+            .try_send(Command::MemoryBudget(send))
+            .map_err(|_| "worker busy or closed")?;
+        Ok(receive.recv_timeout(TIMEOUT)??)
     }
     /// Diagnostic only. Must be used after draining in-flight work, away from live input.
     pub fn readback_for_validation(
