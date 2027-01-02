@@ -7,7 +7,7 @@ pub use model::{
     RecoveryResult, TileEncoding,
 };
 pub use snapshot_copy::{write_new_native_snapshot, NativeSnapshotReceipt};
-pub use sqlite::{read_recovery, RecoveryWriter};
+pub use sqlite::{read_recovery, read_recovery_admitted, RecoveryWriter};
 
 mod worker;
 pub use worker::{DispatchError, RecoveryStoreEvent, RecoveryStoreReceipt, RecoveryStoreWorker};

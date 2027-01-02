@@ -82,6 +82,10 @@ impl LiveRecovery {
         self.startup_seed = Some(seed);
         Ok(())
     }
+    #[cfg(feature = "gpu-psd-copy")]
+    pub(crate) fn budget(&self) -> RecoveryBudget {
+        self.budget
+    }
     pub(crate) fn stats(&self) -> RecoveryStats {
         self.stats
     }

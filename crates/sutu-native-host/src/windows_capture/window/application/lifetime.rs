@@ -513,6 +513,10 @@ pub(super) fn run(
     #[cfg(not(feature = "gpu-psd-copy"))]
     let new_native = None;
     let explicit_capacity = matches!(&source, Some(StartupSource::Recovery(_, Some(_))));
+    #[cfg(feature = "gpu-psd-copy")]
+    let auto_open = matches!(&source, Some(StartupSource::RecoveryAuto(_)));
+    #[cfg(not(feature = "gpu-psd-copy"))]
+    let auto_open = false;
     if explicit_capacity && (!hidden || export.is_some() || save_as_target.is_some()) {
         return Err(
             "explicit larger recovery capacity is restricted to the isolated hidden probe".into(),
@@ -576,7 +580,11 @@ pub(super) fn run(
                 && SetTimer(
                     hwnd,
                     1,
-                    if explicit_capacity { 120_000 } else { 45_000 },
+                    if explicit_capacity || auto_open {
+                        120_000
+                    } else {
+                        45_000
+                    },
                     None,
                 ) == 0
             {
@@ -649,32 +657,28 @@ pub(super) fn run(
                         move || PostMessageW(HWND(hwnd_value), WAKE, WPARAM(0), LPARAM(0)).is_ok(),
                     )?
                 }
+                #[cfg(feature = "gpu-psd-copy")]
+                Some(StartupSource::RecoveryAuto(source)) => {
+                    let loaded = startup::prepare_auto(source, &ctx, &rx)?;
+                    let (worker, origin) = startup::start_restored_surface(
+                        loaded,
+                        raw,
+                        placement(hwnd)?.physical_extent,
+                        move || PostMessageW(HWND(hwnd_value), WAKE, WPARAM(0), LPARAM(0)).is_ok(),
+                    )?;
+                    restored = Some(origin);
+                    worker
+                }
                 Some(StartupSource::Recovery(source, capacity)) => {
                     let loaded = startup::prepare(source, capacity, &ctx, &rx)?;
-                    let doc = loaded.origin.document;
-                    restored = Some(loaded.origin);
-                    let extent = placement(hwnd)?.physical_extent;
-                    let wakeup =
-                        move || PostMessageW(HWND(hwnd_value), WAKE, WPARAM(0), LPARAM(0)).is_ok();
-                    if let Some(capacity) = capacity {
-                        GpuWorker::start_surface_restore_with_capacity_async(
-                            raw,
-                            extent,
-                            loaded.image,
-                            doc,
-                            capacity,
-                            wakeup,
-                        )?
-                    } else {
-                        GpuWorker::start_surface_restore_async(
-                            raw,
-                            extent,
-                            loaded.image,
-                            doc,
-                            sutu_native_storage::recovery::RecoveryBudget::default(),
-                            wakeup,
-                        )?
-                    }
+                    let (worker, origin) = startup::start_restored_surface(
+                        loaded,
+                        raw,
+                        placement(hwnd)?.physical_extent,
+                        move || PostMessageW(HWND(hwnd_value), WAKE, WPARAM(0), LPARAM(0)).is_ok(),
+                    )?;
+                    restored = Some(origin);
+                    worker
                 }
                 #[cfg(feature = "gpu-psd-copy")]
                 Some(StartupSource::NewPsd(_) | StartupSource::NewNative(_)) => {
@@ -723,12 +727,28 @@ pub(super) fn run(
             {
                 return Err("hidden live panel did not complete".into());
             }
-            if explicit_capacity {
+            let monitored_auto = auto_open
+                && hidden
+                && app
+                    .as_ref()
+                    .and_then(|a| a.restored.as_ref())
+                    .is_some_and(|origin| origin.capacity.is_some());
+            if explicit_capacity || monitored_auto {
+                let required_samples = if explicit_capacity
+                    || app
+                        .as_ref()
+                        .and_then(|a| a.restored.as_ref())
+                        .is_some_and(|origin| origin.source_tiles > 128)
+                {
+                    2
+                } else {
+                    1
+                };
                 drop(app);
                 let stats = gpu.residency_stats();
                 if result.is_ok()
                     && (stats.live_tiles != 0
-                        || stats.driver_samples < 2
+                        || stats.driver_samples < required_samples
                         || stats.driver_sample_failures != 0
                         || stats.driver_denied_work_plans != 0)
                 {

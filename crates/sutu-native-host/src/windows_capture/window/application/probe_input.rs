@@ -197,11 +197,12 @@ pub(super) fn restored_baseline_ready(
             if frame.document != root.document()
                 || frame.revision != baseline
                 || frame.preview.is_some()
-                || frame.draws == 0
-                || root.total_tile_count() != capacity.engine_limits().max_tiles
+                || (origin.source_tiles > 0 && frame.draws == 0)
+                || root.total_tile_count() != origin.source_tiles
+                || root.total_tile_count() > capacity.engine_limits().max_tiles
                 || gpu.residency_stats().capacity_tiles != capacity.resident_tiles()
                 || owner.recovery.stats().seeded_bytes
-                    != capacity.recovery_budget().max_raw_bytes as u64
+                    != (origin.source_tiles * origin.head.encoding.tile_bytes()) as u64
                 || owner.recovery.stats().captured_bytes != 0
             {
                 return Err("dense initial frame, capacity or recovery receipt mismatch".into());
@@ -249,12 +250,16 @@ pub(super) fn report_recovery(
     if stats.full != 1 {
         return Err("live owner did not use one initial full recovery checkpoint".into());
     }
-    if let Some(capacity) = owner.restored.as_ref().and_then(|origin| origin.capacity) {
-        let full_bytes = capacity.recovery_budget().max_raw_bytes as u64;
+    if let Some(origin) = owner
+        .restored
+        .as_ref()
+        .filter(|origin| origin.capacity.is_some())
+    {
+        let full_bytes = (origin.source_tiles * origin.head.encoding.tile_bytes()) as u64;
         if stats.patches == 0
             || stats.seeded_bytes != full_bytes
             || stats.captured_bytes == 0
-            || stats.captured_bytes >= full_bytes
+            || (origin.source_tiles > 128 && stats.captured_bytes >= full_bytes)
         {
             return Err(format!("dense seeded recovery was not incremental after durable close: full={} patches={} captured={} seeded={}", stats.full, stats.patches, stats.captured_bytes, stats.seeded_bytes).into());
         }

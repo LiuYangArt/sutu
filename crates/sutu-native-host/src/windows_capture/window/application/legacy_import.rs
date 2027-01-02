@@ -51,6 +51,7 @@ fn load(path: PathBuf, item: LegacyItem) -> Result<LoadedRecovery> {
         manifest: image.manifest.clone(),
         document: doc,
         capacity: None,
+        source_tiles: image.tiles.len(),
     };
     Ok(LoadedRecovery { origin, image })
 }

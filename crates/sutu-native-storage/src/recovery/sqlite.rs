@@ -212,6 +212,16 @@ fn read_manifest(conn: &Connection) -> RecoveryResult<Option<LayerManifest>> {
         }
         return Ok(None);
     };
+    // Bound the name rows before materializing any potentially oversized
+    // SQLite text value, as well as checking their decoded lengths below.
+    let (layer_count, max_name): (i64, Option<i64>) = conn.query_row(
+        "SELECT count(*),max(length(CAST(name AS BLOB))) FROM recovery_layer",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    if !(1..=256).contains(&layer_count) || !max_name.is_some_and(|n| (1..=256).contains(&n)) {
+        return Err(RecoveryError::Corrupt);
+    }
     let sql = if version >= BLEND_VERSION {
         "SELECT layer,position,name,opacity,visible,locked,blend FROM recovery_layer ORDER BY position"
     } else {
@@ -348,19 +358,37 @@ fn count(conn: &Connection) -> RecoveryResult<usize> {
     usize::try_from(n).map_err(|_| RecoveryError::Corrupt)
 }
 fn load(conn: &Connection, budget: RecoveryBudget) -> RecoveryResult<Option<RecoveryImage>> {
+    load_admitted(conn, |_, _| Ok(budget))
+}
+fn load_admitted(
+    conn: &Connection,
+    admit: impl FnOnce(RecoveryHead, usize) -> RecoveryResult<RecoveryBudget>,
+) -> RecoveryResult<Option<RecoveryImage>> {
     let Some(head) = read_head(conn)? else {
         if count(conn)? != 0 || read_manifest(conn)?.is_some() {
             return Err(RecoveryError::Corrupt);
         }
         return Ok(None);
     };
-    budget.check(head, count(conn)?)?;
+    // The callback sees only validated head metadata and the actual sparse
+    // count, in the same read transaction as the later payload decode.
+    let tiles_count = count(conn)?;
+    let budget = admit(head, tiles_count)?;
+    budget.check(head, tiles_count)?;
+    let expected = head.encoding.tile_bytes();
+    let max_payload = lz4_flex::block::get_maximum_output_size(expected) + 4;
+    let maximum: Option<i64> =
+        conn.query_row("SELECT max(length(payload)) FROM recovery_tile", [], |r| {
+            r.get(0)
+        })?;
+    if maximum.is_some_and(|n| n < 4 || n > max_payload as i64) {
+        return Err(RecoveryError::Corrupt);
+    }
     let manifest = read_manifest(conn)?.ok_or(RecoveryError::Corrupt)?;
     let mut stmt =
         conn.prepare("SELECT layer,x,y,payload,digest FROM recovery_tile ORDER BY layer,x,y")?;
     let mut rows = stmt.query([])?;
     let mut tiles = BTreeMap::new();
-    let expected = head.encoding.tile_bytes();
     while let Some(row) = rows.next()? {
         let key = LayerTileKey {
             layer: layer_id(row.get(0)?)?,
@@ -377,7 +405,7 @@ fn load(conn: &Connection, budget: RecoveryBudget) -> RecoveryResult<Option<Reco
             .get_ref(4)?
             .as_blob()
             .map_err(|_| RecoveryError::Corrupt)?;
-        if payload.len() > lz4_flex::block::get_maximum_output_size(expected) + 4
+        if payload.len() > max_payload
             || payload
                 .get(..4)
                 .and_then(|p| p.try_into().ok())
@@ -633,14 +661,26 @@ pub(super) fn write_closed_snapshot(
 }
 
 pub fn read_recovery(path: &Path, budget: RecoveryBudget) -> RecoveryResult<Option<RecoveryImage>> {
+    read_recovery_admitted(path, |_, _| Ok(budget))
+}
+
+/// Choose the cold decode budget using a consistent head and sparse tile
+/// count without first loading a single tile or layer name. The selected
+/// budget and decoded payload are applied to that same read transaction.
+pub fn read_recovery_admitted(
+    path: &Path,
+    admit: impl FnOnce(RecoveryHead, usize) -> RecoveryResult<RecoveryBudget>,
+) -> RecoveryResult<Option<RecoveryImage>> {
     let mut conn = connection(path, true)?;
     inspect(&conn)?;
     let tx = conn.transaction()?;
-    let result = load(&tx, budget)?;
+    let result = load_admitted(&tx, admit)?;
     tx.commit()?;
     Ok(result)
 }
 
+#[cfg(test)]
+mod admission_tests;
 #[cfg(test)]
 mod patch_tests;
 #[cfg(test)]

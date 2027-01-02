@@ -62,6 +62,15 @@ fn require(ok: bool, reason: &str) -> Result<()> {
     }
 }
 pub(super) fn run() -> Result<()> {
+    run_mode(false)
+}
+#[cfg(all(test, feature = "gpu-psd-copy"))]
+#[test]
+#[ignore = "actual dense 8K generated F16 GPU hidden window"]
+fn automatic_dense_native_open() {
+    run_mode(true).unwrap();
+}
+fn run_mode(_automatic: bool) -> Result<()> {
     let capacity = RecoveryGpuCapacity::new(1040, 1152).ok_or("invalid dense capacity")?;
     let budget = capacity.recovery_budget();
     let image = sutu_native_gpu::dense_fixture_for_validation()?;
@@ -109,15 +118,14 @@ pub(super) fn run() -> Result<()> {
     )?;
     println!("PASS default dense open explicitly rejected: {failure}");
     let start = std::time::Instant::now();
-    run_application(
-        target.clone(),
-        true,
-        None,
-        None,
-        Some(StartupSource::Recovery(source.clone(), Some(capacity))),
-        None,
-        mode,
-    )?;
+    let selected = StartupSource::Recovery(source.clone(), Some(capacity));
+    #[cfg(feature = "gpu-psd-copy")]
+    let selected = if _automatic {
+        StartupSource::RecoveryAuto(source.clone())
+    } else {
+        selected
+    };
+    run_application(target.clone(), true, None, None, Some(selected), None, mode)?;
     let elapsed = start.elapsed().as_secs_f64() * 1000.;
     let saved = read_recovery(&target, budget)?.ok_or("dense recovery missing")?;
     require(

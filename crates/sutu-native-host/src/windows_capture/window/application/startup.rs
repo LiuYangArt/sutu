@@ -23,6 +23,8 @@ pub(super) enum StartupSource {
     #[cfg(feature = "gpu-psd-copy")]
     Psd(PathBuf),
     Recovery(PathBuf, Option<RecoveryGpuCapacity>),
+    #[cfg(feature = "gpu-psd-copy")]
+    RecoveryAuto(PathBuf),
     #[cfg(feature = "gpu-ora-import")]
     Ora(PathBuf),
     #[cfg(feature = "gpu-legacy-sutu")]
@@ -57,6 +59,7 @@ pub(super) struct RecoveryOrigin {
     pub manifest: LayerManifest,
     pub document: u64,
     pub capacity: Option<RecoveryGpuCapacity>,
+    pub source_tiles: usize,
 }
 #[derive(Clone)]
 pub(super) enum OriginKind {
@@ -135,6 +138,43 @@ fn load(path: PathBuf, capacity: Option<RecoveryGpuCapacity>) -> Result<LoadedRe
         RecoveryGpuCapacity::recovery_budget,
     );
     let image = read_recovery(&path, budget)?.ok_or("SUTR source has no durable checkpoint")?;
+    finish_loaded(path, image, capacity)
+}
+#[cfg(feature = "gpu-psd-copy")]
+fn load_auto(path: PathBuf) -> Result<LoadedRecovery> {
+    use sutu_native_storage::recovery::{read_recovery_admitted, RecoveryError};
+    if !path.is_absolute() || !path.is_file() {
+        return Err("Explicit absolute SUTR source file required".into());
+    }
+    let mut selected = None;
+    let image = read_recovery_admitted(&path, |head, count| {
+        if head.encoding != TileEncoding::GpuRgba16fPremultiplied
+            || head.revision >= i64::MAX as u64
+        {
+            return Err(RecoveryError::Unsupported);
+        }
+        selected = super::native_capacity::admit(head.size, count)?;
+        Ok(selected.map_or_else(
+            RecoveryBudget::default,
+            RecoveryGpuCapacity::recovery_budget,
+        ))
+    })?
+    .ok_or("SUTR source has no durable checkpoint")?;
+    finish_loaded(path, image, selected)
+}
+#[cfg(feature = "gpu-psd-copy")]
+pub(super) fn prepare_auto(
+    path: PathBuf,
+    ctx: &Context,
+    events: &Receiver<Event>,
+) -> Result<LoadedRecovery> {
+    read_on_worker("native-open", ctx, events, move || load_auto(path))
+}
+fn finish_loaded(
+    path: PathBuf,
+    image: RecoveryImage,
+    capacity: Option<RecoveryGpuCapacity>,
+) -> Result<LoadedRecovery> {
     if image.head.encoding != TileEncoding::GpuRgba16fPremultiplied
         || image.head.revision >= i64::MAX as u64
     {
@@ -156,9 +196,46 @@ fn load(path: PathBuf, capacity: Option<RecoveryGpuCapacity>) -> Result<LoadedRe
         manifest: image.manifest.clone(),
         document: doc,
         capacity,
+        source_tiles: image.tiles.len(),
     };
     Ok(LoadedRecovery { origin, image })
 }
+/// One surface startup implementation for explicit and automatically admitted
+/// recovery roots. The caller owns and pumps the HWND until shutdown.
+pub(super) unsafe fn start_restored_surface(
+    loaded: LoadedRecovery,
+    hwnd: std::num::NonZeroIsize,
+    extent: [u32; 2],
+    wakeup: impl Fn() -> bool + Send + 'static,
+) -> Result<(sutu_native_gpu::GpuWorker, RecoveryOrigin)> {
+    use sutu_native_gpu::GpuWorker;
+    let doc = loaded.origin.document;
+    let worker = if let Some(capacity) = loaded.origin.capacity {
+        unsafe {
+            GpuWorker::start_surface_restore_with_capacity_async(
+                hwnd,
+                extent,
+                loaded.image,
+                doc,
+                capacity,
+                wakeup,
+            )?
+        }
+    } else {
+        unsafe {
+            GpuWorker::start_surface_restore_async(
+                hwnd,
+                extent,
+                loaded.image,
+                doc,
+                RecoveryBudget::default(),
+                wakeup,
+            )?
+        }
+    };
+    Ok((worker, loaded.origin))
+}
+
 pub(super) fn prepare(
     path: PathBuf,
     capacity: Option<RecoveryGpuCapacity>,

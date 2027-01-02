@@ -93,7 +93,7 @@ fn new_open_cancel_invalid_and_protected_target() {
     })
     .unwrap()
     .unwrap();
-    assert!(matches!(plan.source, Some(StartupSource::Recovery(p, None)) if p == recovery));
+    assert!(matches!(plan.source, Some(StartupSource::RecoveryAuto(p)) if p == recovery));
     assert!(plan.target.is_none());
     let unknown = scratch.0.join("old.sutu");
     std::fs::write(&unknown, b"unknown").unwrap();

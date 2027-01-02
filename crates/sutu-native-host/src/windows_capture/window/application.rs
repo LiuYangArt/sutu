@@ -22,6 +22,8 @@ mod launch;
 #[cfg(feature = "gpu-legacy-sutu")]
 mod legacy_import;
 #[cfg(feature = "gpu-psd-copy")]
+mod native_capacity;
+#[cfg(feature = "gpu-psd-copy")]
 pub use launch::run_native_launch;
 mod lifetime;
 #[cfg(feature = "gpu-ora-import")]

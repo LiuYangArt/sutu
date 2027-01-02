@@ -177,7 +177,7 @@ fn choose_plan_with_legacy(
     }
     if is_extension(&source, "sqlite") || is_extension(&source, "sutr") {
         return Ok(Some(Plan {
-            source: Some(StartupSource::Recovery(source, None)),
+            source: Some(StartupSource::RecoveryAuto(source)),
             target: None,
         }));
     }

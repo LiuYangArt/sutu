@@ -43,6 +43,7 @@ fn load(path: PathBuf) -> Result<LoadedRecovery> {
         manifest: image.manifest.clone(),
         document,
         capacity: None,
+        source_tiles: image.tiles.len(),
     };
     Ok(LoadedRecovery { origin, image })
 }

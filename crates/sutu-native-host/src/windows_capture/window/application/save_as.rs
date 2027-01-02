@@ -3,7 +3,7 @@
 //! this owner-level matching receipt can establish the document save target.
 use super::{
     save_picker::{PickerTicket, SavePicker},
-    Application, Context, GpuWorker, PathBuf, RecoveryBudget, Result, HWND, LPARAM, WAKE, WPARAM,
+    Application, Context, GpuWorker, PathBuf, Result, HWND, LPARAM, WAKE, WPARAM,
 };
 use crate::{CopyToken, SaveToken};
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_KEYDOWN};
@@ -31,7 +31,7 @@ impl Application {
         if self.copy.is_none() {
             let hwnd_value = hwnd.0;
             self.copy = Some(crate::LivePsdCopy::start(
-                RecoveryBudget::default(),
+                self.recovery.budget(),
                 sutu_native_protocol::PSD8_RASTER_BUDGET_BYTES,
                 move || {
                     unsafe { PostMessageW(HWND(hwnd_value), WAKE, WPARAM(0), LPARAM(0)) }.is_ok()

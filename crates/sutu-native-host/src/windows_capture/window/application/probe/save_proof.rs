@@ -1,7 +1,7 @@
 //! Hidden validation only; the product uses the asynchronous file worker.
 //! The native oracle captures exact pinned F16 root rather than RGBA8.
 use super::super::save_as::SaveAs;
-use super::{Application, GpuWorker, HiddenProbe, RecoveryBudget, Result};
+use super::{Application, GpuWorker, HiddenProbe, Result};
 use sutu_native_storage::recovery::{read_recovery, RecoveryImage};
 pub(super) enum Expected {
     Psd(Vec<sutu_native_storage::NativeRasterLayer>),
@@ -19,7 +19,7 @@ pub(super) fn capture(owner: &Application, gpu: &GpuWorker) -> Result<Expected> 
     gpu.dispatch_capture(sutu_native_gpu::RecoveryCaptureRequest {
         id,
         root: root.clone(),
-        budget: RecoveryBudget::default(),
+        budget: owner.recovery.budget(),
     })?;
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
     loop {
@@ -91,7 +91,7 @@ fn verify_native(
     {
         return Err(format!("native Save As receipt/owner mismatch: {receipt:?}").into());
     }
-    let reopened = read_recovery(&save.target, RecoveryBudget::default())?
+    let reopened = read_recovery(&save.target, owner.recovery.budget())?
         .ok_or("missing saved native snapshot")?;
     if reopened != **expected {
         return Err("native target differs from pinned exact GPU oracle".into());
