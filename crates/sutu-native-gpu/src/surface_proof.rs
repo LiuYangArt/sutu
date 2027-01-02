@@ -53,6 +53,83 @@ pub unsafe fn run_hidden_surface_probe(
         return Err("stale surface root accepted".into());
     }
     let first = output.draw(&gpu, &root, 1, [0.0; 2], 1.0)?;
+    let view = crate::RenderView {
+        geometry_revision: 1,
+        extent: [520, 260],
+        document_origin: [0.; 2],
+        zoom: 1.,
+    };
+    let ring = crate::ScreenRing {
+        center: [200., 130.],
+        radius: 96.,
+        dpi: 1.,
+    };
+    let cursor_frame = |output: &mut SurfaceOutput<'_>, ring| {
+        output.draw_frame(
+            &gpu,
+            &root,
+            None,
+            view,
+            crate::surface::DrawDecorations {
+                selection: None,
+                cursor: Some(ring),
+            },
+            || true,
+        )
+    };
+    let miss = cursor_frame(&mut output, ring)?;
+    let hit = cursor_frame(
+        &mut output,
+        crate::ScreenRing {
+            center: [201., 130.],
+            ..ring
+        },
+    )?;
+    if !matches!(
+        miss,
+        FrameOutcome::Submitted {
+            cursor_overlay_active: true,
+            cursor_drawn: true,
+            cursor_cache_hit: false,
+            ..
+        }
+    ) || !matches!(
+        hit,
+        FrameOutcome::Submitted {
+            cursor_overlay_active: true,
+            cursor_drawn: true,
+            cursor_cache_hit: true,
+            ..
+        }
+    ) {
+        return Err(format!(
+            "hidden cursor viewport cache did not submit expected miss/hit: {miss:?} {hit:?}"
+        )
+        .into());
+    }
+    let no_cursor = output.draw(&gpu, &root, 1, [0.; 2], 1.)?;
+    if !matches!(
+        no_cursor,
+        FrameOutcome::Submitted {
+            cursor_overlay_active: false,
+            ..
+        }
+    ) {
+        return Err("cursor cache hide did not submit normal base".into());
+    }
+    let fresh = cursor_frame(&mut output, ring)?;
+    if !matches!(
+        fresh,
+        FrameOutcome::Submitted {
+            cursor_overlay_active: true,
+            cursor_cache_hit: false,
+            ..
+        }
+    ) {
+        return Err("small hardware path retained cache allocation".into());
+    }
+    println!("PASS actual hidden surface large cursor: cache miss → hit on movement → no cursor normal → fresh miss; no physical Present");
+
     output.resize(&gpu, [0, 0])?;
     if output.draw(&gpu, &root, 1, [0.0; 2], 1.0)? != FrameOutcome::Suspended {
         return Err("zero extent was not suspended".into());

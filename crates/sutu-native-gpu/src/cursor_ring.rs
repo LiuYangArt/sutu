@@ -4,14 +4,14 @@ use crate::executor::{await_native, Executor};
 use wgpu::util::DeviceExt;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct ScreenRing {
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScreenRing {
     pub center: [f32; 2],
     pub radius: f32,
     pub dpi: f32,
 }
 impl ScreenRing {
-    fn segments(self) -> Result<u32> {
+    pub(crate) fn segments(self) -> Result<u32> {
         if !self.center.into_iter().all(f32::is_finite)
             || !self.radius.is_finite()
             || !(1.0..=65536.).contains(&self.radius)

@@ -1,6 +1,8 @@
 //! Swap chain owned by the same GPU executor as the immutable document tiles.
 //! This bounded slice is SDR only; presentation requests are not display timing evidence.
 use crate::{
+    cursor_cache::{CursorCache, FrameBase},
+    cursor_ring::ScreenRing,
     display::{DisplayRenderer, FrameIdentity, RenderView},
     document::GpuTile,
     executor::{await_native, Executor},
@@ -14,7 +16,13 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FrameOutcome {
     Stale,
-    Submitted { draws: usize, suboptimal: bool },
+    Submitted {
+        draws: usize,
+        suboptimal: bool,
+        cursor_drawn: bool,
+        cursor_overlay_active: bool,
+        cursor_cache_hit: bool,
+    },
     Suspended,
     Occluded,
     Timeout,
@@ -26,8 +34,15 @@ pub(crate) struct SurfaceOutput<'w> {
     surface: wgpu::Surface<'w>,
     config: wgpu::SurfaceConfiguration,
     renderer: DisplayRenderer,
+    cursor_cache: Option<CursorCache>,
+    cursor_blocked: Option<[u32; 2]>,
     suspended: bool,
     reconfigure: bool,
+}
+#[derive(Clone, Copy, Default)]
+pub(crate) struct DrawDecorations {
+    pub selection: Option<PixelRect>,
+    pub cursor: Option<ScreenRing>,
 }
 impl<'w> SurfaceOutput<'w> {
     /// SAFETY: HWND must remain valid and not change owner until output is dropped.
@@ -79,6 +94,8 @@ impl<'w> SurfaceOutput<'w> {
             surface,
             config,
             renderer,
+            cursor_cache: None,
+            cursor_blocked: None,
             suspended: false,
             reconfigure: true,
         };
@@ -88,6 +105,9 @@ impl<'w> SurfaceOutput<'w> {
 
     pub(crate) fn resize(&mut self, gpu: &Executor, extent: [u32; 2]) -> Result<()> {
         if extent.contains(&0) {
+            if let Some(cache) = self.cursor_cache.as_mut() {
+                cache.clear();
+            }
             self.suspended = true;
             return Ok(());
         }
@@ -102,6 +122,9 @@ impl<'w> SurfaceOutput<'w> {
         }
         if self.suspended || self.reconfigure || [self.config.width, self.config.height] != extent {
             self.reconfigure = true;
+            if let Some(cache) = self.cursor_cache.as_mut() {
+                cache.clear();
+            }
             self.config.width = extent[0];
             self.config.height = extent[1];
             let scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
@@ -134,7 +157,7 @@ impl<'w> SurfaceOutput<'w> {
             document_origin: origin,
             zoom,
         };
-        self.draw_frame(gpu, root, None, view, None, || true)
+        self.draw_frame(gpu, root, None, view, DrawDecorations::default(), || true)
     }
 
     pub(crate) fn draw_frame(
@@ -143,7 +166,7 @@ impl<'w> SurfaceOutput<'w> {
         root: &Snapshot<GpuTile>,
         preview: Option<(&PreviewFrame, PreviewKey)>,
         view: RenderView,
-        overlay: Option<PixelRect>,
+        decorations: DrawDecorations,
         is_current: impl Fn() -> bool,
     ) -> Result<FrameOutcome> {
         if gpu.is_lost() {
@@ -176,6 +199,67 @@ impl<'w> SurfaceOutput<'w> {
             Acquire::Validation => return Err("surface acquire validation error".into()),
         };
         let target = frame.texture.create_view(&Default::default());
+        let DrawDecorations {
+            selection: overlay,
+            cursor,
+        } = decorations;
+        if let Some(ring) = cursor {
+            if CursorCache::admits(extent) && self.cursor_blocked != Some(extent) {
+                let encoded = (|| {
+                    if self.cursor_cache.is_none() {
+                        self.cursor_cache = Some(CursorCache::new(gpu, self.config.format)?);
+                    }
+                    self.cursor_cache
+                        .as_mut()
+                        .expect("cache initialized")
+                        .encode(
+                            gpu,
+                            &self.renderer,
+                            FrameBase {
+                                root,
+                                preview,
+                                view,
+                                selection: overlay,
+                            },
+                            &target,
+                            ring,
+                        )
+                })();
+                match encoded {
+                    Ok(cached) => {
+                        if !is_current() {
+                            return Ok(FrameOutcome::Stale);
+                        }
+                        let (draws, cursor_drawn, cursor_cache_hit) =
+                            (cached.draws, cached.ring_drawn, cached.hit);
+                        self.cursor_cache
+                            .as_mut()
+                            .expect("cache initialized")
+                            .submitted(cached, gpu);
+                        gpu.queue.present(frame);
+                        self.reconfigure = suboptimal;
+                        return Ok(FrameOutcome::Submitted {
+                            draws,
+                            suboptimal,
+                            cursor_drawn,
+                            cursor_overlay_active: true,
+                            cursor_cache_hit,
+                        });
+                    }
+                    Err(error) => {
+                        eprintln!("Large native cursor cache unavailable: {error}");
+                        self.cursor_blocked = Some(extent);
+                    }
+                }
+            }
+        } else {
+            self.cursor_blocked = None;
+        }
+        // Small hardware cursor or safe fallback: no cached viewport allocation.
+        if let Some(cache) = self.cursor_cache.as_mut() {
+            cache.clear();
+        }
+
         let (commands, draws) = if let Some((frame, key)) = preview {
             self.renderer
                 .encode_preview(gpu, frame, key, view, &target, wgpu::Color::WHITE)?
@@ -193,7 +277,13 @@ impl<'w> SurfaceOutput<'w> {
         gpu.queue.submit(std::iter::once(commands).chain(outline));
         gpu.queue.present(frame);
         self.reconfigure = suboptimal;
-        Ok(FrameOutcome::Submitted { draws, suboptimal })
+        Ok(FrameOutcome::Submitted {
+            draws,
+            suboptimal,
+            cursor_drawn: false,
+            cursor_overlay_active: false,
+            cursor_cache_hit: false,
+        })
     }
 
     pub(crate) fn format(&self) -> wgpu::TextureFormat {

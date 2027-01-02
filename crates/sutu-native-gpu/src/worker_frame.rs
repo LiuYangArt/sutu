@@ -1,10 +1,11 @@
 //! Owner-issued display request. A preview is not a transaction candidate.
 use crate::{
+    cursor_ring::ScreenRing,
     display::RenderView,
     document::GpuTile,
     executor::Executor,
     preview::PreviewFrame,
-    surface::{FrameOutcome, SurfaceOutput},
+    surface::{DrawDecorations, FrameOutcome, SurfaceOutput},
 };
 use std::sync::{
     atomic::{AtomicU64, Ordering},
@@ -23,6 +24,7 @@ pub struct FrameRequest {
     pub view: RenderView,
     pub content: FrameContent,
     pub selection_overlay: Option<PixelRect>,
+    pub cursor_ring: Option<ScreenRing>,
 }
 pub struct GpuFrameCompletion {
     pub epoch: u64,
@@ -59,7 +61,10 @@ impl FrameRequest {
                 root,
                 preview,
                 self.view,
-                self.selection_overlay,
+                DrawDecorations {
+                    selection: self.selection_overlay,
+                    cursor: self.cursor_ring,
+                },
                 current,
             )
             .map_err(|e| e.to_string())

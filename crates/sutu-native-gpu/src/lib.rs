@@ -75,8 +75,12 @@ mod layer_blend_proof;
 mod layer_display_proof;
 #[cfg(all(windows, feature = "recovery-runtime"))]
 pub use layer_blend_proof::run_gpu_layer_blend_probe;
-#[cfg(all(test, windows, feature = "runtime"))]
+#[cfg(all(windows, feature = "runtime"))]
+mod cursor_cache;
+#[cfg(all(windows, feature = "runtime"))]
 mod cursor_ring;
+#[cfg(all(windows, feature = "runtime"))]
+pub use cursor_ring::ScreenRing;
 #[cfg(all(windows, feature = "runtime"))]
 mod selection_outline;
 

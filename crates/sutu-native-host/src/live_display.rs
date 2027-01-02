@@ -218,6 +218,7 @@ impl LiveDisplay {
             },
             content,
             selection_overlay: host.selection_overlay(),
+            cursor_ring: None,
         })?;
         self.frame_pending = Some((
             epoch,
