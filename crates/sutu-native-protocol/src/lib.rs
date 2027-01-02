@@ -237,6 +237,10 @@ pub enum PanelError {
     Rejected,
 }
 
+fn legacy_brush_limit() -> u16 {
+    512
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct HostState {
     pub panel_lease: u64,
@@ -244,6 +248,8 @@ pub struct HostState {
     pub doc_revision: u64,
     pub config_revision: u64,
     pub brush_size: u16,
+    #[serde(default = "legacy_brush_limit")]
+    pub max_brush_size: u16,
     #[serde(default)]
     pub tool: CanvasTool,
     #[serde(default)]

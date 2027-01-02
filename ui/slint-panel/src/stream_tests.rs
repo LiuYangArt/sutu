@@ -6,6 +6,7 @@ fn state(revision: u64) -> HostState {
         doc_revision: revision,
         config_revision: 0,
         brush_size: 16,
+        max_brush_size: 512,
         tool: Default::default(),
         pixel_selection_revision: 0,
         has_pixel_selection: false,
@@ -483,6 +484,39 @@ fn actual_brush_eraser_buttons_emit_versioned_actions_and_gate_erase_toggle() {
         PanelAction::SetTool {
             expected_config_revision: 1,
             tool: CanvasTool::Brush
+        }
+    );
+}
+
+#[test]
+fn actual_size_slider_uses_owner_advertised_limit() {
+    slint::platform::set_platform(Box::new(crate::Offscreen)).unwrap();
+    let panel = Panel::new().unwrap();
+    panel.window().set_size(slint::PhysicalSize::new(300, 714));
+    panel.show().unwrap();
+    let model = Arc::new(Mutex::new(Client::default()));
+    let (tx, rx) = mpsc::sync_channel(1);
+    setup(&panel, model.clone(), tx);
+    let mut s = state(0);
+    s.max_brush_size = 1024;
+    s.config_revision = 4;
+    model
+        .lock()
+        .unwrap()
+        .apply(
+            &panel,
+            PanelUpdate::State {
+                state: s,
+                accepting_commands: true,
+            },
+        )
+        .unwrap();
+    crate::enter_value(panel.window(), 111., 185., "1000");
+    assert_eq!(
+        rx.try_recv().unwrap().action,
+        PanelAction::SetBrushSize {
+            expected_config_revision: 4,
+            diameter: 1000
         }
     );
 }

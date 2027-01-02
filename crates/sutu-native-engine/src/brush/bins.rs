@@ -2,7 +2,7 @@
 //! The existing reference kernel scans a whole 256x256 tile for each stamp;
 //! round work is instead budgeted by intersected 8x8 groups. No GPU resources
 //! are allocated by this planner and no pixel readback is required.
-use super::{effective_radius, RoundDab};
+use super::{effective_radius, RoundDab, MAX_ROUND_DIAMETER};
 use crate::{CanvasSize, EngineError, Limits, PixelRect, TileCoord, TILE_EDGE};
 use std::collections::BTreeMap;
 
@@ -102,7 +102,7 @@ pub fn plan_brush_tiles_clipped(
                 .chain([a.radius, a.hardness, a.flow, a.ceiling])
                 .all(f64::is_finite)
             || a.radius <= 0.
-            || a.radius > 256.
+            || a.radius > f64::from(MAX_ROUND_DIAMETER) / 2.
             || [a.hardness, a.flow, a.ceiling]
                 .into_iter()
                 .any(|v| !(0. ..=1.).contains(&v))

@@ -15,6 +15,7 @@ export component Panel inherits Window {
     width: 300px; height: root.has-round ? 1056px : 714px;
     background: SutuTheme.background;
     in property <int> brush-size;
+    in property <int> brush-size-limit: 512;
     in property <string> brush-state-token;
     in property <bool> has-round:false;
     in property <RoundBrushView> round-brush;
@@ -46,13 +47,13 @@ export component Panel inherits Window {
     callback open-library();
     Text { x:14px; y:14px; color:SutuTheme.text; text:"Sutu · " + root.build-label; font-size:18px; }
     Text { x:14px; y:47px; color:SutuTheme.secondary; text:(root.eraser-tool ? "Eraser size: " : "Brush size: ") + root.brush-size + " px"; }
-    SutuButton { x:174px; y:41px; width:112px; height:32px; label:"+ 8"; enabled:!root.command-pending && root.brush-size <= 504; activated => { root.command("plus"); } }
+    SutuButton { x:174px; y:41px; width:112px; height:32px; label:"+ 8"; enabled:!root.command-pending && root.brush-size <= root.brush-size-limit - 8; activated => { root.command("plus"); } }
     Text { x:14px; y:86px; width:144px; overflow:elide; color:SutuTheme.secondary; text:"Document rev " + root.revision + (root.drawing ? " (drawing)" : ""); }
     SutuButton { x:164px; y:82px; width:60px; height:29px; label:"Brush"; selected:!root.rectangle-tool&&!root.eraser-tool; identity:root.brush-state-token; enabled:!root.command-pending&&!root.drawing; activated=>{root.command("brush");} }
     SutuButton { x:227px; y:82px; width:59px; height:29px; label:"Eraser"; selected:root.eraser-tool; identity:root.brush-state-token; enabled:root.has-round&&!root.command-pending&&!root.drawing; activated=>{root.command("eraser");} }
     SutuButton { x:14px; y:120px; width:126px; height:39px; label:"Undo " + root.undo-count; enabled:!root.drawing && !root.command-pending && root.undo-count > 0; activated => { root.command("undo"); } }
     SutuButton { x:160px; y:120px; width:126px; height:39px; label:"Redo " + root.redo-count; enabled:!root.drawing && !root.command-pending && root.redo-count > 0; activated => { root.command("redo"); } }
-    SliderField { x:14px; y:170px; width:272px; height:30px; minimum:1; maximum:512; midpoint:100; exponent:2.5; value:root.brush-size; unit:"px"; label:"Brush size"; identity:root.brush-state-token; enabled:!root.command-pending; committed(v) => { root.brush-committed(v); } }
+    SliderField { x:14px; y:170px; width:272px; height:30px; minimum:1; maximum:root.brush-size-limit; midpoint:100; exponent:2.5; value:root.brush-size; unit:"px"; label:"Brush size"; identity:root.brush-state-token; enabled:!root.command-pending; committed(v) => { root.brush-committed(v); } }
     Text { x:14px; y:240px; width:272px; height:20px; color:SutuTheme.secondary; text:root.status-text; overflow:elide; }
     if root.dev-mode : SutuButton { x:14px; y:208px; width:272px; height:28px; label:"UI Element Library"; activated => { root.open-library(); } }
     LayerPanel {

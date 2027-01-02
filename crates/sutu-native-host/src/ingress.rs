@@ -11,6 +11,12 @@ pub enum Brush {
     Round(BrushRecipe),
 }
 impl Brush {
+    pub fn max_diameter(&self) -> u16 {
+        match self {
+            Self::Reference { .. } => 512,
+            Self::Round(_) => sutu_native_engine::brush::MAX_ROUND_DIAMETER,
+        }
+    }
     pub fn diameter(&self) -> u16 {
         match self {
             Self::Reference { diameter, .. } => *diameter,

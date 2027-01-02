@@ -4,6 +4,9 @@
 use crate::EngineError;
 use std::sync::Arc;
 
+/// Current bounded single-transaction Class A diameter, not the final legacy 5000px limit.
+pub const MAX_ROUND_DIAMETER: u16 = 1024;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ColorMixModel {
     RgbV1,
@@ -128,7 +131,7 @@ impl BrushRecipe {
         ]
         .into_iter()
         .all(f64::is_finite)
-            || !(1. ..=512.).contains(&settings.size_px)
+            || !(1. ..=f64::from(MAX_ROUND_DIAMETER)).contains(&settings.size_px)
             || !(0.01..=10.).contains(&settings.spacing)
             || [settings.flow, settings.opacity, settings.hardness]
                 .into_iter()

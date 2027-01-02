@@ -3,7 +3,9 @@
 use crate::executor::{await_native, Executor, Tile, EDGE};
 use crate::tip_resource::{TipBatch, TipResource};
 use std::cell::{OnceCell, RefCell};
-use sutu_native_engine::brush::{BrushRecipe, RoundDab, RoundTileBins, ROUND_BIN_COUNT};
+use sutu_native_engine::brush::{
+    BrushRecipe, RoundDab, RoundTileBins, MAX_ROUND_DIAMETER, ROUND_BIN_COUNT,
+};
 use wgpu::util::DeviceExt;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -85,7 +87,7 @@ impl RoundPipeline {
                 .into_iter()
                 .all(|v| v.is_finite() && (-15000. ..=30000.).contains(&v))
                 || !a.radius.is_finite()
-                || !(0.0..=256.).contains(&a.radius)
+                || !(0.0..=f64::from(MAX_ROUND_DIAMETER) / 2.).contains(&a.radius)
                 || a.radius == 0.
                 || [a.hardness, a.flow, a.ceiling]
                     .into_iter()

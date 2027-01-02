@@ -2,7 +2,7 @@ mod recipe;
 mod segment;
 pub use recipe::{
     BrushRecipe, ColorMixModel, DabAttributes, DabRecoveryMode, PressureLut, RoundBrushSettings,
-    StrokeComposite,
+    StrokeComposite, MAX_ROUND_DIAMETER,
 };
 pub use segment::{SegmentRequest, SegmentSampler};
 mod planner;

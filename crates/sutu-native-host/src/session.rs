@@ -145,6 +145,7 @@ impl<T: TileData> HostSession<T> {
             doc_revision: snapshot.revision(),
             config_revision: self.config_revision,
             brush_size: self.brush.active().diameter(),
+            max_brush_size: self.brush.active().max_diameter(),
             tool: self.tool,
             pixel_selection_revision: snapshot.pixel_selection().revision,
             has_pixel_selection: snapshot.pixel_selection().shape != PixelSelection::Unrestricted,
@@ -548,7 +549,7 @@ impl<T: TileData> HostSession<T> {
                 if expected_config_revision != self.config_revision {
                     return Err(PanelError::RevisionConflict);
                 }
-                if !(1..=512).contains(&diameter) {
+                if !(1..=self.brush.active().max_diameter()).contains(&diameter) {
                     return Err(PanelError::Rejected);
                 }
                 if self.brush.active().diameter() != diameter {

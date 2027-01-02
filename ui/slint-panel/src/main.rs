@@ -25,6 +25,7 @@ impl Platform for Offscreen {
 
 fn show_state(panel: &Panel, state: &HostState) {
     panel.set_brush_size(i32::from(state.brush_size));
+    panel.set_brush_size_limit(i32::from(state.max_brush_size));
     let brush_token = format!(
         "{}:{}:{}",
         state.panel_lease, state.document, state.config_revision
