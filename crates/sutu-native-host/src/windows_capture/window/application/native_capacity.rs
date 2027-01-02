@@ -12,7 +12,10 @@ const EXTRA_DOCUMENT_TILES: usize = 16;
 const EXTRA_RESIDENT_TILES: usize = 112;
 const CPU_READ_WRITE_RESERVE: u64 = 1024 * 1024 * 1024;
 
-fn profile(size: CanvasSize, actual_tiles: usize) -> RecoveryResult<Option<RecoveryGpuCapacity>> {
+pub(super) fn profile(
+    size: CanvasSize,
+    actual_tiles: usize,
+) -> RecoveryResult<Option<RecoveryGpuCapacity>> {
     let canvas_tiles =
         (size.width().div_ceil(TILE_EDGE) as usize) * (size.height().div_ceil(TILE_EDGE) as usize);
     if actual_tiles > MAX_DOCUMENT_TILES {

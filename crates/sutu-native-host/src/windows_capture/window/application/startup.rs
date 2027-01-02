@@ -200,6 +200,24 @@ fn finish_loaded(
     };
     Ok(LoadedRecovery { origin, image })
 }
+/// One blank-surface path, with an optional cold preflight capacity.
+#[cfg(feature = "gpu-psd-copy")]
+pub(super) unsafe fn start_blank_surface(
+    hwnd: std::num::NonZeroIsize,
+    extent: [u32; 2],
+    capacity: Option<RecoveryGpuCapacity>,
+    wakeup: impl Fn() -> bool + Send + 'static,
+) -> Result<sutu_native_gpu::GpuWorker> {
+    use sutu_native_gpu::GpuWorker;
+    if let Some(capacity) = capacity {
+        unsafe {
+            GpuWorker::start_surface_blank_with_capacity_async(hwnd, extent, capacity, wakeup)
+        }
+    } else {
+        unsafe { GpuWorker::start_surface_async(hwnd, extent, wakeup) }
+    }
+}
+
 /// One surface startup implementation for explicit and automatically admitted
 /// recovery roots. The caller owns and pumps the HWND until shutdown.
 pub(super) unsafe fn start_restored_surface(

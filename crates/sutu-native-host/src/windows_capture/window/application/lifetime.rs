@@ -512,6 +512,17 @@ pub(super) fn run(
     };
     #[cfg(not(feature = "gpu-psd-copy"))]
     let new_native = None;
+    #[cfg(feature = "gpu-psd-copy")]
+    let new_capacity = if let Some(spec) = new_native {
+        super::native_capacity::admit(
+            sutu_native_engine::CanvasSize::new(spec.width, spec.height)?,
+            0,
+        )?
+    } else {
+        None
+    };
+    #[cfg(not(feature = "gpu-psd-copy"))]
+    let new_capacity = None;
     let explicit_capacity = matches!(&source, Some(StartupSource::Recovery(_, Some(_))));
     #[cfg(feature = "gpu-psd-copy")]
     let auto_open = matches!(&source, Some(StartupSource::RecoveryAuto(_)));
@@ -580,7 +591,7 @@ pub(super) fn run(
                 && SetTimer(
                     hwnd,
                     1,
-                    if explicit_capacity || auto_open {
+                    if explicit_capacity || auto_open || new_capacity.is_some() {
                         120_000
                     } else {
                         45_000
@@ -682,9 +693,10 @@ pub(super) fn run(
                 }
                 #[cfg(feature = "gpu-psd-copy")]
                 Some(StartupSource::NewPsd(_) | StartupSource::NewNative(_)) => {
-                    GpuWorker::start_surface_async(
+                    startup::start_blank_surface(
                         raw,
                         placement(hwnd)?.physical_extent,
+                        new_capacity,
                         move || PostMessageW(HWND(hwnd_value), WAKE, WPARAM(0), LPARAM(0)).is_ok(),
                     )?
                 }
@@ -710,6 +722,7 @@ pub(super) fn run(
                     restored,
                     new_spec,
                     new_native,
+                    new_capacity,
                     #[cfg(feature = "gpu-psd-copy")]
                     opened,
                 },
@@ -733,7 +746,7 @@ pub(super) fn run(
                     .as_ref()
                     .and_then(|a| a.restored.as_ref())
                     .is_some_and(|origin| origin.capacity.is_some());
-            if explicit_capacity || monitored_auto {
+            if explicit_capacity || monitored_auto || (hidden && new_capacity.is_some()) {
                 let required_samples = if explicit_capacity
                     || app
                         .as_ref()

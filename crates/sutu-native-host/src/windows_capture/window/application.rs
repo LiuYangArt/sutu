@@ -81,6 +81,7 @@ struct StartupRoot {
     seed: Option<sutu_native_gpu::RestoredRecoverySeed>,
     new_spec: Option<sutu_native_protocol::NewPsdSpec>,
     new_native: Option<sutu_native_protocol::NewNativeSpec>,
+    new_capacity: Option<sutu_native_gpu::RecoveryGpuCapacity>,
 }
 impl Application {
     fn create(
@@ -100,7 +101,11 @@ impl Application {
             seed,
             new_spec,
             new_native,
+            new_capacity,
         } = startup;
+        if new_capacity.is_some() && new_native.is_none() {
+            return Err("unexpected new canvas capacity".into());
+        }
         if new_native.is_some() && (root.is_some() || new_spec.is_some()) {
             return Err("new native specification conflicts with another startup root".into());
         }
@@ -120,10 +125,11 @@ impl Application {
         {
             return Err("expected imported GPU startup root missing or unexpected".into());
         }
-        let capacity = restored.as_ref().and_then(|origin| origin.capacity);
-        if capacity.is_some() != seed.is_some() {
+        let restored_capacity = restored.as_ref().and_then(|origin| origin.capacity);
+        if restored_capacity.is_some() != seed.is_some() {
             return Err("expected restore startup seed missing or unexpected".into());
         }
+        let capacity = restored_capacity.or(new_capacity);
         let limits = capacity.map_or_else(
             Limits::default,
             sutu_native_gpu::RecoveryGpuCapacity::engine_limits,
@@ -184,7 +190,7 @@ impl Application {
         if export.is_some() {
             let hwnd_value = hwnd.0;
             app.copy = Some(crate::LivePsdCopy::start(
-                RecoveryBudget::default(),
+                recovery_budget,
                 sutu_native_protocol::PSD8_RASTER_BUDGET_BYTES,
                 move || {
                     unsafe { PostMessageW(HWND(hwnd_value), WAKE, WPARAM(0), LPARAM(0)) }.is_ok()
@@ -641,6 +647,7 @@ struct RunOptions {
     restored: Option<RecoveryOrigin>,
     new_spec: Option<sutu_native_protocol::NewPsdSpec>,
     new_native: Option<sutu_native_protocol::NewNativeSpec>,
+    new_capacity: Option<sutu_native_gpu::RecoveryGpuCapacity>,
     #[cfg(feature = "gpu-psd-copy")]
     opened: Option<OpenedMeta>,
 }
@@ -661,6 +668,7 @@ fn run_loop(
         restored,
         new_spec,
         new_native,
+        new_capacity,
         #[cfg(feature = "gpu-psd-copy")]
         opened,
     } = options;
@@ -739,6 +747,7 @@ fn run_loop(
                                     seed,
                                     new_spec,
                                     new_native,
+                                    new_capacity,
                                 },
                                 #[cfg(feature = "gpu-psd-copy")]
                                 opened.clone(),

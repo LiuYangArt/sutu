@@ -155,6 +155,25 @@ impl GpuWorker {
         )
     }
 
+    /// Start an empty surface with a bounded admitted profile. This reserves
+    /// logical tile permits, not full-canvas texture memory.
+    /// # Safety
+    /// HWND lifetime and pumping contract is the same as start_surface_async.
+    #[cfg(feature = "recovery-runtime")]
+    pub unsafe fn start_surface_blank_with_capacity_async(
+        hwnd: NonZeroIsize,
+        extent: [u32; 2],
+        capacity: crate::RecoveryGpuCapacity,
+        wakeup: impl Fn() -> bool + Send + 'static,
+    ) -> std::result::Result<Self, Box<dyn std::error::Error>> {
+        Self::spawn(
+            Some((hwnd, extent)),
+            StartupContent::Blank,
+            capacity.resident_tiles(),
+            wakeup,
+        )
+    }
+
     /// Start with an already validated exact CPU image; all GPU tile upload
     /// runs on the same new surface device, before any editable ready state.
     /// # Safety

@@ -374,7 +374,7 @@ fn gpu_new_native_sparse_8k_from_startup_plan() {
     assert_eq!(next.head.profile, saved.head.profile);
     assert_ne!(next.head.document, saved.head.document);
     assert_eq!(std::fs::read(&copy).unwrap(), bytes);
-    println!("PASS actual NativeWorking New 8192x8192 @300dpi, default sparse capacity only; exact rev1 snapshot and newer rev2, source retained after fresh GPU Open rev3");
+    println!("PASS actual NativeWorking New 8192x8192 @300dpi with bounded 1040/1152 profile, initially sparse; exact rev1 snapshot and newer rev2, source retained after fresh GPU Open rev3");
 }
 
 #[test]

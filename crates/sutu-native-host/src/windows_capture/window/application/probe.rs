@@ -153,8 +153,26 @@ impl HiddenProbe {
             {
                 return Err("new declared document incorrectly saved or nonblank".into());
             }
+            let root = owner.live.snapshot();
+            if root.profile().format() == sutu_native_engine::DocumentFormat::NativeWorking {
+                if let Some(capacity) = super::native_capacity::profile(root.size(), 0)? {
+                    let stats = gpu.residency_stats();
+                    if stats.capacity_tiles != capacity.resident_tiles()
+                        || owner.recovery.budget().max_tiles != capacity.engine_limits().max_tiles
+                        || stats.live_tiles > 4
+                        || stats.peak_tiles > 4
+                        || stats.driver_samples < 1
+                    {
+                        return Err(format!(
+                            "blank native admitted capacity or sparse startup mismatch: {stats:?}"
+                        )
+                        .into());
+                    }
+                    println!("PASS native blank capacity: logical={} resident={} startup_live={} peak={} actual_samples={}",capacity.engine_limits().max_tiles,capacity.resident_tiles(),stats.live_tiles,stats.peak_tiles,stats.driver_samples);
+                }
+            }
             self.new_verified = true;
-            println!("PASS new declared {:?}: empty sparse editable root rev0, no saved target or history",owner.live.snapshot().profile().format());
+            println!("PASS new declared {:?}: empty sparse editable root rev0, no saved target or history",root.profile().format());
         }
         #[cfg(feature = "gpu-psd-copy")]
         let has_save = owner.save_as.is_some();
