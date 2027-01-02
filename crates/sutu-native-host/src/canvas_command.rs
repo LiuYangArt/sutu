@@ -11,12 +11,14 @@ pub enum CanvasCommand {
     ClearSelection,
     Rectangle,
     Brush,
+    Eraser,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CanvasKey {
     B,
     D,
+    E,
     M,
     Y,
     Z,
@@ -43,6 +45,7 @@ impl CanvasCommand {
             (CanvasKey::Delete, false, false) => Some(Self::ClearSelection),
             (CanvasKey::M, false, false) => Some(Self::Rectangle),
             (CanvasKey::B, false, false) => Some(Self::Brush),
+            (CanvasKey::E, false, false) => Some(Self::Eraser),
             _ => None,
         }
     }
@@ -70,10 +73,14 @@ impl CanvasCommand {
                 expected_config_revision: s.config_revision,
                 tool: CanvasTool::RectangleSelect,
             },
-            // Return to the current paint recipe, including its erase flag.
+            // Return to the independent brush profile, including its erase flag.
             Self::Brush if s.tool != CanvasTool::Brush => PanelAction::SetTool {
                 expected_config_revision: s.config_revision,
                 tool: CanvasTool::Brush,
+            },
+            Self::Eraser if s.tool != CanvasTool::Eraser => PanelAction::SetTool {
+                expected_config_revision: s.config_revision,
+                tool: CanvasTool::Eraser,
             },
             _ => return None,
         };
@@ -123,6 +130,12 @@ mod tests {
             CanvasCommand::resolve(CanvasKey::B, none, false),
             Some(CanvasCommand::Brush)
         );
+        assert_eq!(
+            CanvasCommand::resolve(CanvasKey::E, none, false),
+            Some(CanvasCommand::Eraser)
+        );
+        assert_eq!(CanvasCommand::resolve(CanvasKey::E, ctrl, false), None);
+        assert_eq!(CanvasCommand::resolve(CanvasKey::E, none, true), None);
         for mods in [
             ctrl,
             ctrl_shift,

@@ -56,6 +56,7 @@ fn show_state(panel: &Panel, state: &HostState) {
     panel.set_revision(state.doc_revision.to_string().into());
     panel.set_drawing(state.drawing);
     panel.set_rectangle_tool(state.tool == sutu_native_protocol::CanvasTool::RectangleSelect);
+    panel.set_eraser_tool(state.tool == sutu_native_protocol::CanvasTool::Eraser);
     panel.set_has_pixel_selection(state.has_pixel_selection);
     panel.set_can_delete_selection(state.can_delete_selection);
     panel.set_selection_token(
@@ -248,6 +249,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     panel.on_command(move |command| {
         let old = action_state.borrow().clone();
         let action = match command.as_str() {
+            "brush" | "eraser" => PanelAction::SetTool {
+                expected_config_revision: old.config_revision,
+                tool: if command == "eraser" {
+                    sutu_native_protocol::CanvasTool::Eraser
+                } else {
+                    sutu_native_protocol::CanvasTool::Brush
+                },
+            },
             "plus" => PanelAction::SetBrushSize {
                 expected_config_revision: old.config_revision,
                 diameter: old.brush_size.saturating_add(8),

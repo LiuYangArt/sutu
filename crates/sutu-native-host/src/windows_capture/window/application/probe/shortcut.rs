@@ -9,6 +9,56 @@ impl HiddenProbe {
         has_export: bool,
         has_save: bool,
     ) -> Result<bool> {
+        if self.phase == Probe::Start
+            && owner.started
+            && !has_panel
+            && !has_export
+            && !has_save
+            && owner.restored.is_none()
+            && owner.live.durability().saved.is_none()
+            && ctx.backend == NativeInputBackend::Pointer
+            && matches!(ctx.brush, NativeBrushMode::Round)
+            && self.shortcut_stage < 7
+        {
+            use sutu_native_protocol::CanvasTool;
+            let state = owner.live.state();
+            match self.shortcut_stage {
+                0 => {
+                    post(hwnd, WM_KEYDOWN, 0x45)?;
+                    self.shortcut_stage = 5;
+                    return Ok(false);
+                }
+                5 => {
+                    if state.tool != CanvasTool::Eraser {
+                        return Ok(false);
+                    }
+                    if state.config_revision != 1
+                        || state.doc_revision != 0
+                        || state.brush_size != 20
+                        || !state.round_brush.is_some_and(|r| r.transparent_erase)
+                    {
+                        return Err("E did not activate independent transparent eraser".into());
+                    }
+                    post(hwnd, WM_KEYDOWN, 0x42)?;
+                    self.shortcut_stage = 6;
+                    return Ok(false);
+                }
+                6 => {
+                    if state.tool != CanvasTool::Brush {
+                        return Ok(false);
+                    }
+                    if state.config_revision != 2
+                        || state.doc_revision != 0
+                        || !state.round_brush.is_some_and(|r| !r.transparent_erase)
+                    {
+                        return Err("B did not restore paint profile".into());
+                    }
+                    self.shortcut_stage = 7;
+                    println!("PASS hidden actual HWND WM_KEYDOWN E/B, independent eraser and brush, config rev2, document rev0; posted messages only");
+                }
+                _ => unreachable!(),
+            }
+        }
         // Actual HWND key-message adapter proof on the plain, non-imported
         // hidden window. No SendInput/global keyboard state/focus changes.
         if self.phase == Probe::Start

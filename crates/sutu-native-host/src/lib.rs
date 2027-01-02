@@ -4,6 +4,7 @@ pub use canvas_command::{CanvasCommand, CanvasKey, KeyModifiers};
 mod geometry;
 mod ingress;
 pub use geometry::{CanvasGeometry, CanvasPlacement, GeometryError};
+mod paint_profiles;
 mod panel;
 mod preview_gate;
 pub use preview_gate::LivePreviewGate;

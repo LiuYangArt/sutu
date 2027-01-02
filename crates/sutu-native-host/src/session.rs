@@ -53,7 +53,7 @@ pub enum HostError {
 pub struct HostSession<T: TileData = CpuTile> {
     engine: Engine<T>,
     ingress: Ingress,
-    brush: Brush,
+    brush: crate::paint_profiles::PaintProfiles,
     tool: CanvasTool,
     pan_modifier: bool,
     pan_delta: [f64; 2],
@@ -105,7 +105,7 @@ impl<T: TileData> HostSession<T> {
         let mut session = Self {
             engine,
             ingress: Ingress::new(source, 4096),
-            brush,
+            brush: crate::paint_profiles::PaintProfiles::new(brush),
             tool: CanvasTool::Brush,
             pan_modifier: false,
             pan_delta: [0.; 2],
@@ -144,7 +144,7 @@ impl<T: TileData> HostSession<T> {
             document: snapshot.document(),
             doc_revision: snapshot.revision(),
             config_revision: self.config_revision,
-            brush_size: self.brush.diameter(),
+            brush_size: self.brush.active().diameter(),
             tool: self.tool,
             pixel_selection_revision: snapshot.pixel_selection().revision,
             has_pixel_selection: snapshot.pixel_selection().shape != PixelSelection::Unrestricted,
@@ -154,6 +154,7 @@ impl<T: TileData> HostSession<T> {
             ) && self.layer_editable,
             round_brush: self
                 .brush
+                .active()
                 .round_state(self.ingress.backend() == InputSourceV3::PointerEvent),
             undo,
             redo,
@@ -173,7 +174,7 @@ impl<T: TileData> HostSession<T> {
         }
         let scale = 1. / f64::from(logical_zoom);
         if scale != self.canvas_units_per_logical_pixel {
-            self.brush.smoothing_geometry_changed(scale)?;
+            self.brush.active_mut().smoothing_geometry_changed(scale)?;
             self.canvas_units_per_logical_pixel = scale;
         }
         Ok(())
@@ -289,7 +290,7 @@ impl<T: TileData> HostSession<T> {
         } else if rectangle {
             CaptureTool::Rectangle
         } else {
-            CaptureTool::Paint(&self.brush)
+            CaptureTool::Paint(self.brush.active())
         };
         let editable = if self.pan_modifier || rectangle {
             self.engine.queue_len() == 0
@@ -503,10 +504,14 @@ impl<T: TileData> HostSession<T> {
                     return Err(PanelError::Busy);
                 }
                 if tool != self.tool {
-                    self.config_revision = self
+                    let rev = self
                         .config_revision
                         .checked_add(1)
                         .ok_or(PanelError::Budget)?;
+                    self.brush
+                        .select(tool, self.canvas_units_per_logical_pixel)
+                        .map_err(layer_error)?;
+                    self.config_revision = rev;
                     self.tool = tool;
                 }
                 Ok(())
@@ -546,12 +551,15 @@ impl<T: TileData> HostSession<T> {
                 if !(1..=512).contains(&diameter) {
                     return Err(PanelError::Rejected);
                 }
-                if self.brush.diameter() != diameter {
+                if self.brush.active().diameter() != diameter {
                     let rev = self
                         .config_revision
                         .checked_add(1)
                         .ok_or(PanelError::Budget)?;
-                    self.brush.set_diameter(diameter).map_err(layer_error)?;
+                    self.brush
+                        .active_mut()
+                        .set_diameter(diameter)
+                        .map_err(layer_error)?;
                     self.config_revision = rev;
                 }
                 Ok(())
@@ -565,7 +573,8 @@ impl<T: TileData> HostSession<T> {
                 }
                 // The ingress owns the frozen recipe of any held contact.
                 // Editing the next recipe never mutates that stroke or history.
-                let mut next = self.brush.clone();
+                self.brush.validate_edit(&edit).map_err(layer_error)?;
+                let mut next = self.brush.active().clone();
                 if next
                     .edit_round(
                         edit,
@@ -578,7 +587,7 @@ impl<T: TileData> HostSession<T> {
                         .config_revision
                         .checked_add(1)
                         .ok_or(PanelError::Budget)?;
-                    self.brush = next;
+                    *self.brush.active_mut() = next;
                     self.config_revision = rev;
                 }
                 Ok(())

@@ -22,6 +22,7 @@ export component Panel inherits Window {
     in property <string> revision;
     in property <bool> drawing;
     in property <bool> rectangle-tool;
+    in property <bool> eraser-tool;
     in property <bool> has-pixel-selection;
     in property <bool> can-delete-selection;
     in property <string> selection-token;
@@ -44,9 +45,11 @@ export component Panel inherits Window {
     callback brush-committed(int);
     callback open-library();
     Text { x:14px; y:14px; color:SutuTheme.text; text:"Sutu · " + root.build-label; font-size:18px; }
-    Text { x:14px; y:47px; color:SutuTheme.secondary; text:"Brush size: " + root.brush-size + " px"; }
+    Text { x:14px; y:47px; color:SutuTheme.secondary; text:(root.eraser-tool ? "Eraser size: " : "Brush size: ") + root.brush-size + " px"; }
     SutuButton { x:174px; y:41px; width:112px; height:32px; label:"+ 8"; enabled:!root.command-pending && root.brush-size <= 504; activated => { root.command("plus"); } }
-    Text { x:14px; y:86px; color:SutuTheme.secondary; text:"Document rev " + root.revision + (root.drawing ? " (drawing)" : ""); }
+    Text { x:14px; y:86px; width:144px; overflow:elide; color:SutuTheme.secondary; text:"Document rev " + root.revision + (root.drawing ? " (drawing)" : ""); }
+    SutuButton { x:164px; y:82px; width:60px; height:29px; label:"Brush"; selected:!root.rectangle-tool&&!root.eraser-tool; identity:root.brush-state-token; enabled:!root.command-pending&&!root.drawing; activated=>{root.command("brush");} }
+    SutuButton { x:227px; y:82px; width:59px; height:29px; label:"Eraser"; selected:root.eraser-tool; identity:root.brush-state-token; enabled:root.has-round&&!root.command-pending&&!root.drawing; activated=>{root.command("eraser");} }
     SutuButton { x:14px; y:120px; width:126px; height:39px; label:"Undo " + root.undo-count; enabled:!root.drawing && !root.command-pending && root.undo-count > 0; activated => { root.command("undo"); } }
     SutuButton { x:160px; y:120px; width:126px; height:39px; label:"Redo " + root.redo-count; enabled:!root.drawing && !root.command-pending && root.redo-count > 0; activated => { root.command("redo"); } }
     SliderField { x:14px; y:170px; width:272px; height:30px; minimum:1; maximum:512; midpoint:100; exponent:2.5; value:root.brush-size; unit:"px"; label:"Brush size"; identity:root.brush-state-token; enabled:!root.command-pending; committed(v) => { root.brush-committed(v); } }
@@ -65,7 +68,7 @@ export component Panel inherits Window {
     SutuButton { x:201px; y:root.has-round ? 1020px : 678px; width:85px; height:28px; label:"Clear Sel."; identity:root.selection-token; enabled:!root.command-pending && !root.drawing && root.can-delete-selection; activated => { root.command("delete-selection"); } }
     if root.has-round : RoundBrushControls {
         x:14px;y:678px;width:272px;height:336px;
-        state:root.round-brush;identity:root.brush-state-token;enabled:!root.command-pending;
+        state:root.round-brush;identity:root.brush-state-token;enabled:!root.command-pending&&!root.rectangle-tool;eraser-tool:root.eraser-tool;
         edit(kind,value)=>{root.round-edit(kind,value);}
     }
 }

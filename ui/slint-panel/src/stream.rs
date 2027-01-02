@@ -141,6 +141,14 @@ fn setup(panel: &Panel, model: Arc<Mutex<Client>>, tx: SyncSender<PanelRequest>)
             return;
         };
         let action = match command.as_str() {
+            "brush" | "eraser" => PanelAction::SetTool {
+                expected_config_revision: state.config_revision,
+                tool: if command == "eraser" {
+                    sutu_native_protocol::CanvasTool::Eraser
+                } else {
+                    sutu_native_protocol::CanvasTool::Brush
+                },
+            },
             "rectangle" => PanelAction::SetTool {
                 expected_config_revision: state.config_revision,
                 tool: if state.tool == sutu_native_protocol::CanvasTool::RectangleSelect {

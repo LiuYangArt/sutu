@@ -156,6 +156,7 @@ pub enum RoundBrushEdit {
 pub enum CanvasTool {
     #[default]
     Brush,
+    Eraser,
     RectangleSelect,
 }
 

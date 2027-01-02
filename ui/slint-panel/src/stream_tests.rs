@@ -409,3 +409,80 @@ fn modal_lease_renewal_retires_held_identity_and_late_reply() {
         )
         .is_err());
 }
+
+#[test]
+fn actual_brush_eraser_buttons_emit_versioned_actions_and_gate_erase_toggle() {
+    use sutu_native_protocol::{CanvasTool, RoundBrushState};
+    slint::platform::set_platform(Box::new(crate::Offscreen)).unwrap();
+    let panel = Panel::new().unwrap();
+    panel.window().set_size(slint::PhysicalSize::new(300, 1056));
+    panel.show().unwrap();
+    let model = Arc::new(Mutex::new(Client::default()));
+    let (tx, rx) = mpsc::sync_channel(1);
+    setup(&panel, model.clone(), tx);
+    let mut s = state(0);
+    s.round_brush = Some(RoundBrushState {
+        spacing_percent: 25,
+        flow_percent: 100,
+        opacity_percent: 100,
+        hardness_percent: 100,
+        rgb: [0, 0, 0],
+        pressure_size: false,
+        pressure_flow: false,
+        pressure_opacity: true,
+        buildup: false,
+        transparent_erase: false,
+        smoothing_basic: false,
+        smoothing_available: false,
+        static_tip: false,
+    });
+    model
+        .lock()
+        .unwrap()
+        .apply(
+            &panel,
+            PanelUpdate::State {
+                state: s.clone(),
+                accepting_commands: true,
+            },
+        )
+        .unwrap();
+    crate::tap(panel.window(), 255., 95.);
+    let request = rx.try_recv().unwrap();
+    assert_eq!(
+        request.action,
+        PanelAction::SetTool {
+            expected_config_revision: 0,
+            tool: CanvasTool::Eraser
+        }
+    );
+    s.tool = CanvasTool::Eraser;
+    s.config_revision = 1;
+    s.brush_size = 20;
+    s.round_brush.as_mut().unwrap().transparent_erase = true;
+    model
+        .lock()
+        .unwrap()
+        .apply(
+            &panel,
+            PanelUpdate::Reply {
+                request_id: request.request_id,
+                reply: PanelReply::Accepted { state: s.clone() },
+            },
+        )
+        .unwrap();
+    assert!(panel.get_eraser_tool());
+    // Independent eraser cannot be flipped to paint by its legacy composite toggle.
+    crate::tap(panel.window(), 211., 694.);
+    crate::tap(panel.window(), 266., 694.);
+    assert!(rx.try_recv().is_err());
+    crate::tap(panel.window(), 194., 95.);
+    let request = rx.try_recv().unwrap();
+    assert_eq!(
+        request.action,
+        PanelAction::SetTool {
+            expected_config_revision: 1,
+            tool: CanvasTool::Brush
+        }
+    );
+}

@@ -181,3 +181,5 @@
 ## 主题自定义 · 2027-01-02 调研
 
 用户希望用少量统一参数自定义主题：基础颜色和交互状态、圆角与内边距的同心派生、描边/投影/内发光、快速 Snappy 动效。统一的版本化 JSON 设计、状态推导、Slint 实现边界及验收见 [native-theme-design.md](native-theme-design.md)。目前仅调研与设计，不提前实现主题编辑器或更改渲染器，继续保持 Draft10 已确认外观和交互行为。
+
+- Round89：产品 Brush/Eraser 独立切换复用 SutuButton、RoundBrushControls、SliderField 与现有状态 token；独立橡皮禁用无意义的颜色/擦除开关，矩形选区独立，按 B/E 不重建画布或历史。真实 Slint offscreen 控件合约与 GPU owner 分别验证；并非已完成最终工具栏、背景色橡皮或完整笔刷预设库。
