@@ -19,6 +19,8 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 struct Spec {
     diameter_q4: u16,
     dpi_q4: u16,
+    roundness_percent: u8,
+    angle_degrees: u16,
 }
 impl Spec {
     fn new(state: &HostState, geometry: CanvasGeometry, pan: bool) -> Option<Self> {
@@ -26,7 +28,18 @@ impl Spec {
         if !metrics.hardware {
             return None;
         }
+        let shape = state.round_brush?;
+        if !(1..=100).contains(&shape.roundness_percent) || shape.angle_degrees >= 360 {
+            return None;
+        }
         Some(Self {
+            roundness_percent: shape.roundness_percent,
+            // Rotating a circle does not alter its bitmap or cache key.
+            angle_degrees: if shape.roundness_percent == 100 {
+                0
+            } else {
+                shape.angle_degrees
+            },
             diameter_q4: (metrics.diameter * 4.).round() as u16,
             dpi_q4: (metrics.dpi * 4.).round() as u16,
         })
@@ -40,6 +53,21 @@ impl Spec {
         let mut pixels = vec![0u8; (side * side * 4) as usize];
         let stride = side.div_ceil(16) * 2;
         let mut mask = vec![0xffu8; (stride * side) as usize];
+        if self.roundness_percent != 100 {
+            let mut bitmap = CursorBitmap {
+                side,
+                hotspot: half,
+                pixels,
+                mask,
+            };
+            bitmap.ellipse(
+                radius,
+                radius * f32::from(self.roundness_percent) / 100.,
+                f32::from(self.angle_degrees).to_radians(),
+                dpi,
+            );
+            return bitmap;
+        }
         // Touch only the annular row spans, not the entire transparent disk.
         let inner = (radius - margin).max(0.);
         let outer = radius + margin;
@@ -78,6 +106,60 @@ struct CursorBitmap {
     hotspot: u32,
     pixels: Vec<u8>,
     mask: Vec<u8>,
+}
+impl CursorBitmap {
+    // Path tessellated to subpixel sagitta, expanded only around each segment.
+    // This is a cold OS cursor rebuild (shape/zoom/DPI change), never per move.
+    fn ellipse(&mut self, rx: f32, ry: f32, angle: f32, dpi: f32) {
+        let (s, c) = angle.sin_cos();
+        let center = self.hotspot as f32;
+        let count = (std::f32::consts::PI * (rx / 0.2).sqrt())
+            .ceil()
+            .clamp(32., 1024.) as u32;
+        let margin = dpi * 0.75 + 0.5;
+        let point = |i: u32| {
+            let t = (i as f32) * std::f32::consts::TAU / (count as f32);
+            let (st, ct) = t.sin_cos();
+            let (x, y) = (rx * ct, ry * st);
+            [center + x * c - y * s, center + x * s + y * c]
+        };
+        let mut a = point(0);
+        for i in 1..=count {
+            let b = if i == count { point(0) } else { point(i) };
+            let lo = std::array::from_fn::<_, 2, _>(|j| {
+                (a[j].min(b[j]) - margin).floor().max(0.) as u32
+            });
+            let hi = std::array::from_fn::<_, 2, _>(|j| {
+                (a[j].max(b[j]) + margin).ceil().min((self.side - 1) as f32) as u32
+            });
+            let delta = [b[0] - a[0], b[1] - a[1]];
+            let norm = delta[0] * delta[0] + delta[1] * delta[1];
+            for y in lo[1]..=hi[1] {
+                for x in lo[0]..=hi[0] {
+                    let q = [x as f32 - a[0], y as f32 - a[1]];
+                    let t = if norm > 0. {
+                        (q[0] * delta[0] + q[1] * delta[1]) / norm
+                    } else {
+                        0.
+                    };
+                    let t = t.clamp(0., 1.);
+                    let d = (q[0] - t * delta[0]).hypot(q[1] - t * delta[1]);
+                    let white = 0.9 * (dpi * 0.75 + 0.5 - d).clamp(0., 1.);
+                    let black = 0.8 * (dpi * 0.5 + 0.5 - d).clamp(0., 1.);
+                    let alpha = ((black + white * (1. - black)) * 255.).round() as u8;
+                    let offset = ((y * self.side + x) * 4) as usize;
+                    // Union adjacent segments rather than double blending.
+                    if alpha > self.pixels[offset + 3] {
+                        let rgb = (white * (1. - black) * 255.).round() as u8;
+                        self.pixels[offset..offset + 4].copy_from_slice(&[rgb, rgb, rgb, alpha]);
+                        let stride = self.side.div_ceil(16) * 2;
+                        self.mask[(y * stride + x / 8) as usize] &= !(0x80 >> (x % 8));
+                    }
+                }
+            }
+            a = b;
+        }
+    }
 }
 struct Bitmap(HBITMAP);
 impl Drop for Bitmap {
@@ -246,6 +328,19 @@ mod tests {
         assert!(!second.is_invalid());
         assert_ne!(first, second);
         let initial_size = state.brush_size;
+        state.round_brush.as_mut().unwrap().angle_degrees = 35;
+        assert_eq!(cursor.update(&state, zoom, false, true), second); // perfect circle
+        state.round_brush.as_mut().unwrap().roundness_percent = 25;
+        let ellipse = cursor.update(&state, zoom, false, true);
+        assert!(!ellipse.is_invalid());
+        assert_ne!(ellipse, second);
+        assert_eq!(cursor.update(&state, zoom, false, true), ellipse);
+        state.round_brush.as_mut().unwrap().angle_degrees = 90;
+        let rotated = cursor.update(&state, zoom, false, true);
+        assert!(!rotated.is_invalid());
+        assert_ne!(rotated, ellipse);
+        state.round_brush.as_mut().unwrap().roundness_percent = 100;
+        state.round_brush.as_mut().unwrap().angle_degrees = 0;
         state.brush_size = 150;
         let medium = cursor.update(&state, base, false, true);
         assert!(!medium.is_invalid());
@@ -274,6 +369,8 @@ mod tests {
             let spec = Spec {
                 diameter_q4: diameter * 4,
                 dpi_q4: dpi,
+                roundness_percent: 100,
+                angle_degrees: 0,
             };
             let b = spec.bitmap();
             let radius = f32::from(spec.diameter_q4) / 8.;
@@ -300,10 +397,60 @@ mod tests {
             verify_resource(Spec {
                 diameter_q4: diameter * 4,
                 dpi_q4: 4,
+                roundness_percent: 100,
+                angle_degrees: 0,
             });
         }
     }
 
+    #[test]
+    fn rotated_ellipse_system_resource_has_physical_tip_shape_and_hotspot() {
+        let horizontal = Spec {
+            diameter_q4: 400 * 4,
+            dpi_q4: 4,
+            roundness_percent: 25,
+            angle_degrees: 0,
+        };
+        let b = horizontal.bitmap();
+        let alpha = |b: &CursorBitmap, dx: i32, dy: i32| {
+            let x = (b.hotspot as i32 + dx) as u32;
+            let y = (b.hotspot as i32 + dy) as u32;
+            b.pixels[((y * b.side + x) * 4 + 3) as usize]
+        };
+        assert!(alpha(&b, 200, 0) > 180);
+        assert!(alpha(&b, 0, 50) > 180);
+        assert_eq!(alpha(&b, 0, 200), 0);
+        assert_eq!(alpha(&b, 50, 0), 0);
+        assert_eq!(alpha(&b, 0, 0), 0);
+        let vertical = Spec {
+            angle_degrees: 90,
+            ..horizontal
+        };
+        let b = vertical.bitmap();
+        assert!(alpha(&b, 0, 200) > 180);
+        assert!(alpha(&b, 50, 0) > 180);
+        assert_eq!(alpha(&b, 200, 0), 0);
+        assert_eq!(alpha(&b, 0, 50), 0);
+        let slanted = Spec {
+            angle_degrees: 45,
+            ..horizontal
+        };
+        let b = slanted.bitmap();
+        assert!(alpha(&b, 141, 141) > 180);
+        assert_eq!(alpha(&b, 141, -141), 0);
+        for spec in [
+            horizontal,
+            vertical,
+            slanted,
+            Spec {
+                diameter_q4: 2048 * 4,
+                angle_degrees: 35,
+                ..horizontal
+            },
+        ] {
+            verify_resource(spec);
+        }
+    }
     fn verify_resource(spec: Spec) {
         let b = spec.bitmap();
         let center = ((b.hotspot * b.side + b.hotspot) * 4) as usize;

@@ -206,3 +206,5 @@
 - **R133** Warp 网格内部 push/pull 接入同一画布捕获；旧默认 Gaussian 衰减和固定边界、24 项软场预算，焦点取消回退完整 draft；共享 Slint 提示已改为 corners / Bézier handles / inside-grid push-pull。参数调节、smooth tangent、自动 modifier 待迁。
 
 - **R134** Brush/Eraser 静态 tip geometry：紧凑 Tip/RGB 切换，Roundness 1–100%、Angle 0–360° 共用 SliderField、版本化编辑/持笔冻结，保留静态 ABR asset；当前 cursor 仍按原圆形指示、静态 tip crosshair，下一步处理形状光标，不宣称完整 Shape Dynamics。
+
+- **R135** Round/eraser 圆度与角度同步 OS brush cursor，保留 2048 physical px 界限、静态纹理 crosshair fallback；移动无重新创建，参数变更/zoom/DPI 更新。圆笔原样，资源像素验证通过。
