@@ -98,8 +98,14 @@ impl LargeCursorProof {
                     return Ok(false);
                 }
                 self.old_size = state.brush_size;
-                size(owner, gpu, 160)?;
+                size(owner, gpu, 150)?;
                 hover(owner, gpu, ctx, 9, [100, 120])?;
+                if owner.live.overlay_cursor_active() || !owner.live.display_idle() {
+                    return Err("150px cursor unexpectedly scheduled GPU display work".into());
+                }
+                println!("PASS 150px cursor hover does not schedule a GPU frame");
+                size(owner, gpu, 768)?;
+                hover(owner, gpu, ctx, 10, [100, 120])?;
                 self.stage = 1;
                 Ok(false)
             }
@@ -107,7 +113,7 @@ impl LargeCursorProof {
                 if !owner.live.overlay_cursor_active() || !owner.live.display_idle() {
                     return Ok(false);
                 }
-                hover(owner, gpu, ctx, 10, [120, 110])?;
+                hover(owner, gpu, ctx, 11, [120, 110])?;
                 self.stage = 2;
                 Ok(false)
             }
@@ -133,7 +139,7 @@ impl LargeCursorProof {
                 {
                     return Ok(false);
                 }
-                hover(owner, gpu, ctx, 11, [180, 100])?;
+                hover(owner, gpu, ctx, 12, [180, 100])?;
                 self.stage = 4;
                 Ok(false)
             }
@@ -157,7 +163,7 @@ impl LargeCursorProof {
                 {
                     return Ok(false);
                 }
-                println!("PASS actual hidden {:?} hover large cursor: 160px owner size, cursor-only cache hit, actual leave hides and frees, new hover fresh cache, small size normal; doc rev1/undo1 unchanged, no physical cursor installed",ctx.backend);
+                println!("PASS actual hidden {:?} hover large cursor: 768px owner size, cursor-only cache hit, actual leave hides and frees, new hover fresh cache, small size normal; doc rev1/undo1 unchanged, no physical cursor installed",ctx.backend);
                 self.stage = 6;
                 Ok(true)
             }

@@ -1,6 +1,10 @@
 //! Shared small-hardware / large-overlay selection and exact physical size.
 use crate::{CanvasGeometry, HostState};
 use sutu_native_protocol::CanvasTool;
+// Win32 can create larger alpha cursor resources than a browser cursor URL.
+// Keep this bounded by physical bitmap size, not document/logical brush size.
+pub(crate) const SYSTEM_CURSOR_MAX_DIAMETER: f32 = 512.;
+
 pub(crate) struct RoundCursorMetrics {
     pub diameter: f32,
     pub dpi: f32,
@@ -27,6 +31,6 @@ pub(crate) fn round_cursor_metrics(
     Some(RoundCursorMetrics {
         diameter: physical.max(2.),
         dpi: p.dpi_scale,
-        hardware: logical <= 96. && physical <= 96.,
+        hardware: physical <= SYSTEM_CURSOR_MAX_DIAMETER,
     })
 }

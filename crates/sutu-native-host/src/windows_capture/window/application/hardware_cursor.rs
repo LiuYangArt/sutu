@@ -1,4 +1,4 @@
-//! Local Win32 small brush cursor: actual HCURSOR resource, independently
+//! Local Win32 brush cursor: actual HCURSOR resource, independently
 //! rendered by the OS. Larger/texture tips require the separate overlay path.
 use crate::{CanvasGeometry, HostState};
 #[cfg(test)]
@@ -233,13 +233,15 @@ mod tests {
         let second = cursor.update(&state, zoom, false, true);
         assert!(!second.is_invalid());
         assert_ne!(first, second);
-        let large = zoom
-            .update(CanvasPlacement {
-                logical_zoom: 3.,
-                ..zoom.placement()
-            })
-            .unwrap();
-        assert!(cursor.update(&state, large, false, true).is_invalid());
+        let initial_size = state.brush_size;
+        state.brush_size = 150;
+        let medium = cursor.update(&state, base, false, true);
+        assert!(!medium.is_invalid());
+        assert_eq!(cursor.update(&state, base, false, true), medium);
+        // 150 document pixels at 200% DPI and 1x zoom = 300 physical px.
+        // At 2x zoom it exceeds the bounded independent cursor resource.
+        assert!(cursor.update(&state, zoom, false, true).is_invalid());
+        state.brush_size = initial_size;
         state.round_brush.as_mut().unwrap().static_tip = true;
         assert!(cursor.update(&state, base, false, true).is_invalid());
         state.round_brush.as_mut().unwrap().static_tip = false;
@@ -251,10 +253,15 @@ mod tests {
     }
     #[test]
     fn actual_ring_cursor_resource_has_exact_hotspot_and_transparent_center() {
-        let spec = Spec {
-            diameter_q4: 256,
-            dpi_q4: 4,
-        };
+        for diameter in [64, 150, 300, 512] {
+            verify_resource(Spec {
+                diameter_q4: diameter * 4,
+                dpi_q4: 4,
+            });
+        }
+    }
+
+    fn verify_resource(spec: Spec) {
         let b = spec.bitmap();
         let center = ((b.hotspot * b.side + b.hotspot) * 4) as usize;
         assert_eq!(&b.pixels[center..center + 4], &[0; 4]);

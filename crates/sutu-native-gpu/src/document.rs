@@ -1,5 +1,7 @@
 use crate::executor::{Executor, Stamp, Tile, EDGE, MAX_STAMPS_PER_TILE, TILE_BYTES};
 use half::f16;
+#[path = "round_document.rs"]
+mod round_document;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
@@ -456,7 +458,7 @@ pub(crate) fn paint_tiles_over(
             {
                 return Ok(BTreeMap::new());
             }
-            let dabs = stroke.dabs(limits)?;
+            let dabs = crate::runtime_timing::timed("round dabs", || stroke.dabs(limits))?;
             if erase
                 && dabs
                     .iter()
@@ -464,13 +466,15 @@ pub(crate) fn paint_tiles_over(
             {
                 return Ok(BTreeMap::new());
             }
-            let mut plan = plan_brush_tiles_clipped(
-                &dabs,
-                snapshot.size(),
-                limits,
-                stroke.recipe().static_tip(),
-                clip,
-            )?;
+            let mut plan = crate::runtime_timing::timed("round plan", || {
+                plan_brush_tiles_clipped(
+                    &dabs,
+                    snapshot.size(),
+                    limits,
+                    stroke.recipe().static_tip(),
+                    clip,
+                )
+            })?;
             // Erasing a missing tile is provably inert without a GPU readback.
             // Include pending paint tiles for the ordered active preview.
             if erase {
@@ -485,10 +489,25 @@ pub(crate) fn paint_tiles_over(
             if plan.tiles.is_empty() {
                 return Ok(BTreeMap::new());
             }
-            let pipeline = gpu.round_pipeline().map_err(fail)?;
-            let batch = pipeline
-                .prepare(gpu, stroke.recipe(), &dabs)
+            let pipeline = crate::runtime_timing::timed("round pipeline", || gpu.round_pipeline())
                 .map_err(fail)?;
+            let batch = crate::runtime_timing::timed("round prepare", || {
+                pipeline.prepare(gpu, stroke.recipe(), &dabs)
+            })
+            .map_err(fail)?;
+            if mask.is_none() {
+                return round_document::paint_unmasked(
+                    gpu,
+                    snapshot,
+                    prior,
+                    &plan.tiles,
+                    pipeline,
+                    &batch,
+                    clip,
+                )
+                .map_err(fail);
+            }
+            // Preserve the existing soft-mask path and its allocation bound.
             execute_tiles(gpu, snapshot, prior, plan.tiles, |base, bins| {
                 apply_mask(
                     base,

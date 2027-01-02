@@ -309,3 +309,89 @@ pub fn run_gpu_round_edge_probe() -> Result<(), Box<dyn std::error::Error>> {
     println!("PASS GPU round exterior path, {}, max channel delta {delta}, no clamped edge stripe, one commit",actual.len());
     Ok(())
 }
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires an actual DX12 GPU"]
+fn round_batch_150_matches_sequential_and_measures_fence_cost() {
+    use crate::round::RoundTileWork;
+    use sutu_native_engine::PixelRect;
+    let gpu = Executor::new().unwrap();
+    let pipeline = RoundPipeline::new(&gpu).unwrap();
+    let size = CanvasSize::new(1024, 768).unwrap();
+    let extent = [size.width(), size.height()];
+    let clip = PixelRect::new([0, 0], extent).unwrap();
+    let recipe = BrushRecipe::round_v1(
+        RoundBrushSettings {
+            size_px: 150.,
+            hardness: 0.65,
+            flow: 0.6,
+            opacity: 0.85,
+            color: [173, 38, 93],
+            ..Default::default()
+        },
+        PressureLut::linear(),
+    )
+    .unwrap();
+    let dabs: Vec<_> = (0..100)
+        .map(|i| {
+            let lane = i / 25;
+            let step = i % 25;
+            let x = if lane % 2 == 0 { step } else { 24 - step };
+            let pressure = 0.2 + f64::from(i % 80) / 100.;
+            RoundDab {
+                position: [96. + f64::from(x) * 34.5, 96. + f64::from(lane) * 180.],
+                pressure,
+                time_us: (i as u64 + 1) * 1000,
+                attributes: recipe.dab_at(pressure),
+            }
+        })
+        .collect();
+    let plan = plan_round_tiles(&dabs, size, Limits::default()).unwrap();
+    let batch = pipeline.prepare(&gpu, &recipe, &dabs).unwrap();
+    let sequential = || -> Vec<_> {
+        plan.tiles
+            .iter()
+            .map(|(coord, bins)| {
+                let base = gpu.blank([coord.0 * EDGE, coord.1 * EDGE]).unwrap();
+                pipeline
+                    .paint_tile_clipped(&gpu, &base, &batch, bins, extent, clip)
+                    .unwrap()
+            })
+            .collect()
+    };
+    let batched = || {
+        pipeline
+            .paint_tiles_clipped(
+                &gpu,
+                &batch,
+                extent,
+                clip,
+                plan.tiles.iter().map(|(coord, bins)| RoundTileWork {
+                    origin: [coord.0 * EDGE, coord.1 * EDGE],
+                    base: None,
+                    bins,
+                }),
+            )
+            .unwrap()
+    };
+    // Same GPU, same precomputed bins and shader, warmed before timed pair.
+    drop(sequential());
+    drop(batched());
+    let began = std::time::Instant::now();
+    let reference = sequential();
+    let serial_us = began.elapsed().as_micros();
+    let began = std::time::Instant::now();
+    let actual = batched();
+    let batch_us = began.elapsed().as_micros();
+    assert!(actual.len() > 4);
+    assert_eq!(reference.len(), actual.len());
+    for (serial, combined) in reference.iter().zip(&actual) {
+        assert_eq!(serial.origin(), combined.origin());
+        assert_eq!(
+            gpu.readback_for_validation(serial).unwrap(),
+            gpu.readback_for_validation(combined).unwrap()
+        );
+    }
+    println!("PASS round 150px, {} dabs, {} tiles, exact F16 bits; sequential {}us, one-fence {}us (GPU completion, not physical Present)", dabs.len(), actual.len(), serial_us, batch_us);
+}

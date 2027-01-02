@@ -22,6 +22,13 @@ pub(crate) struct RoundBatch {
     tip: Option<TipBatch>,
 }
 
+/// Missing tiles share one read-only zero texture for the entire batch.
+pub(crate) struct RoundTileWork<'a> {
+    pub origin: [u32; 2],
+    pub base: Option<&'a Tile>,
+    pub bins: &'a RoundTileBins,
+}
+
 impl RoundPipeline {
     pub(crate) fn new(gpu: &Executor) -> Result<Self> {
         Ok(Self {
@@ -179,10 +186,94 @@ impl RoundPipeline {
         size: [u32; 2],
         clip: sutu_native_engine::PixelRect,
     ) -> Result<Tile> {
+        self.paint_tiles_clipped(
+            gpu,
+            batch,
+            size,
+            clip,
+            [RoundTileWork {
+                origin: base.origin(),
+                base: Some(base),
+                bins,
+            }],
+        )?
+        .pop()
+        .ok_or_else(|| "missing round tile candidate".into())
+    }
+
+    /// Encode all independent tiles of one stroke into one queue submission.
+    /// Publish no candidate before the single GPU fence and validation scope.
+    pub(crate) fn paint_tiles_clipped<'a>(
+        &self,
+        gpu: &Executor,
+        batch: &RoundBatch,
+        size: [u32; 2],
+        clip: sutu_native_engine::PixelRect,
+        tiles: impl IntoIterator<Item = RoundTileWork<'a>>,
+    ) -> Result<Vec<Tile>> {
         clip.validate(sutu_native_engine::CanvasSize::new(size[0], size[1])?)?;
+        let scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let result = (|| {
+            let mut encoder = gpu.device.create_command_encoder(&Default::default());
+            let mut blank = None;
+            let mut candidates = Vec::new();
+            crate::runtime_timing::timed("round encode", || -> Result<()> {
+                for work in tiles {
+                    let base = match work.base {
+                        Some(base) if base.origin() == work.origin => base,
+                        Some(_) => return Err("round base origin mismatch".into()),
+                        None => {
+                            if blank.is_none() {
+                                blank = Some(gpu.blank([0, 0])?);
+                            }
+                            blank.as_ref().expect("shared zero tile")
+                        }
+                    };
+                    candidates.push(self.encode_tile(
+                        gpu,
+                        &mut encoder,
+                        batch,
+                        RoundTileWork {
+                            base: Some(base),
+                            ..work
+                        },
+                        size,
+                        clip,
+                    )?);
+                }
+                Ok(())
+            })?;
+            if !candidates.is_empty() {
+                crate::runtime_timing::timed("round fence", || {
+                    gpu.wait(gpu.queue.submit([encoder.finish()]))
+                })?;
+            }
+            for tile in &candidates {
+                gpu.owns(tile)?;
+            }
+            Ok(candidates)
+        })();
+        let validation = await_native(scope.pop());
+        if let Some(error) = validation {
+            return Err(error.into());
+        }
+        result
+    }
+
+    fn encode_tile(
+        &self,
+        gpu: &Executor,
+        encoder: &mut wgpu::CommandEncoder,
+        batch: &RoundBatch,
+        work: RoundTileWork<'_>,
+        size: [u32; 2],
+        clip: sutu_native_engine::PixelRect,
+    ) -> Result<Tile> {
+        let RoundTileWork { origin, base, bins } = work;
+        let base = base.ok_or("round base not established")?;
         gpu.owns(base)?;
         if size.into_iter().any(|v| v == 0 || v > 15000)
-            || base.origin().into_iter().zip(size).any(|(o, n)| o >= n)
+            || origin.into_iter().zip(size).any(|(o, n)| o >= n)
             || bins.ranges.len() != ROUND_BIN_COUNT
             || bins.indices.is_empty()
         {
@@ -217,7 +308,6 @@ impl RoundPipeline {
             .flat_map(|v| v.to_le_bytes())
             .collect();
         let index_bytes: Vec<u8> = bins.indices.iter().flat_map(|v| v.to_le_bytes()).collect();
-        let origin = base.origin();
         let mut params: Vec<u8> = origin
             .into_iter()
             .chain(size)
@@ -252,7 +342,6 @@ impl RoundPipeline {
             });
         let src = base.view();
         let dst = candidate.view();
-        let scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let pipeline = if batch.tip.is_some() {
             self.texture.get().ok_or("texture pipeline not installed")?
         } else {
@@ -292,18 +381,12 @@ impl RoundPipeline {
             layout: &pipeline.get_bind_group_layout(0),
             entries: &entries,
         });
-        let mut encoder = gpu.device.create_command_encoder(&Default::default());
         {
             let mut pass = encoder.begin_compute_pass(&Default::default());
             pass.set_pipeline(pipeline);
             pass.set_bind_group(0, &group, &[]);
             pass.dispatch_workgroups(EDGE / 8, EDGE / 8, 1);
         }
-        gpu.wait(gpu.queue.submit([encoder.finish()]))?;
-        if let Some(error) = await_native(scope.pop()) {
-            return Err(error.into());
-        }
-        gpu.owns(&candidate)?;
         Ok(candidate)
     }
 }
