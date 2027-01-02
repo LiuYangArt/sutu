@@ -313,3 +313,85 @@ fn actual_move_tool_switch_and_floating_handoff_use_versioned_owner() {
     assert!(rx.try_recv().is_err());
     panel.hide().unwrap();
 }
+
+#[test]
+fn actual_deselect_accepts_idle_floating_move_but_not_held_or_pending() {
+    use sutu_native_protocol::{CanvasTool, TransformSettings, TransformState};
+    slint::platform::set_platform(Box::new(crate::Offscreen)).unwrap();
+    let panel = crate::Panel::new().unwrap();
+    panel.window().set_size(slint::PhysicalSize::new(300, 650));
+    panel.show().unwrap();
+    let model = Arc::new(Mutex::new(Client::default()));
+    let (tx, rx) = mpsc::sync_channel(1);
+    setup(&panel, model.clone(), tx);
+    let mut s = super::tests::state(7);
+    s.tool = CanvasTool::Move;
+    s.drawing = true;
+    s.has_pixel_selection = true;
+    s.can_delete_selection = true;
+    s.pixel_selection_revision = 5;
+    s.transform = Some(TransformState {
+        session: 4,
+        sequence: 2,
+        source: [30, 40, 80, 90],
+        settings: TransformSettings {
+            dx: 12,
+            dy: 7,
+            ..Default::default()
+        },
+        dragging: true,
+        drag_rejected: false,
+        bounds_pending: false,
+        exact_layer_bounds: false,
+        move_only: true,
+    });
+    let update = |s: HostState| {
+        model
+            .lock()
+            .unwrap()
+            .apply(
+                &panel,
+                PanelUpdate::State {
+                    state: s,
+                    accepting_commands: true,
+                },
+            )
+            .unwrap();
+    };
+    update(s.clone());
+    crate::tap(panel.window(), 180., 162.);
+    assert!(rx.try_recv().is_err());
+    s.transform.as_mut().unwrap().dragging = false;
+    update(s.clone());
+    crate::tap(panel.window(), 180., 162.);
+    let request = rx.try_recv().unwrap();
+    assert_eq!(
+        request.action,
+        PanelAction::Deselect {
+            expected_doc_revision: s.doc_revision,
+            expected_selection_revision: 5
+        }
+    );
+    s.transform = None;
+    model
+        .lock()
+        .unwrap()
+        .apply(
+            &panel,
+            PanelUpdate::Reply {
+                request_id: request.request_id,
+                reply: PanelReply::Accepted { state: s.clone() },
+            },
+        )
+        .unwrap();
+    crate::tap(panel.window(), 180., 162.);
+    assert!(rx.try_recv().is_err()); // admitted Move commit is still pending
+    s.drawing = false;
+    s.has_pixel_selection = false;
+    s.doc_revision += 1;
+    s.pixel_selection_revision = s.doc_revision;
+    update(s);
+    crate::tap(panel.window(), 180., 162.);
+    assert!(rx.try_recv().is_err());
+    panel.hide().unwrap();
+}

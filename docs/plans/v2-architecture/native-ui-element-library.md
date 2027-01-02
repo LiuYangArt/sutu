@@ -222,3 +222,5 @@
 - **R142** 控制面板退出/复连与 Canvas Move 所有者解耦：不取消已接受的拖动或浮动选区，重连只更新 lease，旧面板请求拒绝。Free Transform/Curves/Feather 面板模态退役语义不变；CPU 和 RTX5090 hidden owner 验证通过。
 
 - **R143** 画布浮动 Move 的 Ctrl+S / Ctrl+Shift+S 自动锚定。等待准确的 GPU 文档版本才打开现有 Save As，Esc/Close 可取消等待的文件动作而不丢已接纳移动；已保存 clean root 上的浮动 Move 也能保存。新目标、旧目标保护、exact F16/选区回读均实际隐藏应用验证通过。
+
+- **R144** Move idle floating 阶段按 Ctrl+D / Ctrl+A / Ctrl+Shift+I 锚定同一个冻结源，最终选区一次发布，Undo 一次恢复原像素及原覆盖；工具栏 Deselect 同一交互，不在 held/pending 可用。实际 Slint 点击及隐藏 GPU 三种选区命令验证通过。

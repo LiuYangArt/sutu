@@ -347,5 +347,82 @@ pub(super) fn run(
         return Err("Ctrl layer hit changed pixels/history or selected wrong target".into());
     }
     println!("PASS hidden LiveCanvas Ctrl+click selects visible lower layer {base_layer}, no raster/history mutation");
+    // All three selection shortcuts finalize the same frozen Move transaction.
+    // Keep the upper blank layer unchanged; compare final selection against an
+    // independent ordinary Move followed by the old selection operation.
+    let mut center = point;
+    let mut before = actual;
+    for (frame, cmd) in [
+        (85, CanvasCommand::Deselect),
+        (90, CanvasCommand::SelectAll),
+        (95, CanvasCommand::InvertSelection),
+    ] {
+        let clip = |p: [i32; 2]| [p[0].clamp(0, w) as u32, p[1].clamp(0, h) as u32];
+        let rect = sutu_native_engine::PixelRect::new(
+            clip([center[0] - 3, center[1] - 3]),
+            clip([center[0] + 4, center[1] + 4]),
+        )?;
+        let selection = PixelSelection::Rect(rect).feathered(size, 2, || false)?;
+        owner.set_pixel_selection(worker, owner.state().doc_revision, selection.clone())?;
+        let original = owner.state();
+        let delta = move_drag(
+            owner,
+            worker,
+            ctx.epoch.get(),
+            frame,
+            [100., 80.],
+            [106., 85.],
+        )?;
+        let oracle = cpu_one_move(&before, size, selection.clone(), delta)?;
+        let final_selection = match cmd {
+            CanvasCommand::Deselect => PixelSelection::Unrestricted,
+            CanvasCommand::SelectAll => PixelSelection::select_all(size),
+            CanvasCommand::InvertSelection => oracle.pixel_selection().shape.inverted(size)?,
+            _ => unreachable!(),
+        };
+        command(owner, worker, cmd)?;
+        let rev = original.doc_revision + 1;
+        wait_frame(ctx, rx, owner, worker, |o| {
+            o.state().doc_revision == rev
+                && o.submitted()
+                    .is_some_and(|f| f.revision == rev && f.preview.is_none())
+        })?;
+        let root = owner.snapshot();
+        let pixels = worker.readback_layer_for_validation(root.for_layer(layer)?)?;
+        let (alpha, pm) = compare_soft(&pixels, &oracle.rgba8(pixels.len())?)?;
+        if root.pixel_selection().shape != final_selection
+            || owner.state().undo != original.undo + 1
+        {
+            return Err(format!("Move {cmd:?} final selection/history differs").into());
+        }
+        if worker
+            .readback_layer_for_validation(root.for_layer(upper)?)?
+            .iter()
+            .any(|&v| v != 0)
+        {
+            return Err("Move selection shortcut touched inactive layer".into());
+        }
+        command(owner, worker, CanvasCommand::Undo)?;
+        wait_frame(ctx, rx, owner, worker, |o| {
+            o.state().doc_revision == rev + 1
+        })?;
+        if owner.snapshot().pixel_selection().shape != selection
+            || worker.readback_layer_for_validation(owner.snapshot().for_layer(layer)?)? != before
+        {
+            return Err("one Undo did not restore selected pixels and original mask".into());
+        }
+        command(owner, worker, CanvasCommand::Redo)?;
+        wait_frame(ctx, rx, owner, worker, |o| {
+            o.state().doc_revision == rev + 2
+        })?;
+        if owner.snapshot().pixel_selection().shape != final_selection
+            || worker.readback_layer_for_validation(owner.snapshot().for_layer(layer)?)? != pixels
+        {
+            return Err("Redo did not restore anchored pixels and final selection".into());
+        }
+        println!("PASS hidden Move {cmd:?} one history step, alpha delta {alpha}, premul {pm}, final coverage exact, undo/redo exact");
+        center = [center[0] + delta[0], center[1] + delta[1]];
+        before = pixels;
+    }
     Ok(())
 }

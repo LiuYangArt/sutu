@@ -2,7 +2,7 @@
 //! publishes a document change; Apply submits exactly one existing edit.
 use super::*;
 use sutu_native_engine::{
-    transform::{self, TransformEdit},
+    transform::{self, TransformEdit, TransformSelection},
     PixelRect, PreviewDomain, PreviewKey, RasterEdit, TILE_EDGE,
 };
 use sutu_native_protocol::{TransformMode, TransformSettings, TransformState};
@@ -523,6 +523,15 @@ impl<T: TileData> HostSession<T> {
         sequence: u64,
         apply: bool,
     ) -> Result<Option<RequestId>, PanelError> {
+        self.finish_transform_selection(id, sequence, apply, TransformSelection::Follow)
+    }
+    fn finish_transform_selection(
+        &mut self,
+        id: u64,
+        sequence: u64,
+        apply: bool,
+        selection_result: TransformSelection,
+    ) -> Result<Option<RequestId>, PanelError> {
         let old = self.validate_transform(id, sequence)?;
         if apply
             && (old.bounds_pending || (old.purpose != Purpose::Free && self.move_tool.pending()))
@@ -533,15 +542,21 @@ impl<T: TileData> HostSession<T> {
             .config_revision
             .checked_add(1)
             .ok_or(PanelError::Budget)?;
-        let request = if apply && !old.edit.identity() {
-            let (revision, layer, edit) = (old.revision, old.layer, old.edit.clone());
-            Some(
-                self.admit_discrete(revision, layer, RasterEdit::Transform(edit))
-                    .map_err(host_panel_error)?,
-            )
-        } else {
-            None
-        };
+        let request =
+            if apply && (!old.edit.identity() || selection_result != TransformSelection::Follow) {
+                let (revision, layer) = (old.revision, old.layer);
+                let edit = if selection_result == TransformSelection::Follow {
+                    old.edit.clone()
+                } else {
+                    Arc::new((*old.edit).clone().with_selection_result(selection_result))
+                };
+                Some(
+                    self.admit_discrete(revision, layer, RasterEdit::Transform(edit))
+                        .map_err(host_panel_error)?,
+                )
+            } else {
+                None
+            };
         self.transform = None;
         self.move_tool.clear();
         self.config_revision = config;

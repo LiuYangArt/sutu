@@ -1,6 +1,6 @@
 //! Versioned UI/local command dispatch; modal tool state remains owner-local.
 use super::*;
-use sutu_native_engine::LayerEdit;
+use sutu_native_engine::{transform::TransformSelection, LayerEdit};
 use sutu_native_protocol::PanelLayerEdit;
 impl<T: TileData> HostSession<T> {
     pub(super) fn apply(&mut self, action: PanelAction) -> Result<(), PanelError> {
@@ -32,7 +32,11 @@ impl<T: TileData> HostSession<T> {
             && !(self.idle_floating_move()
                 && matches!(
                     &action,
-                    PanelAction::SetTool { .. } | PanelAction::BeginTransform { .. }
+                    PanelAction::SetTool { .. }
+                        | PanelAction::BeginTransform { .. }
+                        | PanelAction::SelectAll { .. }
+                        | PanelAction::InvertSelection { .. }
+                        | PanelAction::Deselect { .. }
                 ))
         {
             return Err(PanelError::Busy);
@@ -109,18 +113,49 @@ impl<T: TileData> HostSession<T> {
                 expected_doc_revision,
                 expected_selection_revision,
             } => {
-                self.select_all_or_invert(expected_doc_revision, expected_selection_revision, false)
+                if self.idle_floating_move() {
+                    self.anchor_floating_selection(
+                        expected_doc_revision,
+                        expected_selection_revision,
+                        TransformSelection::SelectAll,
+                    )
+                } else {
+                    self.select_all_or_invert(
+                        expected_doc_revision,
+                        expected_selection_revision,
+                        false,
+                    )
+                }
             }
             PanelAction::InvertSelection {
                 expected_doc_revision,
                 expected_selection_revision,
             } => {
-                self.select_all_or_invert(expected_doc_revision, expected_selection_revision, true)
+                if self.idle_floating_move() {
+                    self.anchor_floating_selection(
+                        expected_doc_revision,
+                        expected_selection_revision,
+                        TransformSelection::Invert,
+                    )
+                } else {
+                    self.select_all_or_invert(
+                        expected_doc_revision,
+                        expected_selection_revision,
+                        true,
+                    )
+                }
             }
             PanelAction::Deselect {
                 expected_doc_revision,
                 expected_selection_revision,
             } => {
+                if self.idle_floating_move() {
+                    return self.anchor_floating_selection(
+                        expected_doc_revision,
+                        expected_selection_revision,
+                        TransformSelection::Deselect,
+                    );
+                }
                 if self.snapshot().pixel_selection().revision != expected_selection_revision {
                     return Err(PanelError::RevisionConflict);
                 }

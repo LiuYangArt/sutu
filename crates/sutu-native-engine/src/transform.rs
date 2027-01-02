@@ -215,6 +215,15 @@ pub fn rect_quad(rect: PixelRect) -> Quad {
     }
     .quad()
 }
+/// The selection published in the same atomic edit as the moved pixels.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum TransformSelection {
+    #[default]
+    Follow,
+    Deselect,
+    SelectAll,
+    Invert,
+}
 #[derive(Clone, Debug, PartialEq)]
 pub struct TransformEdit {
     source: PixelRect,
@@ -222,6 +231,7 @@ pub struct TransformEdit {
     inverse: Homography,
     cell_centers: bool,
     warp: Option<Arc<warp::WarpMesh>>,
+    selection_result: TransformSelection,
 }
 impl TransformEdit {
     pub fn new(source: PixelRect, destination: Quad) -> Result<Self, EngineError> {
@@ -245,12 +255,17 @@ impl TransformEdit {
             inverse,
             cell_centers: false,
             warp: None,
+            selection_result: TransformSelection::Follow,
         })
     }
     /// Native free-transform handles refer to pixel-cell boundaries, not
     /// integer texel centers. Keep legacy/import math explicit at its callers.
     pub fn with_cell_centers(mut self) -> Self {
         self.cell_centers = true;
+        self
+    }
+    pub fn with_selection_result(mut self, result: TransformSelection) -> Self {
+        self.selection_result = result;
         self
     }
     pub fn with_warp(mut self, surface: warp::WarpSurface) -> Result<Self, EngineError> {
@@ -322,7 +337,7 @@ pub fn plan_transform<T: TileData>(
     edit.validate(root.size())?;
     let selection = root.pixel_selection().shape;
     let source_mask = match &selection {
-        PixelSelection::Unrestricted => None,
+        PixelSelection::Unrestricted if edit.selection_result == TransformSelection::Follow => None,
         PixelSelection::Rect(rect) if *rect == edit.source() => None,
         PixelSelection::Mask(mask) if mask.bounds() == edit.source() => Some(mask.as_ref()),
         _ => return Err(EngineError::InvalidStroke),
@@ -547,6 +562,32 @@ pub(crate) fn rasterize(
 /// Integer axis-aligned quads retain allocation-free rectangle semantics;
 /// arbitrary quads reuse existing antialiased polygon coverage.
 pub(crate) fn transformed_selection<T: TileData>(
+    root: &Snapshot<T>,
+    edit: &TransformEdit,
+    limits: Limits,
+) -> Result<Option<PixelSelection>, EngineError> {
+    // Clear/select-all are exact final selection commands and need no
+    // intermediate (possibly large) transformed mask allocation.
+    if edit.selection_result != TransformSelection::Follow {
+        plan_transform(root, edit, limits)?;
+        match edit.selection_result {
+            TransformSelection::Deselect => return Ok(Some(PixelSelection::Unrestricted)),
+            TransformSelection::SelectAll => {
+                return Ok(Some(PixelSelection::select_all(root.size())))
+            }
+            TransformSelection::Invert => {}
+            TransformSelection::Follow => unreachable!(),
+        }
+    }
+    let selection = follow_transformed_selection(root, edit, limits)?;
+    if edit.selection_result == TransformSelection::Invert {
+        return selection
+            .map(|shape| shape.inverted(root.size()))
+            .transpose();
+    }
+    Ok(selection)
+}
+fn follow_transformed_selection<T: TileData>(
     root: &Snapshot<T>,
     edit: &TransformEdit,
     limits: Limits,

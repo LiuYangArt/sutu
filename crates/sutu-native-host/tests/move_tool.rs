@@ -383,3 +383,90 @@ fn panel_attach_during_canvas_move_keeps_held_gesture_and_single_commit() {
     );
     assert_eq!(h.state().undo, 2);
 }
+
+#[test]
+fn selection_shortcuts_anchor_floating_move_and_publish_final_selection_once() {
+    for soft in [false, true] {
+        for command in [Cmd::Deselect, Cmd::SelectAll, Cmd::InvertSelection] {
+            let mut h = host();
+            h.attach_panel().unwrap();
+            let shape = if soft {
+                select_mask(&mut h)
+            } else {
+                let rect = PixelSelection::Rect(PixelRect::new([248, 98], [269, 106]).unwrap());
+                h.set_pixel_selection(0, rect.clone()).unwrap();
+                rect
+            };
+            let original = h.snapshot();
+            h.local_command(Cmd::Move).unwrap();
+            assert!(admit(&mut h, 1, 1, Phase::Down, [100., 100.]).is_none());
+            assert!(admit(&mut h, 2, 1, Phase::Move, [110., 104.]).is_none());
+            assert_eq!(h.local_command(command), Err(PanelError::Busy));
+            assert!(admit(&mut h, 3, 1, Phase::Up, [110., 104.]).is_none());
+            let s = h.state();
+            let action = match command {
+                Cmd::Deselect => PanelAction::Deselect {
+                    expected_doc_revision: s.doc_revision,
+                    expected_selection_revision: s.pixel_selection_revision - 1,
+                },
+                Cmd::SelectAll => PanelAction::SelectAll {
+                    expected_doc_revision: s.doc_revision,
+                    expected_selection_revision: s.pixel_selection_revision - 1,
+                },
+                Cmd::InvertSelection => PanelAction::InvertSelection {
+                    expected_doc_revision: s.doc_revision,
+                    expected_selection_revision: s.pixel_selection_revision - 1,
+                },
+                _ => unreachable!(),
+            };
+            assert!(matches!(
+                h.panel(PanelRequest {
+                    document: s.document,
+                    panel_lease: s.panel_lease,
+                    request_id: 1,
+                    action
+                }),
+                PanelReply::Rejected {
+                    error: PanelError::RevisionConflict,
+                    ..
+                }
+            ));
+            assert!(h.state().transform.is_some());
+            h.local_command(command).unwrap();
+            assert_eq!(h.state().doc_revision, 1);
+            assert!(h.state().transform.is_none());
+            assert_eq!(h.snapshot().pixel_selection().shape, shape);
+            assert_eq!(commit(&mut h), Complete::Published(2));
+            let expected = direct_translation(original.clone(), 10, 4);
+            let final_shape = match command {
+                Cmd::Deselect => PixelSelection::Unrestricted,
+                Cmd::SelectAll => PixelSelection::select_all(original.size()),
+                Cmd::InvertSelection => expected
+                    .pixel_selection()
+                    .shape
+                    .inverted(original.size())
+                    .unwrap(),
+                _ => unreachable!(),
+            };
+            assert_eq!(
+                h.snapshot().rgba8(540800).unwrap(),
+                expected.rgba8(540800).unwrap()
+            );
+            assert_eq!(h.snapshot().pixel_selection().shape, final_shape);
+            assert_eq!(h.state().undo, 2);
+            h.local_command(Cmd::Undo).unwrap();
+            assert_eq!(h.snapshot().pixel_selection().shape, shape);
+            assert_eq!(
+                h.snapshot().rgba8(540800).unwrap(),
+                original.rgba8(540800).unwrap()
+            );
+            h.local_command(Cmd::Redo).unwrap();
+            assert_eq!(h.snapshot().pixel_selection().shape, final_shape);
+            assert_eq!(
+                h.snapshot().rgba8(540800).unwrap(),
+                expected.rgba8(540800).unwrap()
+            );
+            assert_eq!(h.state().undo, 2);
+        }
+    }
+}

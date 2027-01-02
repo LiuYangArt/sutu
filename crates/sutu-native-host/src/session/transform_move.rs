@@ -135,6 +135,24 @@ impl<T: TileData> HostSession<T> {
             self.advance_move_capture(g.latest, g.released);
         }
     }
+    pub(in crate::session) fn anchor_floating_selection(
+        &mut self,
+        expected_doc: u64,
+        expected_selection: u64,
+        result: TransformSelection,
+    ) -> Result<(), PanelError> {
+        if !self.idle_floating_move() {
+            return Err(PanelError::Busy);
+        }
+        let root = self.snapshot();
+        if root.revision() != expected_doc || root.pixel_selection().revision != expected_selection
+        {
+            return Err(PanelError::RevisionConflict);
+        }
+        let old = self.transform.as_ref().unwrap();
+        self.finish_transform_selection(old.id, old.sequence, true, result)
+            .map(|_| ())
+    }
     pub(super) fn handoff_floating_move(
         &mut self,
         expected: u64,
