@@ -49,7 +49,7 @@ fn budget_sample(adapter: &wgpu::Adapter, stage: &str) -> Result<u64> {
     )?;
     Ok(local.budget - local.process_usage)
 }
-pub(crate) fn fixture() -> Result<RecoveryImage> {
+pub fn fixture() -> Result<RecoveryImage> {
     let mut manifest = LayerManifest::plain();
     let top = LayerId::from_raw(2)?;
     manifest.layers.push(LayerInfo {

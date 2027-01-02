@@ -420,6 +420,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
     }
     #[cfg(all(windows, feature = "gpu-recovery"))]
+    if std::env::args().nth(1).as_deref() == Some("--hidden-native-dense-recovery-open-probe") {
+        return sutu_native_host::windows_capture::run_hidden_native_dense_recovery_open_probe();
+    }
+    #[cfg(all(windows, feature = "gpu-recovery"))]
     if std::env::args().nth(1).as_deref() == Some("--hidden-native-recovery-open-probe") {
         return sutu_native_host::windows_capture::run_hidden_native_recovery_open_probe();
     }

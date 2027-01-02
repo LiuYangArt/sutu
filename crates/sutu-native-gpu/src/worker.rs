@@ -169,6 +169,30 @@ impl GpuWorker {
             wakeup,
         )
     }
+    /// Explicit opt-in profile; keep the HWND alive and pumping as with
+    /// start_surface_restore_async. No synchronous wait on its owner.
+    /// # Safety
+    /// The HWND must remain valid and owned until the worker stops.
+    #[cfg(feature = "recovery-runtime")]
+    pub unsafe fn start_surface_restore_with_capacity_async(
+        hwnd: NonZeroIsize,
+        extent: [u32; 2],
+        image: sutu_native_storage::recovery::RecoveryImage,
+        new_document: u64,
+        capacity: crate::RecoveryGpuCapacity,
+        wakeup: impl Fn() -> bool + Send + 'static,
+    ) -> std::result::Result<Self, Box<dyn std::error::Error>> {
+        Self::spawn(
+            Some((hwnd, extent)),
+            StartupContent::Restore {
+                image,
+                new_document,
+                budget: capacity.recovery_budget(),
+            },
+            capacity.resident_tiles(),
+            wakeup,
+        )
+    }
     fn spawn(
         surface_window: Option<(NonZeroIsize, [u32; 2])>,
         startup: StartupContent,

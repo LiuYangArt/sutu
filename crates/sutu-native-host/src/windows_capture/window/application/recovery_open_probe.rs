@@ -121,7 +121,7 @@ pub(super) fn run() -> Result<()> {
             true,
             None,
             None,
-            Some(StartupSource::Recovery(source.clone())),
+            Some(StartupSource::Recovery(source.clone(), None)),
             None,
             mode.clone(),
         )
@@ -135,7 +135,7 @@ pub(super) fn run() -> Result<()> {
             true,
             None,
             None,
-            Some(StartupSource::Recovery(source.clone())),
+            Some(StartupSource::Recovery(source.clone(), None)),
             None,
             mode,
         )?;

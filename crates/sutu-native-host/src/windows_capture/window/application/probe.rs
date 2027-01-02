@@ -83,18 +83,8 @@ impl HiddenProbe {
             .restored
             .as_ref()
             .map_or(0, |origin| origin.head.revision);
-        if self.phase == Probe::Start && owner.started {
-            if let Some(origin) = &owner.restored {
-                origin.validate_root(&owner.live.snapshot())?;
-                if owner.live.state().undo != 0
-                    || owner.live.state().redo != 0
-                    || owner.live.durability().saved.is_some()
-                    || owner.live.durability().recoverable != Some(baseline)
-                {
-                    return Err("Restored startup created history, a saved receipt, or enabled input before baseline recovery".into());
-                }
-                println!("PASS restored/imported baseline: fresh document, source rev{baseline}, profile/layers/watermark preserved, zero history, saved=None, new exact recovery baseline before input");
-            }
+        if !super::probe_input::restored_baseline_ready(owner, gpu, self.phase)? {
+            return Ok(());
         }
         #[cfg(feature = "gpu-psd-copy")]
         if self.phase == Probe::Start && owner.opened.is_some() && !self.open_verified {

@@ -28,6 +28,7 @@ mod lifetime;
 mod ora_import;
 #[cfg(feature = "gpu-psd-copy")]
 use import::OpenedMeta;
+mod dense_recovery_open_probe;
 mod panel_bridge;
 mod recovery_open_probe;
 mod startup;
@@ -96,13 +97,22 @@ impl Application {
         {
             return Err("expected imported GPU startup root missing or unexpected".into());
         }
+        let capacity = restored.as_ref().and_then(|origin| origin.capacity);
+        let limits = capacity.map_or_else(
+            Limits::default,
+            sutu_native_gpu::RecoveryGpuCapacity::engine_limits,
+        );
+        let recovery_budget = capacity.map_or_else(
+            RecoveryBudget::default,
+            sutu_native_gpu::RecoveryGpuCapacity::recovery_budget,
+        );
         let engine = if let Some(root) = root {
             if let Some(origin) = &restored {
                 origin.validate_root(&root)?;
             } else if root.document() != 7 || root.revision() != 0 {
                 return Err("invalid imported document root".into());
             }
-            Engine::from_recovered_root(root, Limits::default())?
+            Engine::from_recovered_root(root, limits)?
         } else {
             let profile = if save_target.is_some() {
                 sutu_native_engine::DocumentProfile::psd8(72)?
@@ -119,7 +129,7 @@ impl Application {
         let initial = engine.snapshot();
         let live = LiveCanvas::with_mode(engine, geom, has_source, mode.clone());
         let hwnd_value = hwnd.0;
-        let recovery = LiveRecovery::create(path, RecoveryBudget::default(), move || {
+        let recovery = LiveRecovery::create(path, recovery_budget, move || {
             unsafe { PostMessageW(HWND(hwnd_value), WAKE, WPARAM(0), LPARAM(0)) }.is_ok()
         })?;
         #[cfg(feature = "gpu-psd-copy")]

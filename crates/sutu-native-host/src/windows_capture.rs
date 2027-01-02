@@ -432,9 +432,10 @@ pub use window::run_hidden_live_recovery_probe;
 
 #[cfg(feature = "gpu-recovery")]
 pub use window::{
-    run_hidden_native_layer_panel_window_probe, run_hidden_native_panel_window_probe,
-    run_hidden_native_recovery_open_probe, run_hidden_native_round_layer_panel_window_probe,
-    run_hidden_native_round_window_probe, run_hidden_native_round_wintab_window_probe,
-    run_hidden_native_window_probe, run_hidden_native_wintab_window_probe, run_native_paint,
-    run_native_paint_recover, run_native_paint_with_panel,
+    run_hidden_native_dense_recovery_open_probe, run_hidden_native_layer_panel_window_probe,
+    run_hidden_native_panel_window_probe, run_hidden_native_recovery_open_probe,
+    run_hidden_native_round_layer_panel_window_probe, run_hidden_native_round_window_probe,
+    run_hidden_native_round_wintab_window_probe, run_hidden_native_window_probe,
+    run_hidden_native_wintab_window_probe, run_native_paint, run_native_paint_recover,
+    run_native_paint_with_panel,
 };

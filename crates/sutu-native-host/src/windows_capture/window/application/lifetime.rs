@@ -474,6 +474,12 @@ pub(super) fn run(
     save_as_target: Option<PathBuf>,
     mode: NativePaintMode,
 ) -> Result<()> {
+    let explicit_capacity = matches!(&source, Some(StartupSource::Recovery(_, Some(_))));
+    if explicit_capacity && (!hidden || export.is_some() || save_as_target.is_some()) {
+        return Err(
+            "explicit larger recovery capacity is restricted to the isolated hidden probe".into(),
+        );
+    }
     let backend = mode.input;
     sutu_native_storage::recovery::RecoveryWriter::validate_new_path(&path).map_err(|e| {
         format!("Recovery destination or its SQLite sidecar is not a new path: {e}")
@@ -528,7 +534,14 @@ pub(super) fn run(
             return Err("native HWND creation failed".into());
         };
         let result = (|| {
-            if hidden && SetTimer(hwnd, 1, 45_000, None) == 0 {
+            if hidden
+                && SetTimer(
+                    hwnd,
+                    1,
+                    if explicit_capacity { 120_000 } else { 45_000 },
+                    None,
+                ) == 0
+            {
                 return Err("hidden watchdog failed".into());
             }
             let hwnd_value = hwnd.0;
@@ -598,18 +611,32 @@ pub(super) fn run(
                         move || PostMessageW(HWND(hwnd_value), WAKE, WPARAM(0), LPARAM(0)).is_ok(),
                     )?
                 }
-                Some(StartupSource::Recovery(source)) => {
-                    let loaded = startup::prepare(source, &ctx, &rx)?;
+                Some(StartupSource::Recovery(source, capacity)) => {
+                    let loaded = startup::prepare(source, capacity, &ctx, &rx)?;
                     let doc = loaded.origin.document;
                     restored = Some(loaded.origin);
-                    GpuWorker::start_surface_restore_async(
-                        raw,
-                        placement(hwnd)?.physical_extent,
-                        loaded.image,
-                        doc,
-                        sutu_native_storage::recovery::RecoveryBudget::default(),
-                        move || PostMessageW(HWND(hwnd_value), WAKE, WPARAM(0), LPARAM(0)).is_ok(),
-                    )?
+                    let extent = placement(hwnd)?.physical_extent;
+                    let wakeup =
+                        move || PostMessageW(HWND(hwnd_value), WAKE, WPARAM(0), LPARAM(0)).is_ok();
+                    if let Some(capacity) = capacity {
+                        GpuWorker::start_surface_restore_with_capacity_async(
+                            raw,
+                            extent,
+                            loaded.image,
+                            doc,
+                            capacity,
+                            wakeup,
+                        )?
+                    } else {
+                        GpuWorker::start_surface_restore_async(
+                            raw,
+                            extent,
+                            loaded.image,
+                            doc,
+                            sutu_native_storage::recovery::RecoveryBudget::default(),
+                            wakeup,
+                        )?
+                    }
                 }
                 None => GpuWorker::start_surface_async(
                     raw,
@@ -647,6 +674,14 @@ pub(super) fn run(
                     .is_some_and(|p| p.succeeded())
             {
                 return Err("hidden live panel did not complete".into());
+            }
+            if explicit_capacity {
+                drop(app);
+                let stats = gpu.residency_stats();
+                if result.is_ok() && stats.live_tiles != 0 {
+                    return Err("dense hidden app retained GPU permits after owner shutdown".into());
+                }
+                println!("Dense hidden app shutdown permits: {stats:?}");
             }
             result
         })();

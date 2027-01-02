@@ -9,7 +9,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use sutu_native_engine::{LayerManifest, Snapshot};
-use sutu_native_gpu::GpuTile;
+use sutu_native_gpu::{GpuTile, RecoveryGpuCapacity};
 use sutu_native_storage::recovery::{
     read_recovery, RecoveryBudget, RecoveryHead, RecoveryImage, TileEncoding,
 };
@@ -18,7 +18,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 pub(super) enum StartupSource {
     #[cfg(feature = "gpu-psd-copy")]
     Psd(PathBuf),
-    Recovery(PathBuf),
+    Recovery(PathBuf, Option<RecoveryGpuCapacity>),
     #[cfg(feature = "gpu-ora-import")]
     Ora(PathBuf),
     #[cfg(feature = "gpu-legacy-sutu")]
@@ -35,6 +35,7 @@ pub(super) struct RecoveryOrigin {
     pub head: RecoveryHead,
     pub manifest: LayerManifest,
     pub document: u64,
+    pub capacity: Option<RecoveryGpuCapacity>,
 }
 #[derive(Clone)]
 pub(super) enum OriginKind {
@@ -75,12 +76,15 @@ pub(super) struct LoadedRecovery {
     pub origin: RecoveryOrigin,
     pub image: RecoveryImage,
 }
-fn load(path: PathBuf) -> Result<LoadedRecovery> {
+fn load(path: PathBuf, capacity: Option<RecoveryGpuCapacity>) -> Result<LoadedRecovery> {
     if !path.is_absolute() || !path.is_file() {
         return Err("Explicit absolute SUTR source file required".into());
     }
-    let image = read_recovery(&path, RecoveryBudget::default())?
-        .ok_or("SUTR source has no durable checkpoint")?;
+    let budget = capacity.map_or_else(
+        RecoveryBudget::default,
+        RecoveryGpuCapacity::recovery_budget,
+    );
+    let image = read_recovery(&path, budget)?.ok_or("SUTR source has no durable checkpoint")?;
     if image.head.encoding != TileEncoding::GpuRgba16fPremultiplied
         || image.head.revision >= i64::MAX as u64
     {
@@ -101,15 +105,17 @@ fn load(path: PathBuf) -> Result<LoadedRecovery> {
         head: image.head,
         manifest: image.manifest.clone(),
         document: doc,
+        capacity,
     };
     Ok(LoadedRecovery { origin, image })
 }
 pub(super) fn prepare(
     path: PathBuf,
+    capacity: Option<RecoveryGpuCapacity>,
     ctx: &Context,
     events: &Receiver<Event>,
 ) -> Result<LoadedRecovery> {
-    read_on_worker("recovery", ctx, events, move || load(path))
+    read_on_worker("recovery", ctx, events, move || load(path, capacity))
 }
 /// Startup sources do bounded cold IO off the window-owner thread. This
 /// common pump allows cancellation and does not admit document commands.
@@ -190,16 +196,16 @@ mod tests {
             }
         }
         let scratch = Scratch(path);
-        assert!(load(scratch.0.join("missing")).is_err());
+        assert!(load(scratch.0.join("missing"), None).is_err());
         let foreign = scratch.0.join("foreign");
         std::fs::write(&foreign, b"8BPS not a recovery").unwrap();
-        assert!(load(foreign.clone()).is_err());
+        assert!(load(foreign.clone(), None).is_err());
         assert_eq!(std::fs::read(&foreign).unwrap(), b"8BPS not a recovery");
         let budget = RecoveryBudget::default();
         let empty = scratch.0.join("empty");
         drop(RecoveryWriter::create(&empty, budget).unwrap());
         let before = std::fs::read(&empty).unwrap();
-        assert!(load(empty.clone()).is_err());
+        assert!(load(empty.clone(), None).is_err());
         assert_eq!(std::fs::read(&empty).unwrap(), before);
         for (name, encoding, revision) in [
             ("cpu", TileEncoding::ReferenceRgba8, 2),
@@ -225,7 +231,7 @@ mod tests {
             writer.checkpoint(None, &image).unwrap();
             drop(writer);
             let before = std::fs::read(&source).unwrap();
-            assert!(load(source.clone()).is_err());
+            assert!(load(source.clone(), None).is_err());
             assert_eq!(std::fs::read(&source).unwrap(), before);
             assert_eq!(read_recovery(&source, budget).unwrap(), Some(image));
         }

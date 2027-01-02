@@ -267,13 +267,16 @@ pub fn run_native_paint_recover(
             layer_probe: false,
         }),
         restored_export(&source, export)?,
-        Some(StartupSource::Recovery(source)),
+        Some(StartupSource::Recovery(source, None)),
         None,
         mode,
     )
 }
 pub fn run_hidden_native_recovery_open_probe() -> Result<()> {
     super::recovery_open_probe::run()
+}
+pub fn run_hidden_native_dense_recovery_open_probe() -> Result<()> {
+    super::dense_recovery_open_probe::run()
 }
 
 #[cfg(feature = "gpu-brush-assets")]

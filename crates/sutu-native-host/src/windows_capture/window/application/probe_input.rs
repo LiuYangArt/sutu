@@ -166,6 +166,78 @@ pub(super) fn streamed_layer_matches(
         && layer.blend == sutu_native_engine::LayerBlend::Dissolve
 }
 
+pub(super) fn restored_baseline_ready(
+    owner: &super::Application,
+    gpu: &GpuWorker,
+    phase: super::probe::Probe,
+) -> Result<bool> {
+    use super::{probe::Probe, CloseState};
+    let Some(origin) = owner.restored.as_ref() else {
+        return Ok(true);
+    };
+    let baseline = origin.head.revision;
+    if phase == Probe::Start && owner.started {
+        origin.validate_root(&owner.live.snapshot())?;
+        if owner.live.state().undo != 0
+            || owner.live.state().redo != 0
+            || owner.live.durability().saved.is_some()
+            || owner.live.durability().recoverable != Some(baseline)
+        {
+            return Err("Restored startup created history, a saved receipt, or enabled input before baseline recovery".into());
+        }
+        if let Some(capacity) = origin.capacity {
+            if !owner.live.display_idle() {
+                return Ok(false);
+            }
+            let frame = owner
+                .live
+                .submitted()
+                .ok_or("dense startup root not submitted")?;
+            let root = owner.live.snapshot();
+            if frame.document != root.document()
+                || frame.revision != baseline
+                || frame.preview.is_some()
+                || frame.draws == 0
+                || root.total_tile_count() != capacity.engine_limits().max_tiles
+                || gpu.residency_stats().capacity_tiles != capacity.resident_tiles()
+                || owner.recovery.stats().captured_bytes
+                    != capacity.recovery_budget().max_raw_bytes as u64
+            {
+                return Err("dense initial frame, capacity or recovery receipt mismatch".into());
+            }
+            println!("PASS dense hidden startup: doc={} rev{baseline} draws={} resident_capacity={} tiles={} exact cold baseline bytes={}",
+                frame.document, frame.draws, capacity.resident_tiles(), root.total_tile_count(), owner.recovery.stats().captured_bytes);
+        }
+        println!("PASS restored/imported baseline: fresh document, source rev{baseline}, profile/layers/watermark preserved, zero history, saved=None, new exact recovery baseline before input");
+    }
+    if origin.capacity.is_some()
+        && phase == Probe::Second
+        && matches!(owner.close.state(), CloseState::Choose { .. })
+    {
+        if !owner.live.display_idle() {
+            return Ok(false);
+        }
+        let frame = owner
+            .live
+            .submitted()
+            .ok_or("dense final root not submitted")?;
+        let root = owner.live.snapshot();
+        if frame.document != root.document()
+            || frame.revision != baseline + 2
+            || frame.geometry != owner.live.geometry().revision()
+            || frame.preview.is_some()
+            || frame.draws == 0
+        {
+            return Err("dense final frame identity mismatch".into());
+        }
+        // Choose precedes the Keep Recovery receipt. Only check frame identity
+        // here; the post-close verifier checks durable incremental recovery.
+        println!("PASS dense hidden final submission: doc={} rev{} geometry={} draws={}; no physical Present",
+            frame.document, frame.revision, frame.geometry, frame.draws);
+    }
+    Ok(true)
+}
+
 pub(super) fn report_recovery(
     owner: &super::Application,
     revision: u64,
@@ -175,6 +247,15 @@ pub(super) fn report_recovery(
     let stats = owner.recovery.stats();
     if stats.full != 1 {
         return Err("live owner did not use one initial full recovery checkpoint".into());
+    }
+    if let Some(capacity) = owner.restored.as_ref().and_then(|origin| origin.capacity) {
+        let full_bytes = capacity.recovery_budget().max_raw_bytes as u64;
+        if stats.patches == 0
+            || stats.captured_bytes <= full_bytes
+            || stats.captured_bytes >= 2 * full_bytes
+        {
+            return Err(format!("dense live recovery was not incremental after durable close: full={} patches={} captured={}", stats.full, stats.patches, stats.captured_bytes).into());
+        }
     }
     #[cfg(feature = "gpu-psd-copy")]
     if owner.save_as.is_some() && owner.mode.brush.is_class_a() && stats.patches == 0 {
