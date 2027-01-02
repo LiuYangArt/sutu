@@ -1,8 +1,8 @@
 //! SQLite transactional recovery log for the native reference, not a legacy
 //! .sutu file. A writer retains exclusive ownership of this distinct database.
 use super::{
-    RecoveryBudget, RecoveryDelta, RecoveryError, RecoveryHead, RecoveryImage, RecoveryResult,
-    TileEncoding,
+    RecoveryBudget, RecoveryDelta, RecoveryError, RecoveryHead, RecoveryImage, RecoveryPatch,
+    RecoveryResult, TileEncoding,
 };
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use sha2::{Digest, Sha256};
@@ -509,7 +509,24 @@ impl RecoveryWriter {
         delta: &RecoveryDelta,
         after_tiles: impl FnOnce() -> RecoveryResult<()>,
     ) -> RecoveryResult<RecoveryHead> {
+        self.apply_changes(delta, None, after_tiles)
+    }
+    /// One explicit CAS patch from the last durable root to a newer root.
+    /// Existing append remains strictly continuous; only this API permits
+    /// coalescing when the caller has computed a complete sparse difference.
+    pub fn apply_patch(&mut self, patch: &RecoveryPatch) -> RecoveryResult<RecoveryHead> {
+        self.apply_changes(&patch.delta, Some(patch.expected_tiles), || Ok(()))
+    }
+    fn apply_changes(
+        &mut self,
+        delta: &RecoveryDelta,
+        expected_tiles: Option<usize>,
+        after_tiles: impl FnOnce() -> RecoveryResult<()>,
+    ) -> RecoveryResult<RecoveryHead> {
         delta.head.validate()?;
+        if let Some(count) = expected_tiles {
+            self.budget.check(delta.head, count)?;
+        }
         delta
             .manifest
             .validate()
@@ -522,7 +539,8 @@ impl RecoveryWriter {
         if delta.changes.len() > self.budget.max_tiles.saturating_mul(2) {
             return Err(RecoveryError::Budget);
         }
-        if delta.base_revision.checked_add(1) != Some(delta.head.revision) {
+        let continuous = delta.base_revision.checked_add(1) == Some(delta.head.revision);
+        if delta.head.revision <= delta.base_revision || (!continuous && expected_tiles.is_none()) {
             return Err(RecoveryError::Conflict);
         }
         self.budget.check(
@@ -551,7 +569,7 @@ impl RecoveryWriter {
                 delta.manifest.pixel_selection,
                 old.revision,
                 delta.head.revision,
-                true,
+                continuous,
             )
             || !old.same_document(delta.head)
             || old.revision != delta.base_revision
@@ -562,13 +580,20 @@ impl RecoveryWriter {
             if let Some(raw) = raw {
                 save_tile(&tx, coord, raw)?;
             } else {
-                tx.execute(
+                let removed = tx.execute(
                     "DELETE FROM recovery_tile WHERE layer=?1 AND x=?2 AND y=?3",
                     params![coord.layer.get() as i64, coord.coord.0, coord.coord.1],
                 )?;
+                if expected_tiles.is_some() && removed != 1 {
+                    return Err(RecoveryError::Conflict);
+                }
             }
         }
-        self.budget.check(delta.head, count(&tx)?)?;
+        let count = count(&tx)?;
+        self.budget.check(delta.head, count)?;
+        if expected_tiles.is_some_and(|expected| expected != count) {
+            return Err(RecoveryError::Conflict);
+        }
         if old_manifest != delta.manifest {
             save_manifest(&tx, &delta.manifest)?;
         }
@@ -589,5 +614,7 @@ pub fn read_recovery(path: &Path, budget: RecoveryBudget) -> RecoveryResult<Opti
     Ok(result)
 }
 
+#[cfg(test)]
+mod patch_tests;
 #[cfg(test)]
 mod tests;

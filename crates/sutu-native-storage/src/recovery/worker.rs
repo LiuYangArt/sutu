@@ -1,7 +1,8 @@
 //! The SQLite writer is owned by a separate cold-storage thread. The GPU and
 //! window owner never run database transactions or wait on this command queue.
 use super::{
-    RecoveryBudget, RecoveryDelta, RecoveryError, RecoveryHead, RecoveryImage, RecoveryWriter,
+    RecoveryBudget, RecoveryDelta, RecoveryError, RecoveryHead, RecoveryImage, RecoveryPatch,
+    RecoveryWriter,
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -33,9 +34,21 @@ pub enum RecoveryStoreEvent {
     Ready(Result<Option<RecoveryHead>, String>),
     Receipt(RecoveryStoreReceipt),
 }
+enum Payload {
+    Image(RecoveryImage),
+    Patch(RecoveryPatch),
+}
+impl Payload {
+    fn head(&self) -> RecoveryHead {
+        match self {
+            Self::Image(image) => image.head,
+            Self::Patch(patch) => patch.delta.head,
+        }
+    }
+}
 struct Request {
     id: u64,
-    image: RecoveryImage,
+    payload: Payload,
 }
 pub struct RecoveryStoreWorker {
     tx: Option<SyncSender<Request>>,
@@ -102,9 +115,14 @@ impl RecoveryStoreWorker {
                 };
                 while let Ok(request) = requests.recv() {
                     let id = request.id;
-                    let requested = request.image.head;
-                    let result = match store(&mut writer, previous.as_ref(), request.image, budget)
-                    {
+                    let requested = request.payload.head();
+                    let stored = match request.payload {
+                        Payload::Image(image) => {
+                            store(&mut writer, previous.as_ref(), image, budget)
+                        }
+                        Payload::Patch(patch) => store_patch(&mut writer, previous.as_ref(), patch),
+                    };
+                    let result = match stored {
                         Ok(index) => {
                             let head = index.head;
                             previous = Some(index);
@@ -135,6 +153,12 @@ impl RecoveryStoreWorker {
         })
     }
     pub fn dispatch(&self, id: u64, image: RecoveryImage) -> Result<(), DispatchError> {
+        self.dispatch_payload(id, Payload::Image(image))
+    }
+    pub fn dispatch_patch(&self, id: u64, patch: RecoveryPatch) -> Result<(), DispatchError> {
+        self.dispatch_payload(id, Payload::Patch(patch))
+    }
+    fn dispatch_payload(&self, id: u64, payload: Payload) -> Result<(), DispatchError> {
         if !self.ready.get() || self.pending.get() {
             return Err(DispatchError::Busy);
         }
@@ -144,7 +168,7 @@ impl RecoveryStoreWorker {
         self.tx
             .as_ref()
             .ok_or(DispatchError::Closed)?
-            .try_send(Request { id, image })
+            .try_send(Request { id, payload })
             .map_err(|e| match e {
                 TrySendError::Full(_) => DispatchError::Busy,
                 TrySendError::Disconnected(_) => DispatchError::Closed,
@@ -233,6 +257,47 @@ fn store(
     }
     writer.checkpoint(previous.map(|index| index.head.revision), &next)?;
     Ok(next_index)
+}
+/// A patch is valid only against the store's own acknowledged durable index.
+/// Retain digests, never another full CPU pixel cache.
+fn store_patch(
+    writer: &mut RecoveryWriter,
+    previous: Option<&DurableIndex>,
+    patch: RecoveryPatch,
+) -> super::RecoveryResult<DurableIndex> {
+    let previous = previous.ok_or(RecoveryError::Conflict)?;
+    let delta = &patch.delta;
+    if previous.head.revision != delta.base_revision
+        || !previous.head.same_document(delta.head)
+        || delta.head.revision <= delta.base_revision
+    {
+        return Err(RecoveryError::Conflict);
+    }
+    let mut digests = previous.digests.clone();
+    for (&key, raw) in &delta.changes {
+        match raw {
+            Some(raw) => {
+                digests.insert(key, Sha256::digest(raw).into());
+            }
+            None => {
+                if digests.remove(&key).is_none() {
+                    return Err(RecoveryError::Conflict);
+                }
+            }
+        }
+    }
+    if digests.len() != patch.expected_tiles
+        || digests
+            .keys()
+            .any(|key| !delta.manifest.contains(key.layer))
+    {
+        return Err(RecoveryError::Conflict);
+    }
+    writer.apply_patch(&patch)?;
+    Ok(DurableIndex {
+        head: delta.head,
+        digests,
+    })
 }
 #[cfg(test)]
 mod tests {
@@ -352,6 +417,53 @@ mod tests {
             panic!("missing metadata receipt")
         };
         assert_eq!(r.result.unwrap(), layered.head);
+        // Coalesced patch sends only the new bytes, retains both existing
+        // digests until the exact durable head is acknowledged.
+        let mut latest = layered.clone();
+        latest.head.revision = 11;
+        latest.manifest.layers[0].opacity = 177;
+        let patch = RecoveryPatch {
+            delta: RecoveryDelta {
+                base_revision: 8,
+                head: latest.head,
+                manifest: latest.manifest.clone(),
+                changes: BTreeMap::new(),
+            },
+            expected_tiles: latest.tiles.len(),
+        };
+        let mut wrong = patch.clone();
+        wrong.expected_tiles += 1;
+        worker.dispatch_patch(6, wrong).unwrap();
+        wake.recv_timeout(Duration::from_secs(5)).unwrap();
+        let Some(RecoveryStoreEvent::Receipt(failed)) = worker.poll().unwrap() else {
+            panic!("missing failed patch receipt")
+        };
+        assert!(failed.result.is_err());
+        worker.dispatch_patch(7, patch.clone()).unwrap();
+        wake.recv_timeout(Duration::from_secs(5)).unwrap();
+        let Some(RecoveryStoreEvent::Receipt(ok)) = worker.poll().unwrap() else {
+            panic!("missing patch receipt")
+        };
+        assert_eq!(ok.result.unwrap(), latest.head);
+        worker.dispatch_patch(8, patch).unwrap();
+        wake.recv_timeout(Duration::from_secs(5)).unwrap();
+        let Some(RecoveryStoreEvent::Receipt(stale)) = worker.poll().unwrap() else {
+            panic!("missing stale patch receipt")
+        };
+        assert!(stale.result.is_err());
+        // Following full-image caller mixes cleanly with patch callers.
+        latest.head.revision = 12;
+        latest.tiles.remove(&LayerTileKey {
+            layer: top,
+            coord: TileCoord(0, 0),
+        });
+        worker.dispatch(9, latest.clone()).unwrap();
+        wake.recv_timeout(Duration::from_secs(5)).unwrap();
+        let Some(RecoveryStoreEvent::Receipt(ok)) = worker.poll().unwrap() else {
+            panic!("missing post-patch full receipt")
+        };
+        assert_eq!(ok.result.unwrap(), latest.head);
+        layered = latest;
         worker.begin_shutdown();
         drop(worker);
         assert_eq!(

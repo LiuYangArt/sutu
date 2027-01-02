@@ -6,9 +6,9 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 static NEXT: AtomicUsize = AtomicUsize::new(0);
-struct Scratch(PathBuf);
+pub(super) struct Scratch(PathBuf);
 impl Scratch {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let dir = std::env::temp_dir().join(format!(
             "sutu-native-recovery-{}-{}",
             std::process::id(),
@@ -17,7 +17,7 @@ impl Scratch {
         fs::create_dir(&dir).unwrap();
         Self(dir)
     }
-    fn db(&self) -> PathBuf {
+    pub(super) fn db(&self) -> PathBuf {
         self.0.join("recovery.sqlite")
     }
 }
@@ -34,7 +34,7 @@ impl Drop for Scratch {
         let _ = fs::remove_dir(&self.0);
     }
 }
-fn image(revision: u64, marker: u8, encoding: TileEncoding) -> RecoveryImage {
+pub(super) fn image(revision: u64, marker: u8, encoding: TileEncoding) -> RecoveryImage {
     let head = RecoveryHead {
         document: 7,
         revision,

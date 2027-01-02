@@ -238,3 +238,12 @@ impl RecoveryDelta {
         })
     }
 }
+
+/// Complete sparse difference relative to one durable root, even when the
+/// owner coalesces several committed revisions. Only changed bytes/removals
+/// travel; the expected final count guards accidental incomplete updates.
+#[derive(Clone, Debug)]
+pub struct RecoveryPatch {
+    pub delta: RecoveryDelta,
+    pub expected_tiles: usize,
+}

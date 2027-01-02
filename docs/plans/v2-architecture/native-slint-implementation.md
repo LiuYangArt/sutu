@@ -540,3 +540,10 @@ macOS hosted 53148110040 旧 .sutu fixture 并行创建时同一时钟粒度/同
 - 实际 RTX5090，nvidia-smi total32607MiB/全局用量2055MiB前后相同（非进程峰值）。真正 DX12 worker 在8192²、全幅分布的124/1024 sparse tiles 上逐笔提交，下一笔明确 BudgetExceeded 而 revision、tile count、peak、saved root 均不变，无物理分配失败；undo/redo保留引用，62MiB exact F16 cold capture（65,011,712 bytes）+ SQLite读取一致 rev126，逻辑 peak 65,536,000 字节，shutdown count0。单次参考笔124次提交总约192ms，不是完整应用响应或 pen-to-present。完整冷 capture 约3.8秒，SQLite写/重开约0.25秒，现阶段每次还读全 sparse root，因此下一步优先 durable 弱瓦片身份+仅修改瓦片的异步 capture/CAS patch，不缓存第二份全量像素或增加普通绘画读回。
 - 证据 `artifacts/v2/native-slint/residency-pressure-proof-20270102-0757/`。默认 workspace新增1 permit 测试；严格 default/GPU-only/combined、真 GPU document/clear/selection/round/recovery/8K/Slint/PSD回归。测试未展示稠密8K或真人Wacom、实际可见Present，更不能宣称内存不再是限制。后续需支持足够的显存管理、冷瓦片落盘和同轨迹CPU/GPU测量；新画布尺寸、工具和正式UI亦继续。
 - 最终 workspace150、standard 2273 pass / 1 skipped / 8 todo，default/GPU-only/combined strict、build audit lock182/524 unchanged、累计 debug 12280.9 MiB、diff check 通过。
+
+### Round 72：冷恢复 coalesced CAS patch 存储合同（GPU 端尚未接）
+
+- 新 `RecoveryPatch` 包装完整 sparse 差异 + 预期最终 tile count；同一已持久 root/revision 的 SQLite 原子 CAS，允许单调 gap（真实用户连续绘画合并未捕获版本），旧 `append` 仍只允许紧邻 revision。校验 doc/size/profile、manifest/selection revision、精确删除、changed tile padding/编码、最终数量与总预算，任何冲突或中途错误回滚全部 pixels 与 head。无 schema 变更，不原地改旧文件。
+- `RecoveryStoreWorker` 独立新增 patch 输入，按自身已确认的 digest index 校验基线与新 key count，成功才换 index；不保留另一份 CPU raw snapshot。保留 full-image dispatch，首次完整 checkpoint/后续明确完整 checkpoint 不改。真实 SQLite 测试 F16 原图7→11删除/新增且保留未知相同位置的未修改瓦片，11→15 metadata-only；旧 append gap拒绝、错误计数/不存在删除、注入事务失败回滚、重复过期拒绝。worker failed patch→正确gap→过期→后续full-image rev12 exact通过，既有崩溃恢复与文件碰撞测试仍过。
+- 证据 `artifacts/v2/native-slint/recovery-coalesced-patch-proof-20270102-0801/`：combined storage27+1 ignored、legacy6通过及严格检查。此轮只是冷存储合同，尚未减少生产 GPU readback；下一轮使用弱 GPU tile identity（不钉住已释放纹理、避免 ABA）相对最近真实 durable root 精确差异，仅捕获变化并使用 patch receipt，首轮和显式导出仍全图。实际8K测量与单写者故障证据必须闭环后才能宣称改善。
+- 最终 workspace150、standard 2273 pass / 1 skip / 8 todo，default/combined host/storage strict、audit lock182/524 unchanged、diff check 通过。

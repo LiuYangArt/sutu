@@ -2,8 +2,8 @@
 mod model;
 mod sqlite;
 pub use model::{
-    RecoveryBudget, RecoveryDelta, RecoveryError, RecoveryHead, RecoveryImage, RecoveryResult,
-    TileEncoding,
+    RecoveryBudget, RecoveryDelta, RecoveryError, RecoveryHead, RecoveryImage, RecoveryPatch,
+    RecoveryResult, TileEncoding,
 };
 pub use sqlite::{read_recovery, RecoveryWriter};
 
