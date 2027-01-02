@@ -251,6 +251,12 @@ pub(in crate::windows_capture::window::application) fn run(
             );
             ctx.set_input(false);
             drop(wintab_backend);
+            // The owner has accepted exit and released the tablet context.
+            // Retire the visible canvas before draining background workers;
+            // keep the HWND alive until the GPU surface and callbacks finish.
+            if result.is_ok() && !hidden {
+                let _ = ShowWindow(hwnd, SW_HIDE);
+            }
             pump_shutdown(&ctx, &mut gpu, app.as_mut());
             if result.is_ok()
                 && hidden

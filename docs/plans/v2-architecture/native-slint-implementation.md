@@ -816,3 +816,7 @@ macOS hosted 53148110040 旧 .sutu fixture 并行创建时同一时钟粒度/同
 ### R111 — 未保存草稿退出默认安全（2027-01-02 16:23）
 - 用户授权唤醒 HomePCWS，Mac mini 现有脚本确认 17.7s 恢复在线；原分支 clean，当前候选未发现运行日志。修正正常三选项关闭提示默认项：MB_YESNOCANCEL 的第三项 Cancel，而非第二项 No（Discard），避免误按 Enter 丢弃未保存作品。明确点 No 仍直接关闭不保存用户文件；异常/无文件保存能力的两项反向问题默认 No 不变。未修改既有用户候选或提前重新打包。
 - combined strict Clippy 与四个 focused close 状态机回归通过。真实可见标准弹窗的关闭/取消、保存选址取消回到编辑仍待在合适的测试会话确认；不得以隐藏状态机测试冒充真人操作。真实笔感未验收。
+
+### R112 — 已确认退出后的画布反馈（2027-01-02 16:45）
+- 代码复核发现 HWND 要等 GPU、恢复写入与独立 Slint 子进程全部回收才销毁，明确选择退出后仍显示不再接受编辑的画布。正常 owner 已返回成功、释放真实 WinTab context 后立即隐藏主画布；保留 HWND 直到原有清理完成，未提前销毁 surface/回调，Cancel 不进入 teardown，异常及 hidden probe 路径不变。
+- combined strict Clippy 和 4 项已有 close 状态机回归通过；R111 的两项 GitHub CI 已 success。此次仅退出视觉反馈，不宣称真人关闭/实笔问题已验收。20040938 候选仍无新诊断日志，不覆盖、不催重测。
