@@ -32,7 +32,7 @@ fn actual_selection_controls_emit_versioned_commands_and_gate_unselected_delete(
     use sutu_native_protocol::CanvasTool;
     slint::platform::set_platform(Box::new(crate::Offscreen)).unwrap();
     let panel = Panel::new().unwrap();
-    panel.window().set_size(slint::PhysicalSize::new(300, 714));
+    panel.window().set_size(slint::PhysicalSize::new(300, 650));
     panel.show().unwrap();
     let model = Arc::new(Mutex::new(Client::default()));
     let (tx, rx) = mpsc::sync_channel(1);
@@ -65,9 +65,9 @@ fn actual_selection_controls_emit_versioned_commands_and_gate_unselected_delete(
             .unwrap();
     };
     update(s.clone());
-    crate::tap(panel.window(), 241., 692.);
+    crate::tap(panel.window(), 241., 162.);
     assert!(rx.try_recv().is_err());
-    crate::tap(panel.window(), 58., 692.);
+    crate::tap(panel.window(), 58., 162.);
     let request = rx.try_recv().unwrap();
     assert_eq!(
         request.action,
@@ -80,7 +80,7 @@ fn actual_selection_controls_emit_versioned_commands_and_gate_unselected_delete(
     s.tool = CanvasTool::RectangleSelect;
     reply(request.request_id, s.clone());
     assert!(panel.get_rectangle_tool());
-    crate::tap(panel.window(), 115., 692.);
+    crate::tap(panel.window(), 115., 162.);
     let request = rx.try_recv().unwrap();
     assert_eq!(
         request.action,
@@ -100,7 +100,7 @@ fn actual_selection_controls_emit_versioned_commands_and_gate_unselected_delete(
     s.can_delete_selection = true;
     update(s.clone());
     // Change the active layer while the button is held: don't clear a new layer.
-    let position = slint::LogicalPosition::new(241., 692.);
+    let position = slint::LogicalPosition::new(241., 162.);
     let button = slint::platform::PointerEventButton::Left;
     panel
         .window()
@@ -115,7 +115,7 @@ fn actual_selection_controls_emit_versioned_commands_and_gate_unselected_delete(
         .window()
         .dispatch_event(slint::platform::WindowEvent::PointerReleased { position, button });
     assert!(rx.try_recv().is_err());
-    crate::tap(panel.window(), 241., 692.);
+    crate::tap(panel.window(), 241., 162.);
     let request = rx.try_recv().unwrap();
     assert_eq!(
         request.action,
@@ -127,7 +127,7 @@ fn actual_selection_controls_emit_versioned_commands_and_gate_unselected_delete(
     );
     s.doc_revision = 3;
     reply(request.request_id, s.clone());
-    crate::tap(panel.window(), 154., 692.);
+    crate::tap(panel.window(), 154., 162.);
     let request = rx.try_recv().unwrap();
     assert_eq!(
         request.action,
@@ -141,7 +141,7 @@ fn actual_selection_controls_emit_versioned_commands_and_gate_unselected_delete(
     s.has_pixel_selection = false;
     s.can_delete_selection = false;
     reply(request.request_id, s);
-    crate::tap(panel.window(), 154., 692.);
+    crate::tap(panel.window(), 154., 162.);
     assert!(rx.try_recv().is_err());
     panel.hide().unwrap();
 }
@@ -219,7 +219,7 @@ fn actual_foreground_color_popover_emits_one_versioned_rgb_edit() {
     use sutu_native_protocol::RoundBrushState;
     slint::platform::set_platform(Box::new(crate::Offscreen)).unwrap();
     let panel = Panel::new().unwrap();
-    panel.window().set_size(slint::PhysicalSize::new(300, 1056));
+    panel.window().set_size(slint::PhysicalSize::new(300, 650));
     panel.show().unwrap();
     let model = Arc::new(Mutex::new(Client::default()));
     let (tx, rx) = mpsc::sync_channel(1);
@@ -253,8 +253,8 @@ fn actual_foreground_color_popover_emits_one_versioned_rgb_edit() {
         )
         .unwrap();
     let w = panel.window();
-    crate::tap(w, 266., 694.);
-    let p = slint::LogicalPosition::new(260., 559.);
+    crate::tap(w, 266., 298.);
+    let p = slint::LogicalPosition::new(260., 163.);
     w.dispatch_event(slint::platform::WindowEvent::PointerMoved { position: p });
     w.dispatch_event(slint::platform::WindowEvent::PointerPressed {
         position: p,
@@ -285,7 +285,7 @@ fn achromatic_foreground_remembers_hue_across_popover_reopen() {
     use sutu_native_protocol::RoundBrushState;
     slint::platform::set_platform(Box::new(crate::Offscreen)).unwrap();
     let panel = Panel::new().unwrap();
-    panel.window().set_size(slint::PhysicalSize::new(300, 1056));
+    panel.window().set_size(slint::PhysicalSize::new(300, 650));
     panel.show().unwrap();
     let model = Arc::new(Mutex::new(Client::default()));
     let (tx, rx) = mpsc::sync_channel(1);
@@ -318,14 +318,14 @@ fn achromatic_foreground_remembers_hue_across_popover_reopen() {
         )
         .unwrap();
     let w = panel.window();
-    crate::tap(w, 266., 694.);
-    crate::tap(w, 260., 588.); // hue 240 in a white color
+    crate::tap(w, 266., 298.);
+    crate::tap(w, 260., 192.); // hue 240 in a white color
     assert!(rx.try_recv().is_err());
     let text: slint::SharedString = slint::platform::Key::Escape.into();
     w.dispatch_event(slint::platform::WindowEvent::KeyPressed { text: text.clone() });
     w.dispatch_event(slint::platform::WindowEvent::KeyReleased { text });
-    crate::tap(w, 266., 694.);
-    crate::drag_value(w, 150., 472., 245.); // S=1, V=1
+    crate::tap(w, 266., 298.);
+    crate::drag_value(w, 150., 76., 245.); // S=1, V=1
     let request = rx
         .try_recv()
         .expect("reopened picker should still contain blue hue");
@@ -434,7 +434,7 @@ fn actual_brush_eraser_buttons_emit_versioned_actions_and_gate_erase_toggle() {
     use sutu_native_protocol::{CanvasTool, RoundBrushState};
     slint::platform::set_platform(Box::new(crate::Offscreen)).unwrap();
     let panel = Panel::new().unwrap();
-    panel.window().set_size(slint::PhysicalSize::new(300, 1056));
+    panel.window().set_size(slint::PhysicalSize::new(300, 650));
     panel.show().unwrap();
     let model = Arc::new(Mutex::new(Client::default()));
     let (tx, rx) = mpsc::sync_channel(1);
@@ -492,8 +492,8 @@ fn actual_brush_eraser_buttons_emit_versioned_actions_and_gate_erase_toggle() {
         .unwrap();
     assert!(panel.get_eraser_tool());
     // Independent eraser cannot be flipped to paint by its legacy composite toggle.
-    crate::tap(panel.window(), 211., 694.);
-    crate::tap(panel.window(), 266., 694.);
+    crate::tap(panel.window(), 211., 298.);
+    crate::tap(panel.window(), 266., 298.);
     assert!(rx.try_recv().is_err());
     crate::tap(panel.window(), 135., 95.);
     let request = rx.try_recv().unwrap();
@@ -510,7 +510,7 @@ fn actual_brush_eraser_buttons_emit_versioned_actions_and_gate_erase_toggle() {
 fn actual_size_slider_uses_owner_advertised_limit() {
     slint::platform::set_platform(Box::new(crate::Offscreen)).unwrap();
     let panel = Panel::new().unwrap();
-    panel.window().set_size(slint::PhysicalSize::new(300, 714));
+    panel.window().set_size(slint::PhysicalSize::new(300, 650));
     panel.show().unwrap();
     let model = Arc::new(Mutex::new(Client::default()));
     let (tx, rx) = mpsc::sync_channel(1);
@@ -529,7 +529,7 @@ fn actual_size_slider_uses_owner_advertised_limit() {
             },
         )
         .unwrap();
-    crate::enter_value(panel.window(), 111., 185., "1000");
+    crate::enter_value(panel.window(), 111., 227., "1000");
     assert_eq!(
         rx.try_recv().unwrap().action,
         PanelAction::SetBrushSize {
@@ -544,7 +544,7 @@ fn actual_eyedropper_button_and_sample_select_emit_versioned_commands() {
     use sutu_native_protocol::{CanvasTool, RoundBrushState};
     slint::platform::set_platform(Box::new(crate::Offscreen)).unwrap();
     let panel = Panel::new().unwrap();
-    panel.window().set_size(slint::PhysicalSize::new(300, 1056));
+    panel.window().set_size(slint::PhysicalSize::new(300, 650));
     panel.show().unwrap();
     let model = Arc::new(Mutex::new(Client::default()));
     let (tx, rx) = mpsc::sync_channel(1);
@@ -603,7 +603,7 @@ fn actual_eyedropper_button_and_sample_select_emit_versioned_commands() {
     crate::tap(panel.window(), 225., 57.);
     assert!(rx.try_recv().is_err());
     // Actual shared selector supports keyboard selection.
-    crate::tap(panel.window(), 245., 185.);
+    crate::tap(panel.window(), 245., 227.);
     for text in [slint::platform::Key::End, slint::platform::Key::Return] {
         let text: slint::SharedString = text.into();
         panel
@@ -628,7 +628,7 @@ fn temporary_pick_retires_stale_control_identity_without_permanent_tool_change()
     use sutu_native_protocol::{CanvasTool, RoundBrushState};
     slint::platform::set_platform(Box::new(crate::Offscreen)).unwrap();
     let panel = Panel::new().unwrap();
-    panel.window().set_size(slint::PhysicalSize::new(300, 1056));
+    panel.window().set_size(slint::PhysicalSize::new(300, 650));
     panel.show().unwrap();
     let model = Arc::new(Mutex::new(Client::default()));
     let (tx, rx) = mpsc::sync_channel(1);

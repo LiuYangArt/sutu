@@ -1,0 +1,26 @@
+import { SutuTheme } from "theme.slint";
+import { SutuButton, ButtonVariant } from "button.slint";
+
+// Reusable two-pane frame. It owns only the selected tab and visual geometry;
+// the owner of each pane keeps its document/tool state independently.
+export component PanelTabFrame inherits Rectangle {
+    in property <string> first-label;
+    in property <string> second-label;
+    in-out property <bool> second-active: false;
+    private property <length> tab-gap: 2*SutuTheme.menu-inset;
+    private property <length> tab-width: (root.width - root.tab-gap)/2;
+    private property <length> header-height: 32px;
+    background: transparent;
+    SutuButton {x:0px;y:0px;width:root.tab-width;height:root.header-height;label:root.first-label;variant:ButtonVariant.tab;selected:!root.second-active;activated=>{root.second-active=false;}}
+    SutuButton {x:root.tab-width+root.tab-gap;y:0px;width:root.tab-width;height:root.header-height;label:root.second-label;variant:ButtonVariant.tab;selected:root.second-active;activated=>{root.second-active=true;}}
+    // The active inner edge joins the pane with a concave radius. Idle tabs
+    // retain independent four-corner rounding on hover.
+    Path {x:root.second-active?root.tab-width+root.tab-gap - self.width:root.tab-width;y:root.header-height - self.height;
+        width:min(root.tab-gap,SutuTheme.radius);height:self.width;
+        viewbox-width:8;viewbox-height:8;fill:SutuTheme.panel;
+        commands:root.second-active?"M 8 0 Q 8 8 0 8 L 8 8 Z":"M 0 0 Q 0 8 8 8 L 0 8 Z";}
+    Rectangle {x:0px;y:root.header-height;width:root.width;height:root.height - root.header-height;background:SutuTheme.panel;
+        border-top-left-radius:root.second-active?SutuTheme.shell-radius:0px;
+        border-top-right-radius:root.second-active?0px:SutuTheme.shell-radius;
+        border-bottom-left-radius:SutuTheme.shell-radius;border-bottom-right-radius:SutuTheme.shell-radius;}
+}

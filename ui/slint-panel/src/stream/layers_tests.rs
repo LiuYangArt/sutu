@@ -9,7 +9,10 @@ use sutu_native_protocol::{PanelLayer, PanelReply, PanelUpdate};
 fn actual_layer_page_drag_rename_and_retired_identity() {
     slint::platform::set_platform(Box::new(Offscreen)).unwrap();
     let panel = Panel::new().unwrap();
-    panel.window().set_size(PhysicalSize::new(300, 714));
+    panel
+        .window()
+        .dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: 1.5 });
+    panel.window().set_size(PhysicalSize::new(450, 975));
     panel.show().unwrap();
     let model = Arc::new(Mutex::new(Client::default()));
     let (tx, rx) = mpsc::sync_channel(1);
@@ -43,9 +46,22 @@ fn actual_layer_page_drag_rename_and_retired_identity() {
         )
         .unwrap();
     let w = panel.window();
+    tap(w, 220., 196.);
+    assert!(panel.get_layers_tab());
+    assert_eq!(w.size(), PhysicalSize::new(450, 975));
+    tap(w, 80., 196.);
+    assert!(!panel.get_layers_tab());
+    tap(w, 220., 196.);
+    assert!(panel.get_layers_tab());
+    assert_eq!(panel.get_revision(), "7");
+    assert_eq!(panel.get_active_layer_id(), "11");
+    assert!(
+        rx.try_recv().is_err(),
+        "changing tabs must not change the document or config"
+    );
     let button = PointerEventButton::Left;
-    let from = LogicalPosition::new(31., 410.);
-    let to = LogicalPosition::new(31., 320.);
+    let from = LogicalPosition::new(31., 354.);
+    let to = LogicalPosition::new(31., 264.);
     let drag_start = || {
         w.dispatch_event(WindowEvent::PointerMoved { position: from });
         w.dispatch_event(WindowEvent::PointerPressed {
@@ -60,7 +76,7 @@ fn actual_layer_page_drag_rename_and_retired_identity() {
             button,
         });
     };
-    tap(w, 31., 410.);
+    tap(w, 31., 354.);
     assert!(
         rx.try_recv().is_err(),
         "click on grip must not select or reorder"
@@ -108,11 +124,11 @@ fn actual_layer_page_drag_rename_and_retired_identity() {
         w.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
         w.dispatch_event(WindowEvent::KeyReleased { text });
     };
-    tap(w, 138., 286.);
+    tap(w, 138., 230.);
     key("x".into());
     key(Key::Escape.into());
     assert!(rx.try_recv().is_err(), "Escape must cancel renaming");
-    tap(w, 138., 286.);
+    tap(w, 138., 230.);
     key("x".into());
     panel.set_layer_state_token("retired rename".into());
     slint::platform::update_timers_and_animations();
@@ -122,7 +138,7 @@ fn actual_layer_page_drag_rename_and_retired_identity() {
         "retired editor must not rename another layer"
     );
     show_state(&panel, &state);
-    tap(w, 138., 286.);
+    tap(w, 138., 230.);
     key("墨".into());
     key("线".into());
     key(Key::Return.into());
@@ -179,13 +195,13 @@ fn actual_layer_page_drag_rename_and_retired_identity() {
             },
         )
         .unwrap();
-    tap(w, 138., 286.);
+    tap(w, 138., 230.);
     key(Key::Return.into());
     assert!(
         rx.try_recv().is_err(),
         "abbreviated name must not be submitted as the source"
     );
-    tap(w, 138., 286.);
+    tap(w, 138., 230.);
     key("新".into());
     key(Key::Return.into());
     let replacement = rx.try_recv().unwrap();

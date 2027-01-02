@@ -5,7 +5,7 @@ use sutu_native_protocol::{CanvasTool, GradientSettings, GradientState};
 fn actual_gradient_rail_add_drag_out_delete_and_versioned_shape() {
     slint::platform::set_platform(Box::new(crate::Offscreen)).unwrap();
     let panel = Panel::new().unwrap();
-    panel.window().set_size(slint::PhysicalSize::new(300, 1056));
+    panel.window().set_size(slint::PhysicalSize::new(300, 650));
     panel.show().unwrap();
     let model = Arc::new(Mutex::new(Client::default()));
     let (tx, rx) = mpsc::sync_channel(1);
@@ -31,6 +31,12 @@ fn actual_gradient_rail_add_drag_out_delete_and_versioned_shape() {
         )
         .unwrap();
     assert!(panel.get_gradient_tool());
+    assert!(!panel.get_layers_tab());
+    crate::tap(panel.window(), 220., 196.);
+    assert!(panel.get_layers_tab());
+    crate::tap(panel.window(), 80., 196.);
+    assert!(!panel.get_layers_tab());
+    assert!(rx.try_recv().is_err());
     let reply = |id, s: HostState| {
         model
             .lock()
@@ -45,7 +51,7 @@ fn actual_gradient_rail_add_drag_out_delete_and_versioned_shape() {
             .unwrap();
     };
     // Upper rail blank, away from midpoint. Adding emits one full, versioned configuration.
-    crate::tap(panel.window(), 100., 296.);
+    crate::tap(panel.window(), 100., 338.);
     let add = rx.try_recv().unwrap();
     let PanelAction::SetGradient {
         expected_config_revision,
@@ -61,7 +67,7 @@ fn actual_gradient_rail_add_drag_out_delete_and_versioned_shape() {
     s.gradient.as_mut().unwrap().settings = settings;
     reply(add.request_id, s.clone());
     // Clicking a marker selects without shifting the position or sending a command.
-    crate::tap(panel.window(), 100., 296.);
+    crate::tap(panel.window(), 100., 338.);
     assert!(rx.try_recv().is_err());
     let button = slint::platform::PointerEventButton::Left;
     let move_to = |x, y| {
@@ -71,16 +77,16 @@ fn actual_gradient_rail_add_drag_out_delete_and_versioned_shape() {
             .dispatch_event(slint::platform::WindowEvent::PointerMoved { position });
         position
     };
-    let p = move_to(100., 296.);
+    let p = move_to(100., 338.);
     panel
         .window()
         .dispatch_event(slint::platform::WindowEvent::PointerPressed {
             position: p,
             button,
         });
-    move_to(126., 305.);
+    move_to(126., 347.);
     assert!(rx.try_recv().is_err()); // local only while held
-    move_to(126., 135.);
+    move_to(126., 177.);
     let del = rx.try_recv().unwrap();
     let PanelAction::SetGradient {
         expected_config_revision,
@@ -94,7 +100,7 @@ fn actual_gradient_rail_add_drag_out_delete_and_versioned_shape() {
     s.config_revision = 2;
     s.gradient.as_mut().unwrap().settings = settings;
     reply(del.request_id, s.clone());
-    let position = move_to(126., 296.);
+    let position = move_to(126., 338.);
     panel
         .window()
         .dispatch_event(slint::platform::WindowEvent::PointerReleased { position, button });

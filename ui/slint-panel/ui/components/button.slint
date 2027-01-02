@@ -1,5 +1,5 @@
 import { SutuTheme } from "theme.slint";
-export enum ButtonVariant { normal, secondary, primary, danger }
+export enum ButtonVariant { normal, secondary, primary, danger, tab }
 export component SutuButton inherits Rectangle {
     in property <string> label;
     in property <ButtonVariant> variant: ButtonVariant.normal;
@@ -8,14 +8,19 @@ export component SutuButton inherits Rectangle {
     // A row may be replaced while the pointer is held. Never activate a new identity on Up.
     in property <string> identity: "";
     private property <string> pressed-identity;
+    private property <bool> pointer-focused:false;
     in property <bool> plain-primary-only:false;
     private property <bool> pressed-plain:true;
     callback modifier-unavailable();
     callback activated();
-    border-radius: SutuTheme.radius;
-    border-width: root.enabled && focus.has-focus ? 1px : 0px;
+    border-top-left-radius: SutuTheme.radius;
+    border-top-right-radius: SutuTheme.radius;
+    border-bottom-left-radius: root.variant == ButtonVariant.tab && root.selected ? 0px : SutuTheme.radius;
+    border-bottom-right-radius: root.variant == ButtonVariant.tab && root.selected ? 0px : SutuTheme.radius;
+    border-width: root.enabled && focus.has-focus && (root.variant != ButtonVariant.tab || !root.pointer-focused) ? 1px : 0px;
     border-color: SutuTheme.accent;
     background: !root.enabled ? SutuTheme.field
+        : root.variant == ButtonVariant.tab ? (root.selected ? SutuTheme.panel : touch.has-hover ? SutuTheme.hover : transparent)
         : root.variant == ButtonVariant.primary ? (touch.pressed ? SutuTheme.accent-pressed : touch.has-hover ? SutuTheme.accent-hover : SutuTheme.accent)
         : root.variant == ButtonVariant.danger ? (touch.has-hover ? SutuTheme.danger-hover : SutuTheme.danger)
         : root.variant == ButtonVariant.secondary ? (touch.pressed ? SutuTheme.pressed : touch.has-hover ? SutuTheme.secondary-hover : SutuTheme.secondary-button)
@@ -28,8 +33,8 @@ export component SutuButton inherits Rectangle {
     Text {
         width:root.width; height:root.height; overflow:elide;
         text: root.label;
-        color: !root.enabled ? SutuTheme.disabled : root.variant == ButtonVariant.primary ? SutuTheme.accent-ink : SutuTheme.text;
-        font-size: SutuTheme.font;
+        color: !root.enabled ? SutuTheme.disabled : root.variant == ButtonVariant.primary ? SutuTheme.accent-ink : root.variant == ButtonVariant.tab && !root.selected ? SutuTheme.secondary : SutuTheme.text;
+        font-size: root.variant == ButtonVariant.tab ? SutuTheme.font - 1px : SutuTheme.font;
         horizontal-alignment: center;
         vertical-alignment: center;
     }
@@ -39,6 +44,7 @@ export component SutuButton inherits Rectangle {
             if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
                 root.pressed-identity=root.identity;
                 root.pressed-plain=!(event.modifiers.control || event.modifiers.meta || event.modifiers.shift || event.modifiers.alt);
+                root.pointer-focused=true;
                 focus.focus();
             }
         }
@@ -46,7 +52,9 @@ export component SutuButton inherits Rectangle {
     }
     focus := FocusScope { x: 0; y: 0; width: 0px; height: 0px;
         enabled: root.enabled;
+        changed has-focus=>{if !self.has-focus {root.pointer-focused=false;}}
         key-pressed(event) => {
+            root.pointer-focused=false;
             if self.enabled && (event.text == Key.Return || event.text == " ") {
                 root.activated();
                 return accept;

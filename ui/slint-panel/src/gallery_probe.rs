@@ -24,7 +24,7 @@ pub fn run() -> Result<()> {
     let gallery = ElementGallery::new()?;
     gallery
         .window()
-        .set_size(slint::PhysicalSize::new(360, 914));
+        .set_size(slint::PhysicalSize::new(660, 914));
     gallery.show()?;
     let w = gallery.window();
     for (x, expected) in [(0., 1), (0.25, 51), (0.5, 100), (0.75, 966), (1., 5000)] {
@@ -442,24 +442,32 @@ pub fn run() -> Result<()> {
     if gallery.get_color_commits() != 5 {
         return Err("disabled HSV committed".into());
     }
+    tap(w, 570., 766.);
+    if !gallery.get_panel_second_active() {
+        return Err("shared frame second tab failed".into());
+    }
+    tap(w, 430., 766.);
+    if gallery.get_panel_second_active() {
+        return Err("shared frame first tab failed".into());
+    }
     gallery.hide()?;
 
     let panel = Panel::new()?;
-    panel.window().set_size(slint::PhysicalSize::new(300, 244));
+    panel.window().set_size(slint::PhysicalSize::new(300, 650));
     panel.show()?;
     let opens = Rc::new(Cell::new(0));
     let observed = opens.clone();
     panel.on_open_library(move || observed.set(observed.get() + 1));
-    tap(panel.window(), 150., 223.);
+    tap(panel.window(), 150., 262.);
     if opens.get() != 0 {
         return Err("Dev library entry exposed outside Dev Mode".into());
     }
     panel.set_dev_mode(true);
-    tap(panel.window(), 150., 223.);
+    tap(panel.window(), 150., 262.);
     if opens.get() != 1 {
         return Err("Dev library entry did not activate".into());
     }
     panel.hide()?;
-    println!("PASS shared Slint gallery: button variants, disabled, nonlinear map, drag outside release, Escape/disable cancel, numeric commit, Select mouse/keyboard/Escape/outside, single neutral hover, long Select wheel/scrollbar/keyboard/stale held row, HSV gradients/legacy math/gesture/gray hue memory, Dev Mode gate; no document writes");
+    println!("PASS shared Slint gallery: button variants, disabled, nonlinear map, drag outside release, Escape/disable cancel, numeric commit, Select mouse/keyboard/Escape/outside, single neutral hover, long Select wheel/scrollbar/keyboard/stale held row, HSV gradients/legacy math/gesture/gray hue memory, shared pane tabs, Dev Mode gate; no document writes");
     Ok(())
 }

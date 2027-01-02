@@ -5,7 +5,7 @@ fn curve_graph_actual_click_drag_out_and_commit_controls() {
     use sutu_native_protocol::CurvesState;
     slint::platform::set_platform(Box::new(crate::Offscreen)).unwrap();
     let panel = Panel::new().unwrap();
-    panel.window().set_size(slint::PhysicalSize::new(300, 714));
+    panel.window().set_size(slint::PhysicalSize::new(300, 650));
     panel.show().unwrap();
     let model = Arc::new(Mutex::new(Client::default()));
     let (tx, rx) = mpsc::sync_channel(1);

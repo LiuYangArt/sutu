@@ -190,3 +190,7 @@
 
 ### 原生图层行交互（R122）
 实际 LayerPanel 和 Slint Dev Mode Gallery 采用共享 ReorderGrip 六点拖拽手柄，配合主题中性 hover；移动超过4px才显示插入线，释放后一次 MoveTo、点击不误选；当前页内从显示 top-to-bottom 换算 owner bottom-to-top，其余用 Move up/down 和分页，不在拖动中直接改文档。Name… 内联 TextInput 选中原完整可见名，Enter/失焦提交、Esc取消；有界显示名若可能截断/净化，显示 Full replacement name 提示及空初稿，拒绝误将省略名当作真实名称保存。所有命令冻结 view identity、禁用/换文档/换分页取消，使用原有版本化 layer owner，实际 GUI 和独立进程9操作回归通过。正式 Dock/Tab 容器、跨页拖动、多选、缩略图和长名称按需读取仍待；HTML审阅页不宣称这些实际业务操作已接入。
+
+
+### 原生标签框（R123）
+`PanelTabFrame` 为共享轻量双标签容器，正式 Tool/Layers 与 Dev Mode 展厅 Layers/Color 同用。选中 tab 与面板相接，内侧凹圆角由主题 radius 和 tab-gap 派生；非选中 hover 中性实心灰，四角圆滑，鼠标点击无额外描边，键盘焦点仍可见。两页改为 300×650 logical px，固定顶部工具与历史栏、切换不触碰业务状态；150% DPI 软件渲染和实际交互、独立进程以及 hidden GPU 工作流通过。任意可停靠/分组/拖出/折叠、布局持久化、跨屏仍按 DockLayout 后续实现，不将此小型框架视为完整 docking。

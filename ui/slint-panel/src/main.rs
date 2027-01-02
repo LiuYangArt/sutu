@@ -344,15 +344,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             });
         }
     });
-    panel.window().set_size(slint::PhysicalSize::new(
-        300,
-        if mode == "--probe-layers" { 678 } else { 244 },
-    ));
+    panel.window().set_size(slint::PhysicalSize::new(300, 650));
     panel.show()?;
     if mode == "--probe-layers" {
         let w = panel.window();
+        tap(w, 220., 196.); // Layers tab
+        if !panel.get_layers_tab() {
+            return Err("Layers tab failed".into());
+        }
         // The shared button identity changes while pressed: release is canceled.
-        let p = LogicalPosition::new(265., 286.);
+        let p = LogicalPosition::new(265., 230.);
         w.dispatch_event(WindowEvent::PointerMoved { position: p });
         w.dispatch_event(WindowEvent::PointerPressed {
             position: p,
@@ -368,18 +369,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return Err("held button activated new identity".into());
         }
         show_state(&panel, &state.borrow());
-        tap(w, 265., 286.); // Add top layer
+        tap(w, 265., 230.); // Add top layer
         if panel.get_layer_count() != 2 {
             return Err("layer add GUI failed".into());
         }
-        let p = LogicalPosition::new(111., 618.);
+        let p = LogicalPosition::new(111., 562.);
         w.dispatch_event(WindowEvent::PointerMoved { position: p });
         w.dispatch_event(WindowEvent::PointerPressed {
             position: p,
             button: PointerEventButton::Left,
         });
         w.dispatch_event(WindowEvent::PointerMoved {
-            position: LogicalPosition::new(70., 618.),
+            position: LogicalPosition::new(70., 562.),
         });
         panel.set_layer_state_token("opacity-fenced".into());
         slint::platform::update_timers_and_animations();
@@ -391,14 +392,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return Err("retired opacity drag committed".into());
         }
         show_state(&panel, &state.borrow());
-        drag_value(w, 150., 618., 22.); // relative -50% to opacity midpoint
+        drag_value(w, 150., 562., 22.); // relative -50% to opacity midpoint
         if !(45..=55).contains(&panel.get_active_layer_opacity()) {
             return Err("actual layer opacity slider failed".into());
         }
         // The menu's captured document/layer identity must survive neither
         // a replaced token nor an active-layer switch while the menu is open.
-        tap(w, 150., 564.);
-        let p = LogicalPosition::new(150., 332.);
+        tap(w, 150., 508.);
+        let p = LogicalPosition::new(150., 276.);
         w.dispatch_event(WindowEvent::PointerMoved { position: p });
         w.dispatch_event(WindowEvent::PointerPressed {
             position: p,
@@ -414,8 +415,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return Err("retired Select changed layer blend".into());
         }
         show_state(&panel, &state.borrow());
-        tap(w, 150., 564.);
-        tap(w, 150., 332.); // Screen
+        tap(w, 150., 508.);
+        tap(w, 150., 276.); // Screen
         if panel.get_active_layer_blend() != 2 {
             return Err(format!(
                 "actual layer Blend Select failed: {}",
@@ -423,27 +424,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             )
             .into());
         }
-        tap(w, 217., 320.); // visibility
-        tap(w, 260., 320.); // lock
+        tap(w, 217., 264.); // visibility
+        tap(w, 260., 264.); // lock
                             // Ctrl/Cmd/Shift layer row semantics are deliberately not yet enabled.
                             // A modifier gesture must never fall through to plain selection.
         w.dispatch_event(WindowEvent::KeyPressed {
             text: slint::platform::Key::Control.into(),
         });
-        tap(w, 90., 350.);
+        tap(w, 90., 294.);
         w.dispatch_event(WindowEvent::KeyReleased {
             text: slint::platform::Key::Control.into(),
         });
         if panel.get_active_layer_id() == "1" {
             return Err("modified row click incorrectly selected another layer".into());
         }
-        tap(w, 90., 350.); // select bottom
+        tap(w, 90., 294.); // select bottom
         if panel.get_active_layer_id() != "1" {
             return Err("actual layer selection failed".into());
         }
         // Drag the bottom layer to the top with the shared reorder grip.
-        let from = LogicalPosition::new(31., 350.);
-        let to = LogicalPosition::new(31., 320.);
+        let from = LogicalPosition::new(31., 294.);
+        let to = LogicalPosition::new(31., 264.);
         let button = PointerEventButton::Left;
         for event in [
             WindowEvent::PointerMoved { position: from },
@@ -459,14 +460,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ] {
             w.dispatch_event(event);
         }
-        tap(w, 240., 650.); // delete selected
+        tap(w, 240., 594.); // delete selected
         if panel.get_layer_count() != 1
             || panel.get_active_layer_id() == "1"
             || panel.get_revision() != "7"
         {
             return Err("layer drag/delete GUI failed".into());
         }
-        tap(w, 138., 286.); // inline rename on remaining active layer
+        tap(w, 138., 230.); // inline rename on remaining active layer
         for text in [
             slint::SharedString::from("墨"),
             slint::SharedString::from("线"),
@@ -487,7 +488,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if panel.get_brush_size() != 24 || !panel.get_drawing() {
             return Err("brush command or active stroke state failed".into());
         }
-        enter_value(panel.window(), 111., 185., "100");
+        enter_value(panel.window(), 111., 227., "100");
         if panel.get_brush_size() != 100 || !panel.get_drawing() {
             return Err("shared brush slider did not commit through host".into());
         }

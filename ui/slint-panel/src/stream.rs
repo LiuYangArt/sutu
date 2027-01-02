@@ -15,8 +15,8 @@ use std::{
     },
 };
 use sutu_native_protocol::{
-    read_frame, write_frame, HostState, PanelAction, PanelBlendMode, PanelReply, PanelRequest, PanelUpdate,
-    RoundBrushEdit,
+    read_frame, write_frame, HostState, PanelAction, PanelBlendMode, PanelReply, PanelRequest,
+    PanelUpdate, RoundBrushEdit,
 };
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 #[path = "stream/layers.rs"]
@@ -503,36 +503,36 @@ fn round_probe_step(panel: &Panel, step: i32) -> bool {
     };
     match step {
         2 => {
-            w.set_size(slint::PhysicalSize::new(300, 1020));
-            super::enter_value(w, 200., 725., "80");
+            // All controls fit in the same compact window.
+            super::enter_value(w, 200., 329., "80");
         }
-        3 if v.flow == 80 => super::enter_value(w, 200., 757., "60"),
-        4 if v.opacity == 60 => super::enter_value(w, 200., 789., "70"),
+        3 if v.flow == 80 => super::enter_value(w, 200., 361., "60"),
+        4 if v.opacity == 60 => super::enter_value(w, 200., 393., "70"),
         5 if v.static_tip => {
             // This field is disabled, so the attempted edit must not
             // send a request or mutate the value before the spacing gesture.
-            super::enter_value(w, 200., 789., "70");
-            super::enter_value(w, 200., 821., "40");
+            super::enter_value(w, 200., 393., "70");
+            super::enter_value(w, 200., 425., "40");
         }
-        5 if v.hardness == 70 => super::enter_value(w, 200., 821., "40"),
-        6 if v.spacing == 40 => super::tap(w, 80., 856.),
-        7 if v.pressure_size => super::tap(w, 105., 725.),
-        8 if v.pressure_flow => super::tap(w, 105., 757.),
-        9 if !v.pressure_opacity => super::tap(w, 215., 856.),
+        5 if v.hardness == 70 => super::enter_value(w, 200., 425., "40"),
+        6 if v.spacing == 40 => super::tap(w, 80., 460.),
+        7 if v.pressure_size => super::tap(w, 105., 329.),
+        8 if v.pressure_flow => super::tap(w, 105., 361.),
+        9 if !v.pressure_opacity => super::tap(w, 215., 460.),
         10 if v.buildup && [v.red, v.green, v.blue] == [0, 0, 0] => {
             // Actual shared HSV swatch picker: red hue, S=1, V=180/255.
             // One RGB command replaces the former Red slider edit.
-            super::tap(w, 266., 694.);
-            super::drag_value(w, 150., 523.1765, 245.);
+            super::tap(w, 266., 298.);
+            super::drag_value(w, 150., 127.1765, 245.);
             let text: slint::SharedString = slint::platform::Key::Escape.into();
             w.dispatch_event(slint::platform::WindowEvent::KeyPressed { text: text.clone() });
             w.dispatch_event(slint::platform::WindowEvent::KeyReleased { text });
         }
-        11 if v.red == 180 => super::enter_value(w, 200., 924., "60"),
-        12 if v.green == 60 => super::enter_value(w, 200., 956., "30"),
-        13 if v.blue == 30 && v.smoothing_available => super::tap(w, 200., 989.),
-        14 if v.smoothing_basic && !v.transparent_erase => super::tap(w, 210., 693.),
-        15 if v.transparent_erase => super::tap(w, 210., 693.),
+        11 if v.red == 180 => super::enter_value(w, 200., 528., "60"),
+        12 if v.green == 60 => super::enter_value(w, 200., 560., "30"),
+        13 if v.blue == 30 && v.smoothing_available => super::tap(w, 200., 593.),
+        14 if v.smoothing_basic && !v.transparent_erase => super::tap(w, 210., 297.),
+        15 if v.transparent_erase => super::tap(w, 210., 297.),
         16 if !v.transparent_erase => (),
         _ => return false,
     }
@@ -545,11 +545,11 @@ pub fn run_stream_probe(layer_probe: bool) -> Result<()> {
     let mut tip_origin = None;
     panel.set_static_tip_controls(tip_probe);
     let mut tip_stage = if tip_probe { 0 } else { 2 };
-    panel.window().set_size(slint::PhysicalSize::new(
-        300,
-        if layer_probe { 678 } else { 264 },
-    ));
+    panel.window().set_size(slint::PhysicalSize::new(300, 650));
     panel.show()?;
+    if layer_probe {
+        super::tap(panel.window(), 220., 196.);
+    }
     let model = Arc::new(Mutex::new(Client::default()));
     let (tx, rx) = mpsc::sync_channel(1);
     setup(&panel, model.clone(), tx);
@@ -577,7 +577,7 @@ pub fn run_stream_probe(layer_probe: bool) -> Result<()> {
             if ready && panel.get_has_round() {
                 if tip_stage == 0 && !panel.get_round_brush().static_tip {
                     tip_origin = identity;
-                    super::tap(panel.window(), 55., 222.);
+                    super::tap(panel.window(), 55., 262.);
                     tip_stage = 1;
                 } else if tip_stage == 1 && tip_cancel {
                     if let (
@@ -600,7 +600,7 @@ pub fn run_stream_probe(layer_probe: bool) -> Result<()> {
                         }
                     }
                 } else if tip_stage == 1 && panel.get_round_brush().static_tip {
-                    super::tap(panel.window(), 151., 222.);
+                    super::tap(panel.window(), 151., 262.);
                     tip_stage = 2;
                     eprintln!("PASS actual Slint Brush ABR request and selected static tip; Round reset requested");
                 }
@@ -613,17 +613,17 @@ pub fn run_stream_probe(layer_probe: bool) -> Result<()> {
             }
         }
         if ready && layer_probe && stage == 0 && panel.get_layer_count() == 1 {
-            super::tap(panel.window(), 265., 286.);
+            super::tap(panel.window(), 265., 230.);
             stage = 1;
         } else if ready && layer_probe && stage == 1 && panel.get_layer_count() == 2 {
-            super::drag_value(panel.window(), 150., 618., 22.);
+            super::drag_value(panel.window(), 150., 562., 22.);
             stage = 2;
         } else if ready
             && layer_probe
             && stage == 2
             && (45..=55).contains(&panel.get_active_layer_opacity())
         {
-            super::tap(panel.window(), 150., 564.);
+            super::tap(panel.window(), 150., 508.);
             for key in [slint::platform::Key::End, slint::platform::Key::Return] {
                 let text: slint::SharedString = key.into();
                 panel
@@ -643,10 +643,13 @@ pub fn run_stream_probe(layer_probe: bool) -> Result<()> {
                 || ((45..=55).contains(&panel.get_active_layer_opacity())
                     && panel.get_active_layer_blend() == 26))
         {
+            if layer_probe {
+                super::tap(panel.window(), 80., 196.);
+            }
             super::tap(panel.window(), 225., 57.);
             stage = base_stage + 1;
         } else if ready && stage == base_stage + 1 && matches!(panel.get_brush_size(), 24 | 28) {
-            super::enter_value(panel.window(), 111., 185., "100");
+            super::enter_value(panel.window(), 111., 227., "100");
             stage = base_stage + 2;
         } else if ready && stage >= base_stage + 2 && panel.get_brush_size() == 100 {
             if panel.get_has_round() {
@@ -655,7 +658,7 @@ pub fn run_stream_probe(layer_probe: bool) -> Result<()> {
                     && panel.get_revision() == "4"
                     && !panel.get_round_brush().transparent_erase
                 {
-                    super::tap(panel.window(), 210., 693.);
+                    super::tap(panel.window(), 210., 297.);
                     stage += 1;
                 } else if round_probe_step(&panel, stage - base_stage) {
                     stage += 1;
