@@ -24,7 +24,7 @@ pub use close_guard::{CloseGuard, CloseState};
 mod durability;
 pub use durability::{Durability, DurabilityError, DurabilityStatus, RecoveryToken, SaveToken};
 
-#[cfg(all(windows, feature = "gpu-runtime"))]
+#[cfg(all(windows, feature = "gpu-recovery"))]
 mod cursor_policy;
 #[cfg(all(windows, feature = "gpu-runtime"))]
 mod live_canvas;

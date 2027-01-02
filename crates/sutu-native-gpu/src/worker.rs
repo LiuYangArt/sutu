@@ -4,7 +4,7 @@ use crate::recovery_capture::{
     RecoveryCaptureRequest, RecoveryPatchCaptureCompletion, RecoveryPatchCaptureRequest,
 };
 use crate::{
-    document::{cold_layer_rgba8, cold_rgba8, execute, GpuTile},
+    document::{cold_layer_rgba8, cold_rgba8, GpuTile},
     executor::Executor,
     pick::{PickCompletion, PickPipeline, PickRequest, PickTask},
     preview::PreviewFrame,
@@ -47,15 +47,7 @@ enum Command {
     ),
 }
 
-pub struct GpuCompletion {
-    pub ticket: Ticket,
-    pub result: Result<Candidate<GpuTile>>,
-}
-
-pub struct GpuPreviewCompletion {
-    pub key: PreviewKey,
-    pub result: Result<Arc<PreviewFrame>>,
-}
+pub use support::{GpuCompletion, GpuPreviewCompletion};
 
 /// One bounded worker owns the GPU device and queue. Input/document ownership
 /// only sends immutable jobs and consumes completed candidates.
@@ -305,6 +297,7 @@ impl GpuWorker {
                 let mut pick: Option<(u64, PickTask)> = None;
                 let mut pick_pipeline: Option<PickPipeline> = None;
                 let mut preview_fence = None;
+                let mut round_cache = None;
                 loop {
                     if let Some((id, task)) = pick.as_mut() {
                         let completed = match task.poll(&gpu) {
@@ -369,8 +362,9 @@ impl GpuWorker {
                     match command {
                         Command::Render(job) => {
                             let ticket = job.ticket();
-                            let result =
-                                crate::runtime_timing::timed("edit", || execute(&gpu, &job));
+                            let result = crate::runtime_timing::timed("edit", || {
+                                support::execute_render(&gpu, &job, &mut round_cache)
+                            });
                             // A dead or stalled consumer must not silently lose a completion.
                             if results.try_send(GpuCompletion { ticket, result }).is_err()
                                 || !wakeup()
@@ -385,6 +379,7 @@ impl GpuWorker {
                                 &work,
                                 surface.is_some(),
                                 &mut preview_fence,
+                                &mut round_cache,
                             );
                             if preview_results
                                 .try_send(GpuPreviewCompletion { key, result })
@@ -396,9 +391,13 @@ impl GpuWorker {
                         }
                         Command::Frame(request) => {
                             let epoch = request.epoch;
-                            let result = crate::runtime_timing::timed("frame", || {
-                                request.execute(&gpu, surface.as_mut(), &latest)
-                            });
+                            let result = support::submit_frame(
+                                &gpu,
+                                surface.as_mut(),
+                                &latest,
+                                &request,
+                                &mut round_cache,
+                            );
                             if frame_results
                                 .try_send(GpuFrameCompletion { epoch, result })
                                 .is_err()

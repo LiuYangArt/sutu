@@ -3,6 +3,9 @@
 use crate::executor::{await_native, Executor, Tile, EDGE};
 use crate::tip_resource::{TipBatch, TipResource};
 use std::cell::{OnceCell, RefCell};
+#[path = "round_scratch.rs"]
+mod scratch;
+pub(crate) use scratch::{ScratchRegion, ScratchTile};
 use sutu_native_engine::brush::{
     BrushRecipe, RoundDab, RoundTileBins, MAX_ROUND_DIAMETER, ROUND_BIN_COUNT,
 };
@@ -13,6 +16,7 @@ pub(crate) struct RoundPipeline {
     round: wgpu::ComputePipeline,
     texture: OnceCell<wgpu::ComputePipeline>,
     tip_cache: RefCell<Option<TipResource>>,
+    scratch: OnceCell<scratch::ScratchPipelines>,
 }
 pub(crate) struct RoundBatch {
     dabs: wgpu::Buffer,
@@ -54,6 +58,7 @@ impl RoundPipeline {
             round: Self::compile(gpu, include_str!("round_mask.wgsl"))?,
             texture: OnceCell::new(),
             tip_cache: RefCell::new(None),
+            scratch: OnceCell::new(),
         })
     }
     pub(crate) fn with_mask_for_validation(gpu: &Executor, mask: &str) -> Result<Self> {
@@ -65,6 +70,10 @@ impl RoundPipeline {
         Ok(pipeline)
     }
     fn compile(gpu: &Executor, mask: &str) -> Result<wgpu::ComputePipeline> {
+        Self::compile_entry(gpu, mask, "paint")
+    }
+
+    fn compile_entry(gpu: &Executor, mask: &str, entry: &str) -> Result<wgpu::ComputePipeline> {
         let source = format!("{}\n{}", include_str!("round.wgsl"), mask);
         let scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let shader = gpu
@@ -79,7 +88,7 @@ impl RoundPipeline {
                 label: Some("Sutu round Class A"),
                 layout: None,
                 module: &shader,
-                entry_point: Some("paint"),
+                entry_point: Some(entry),
                 compilation_options: Default::default(),
                 cache: None,
             });
