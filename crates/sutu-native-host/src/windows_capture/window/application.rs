@@ -174,8 +174,11 @@ impl Application {
                 .fit_document(initial.size())
                 .map_err(|e| format!("{e:?}"))?;
         }
-        let live = LiveCanvas::with_mode(engine, geom, has_source, mode.clone());
+        let mut live = LiveCanvas::with_mode(engine, geom, has_source, mode.clone());
         let hwnd_value = hwnd.0;
+        live.set_selection_wakeup(move || {
+            let _ = unsafe { PostMessageW(HWND(hwnd_value), WAKE, WPARAM(0), LPARAM(0)) };
+        });
         let mut recovery = LiveRecovery::create(path, recovery_budget, move || {
             unsafe { PostMessageW(HWND(hwnd_value), WAKE, WPARAM(0), LPARAM(0)) }.is_ok()
         })?;

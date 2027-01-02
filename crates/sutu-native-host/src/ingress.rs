@@ -163,6 +163,7 @@ impl Brush {
 pub(crate) enum ContactBlock {
     CurvesModal,
     TransformModal,
+    SelectionFeather,
     OutsideClient,
     OutsideDocument,
     LayerNotEditable,

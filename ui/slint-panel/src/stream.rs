@@ -218,6 +218,9 @@ fn setup(panel: &Panel, model: Arc<Mutex<Client>>, tx: SyncSender<PanelRequest>)
                     sutu_native_protocol::CanvasTool::RectangleSelect
                 },
             },
+            "cancel-feather" => PanelAction::CancelSelectionFeather {
+                expected_config_revision: state.config_revision,
+            },
             "select-all" => PanelAction::SelectAll {
                 expected_doc_revision: state.doc_revision,
                 expected_selection_revision: state.pixel_selection_revision,
@@ -248,6 +251,32 @@ fn setup(panel: &Panel, model: Arc<Mutex<Client>>, tx: SyncSender<PanelRequest>)
             _ => return,
         };
         m.submit(&panel, &button_tx, action);
+    });
+    let weak = panel.as_weak();
+    let feather_model = model.clone();
+    let feather_tx = tx.clone();
+    panel.on_feather_requested(move |radius| {
+        let Some(panel) = weak.upgrade() else {
+            return;
+        };
+        let Ok(mut m) = feather_model.lock() else {
+            return;
+        };
+        let Some(state) = m.state.as_ref() else {
+            return;
+        };
+        let Ok(radius) = u16::try_from(radius) else {
+            return;
+        };
+        if radius > 1000 {
+            return;
+        }
+        let action = PanelAction::FeatherSelection {
+            expected_doc_revision: state.doc_revision,
+            expected_selection_revision: state.pixel_selection_revision,
+            radius,
+        };
+        m.submit(&panel, &feather_tx, action);
     });
     layers::wire(panel, model.clone(), tx.clone());
     let weak = panel.as_weak();
@@ -724,6 +753,9 @@ pub fn run_stream_probe(layer_probe: bool) -> Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
+#[path = "stream/selection_tests.rs"]
+mod selection_tests;
 #[cfg(test)]
 #[path = "stream_tests.rs"]
 mod tests;

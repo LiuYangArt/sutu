@@ -7,7 +7,9 @@ use std::{
 };
 mod boolean;
 mod complement;
+mod feather;
 pub use boolean::SelectionCombine;
+pub use feather::MAX_FEATHER_RADIUS;
 mod outline;
 
 mod polygon;

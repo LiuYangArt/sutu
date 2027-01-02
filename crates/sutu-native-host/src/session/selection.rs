@@ -82,12 +82,21 @@ impl<T: TileData> HostSession<T> {
         expected_revision: u64,
         shape: PixelSelection,
     ) -> Result<bool, HostError> {
-        if self.ingress.held() || self.engine.queue_len() != 0 || self.in_flight.is_some() {
+        if self.feather.running()
+            || self.ingress.held()
+            || self.engine.queue_len() != 0
+            || self.in_flight.is_some()
+        {
             return Err(HostError::Engine(EngineError::Busy));
         }
-        self.engine
+        let changed = self
+            .engine
             .set_pixel_selection(expected_revision, shape)
-            .map_err(HostError::Engine)
+            .map_err(HostError::Engine)?;
+        if changed {
+            self.feather.error = None;
+        }
+        Ok(changed)
     }
     pub(super) fn select_all_or_invert(
         &mut self,
@@ -95,7 +104,11 @@ impl<T: TileData> HostSession<T> {
         expected_selection: u64,
         invert: bool,
     ) -> Result<(), PanelError> {
-        if self.ingress.held() || self.engine.queue_len() != 0 || self.in_flight.is_some() {
+        if self.feather.running()
+            || self.ingress.held()
+            || self.engine.queue_len() != 0
+            || self.in_flight.is_some()
+        {
             return Err(PanelError::Busy);
         }
         let root = self.snapshot();
@@ -163,7 +176,11 @@ impl<T: TileData> HostSession<T> {
         if root.revision() != expected_revision || root.layer_id() != expected_layer {
             return Err(HostError::Engine(EngineError::RevisionConflict));
         }
-        if self.ingress.active() || self.engine.queue_len() != 0 || self.in_flight.is_some() {
+        if self.feather.running()
+            || self.ingress.active()
+            || self.engine.queue_len() != 0
+            || self.in_flight.is_some()
+        {
             return Err(HostError::Engine(EngineError::Busy));
         }
         let id = self.next_edit;

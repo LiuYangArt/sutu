@@ -46,6 +46,10 @@ export component Panel inherits Window {
     in property <bool> eyedropper-tool;
     in property <int> pick-index;
     in property <bool> has-pixel-selection;
+    in property <bool> feather-pending;
+    in property <string> feather-error;
+    property <int> feather-radius:8;
+    callback feather-requested(int);
     in property <bool> can-delete-selection;
     in property <string> selection-token;
     in property <int> undo-count;
@@ -120,12 +124,20 @@ export component Panel inherits Window {
     SutuButton { x:150px; y:148px; width:72px; height:28px; label:"Deselect"; identity:root.selection-token; enabled:!root.command-pending && !root.drawing && root.has-pixel-selection; activated => { root.command("deselect"); } }
     SutuButton { x:226px; y:148px; width:60px; height:28px; label:"Clear"; identity:root.selection-token; enabled:!root.command-pending && !root.drawing && root.can-delete-selection; activated => { root.command("delete-selection"); } }
     if !root.layers-tab&&root.selecting : Rectangle {
-        x:14px;y:212px;width:272px;height:150px;background:SutuTheme.panel;border-radius:SutuTheme.shell-radius;
+        x:14px;y:212px;width:272px;height:254px;background:SutuTheme.panel;border-radius:SutuTheme.shell-radius;
         Text {x:10px;y:7px;color:SutuTheme.text;font-size:13px;text:"SELECTION";}
         SutuButton {x:8px;y:32px;width:124px;height:30px;label:"Select all";identity:root.selection-token;enabled:!root.command-pending&&!root.drawing;activated=>{root.command("select-all");}}
         SutuButton {x:140px;y:32px;width:124px;height:30px;label:"Invert";identity:root.selection-token;enabled:!root.command-pending&&!root.drawing&&root.has-pixel-selection;activated=>{root.command("invert-selection");}}
         Text {x:10px;y:71px;width:252px;height:35px;color:SutuTheme.secondary;font-size:12px;text:"Ctrl+A  Select all   Ctrl+Shift+I  Invert";wrap:word-wrap; }
         Text {x:10px;y:108px;width:252px;height:34px;color:SutuTheme.secondary;font-size:12px;text:"Shift Add · Ctrl Subtract\nShift+Ctrl Intersect";wrap:word-wrap; }
+    }
+    if !root.layers-tab&&root.selecting : Rectangle {
+        x:22px;y:366px;width:256px;height:94px;
+        Text {x:0;y:0;width:64px;height:30px;text:"Feather";horizontal-alignment:right;vertical-alignment:center;color:SutuTheme.text;font-size:13px;}
+        SliderField {x:72px;y:0;width:184px;height:30px;minimum:0;maximum:1000;value:root.feather-radius;unit:"px";identity:root.selection-token;enabled:root.has-pixel-selection&&!root.drawing&&!root.command-pending;committed(v)=>{root.feather-radius=v;}}
+        if !root.feather-pending : SutuButton {x:140px;y:36px;width:116px;height:28px;label:"Feather";identity:root.selection-token;enabled:!root.drawing&&!root.command-pending&&root.has-pixel-selection&&root.feather-radius>0;activated=>{root.feather-requested(root.feather-radius);}}
+        if root.feather-pending : SutuButton {x:140px;y:36px;width:116px;height:28px;label:"Cancel";identity:root.selection-token;enabled:!root.command-pending;activated=>{root.command("cancel-feather");}}
+        Text {x:0;y:69px;width:256px;height:20px;color:SutuTheme.secondary;font-size:12px;text:root.feather-pending?"Feathering selection…":root.feather-error;overflow:elide;}
     }
     if !root.layers-tab&&root.eyedropper-tool : Rectangle {
         x:14px;y:282px;width:272px;height:74px;background:SutuTheme.panel;border-radius:SutuTheme.shell-radius;

@@ -71,6 +71,9 @@ impl LiveCanvas {
             edit_failure: None,
         }
     }
+    pub(crate) fn set_selection_wakeup(&mut self, wake: impl Fn() + Send + Sync + 'static) {
+        self.session.set_selection_wakeup(wake);
+    }
     pub fn state(&self) -> HostState {
         self.session.state()
     }
@@ -346,6 +349,11 @@ impl LiveCanvas {
             .cancel_transform()
             .map_err(|e| format!("transform cancellation: {e:?}"))?
             || cancelled;
+        let cancelled = self
+            .session
+            .cancel_selection_feather()
+            .map_err(|e| format!("selection feather cancellation: {e:?}"))?
+            || cancelled;
         if cancelled {
             self.refresh(worker)?;
         }
@@ -387,6 +395,13 @@ impl LiveCanvas {
         self.refresh(worker)
     }
     pub fn refresh(&mut self, worker: &GpuWorker) -> Result<()> {
+        if self
+            .session
+            .poll_selection_feather()
+            .map_err(|e| format!("{e:?}"))?
+        {
+            self.reconcile_immediate_commits()?;
+        }
         // Fine edit always takes priority. The owner can still admit more input.
         if let Some(job) = self.session.dispatch_next().map_err(|e| format!("{e:?}"))? {
             let ticket = job.ticket();

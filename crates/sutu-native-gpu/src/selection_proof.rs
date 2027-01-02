@@ -515,6 +515,62 @@ fn prove_lasso(gpu: &Executor) -> Result<()> {
     println!(
         "PASS GPU soft intersection: {checked} channels, min-alpha clear oracle, exact undo/redo"
     );
+
+    b.undo()?;
+    let feathered = shape.feathered(size, 8, || false)?;
+    let PixelSelection::Mask(feather_mask) = feathered.clone() else {
+        return Err("expected feathered mask".into());
+    };
+    b.set_pixel_selection(b.snapshot().revision(), feathered.clone())?;
+    apply(gpu, &mut b, 4, RasterEdit::ClearMask(feather_mask))?;
+    let pixels = bits(gpu, &b.snapshot())?;
+    let mut feathered_channels = 0;
+    let mut soft_channels = 0;
+    for (&coord, values) in &full {
+        for y in 0..EDGE {
+            for x in 0..EDGE {
+                let p = [coord.0 * EDGE + x, coord.1 * EDGE + y];
+                let w = feathered.coverage(p, size);
+                let i = ((y * EDGE + x) * 4) as usize;
+                for c in 0..4 {
+                    let got = pixels.get(&coord).map_or(0, |v| v[i + c]);
+                    let expected = f16::from_f32(
+                        f16::from_bits(values[i + c]).to_f32() * (1. - f32::from(w) / 255.),
+                    )
+                    .to_f32();
+                    if (f16::from_bits(got).to_f32() - expected).abs() > 0.0005
+                        || (w == 0 && got != values[i + c])
+                        || (w == 255 && got != 0)
+                    {
+                        return Err(format!("feather mask clear differs {p:?}").into());
+                    }
+                    feathered_channels += 1;
+                    soft_channels += usize::from(w > 0 && w < 255 && values[i + c] != 0);
+                }
+            }
+        }
+    }
+    if soft_channels == 0 {
+        return Err("feather GPU fixture has no soft covered pixel".into());
+    }
+    b.undo()?;
+    if bits(gpu, &b.snapshot())? != full || b.snapshot().pixel_selection().shape != feathered {
+        return Err("feather clear undo differs".into());
+    }
+    b.redo()?;
+    if bits(gpu, &b.snapshot())? != pixels {
+        return Err("feather clear redo differs".into());
+    }
+    #[cfg(feature = "recovery-runtime")]
+    {
+        let budget = sutu_native_storage::recovery::RecoveryBudget::default();
+        let image = crate::recovery::capture(gpu, &b.snapshot(), budget)?;
+        let restored = crate::recovery::restore(gpu, &image, 404, budget)?;
+        if restored.pixel_selection().shape != feathered || bits(gpu, &restored)? != pixels {
+            return Err("feathered selection recovery differs".into());
+        }
+    }
+    println!("PASS GPU feathered selection: {feathered_channels} channels, {soft_channels} soft covered channels, clear and undo/redo exact, recovery where enabled");
     println!("PASS GPU lasso: fractional channels={fractional}, covered channels={nonzero}, display-only changed pixels={changed}, delete/undo exact within F16 tolerance");
     Ok(())
 }

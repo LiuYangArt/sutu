@@ -377,6 +377,7 @@ use probe_owner::ProbeOwner;
 mod lifetime;
 pub use lifetime::run_hidden_drawable_worker_probe;
 
+mod check_feather;
 mod live_owner_probe;
 pub use live_owner_probe::run_hidden_live_owner_probe;
 #[cfg(all(windows, feature = "gpu-recovery"))]

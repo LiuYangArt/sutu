@@ -70,7 +70,11 @@ impl Trace {
             Record::IgnoredDown(block) => {
                 self.ignored += 1;
                 let i = match block {
-                    Some(ContactBlock::CurvesModal | ContactBlock::TransformModal) => 0,
+                    Some(
+                        ContactBlock::CurvesModal
+                        | ContactBlock::TransformModal
+                        | ContactBlock::SelectionFeather,
+                    ) => 0,
                     Some(ContactBlock::OutsideClient) => 1,
                     Some(ContactBlock::OutsideDocument) => 2,
                     Some(ContactBlock::LayerNotEditable) => 3,

@@ -20,6 +20,8 @@ mod gradient_tool;
 mod input;
 #[path = "session/selection.rs"]
 mod selection;
+#[path = "session/selection_feather.rs"]
+mod selection_feather;
 #[path = "session/tools.rs"]
 mod tools;
 #[path = "session/transform.rs"]
@@ -77,6 +79,7 @@ pub struct HostSession<T: TileData = CpuTile> {
     exact_transform_bounds: bool,
     gradient: gradient_tool::GradientTool,
     selection_modes: selection::SelectionModes,
+    feather: selection_feather::SelectionFeather,
     curves_serial: u64,
     pick: tools::PickInbox,
     cursor_screen: Option<[f32; 2]>,
@@ -141,6 +144,7 @@ impl<T: TileData> HostSession<T> {
             exact_transform_bounds: false,
             gradient: Default::default(),
             selection_modes: Default::default(),
+            feather: Default::default(),
             curves_serial: 0,
             pick: tools::PickInbox::default(),
             cursor_screen: None,
@@ -167,6 +171,8 @@ impl<T: TileData> HostSession<T> {
     }
 
     pub fn attach_panel(&mut self) -> Result<HostState, HostError> {
+        self.cancel_selection_feather()
+            .map_err(|_| HostError::Engine(EngineError::IdentityExhausted))?;
         self.panel_lease = self
             .panel_lease
             .checked_add(1)
@@ -200,6 +206,8 @@ impl<T: TileData> HostSession<T> {
             gradient: self.gradient_state(),
             pixel_selection_revision: snapshot.pixel_selection().revision,
             has_pixel_selection: snapshot.pixel_selection().shape != PixelSelection::Unrestricted,
+            selection_feather_pending: self.feather.running(),
+            selection_feather_error: self.feather.error,
             can_transform: self.layer_editable
                 && matches!(
                     snapshot.pixel_selection().shape,
@@ -214,7 +222,8 @@ impl<T: TileData> HostSession<T> {
             round_brush: self.panel_round_brush(),
             undo,
             redo,
-            drawing: self.curves.is_some()
+            drawing: self.feather.running()
+                || self.curves.is_some()
                 || self.transform.is_some()
                 || self.ingress.held()
                 || self.engine.queue_len() != 0,
@@ -363,6 +372,7 @@ impl<T: TileData> HostSession<T> {
         self.curves = None;
         self.transform = None;
         self.selection_modes = Default::default();
+        self.feather.abandon();
         self.in_flight = None;
         self.engine.device_lost().map_err(HostError::Engine)?;
         self.ingress.fence().map_err(HostError::Input)?;
@@ -445,6 +455,14 @@ impl<T: TileData> HostSession<T> {
     }
 
     fn apply(&mut self, action: PanelAction) -> Result<(), PanelError> {
+        if self.feather.running()
+            && !matches!(
+                &action,
+                PanelAction::Inspect | PanelAction::CancelSelectionFeather { .. }
+            )
+        {
+            return Err(PanelError::Busy);
+        }
         if self.curves.is_some()
             && !matches!(
                 &action,
@@ -515,6 +533,18 @@ impl<T: TileData> HostSession<T> {
                 expected_config_revision,
                 sample_size,
             } => self.set_pick_size(expected_config_revision, sample_size),
+            PanelAction::FeatherSelection {
+                expected_doc_revision,
+                expected_selection_revision,
+                radius,
+            } => self.begin_selection_feather(
+                expected_doc_revision,
+                expected_selection_revision,
+                radius,
+            ),
+            PanelAction::CancelSelectionFeather {
+                expected_config_revision,
+            } => self.cancel_selection_feather_request(expected_config_revision),
             PanelAction::SelectAll {
                 expected_doc_revision,
                 expected_selection_revision,

@@ -219,6 +219,14 @@ pub enum PanelAction {
         expected_config_revision: u64,
         tool: CanvasTool,
     },
+    FeatherSelection {
+        expected_doc_revision: u64,
+        expected_selection_revision: u64,
+        radius: u16,
+    },
+    CancelSelectionFeather {
+        expected_config_revision: u64,
+    },
     SelectAll {
         expected_doc_revision: u64,
         expected_selection_revision: u64,
@@ -430,6 +438,10 @@ pub struct HostState {
     pub pixel_selection_revision: u64,
     #[serde(default)]
     pub has_pixel_selection: bool,
+    #[serde(default)]
+    pub selection_feather_pending: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selection_feather_error: Option<PanelError>,
     #[serde(default)]
     pub can_transform: bool,
     #[serde(default)]

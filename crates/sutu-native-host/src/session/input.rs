@@ -66,7 +66,9 @@ impl<T: TileData> HostSession<T> {
         let inside_round_down = !down
             || !matches!(tool, CaptureTool::Paint(Brush::Round(_)))
             || viewport.contains_document(&event, snap.size());
-        let block = if self.curves.is_some() {
+        let block = if self.feather.running() {
+            Some(ContactBlock::SelectionFeather)
+        } else if self.curves.is_some() {
             Some(ContactBlock::CurvesModal)
         } else if !allow_new_contact {
             Some(ContactBlock::OutsideClient)

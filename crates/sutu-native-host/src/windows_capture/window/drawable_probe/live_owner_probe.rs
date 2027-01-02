@@ -758,7 +758,7 @@ fn pump(
                                         return Err("transform commit state mismatch".into());
                                     }
                                     println!("PASS hidden LiveCanvas transform guide/preview/one edit, exact CPU/GPU {} bytes",bytes.len());
-                                    return Ok(());
+                                    return super::check_feather::run(hwnd,ctx,rx,owner,worker,&bytes);
                                 }
                                 _ => {}
                             }

@@ -105,6 +105,19 @@ fn show_state(panel: &Panel, state: &HostState) {
             .unwrap_or(0) as i32,
     );
     panel.set_has_pixel_selection(state.has_pixel_selection);
+    panel.set_feather_pending(state.selection_feather_pending);
+    panel.set_feather_error(
+        state
+            .selection_feather_error
+            .map_or("", |err| {
+                if err == sutu_native_protocol::PanelError::Budget {
+                    "Feather exceeds mask/work budget"
+                } else {
+                    "Feather did not apply"
+                }
+            })
+            .into(),
+    );
     panel.set_can_delete_selection(state.can_delete_selection);
     panel.set_selection_token(
         format!(
