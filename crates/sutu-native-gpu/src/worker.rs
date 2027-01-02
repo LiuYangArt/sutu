@@ -1,5 +1,8 @@
 #[cfg(feature = "recovery-runtime")]
-use crate::recovery_capture::{CaptureTask, RecoveryCaptureCompletion, RecoveryCaptureRequest};
+use crate::recovery_capture::{
+    CaptureProduct, CaptureResult, CaptureTask, CaptureWork, RecoveryCaptureCompletion,
+    RecoveryCaptureRequest, RecoveryPatchCaptureCompletion, RecoveryPatchCaptureRequest,
+};
 use crate::{
     document::{cold_layer_rgba8, cold_rgba8, execute, GpuTile},
     executor::Executor,
@@ -39,7 +42,7 @@ enum Command {
     Preview(PreviewWork<GpuTile>),
     Frame(FrameRequest),
     #[cfg(feature = "recovery-runtime")]
-    Capture(RecoveryCaptureRequest),
+    Capture(CaptureWork),
     // Deliberate cold validation path. No panel or live input calls this.
     Readback(
         Snapshot<GpuTile>,
@@ -67,7 +70,7 @@ pub struct GpuWorker {
     preview_rx: Receiver<GpuPreviewCompletion>,
     frame_rx: Receiver<GpuFrameCompletion>,
     #[cfg(feature = "recovery-runtime")]
-    capture_rx: Receiver<RecoveryCaptureCompletion>,
+    capture_rx: Receiver<CaptureResult>,
     #[cfg(feature = "recovery-runtime")]
     capture_pending: Cell<bool>,
     #[cfg(feature = "recovery-runtime")]
@@ -202,7 +205,7 @@ impl GpuWorker {
                             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
                             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                                 let task = capture.as_mut().expect("capture present");
-                                let completed = match task.step(&gpu) {
+                                let completed = match task.step_product(&gpu) {
                                     Ok(None) => None,
                                     Ok(Some(image)) => Some(Ok(image)),
                                     Err(error) => Some(Err(error.to_string())),
@@ -211,7 +214,7 @@ impl GpuWorker {
                                     let key = task.key();
                                     capture.take();
                                     if capture_results
-                                        .try_send(RecoveryCaptureCompletion { key, result })
+                                        .try_send(CaptureResult { key, result })
                                         .is_err()
                                         || !wakeup()
                                     {
@@ -271,11 +274,11 @@ impl GpuWorker {
                             if capture.is_some() {
                                 break;
                             }
-                            match CaptureTask::new(&gpu, request) {
+                            match CaptureTask::from_work(&gpu, request) {
                                 Ok(task) => capture = Some(task),
                                 Err(error) => {
                                     if capture_results
-                                        .try_send(RecoveryCaptureCompletion {
+                                        .try_send(CaptureResult {
                                             key,
                                             result: Err(error.to_string()),
                                         })
@@ -398,13 +401,22 @@ impl GpuWorker {
     /// wait on the window owner or consume an interactive job slot.
     #[cfg(feature = "recovery-runtime")]
     pub fn dispatch_capture(&self, request: RecoveryCaptureRequest) -> Result<()> {
+        self.dispatch_capture_work(CaptureWork::Full(request))
+    }
+    #[cfg(feature = "recovery-runtime")]
+    pub fn dispatch_patch_capture(&self, request: RecoveryPatchCaptureRequest) -> Result<()> {
+        self.dispatch_capture_work(CaptureWork::Patch(request))
+    }
+    #[cfg(feature = "recovery-runtime")]
+    fn dispatch_capture_work(&self, request: CaptureWork) -> Result<()> {
+        let id = request.key().id;
         if self.capture_pending.get() {
             return Err(EngineError::Busy);
         }
-        if request.id <= self.last_capture_id.get() {
+        if id <= self.last_capture_id.get() {
             return Err(EngineError::RevisionConflict);
         }
-        let id = request.id;
+
         self.send(Command::Capture(request))?;
         self.last_capture_id.set(id);
         self.capture_pending.set(true);
@@ -412,6 +424,30 @@ impl GpuWorker {
     }
     #[cfg(feature = "recovery-runtime")]
     pub fn poll_capture(&self) -> Result<Option<RecoveryCaptureCompletion>> {
+        Ok(self
+            .poll_capture_work()?
+            .map(|value| RecoveryCaptureCompletion {
+                key: value.key,
+                result: value.result.and_then(|product| match product {
+                    CaptureProduct::Full(image) => Ok(image),
+                    CaptureProduct::Patch(_) => Err("Expected full capture, got patch".into()),
+                }),
+            }))
+    }
+    #[cfg(feature = "recovery-runtime")]
+    pub fn poll_patch_capture(&self) -> Result<Option<RecoveryPatchCaptureCompletion>> {
+        Ok(self
+            .poll_capture_work()?
+            .map(|value| RecoveryPatchCaptureCompletion {
+                key: value.key,
+                result: value.result.and_then(|product| match product {
+                    CaptureProduct::Patch(patch) => Ok(patch),
+                    CaptureProduct::Full(_) => Err("Expected patch capture, got full".into()),
+                }),
+            }))
+    }
+    #[cfg(feature = "recovery-runtime")]
+    fn poll_capture_work(&self) -> Result<Option<CaptureResult>> {
         match self.capture_rx.try_recv() {
             Ok(value) => {
                 self.capture_pending.set(false);

@@ -18,7 +18,7 @@ fn require(ok: bool, reason: &str) -> Result<()> {
         Err(reason.into())
     }
 }
-fn stroke(tile: usize) -> Stroke {
+pub(crate) fn stroke(tile: usize) -> Stroke {
     // An 8K canvas has 32 x 32 logical tiles. Distribute points across
     // the full width and height rather than measuring just one corner.
     let index = (tile * 73) % 1024;
@@ -32,9 +32,16 @@ fn stroke(tile: usize) -> Stroke {
         color: [255, 0, 0, 255],
     }
 }
-fn submit(worker: &GpuWorker, e: &mut Engine<GpuTile>, i: usize) -> Result<Complete> {
-    let id = i as u64 + 1;
-    e.submit(id, e.snapshot().revision(), Source::Human, stroke(i))?;
+pub(crate) fn submit(worker: &GpuWorker, e: &mut Engine<GpuTile>, i: usize) -> Result<Complete> {
+    submit_raster(worker, e, i as u64 + 1, stroke(i))
+}
+pub(crate) fn submit_raster(
+    worker: &GpuWorker,
+    e: &mut Engine<GpuTile>,
+    id: u64,
+    edit: impl Into<sutu_native_engine::RasterEdit>,
+) -> Result<Complete> {
+    e.submit(id, e.snapshot().revision(), Source::Human, edit)?;
     worker.dispatch(e.job(id)?)?;
     let start = Instant::now();
     loop {

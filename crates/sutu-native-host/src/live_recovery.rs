@@ -2,16 +2,33 @@
 //! to the current root when idle, then writes through the separate store worker.
 use crate::{LiveCanvas, RecoveryToken};
 use std::path::PathBuf;
-use sutu_native_gpu::{GpuWorker, RecoveryCaptureRequest};
-use sutu_native_storage::recovery::{RecoveryBudget, RecoveryStoreEvent, RecoveryStoreWorker};
+use sutu_native_gpu::{GpuWorker, RecoveryCaptureRequest, RecoveryTileIndex};
+use sutu_native_storage::recovery::{
+    RecoveryBudget, RecoveryImage, RecoveryPatch, RecoveryStoreEvent, RecoveryStoreWorker,
+};
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Pending {
     Capture {
         token: RecoveryToken,
         capture_id: u64,
+        patch: bool,
     },
-    Store(RecoveryToken),
+    Store {
+        token: RecoveryToken,
+        patch: bool,
+        bytes: u64,
+    },
+}
+enum Captured {
+    Full(RecoveryImage),
+    Patch(RecoveryPatch),
+}
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct RecoveryStats {
+    pub full: u64,
+    pub patches: u64,
+    pub captured_bytes: u64,
 }
 pub struct LiveRecovery {
     store: RecoveryStoreWorker,
@@ -20,6 +37,9 @@ pub struct LiveRecovery {
     store_dead: bool,
     next_id: u64,
     pending: Option<Pending>,
+    durable_tiles: Option<RecoveryTileIndex>,
+    pending_tiles: Option<RecoveryTileIndex>,
+    stats: RecoveryStats,
     failed_revision: Option<u64>,
     warning: Option<String>,
 }
@@ -38,9 +58,15 @@ impl LiveRecovery {
             store_dead: false,
             next_id: 1,
             pending: None,
+            durable_tiles: None,
+            pending_tiles: None,
+            stats: RecoveryStats::default(),
             failed_revision: None,
             warning: None,
         })
+    }
+    pub(crate) fn stats(&self) -> RecoveryStats {
+        self.stats
     }
     pub fn warning(&self) -> Option<&str> {
         self.warning.as_deref()
@@ -81,11 +107,28 @@ impl LiveRecovery {
             live.recovery_done(token, None)?;
             return Err("recovery root changed on owner".into());
         }
-        if let Err(error) = worker.dispatch_capture(RecoveryCaptureRequest {
-            id: capture_id,
-            root,
-            budget: self.budget,
-        }) {
+        let index = RecoveryTileIndex::new(&root);
+        let patch = self.durable_tiles.as_ref().filter(|base| {
+            status.recoverable == Some(base.head().revision)
+                && status.document == base.head().document
+        });
+        let use_patch = patch.is_some();
+        let dispatch = if let Some(base) = patch {
+            let request = match base.patch_request(capture_id, root, self.budget) {
+                Ok(value) => value,
+                Err(error) => {
+                    return self.fail(live, token, format!("Recovery patch plan: {error}"));
+                }
+            };
+            worker.dispatch_patch_capture(request)
+        } else {
+            worker.dispatch_capture(RecoveryCaptureRequest {
+                id: capture_id,
+                root,
+                budget: self.budget,
+            })
+        };
+        if let Err(error) = dispatch {
             live.recovery_done(token, None)?;
             if error != sutu_native_engine::EngineError::Busy {
                 self.failed_revision = Some(token.revision);
@@ -93,11 +136,17 @@ impl LiveRecovery {
             }
             return Ok(());
         }
-        self.pending = Some(Pending::Capture { token, capture_id });
+        self.pending_tiles = Some(index);
+        self.pending = Some(Pending::Capture {
+            token,
+            capture_id,
+            patch: use_patch,
+        });
         Ok(())
     }
     fn fail(&mut self, live: &mut LiveCanvas, token: RecoveryToken, error: String) -> Result<()> {
         self.pending = None;
+        self.pending_tiles = None;
         live.recovery_done(token, None)?;
         self.failed_revision = Some(token.revision);
         self.warning = Some(error);
@@ -111,33 +160,61 @@ impl LiveRecovery {
     /// Consume only this owner's own capture. An explicit copy coordinator may
     /// hold the shared GPU capture slot; neither consumer steals its receipt.
     pub fn poll(&mut self, live: &mut LiveCanvas, worker: &GpuWorker) -> Result<()> {
-        if let Some(Pending::Capture { token, capture_id }) = self.pending {
-            if let Some(completion) = worker.poll_capture()? {
-                if completion.key.id != capture_id
-                    || completion.key.document != token.document
-                    || completion.key.revision != token.revision
+        if let Some(Pending::Capture {
+            token,
+            capture_id,
+            patch,
+        }) = self.pending
+        {
+            let completion = if patch {
+                worker
+                    .poll_patch_capture()?
+                    .map(|done| (done.key, done.result.map(Captured::Patch)))
+            } else {
+                worker
+                    .poll_capture()?
+                    .map(|done| (done.key, done.result.map(Captured::Full)))
+            };
+            if let Some((key, result)) = completion {
+                if key.id != capture_id
+                    || key.document != token.document
+                    || key.revision != token.revision
                 {
                     return self.fail(live, token, "capture identity mismatch".into());
                 }
-                match completion.result {
-                    Ok(image)
-                        if image.head.document == token.document
-                            && image.head.revision == token.revision =>
-                    {
-                        if let Err(error) = self.store.dispatch(token.request, image) {
-                            return self.fail(
-                                live,
-                                token,
-                                format!("Recovery store dispatch: {error:?}"),
-                            );
-                        }
-                        self.pending = Some(Pending::Store(token));
-                    }
-                    Ok(_) => {
-                        return self.fail(live, token, "capture image identity mismatch".into())
-                    }
+                let captured = match result {
+                    Ok(value) => value,
                     Err(error) => return self.fail(live, token, error),
+                };
+                let head = match &captured {
+                    Captured::Full(image) => image.head,
+                    Captured::Patch(patch) => patch.delta.head,
+                };
+                if head.document != token.document || head.revision != token.revision {
+                    return self.fail(live, token, "capture root identity mismatch".into());
                 }
+                let bytes = match &captured {
+                    Captured::Full(image) => image.tiles.values().map(Vec::len).sum::<usize>(),
+                    Captured::Patch(patch) => patch
+                        .delta
+                        .changes
+                        .values()
+                        .filter_map(|v| v.as_ref())
+                        .map(Vec::len)
+                        .sum::<usize>(),
+                } as u64;
+                let dispatch = match captured {
+                    Captured::Full(image) => self.store.dispatch(token.request, image),
+                    Captured::Patch(patch) => self.store.dispatch_patch(token.request, patch),
+                };
+                if let Err(error) = dispatch {
+                    return self.fail(live, token, format!("Recovery store dispatch: {error:?}"));
+                }
+                self.pending = Some(Pending::Store {
+                    token,
+                    patch,
+                    bytes,
+                });
             }
         }
         let event = if self.store_dead {
@@ -149,7 +226,7 @@ impl LiveRecovery {
                     self.store_dead = true;
                     self.ready = false;
                     let message = format!("Recovery store disconnected: {error:?}");
-                    if let Some(Pending::Store(token)) = self.pending {
+                    if let Some(Pending::Store { token, .. }) = self.pending {
                         self.fail(live, token, message)?;
                     } else {
                         self.warning = Some(message);
@@ -170,7 +247,12 @@ impl LiveRecovery {
                     return Ok(());
                 }
                 RecoveryStoreEvent::Receipt(receipt) => {
-                    let Some(Pending::Store(token)) = self.pending else {
+                    let Some(Pending::Store {
+                        token,
+                        patch,
+                        bytes,
+                    }) = self.pending
+                    else {
                         return Err("unexpected SQLite receipt".into());
                     };
                     if receipt.id != token.request
@@ -181,7 +263,26 @@ impl LiveRecovery {
                     }
                     match receipt.result {
                         Ok(head) if head == receipt.requested => {
+                            let index = self
+                                .pending_tiles
+                                .take()
+                                .ok_or("missing pending recovery tile identity")?;
+                            if index.head() != head {
+                                return self.fail(
+                                    live,
+                                    token,
+                                    "durable tile identity mismatch".into(),
+                                );
+                            }
                             live.recovery_done(token, Some((head.document, head.revision)))?;
+                            self.durable_tiles = Some(index);
+                            if patch {
+                                self.stats.patches = self.stats.patches.saturating_add(1);
+                            } else {
+                                self.stats.full = self.stats.full.saturating_add(1);
+                            }
+                            self.stats.captured_bytes =
+                                self.stats.captured_bytes.saturating_add(bytes);
                             self.pending = None;
                             self.failed_revision = None;
                             self.warning = None;

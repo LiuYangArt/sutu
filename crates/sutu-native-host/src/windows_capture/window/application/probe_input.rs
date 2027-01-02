@@ -165,3 +165,21 @@ pub(super) fn streamed_layer_matches(
         && (115..=140).contains(&layer.opacity)
         && layer.blend == sutu_native_engine::LayerBlend::Dissolve
 }
+
+pub(super) fn report_recovery(
+    owner: &super::Application,
+    revision: u64,
+    saved: Option<u64>,
+    edits: u64,
+) -> Result<()> {
+    let stats = owner.recovery.stats();
+    if stats.full != 1 {
+        return Err("live owner did not use one initial full recovery checkpoint".into());
+    }
+    #[cfg(feature = "gpu-psd-copy")]
+    if owner.save_as.is_some() && owner.mode.brush.is_class_a() && stats.patches == 0 {
+        return Err("runtime Save As fixture did not exercise durable-relative patch".into());
+    }
+    println!("PASS native application HWND: two close intents deduplicated; Cancel resumed input; resize fence=true; exact recovery rev{revision}; saved={saved:?}; undo={edits}; hidden=true; durable_full={} durable_patches={} recovery_gpu_bytes={}",stats.full,stats.patches,stats.captured_bytes);
+    Ok(())
+}

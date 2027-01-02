@@ -513,7 +513,7 @@ impl HiddenProbe {
         if self.retired_wintab.is_some() {
             println!("PASS WinTab-mode HWND: V3 stream wake, held prefix canceled, stale tail/outside contact ignored, two fresh GPU strokes; no actual tablet context");
         }
-        println!("PASS native application HWND: two close intents deduplicated; Cancel resumed input; resize fence=true; exact recovery rev{final_revision}; saved={expected_saved:?}; undo={edit_count}; hidden=true");
+        super::probe_input::report_recovery(owner, final_revision, expected_saved, edit_count)?;
 
         #[cfg(not(feature = "gpu-psd-copy"))]
         let _ = has_export;

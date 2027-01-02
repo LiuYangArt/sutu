@@ -16,7 +16,22 @@ use sutu_native_engine::{
 /// Empty zero-pressure/zero-alpha plans can be rejected without GPU work.
 #[derive(Clone)]
 pub struct GpuTile(Arc<Tile>);
+#[cfg(feature = "recovery-runtime")]
+#[derive(Clone)]
+pub(crate) struct GpuTileIdentity(std::sync::Weak<Tile>);
+#[cfg(feature = "recovery-runtime")]
+impl PartialEq for GpuTileIdentity {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.ptr_eq(&other.0)
+    }
+}
+#[cfg(feature = "recovery-runtime")]
+impl Eq for GpuTileIdentity {}
 impl GpuTile {
+    #[cfg(feature = "recovery-runtime")]
+    pub(crate) fn identity(&self) -> GpuTileIdentity {
+        GpuTileIdentity(Arc::downgrade(&self.0))
+    }
     #[cfg(feature = "recovery-runtime")]
     pub(crate) fn from_restored_tile(tile: Tile) -> Self {
         Self(Arc::new(tile))

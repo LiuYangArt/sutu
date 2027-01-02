@@ -10,6 +10,10 @@ pub use residency::ResidencyStats;
 mod residency_proof;
 #[cfg(all(windows, feature = "recovery-runtime"))]
 pub use residency_proof::run_gpu_residency_probe;
+#[cfg(all(windows, feature = "recovery-runtime"))]
+mod incremental_proof;
+#[cfg(all(windows, feature = "recovery-runtime"))]
+pub use incremental_proof::run_gpu_incremental_recovery_probe;
 #[cfg(all(windows, feature = "runtime"))]
 mod proof;
 #[cfg(all(windows, feature = "runtime"))]
@@ -87,7 +91,10 @@ pub use recovery_proof::run_gpu_recovery_probe;
 #[cfg(all(windows, feature = "recovery-runtime"))]
 mod recovery_capture;
 #[cfg(all(windows, feature = "recovery-runtime"))]
-pub use recovery_capture::{RecoveryCaptureCompletion, RecoveryCaptureKey, RecoveryCaptureRequest};
+pub use recovery_capture::{
+    RecoveryCaptureCompletion, RecoveryCaptureKey, RecoveryCaptureRequest,
+    RecoveryPatchCaptureCompletion, RecoveryPatchCaptureRequest, RecoveryTileIndex,
+};
 
 #[cfg(all(windows, feature = "runtime"))]
 mod round;
