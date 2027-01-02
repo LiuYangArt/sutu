@@ -1208,6 +1208,8 @@ fn round_panel_edits_are_versioned_and_preserve_frozen_recipe_and_lut() {
             flow_percent: 100,
             opacity_percent: 100,
             hardness_percent: 100,
+            roundness_percent: 100,
+            angle_degrees: 0,
             rgb: [0; 3],
             pressure_size: false,
             pressure_flow: false,
@@ -1251,6 +1253,8 @@ fn round_panel_edits_are_versioned_and_preserve_frozen_recipe_and_lut() {
         flow_percent: 80,
         opacity_percent: 60,
         hardness_percent: 70,
+        roundness_percent: 100,
+        angle_degrees: 0,
         rgb: [210, 40, 30],
         pressure_size: true,
         pressure_flow: true,
@@ -1290,6 +1294,29 @@ fn round_panel_edits_are_versioned_and_preserve_frozen_recipe_and_lut() {
         }
     ));
     assert_eq!(h.state().round_brush, Some(expected));
+    for (id, rev, edit) in [
+        (18, 9, Edit::Roundness { percent: 0 }),
+        (19, 9, Edit::Angle { degrees: 361 }),
+    ] {
+        assert!(matches!(
+            h.panel(req(lease, id, action(rev, edit))),
+            PanelReply::Rejected { .. }
+        ));
+    }
+    assert!(matches!(
+        h.panel(req(lease, 20, action(9, Edit::Roundness { percent: 42 }))),
+        PanelReply::Accepted { .. }
+    ));
+    assert!(matches!(
+        h.panel(req(lease, 21, action(10, Edit::Angle { degrees: 35 }))),
+        PanelReply::Accepted { .. }
+    ));
+    let expected = RoundBrushState {
+        roundness_percent: 42,
+        angle_degrees: 35,
+        ..expected
+    };
+    assert_eq!(h.state().round_brush, Some(expected));
     h.admit_input(0, event(2, Phase::Move, 120., 100.), viewport())
         .unwrap();
     assert_eq!(
@@ -1305,7 +1332,7 @@ fn round_panel_edits_are_versioned_and_preserve_frozen_recipe_and_lut() {
     let replacement = h.attach_panel().unwrap();
     assert_eq!(replacement.round_brush, Some(expected));
     assert!(matches!(
-        h.panel(req(lease, 17, action(9, Edit::Flow { percent: 30 }))),
+        h.panel(req(lease, 22, action(11, Edit::Flow { percent: 30 }))),
         PanelReply::Rejected {
             error: PanelError::StalePanel,
             ..
@@ -1330,6 +1357,8 @@ fn round_panel_edits_are_versioned_and_preserve_frozen_recipe_and_lut() {
     let work = h.preview_work().unwrap().unwrap();
     let recipe = work.stroke().round().unwrap().recipe();
     assert_eq!(recipe.pressure_lut().samples(), lut.samples());
+    assert_eq!(recipe.tip_roundness(), 0.42);
+    assert!((recipe.tip_angle().to_degrees() - 35.).abs() < 1e-10);
     assert_eq!(recipe.dab_recovery(), DabRecoveryMode::NativeFallback);
     assert_eq!(
         recipe.settings(),

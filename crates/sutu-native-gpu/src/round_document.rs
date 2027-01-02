@@ -457,8 +457,11 @@ fn long_1024_stroke_keeps_ordered_alpha_across_bounded_batches() {
                 .preview_paint(
                     key,
                     Some(
-                        RoundStroke::new(recipe.clone(), stroke.raw_samples().unwrap()[..prefix_len].to_vec())
-                            .into(),
+                        RoundStroke::new(
+                            recipe.clone(),
+                            stroke.raw_samples().unwrap()[..prefix_len].to_vec(),
+                        )
+                        .into(),
                     ),
                 )
                 .unwrap();
@@ -562,7 +565,8 @@ fn chunked_static_tip_soft_selection_pixels_match_single_batch() {
         PressureLut::linear(),
     )
     .unwrap()
-    .with_static_tip(Some(tip));
+    .with_tip_geometry(0.72, 0.63)
+    .unwrap();
     let samples = (0..100)
         .map(|i| BrushSample {
             position: [50. + f64::from(i) * 4., 100. + f64::from(i % 12)],
@@ -578,31 +582,33 @@ fn chunked_static_tip_soft_selection_pixels_match_single_batch() {
                 BrushPhase::Move
             },
         })
-        .collect();
-    let stroke = PaintStroke::Round(RoundStroke::new(recipe, samples));
-    let tiny = Limits {
-        max_raster_work: 100_000,
-        ..Default::default()
-    };
-    let reference = super::paint_tiles_over(
-        &gpu,
-        &root,
-        &BTreeMap::new(),
-        &stroke,
-        Limits::default(),
-        None,
-    )
-    .unwrap();
-    let actual =
-        super::paint_tiles_over(&gpu, &root, &BTreeMap::new(), &stroke, tiny, None).unwrap();
-    assert_eq!(reference.len(), actual.len());
-    for (coord, tile) in reference {
-        assert_eq!(
-            gpu.readback_for_validation(tile.tile()).unwrap(),
-            gpu.readback_for_validation(actual[&coord].tile()).unwrap()
-        );
+        .collect::<Vec<_>>();
+    for recipe in [recipe.clone().with_static_tip(Some(tip)), recipe] {
+        let stroke = PaintStroke::Round(RoundStroke::new(recipe, samples.clone()));
+        let tiny = Limits {
+            max_raster_work: 100_000,
+            ..Default::default()
+        };
+        let reference = super::paint_tiles_over(
+            &gpu,
+            &root,
+            &BTreeMap::new(),
+            &stroke,
+            Limits::default(),
+            None,
+        )
+        .unwrap();
+        let actual =
+            super::paint_tiles_over(&gpu, &root, &BTreeMap::new(), &stroke, tiny, None).unwrap();
+        assert_eq!(reference.len(), actual.len());
+        for (coord, tile) in reference {
+            assert_eq!(
+                gpu.readback_for_validation(tile.tile()).unwrap(),
+                gpu.readback_for_validation(actual[&coord].tile()).unwrap()
+            );
+        }
     }
-    println!("PASS chunked static tip and soft-mask: exact F16 tile pixels, unchanged one-time mask application");
+    println!("PASS chunked static and procedural ellipse tip with soft-mask: exact F16 tile pixels, unchanged one-time mask application");
 }
 
 #[test]

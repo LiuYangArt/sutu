@@ -23,6 +23,7 @@ pub(crate) struct RoundBatch {
     count: usize,
     color_opacity: [f32; 4],
     erase: bool,
+    shape_bits: [u32; 3],
     tip: Option<TipBatch>,
 }
 
@@ -184,6 +185,12 @@ impl RoundPipeline {
             color_opacity: [r, g, b, recipe.settings().opacity as f32],
             erase: recipe.composite()
                 == sutu_native_engine::brush::StrokeComposite::TransparentErase,
+            shape_bits: [
+                recipe.tip_roundness() as f32,
+                recipe.tip_inverse_rotation()[0],
+                recipe.tip_inverse_rotation()[1],
+            ]
+            .map(f32::to_bits),
             tip,
         })
     }
@@ -368,7 +375,12 @@ impl RoundPipeline {
         for c in batch.color_opacity {
             params.extend_from_slice(&c.to_le_bytes());
         }
-        for value in [u32::from(batch.erase), 0, 0, 0] {
+        for value in [
+            u32::from(batch.erase),
+            batch.shape_bits[0],
+            batch.shape_bits[1],
+            batch.shape_bits[2],
+        ] {
             params.extend_from_slice(&value.to_le_bytes());
         }
         for value in clip.min().into_iter().chain(clip.max()) {

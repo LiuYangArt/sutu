@@ -107,6 +107,9 @@ pub struct BrushRecipe {
     dab_recovery: DabRecoveryMode,
     basic_smoothing_scale: Option<f64>,
     static_tip: Option<super::StaticTip>,
+    tip_roundness: f64,
+    tip_angle: f64,
+    tip_inverse_rotation: [f32; 2],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -146,6 +149,9 @@ impl BrushRecipe {
             dab_recovery: DabRecoveryMode::DirectReference,
             basic_smoothing_scale: None,
             static_tip: None,
+            tip_roundness: 1.,
+            tip_angle: 0.,
+            tip_inverse_rotation: [1., 0.],
         })
     }
     pub fn with_dab_recovery(mut self, mode: DabRecoveryMode) -> Self {
@@ -167,7 +173,10 @@ impl BrushRecipe {
             .with_composite(self.composite)
             .with_dab_recovery(self.dab_recovery)
             .with_basic_smoothing(self.basic_smoothing_scale)
-            .map(|v| v.with_static_tip(self.static_tip.clone()))
+            .and_then(|v| {
+                v.with_static_tip(self.static_tip.clone())
+                    .with_tip_geometry(self.tip_roundness, self.tip_angle)
+            })
     }
     pub fn with_basic_smoothing(mut self, scale: Option<f64>) -> Result<Self, EngineError> {
         if let Some(s) = scale {
@@ -177,9 +186,42 @@ impl BrushRecipe {
         Ok(self)
     }
     pub fn with_static_tip(mut self, tip: Option<super::StaticTip>) -> Self {
+        if let Some(tip) = &tip {
+            let [roundness, angle] = tip.geometry();
+            self.tip_roundness = roundness;
+            self.tip_angle = angle;
+            self.tip_inverse_rotation = tip.inverse_rotation();
+        }
         self.static_tip = tip;
         self
     }
+    pub fn with_tip_geometry(mut self, roundness: f64, angle: f64) -> Result<Self, EngineError> {
+        if !roundness.is_finite() || !(0.01..=1.).contains(&roundness) || !angle.is_finite() {
+            return Err(EngineError::InvalidStroke);
+        }
+        let angle = angle.rem_euclid(std::f64::consts::TAU);
+        if let Some(tip) = &self.static_tip {
+            self.static_tip = Some(super::StaticTip::new(
+                tip.texture().clone(),
+                roundness,
+                angle,
+            )?);
+        }
+        self.tip_roundness = roundness;
+        self.tip_angle = angle;
+        self.tip_inverse_rotation = [(-angle).cos() as f32, (-angle).sin() as f32];
+        Ok(self)
+    }
+    pub fn tip_roundness(&self) -> f64 {
+        self.tip_roundness
+    }
+    pub fn tip_angle(&self) -> f64 {
+        self.tip_angle
+    }
+    pub fn tip_inverse_rotation(&self) -> [f32; 2] {
+        self.tip_inverse_rotation
+    }
+
     pub fn static_tip(&self) -> Option<&super::StaticTip> {
         self.static_tip.as_ref()
     }
@@ -215,7 +257,9 @@ impl BrushRecipe {
         let base = self
             .static_tip
             .as_ref()
-            .map_or(size.max(1.), |tip| tip.spacing_base(size));
+            .map_or(size.max(1.) * self.tip_roundness, |tip| {
+                tip.spacing_base(size)
+            });
         (base * self.settings.spacing).max(0.5)
     }
     /// A mapped, interpolated pressure value (not a second LUT application).
@@ -280,6 +324,23 @@ mod tests {
         assert_eq!(edited.dab_at(0.5).ceiling, 0.5);
     }
 
+    #[test]
+    fn static_geometry_edit_reuses_original_asset_and_survives_reconfigure() {
+        use crate::brush::{StaticTip, TipTexture};
+        let texture = TipTexture::new(9, 5, vec![255; 45]).unwrap();
+        let recipe = BrushRecipe::round_v1(RoundBrushSettings::default(), PressureLut::linear())
+            .unwrap()
+            .with_static_tip(Some(StaticTip::new(texture.clone(), 0.5, 0.2).unwrap()));
+        assert_eq!(recipe.tip_roundness(), 0.5);
+        assert_eq!(recipe.tip_angle(), 0.2);
+        let next = recipe.clone().with_tip_geometry(0.35, 0.8).unwrap();
+        let tip = next.static_tip().unwrap();
+        assert!(tip.texture().same_asset(&texture));
+        assert_eq!(tip.roundness(), 0.35);
+        assert_eq!(tip.inverse_rotation(), next.tip_inverse_rotation());
+        assert_eq!(next.reconfigure(next.settings()).unwrap(), next);
+        assert_eq!(recipe.static_tip().unwrap().roundness(), 0.5);
+    }
     #[test]
     fn pressure_size_and_flow_subpixel_coverage_dont_change_stroke_opacity() {
         let recipe = BrushRecipe::round_v1(

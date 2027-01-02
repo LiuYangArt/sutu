@@ -125,6 +125,10 @@ pub struct RoundBrushState {
     pub flow_percent: u8,
     pub opacity_percent: u8,
     pub hardness_percent: u8,
+    #[serde(default = "default_roundness_percent")]
+    pub roundness_percent: u8,
+    #[serde(default)]
+    pub angle_degrees: u16,
     pub rgb: [u8; 3],
     pub pressure_size: bool,
     pub pressure_flow: bool,
@@ -140,6 +144,10 @@ pub struct RoundBrushState {
     pub static_tip: bool,
 }
 
+fn default_roundness_percent() -> u8 {
+    100
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "parameter", rename_all = "snake_case", deny_unknown_fields)]
 pub enum RoundBrushEdit {
@@ -147,6 +155,8 @@ pub enum RoundBrushEdit {
     Flow { percent: u8 },
     Opacity { percent: u8 },
     Hardness { percent: u8 },
+    Roundness { percent: u8 },
+    Angle { degrees: u16 },
     Color { rgb: [u8; 3] },
     PressureSize { enabled: bool },
     PressureFlow { enabled: bool },

@@ -54,6 +54,21 @@ pub fn dab_mask(pixel: [u32; 2], dab: RoundDab) -> f32 {
         dab.attributes.hardness as f32,
     )
 }
+fn shaped_dab_mask(recipe: &BrushRecipe, pixel: [u32; 2], dab: RoundDab) -> f32 {
+    if recipe.tip_roundness() == 1. {
+        return dab_mask(pixel, dab);
+    }
+    let dx = pixel[0] as f32 + 0.5 - dab.position[0] as f32;
+    let dy = pixel[1] as f32 + 0.5 - dab.position[1] as f32;
+    let [c, s] = recipe.tip_inverse_rotation();
+    let x = dx * c - dy * s;
+    let y = (dx * s + dy * c) / recipe.tip_roundness() as f32;
+    round_mask(
+        (x * x + y * y).sqrt(),
+        dab.attributes.radius as f32,
+        dab.attributes.hardness as f32,
+    )
+}
 pub fn alpha_darken(alpha: f32, mask: f32, flow: f32, ceiling: f32) -> f32 {
     if mask < 0.001 {
         return alpha;
@@ -74,9 +89,10 @@ pub fn round_pixel(
     for dab in dabs {
         scratch = alpha_darken(
             scratch,
-            recipe
-                .static_tip()
-                .map_or_else(|| dab_mask(pixel, dab), |tip| tip.mask(pixel, dab)),
+            recipe.static_tip().map_or_else(
+                || shaped_dab_mask(recipe, pixel, dab),
+                |tip| tip.mask(pixel, dab),
+            ),
             dab.attributes.flow as f32,
             dab.attributes.ceiling as f32,
         );
@@ -108,6 +124,29 @@ mod tests {
     use super::*;
     use crate::brush::{PressureLut, RoundBrushSettings};
 
+    #[test]
+    fn ellipse_uses_old_short_axis_spacing_and_inverse_rotation() {
+        let round =
+            BrushRecipe::round_v1(RoundBrushSettings::default(), PressureLut::linear()).unwrap();
+        let horizontal = round.clone().with_tip_geometry(0.25, 0.).unwrap();
+        let vertical = horizontal
+            .clone()
+            .with_tip_geometry(0.25, std::f64::consts::FRAC_PI_2)
+            .unwrap();
+        let dab = RoundDab {
+            position: [20.5, 20.5],
+            pressure: 1.,
+            time_us: 0,
+            attributes: round.dab_at(1.),
+        };
+        assert_eq!(horizontal.spacing_at(1.), 1.25);
+        assert_eq!(round_pixel(&horizontal, [dab], [27, 20], [0.; 4])[3], 1.);
+        assert_eq!(round_pixel(&horizontal, [dab], [20, 27], [0.; 4])[3], 0.);
+        assert_eq!(round_pixel(&vertical, [dab], [27, 20], [0.; 4])[3], 0.);
+        assert_eq!(round_pixel(&vertical, [dab], [20, 27], [0.; 4])[3], 1.);
+        assert_eq!(vertical.reconfigure(vertical.settings()).unwrap(), vertical);
+        assert!(round.with_tip_geometry(0., 0.).is_err());
+    }
     #[test]
     fn hard_aa_soft_extent_and_old_effective_small_radius() {
         assert_eq!(round_mask(0., 10., 1.), 1.);

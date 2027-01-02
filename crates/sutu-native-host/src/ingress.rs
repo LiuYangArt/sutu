@@ -37,6 +37,8 @@ impl Brush {
             flow_percent: (s.flow * 100.).round() as u8,
             opacity_percent: (s.opacity * 100.).round() as u8,
             hardness_percent: (s.hardness * 100.).round() as u8,
+            roundness_percent: (recipe.tip_roundness() * 100.).round() as u8,
+            angle_degrees: recipe.tip_angle().to_degrees().round() as u16 % 360,
             rgb: s.color,
             pressure_size: s.pressure_size,
             pressure_flow: s.pressure_flow,
@@ -83,6 +85,25 @@ impl Brush {
             *recipe = next;
             return Ok(true);
         }
+        let geometry = match edit {
+            RoundBrushEdit::Roundness { percent } => {
+                Some((f64::from(percent) / 100., recipe.tip_angle()))
+            }
+            RoundBrushEdit::Angle { degrees } if degrees <= 360 => Some((
+                recipe.tip_roundness(),
+                f64::from(degrees % 360).to_radians(),
+            )),
+            RoundBrushEdit::Angle { .. } => return Err(EngineError::InvalidStroke),
+            _ => None,
+        };
+        if let Some((roundness, angle)) = geometry {
+            let next = recipe.clone().with_tip_geometry(roundness, angle)?;
+            if next == *recipe {
+                return Ok(false);
+            }
+            *recipe = next;
+            return Ok(true);
+        }
         let mut settings = recipe.settings();
         match edit {
             RoundBrushEdit::Spacing { percent } => settings.spacing = f64::from(percent) / 100.,
@@ -99,7 +120,10 @@ impl Brush {
             RoundBrushEdit::PressureFlow { enabled } => settings.pressure_flow = enabled,
             RoundBrushEdit::PressureOpacity { enabled } => settings.pressure_opacity = enabled,
             RoundBrushEdit::Buildup { enabled } => settings.buildup = enabled,
-            RoundBrushEdit::BasicSmoothing { .. } | RoundBrushEdit::TransparentErase { .. } => {
+            RoundBrushEdit::BasicSmoothing { .. }
+            | RoundBrushEdit::TransparentErase { .. }
+            | RoundBrushEdit::Roundness { .. }
+            | RoundBrushEdit::Angle { .. } => {
                 unreachable!()
             }
         }

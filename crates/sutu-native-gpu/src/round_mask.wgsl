@@ -24,5 +24,11 @@ fn mask_at(dist:f32,radius:f32,hardness:f32)->f32 {
 }
 
 fn tip_mask(center:vec2<f32>,dab:Dab)->f32 {
-    return mask_at(length(center-dab.center),dab.radius,dab.hardness);
+    let delta = center-dab.center;
+    let ratio = bitcast<f32>(params.operation.y);
+    if (ratio == 1.0) { return mask_at(length(delta),dab.radius,dab.hardness); }
+    let c = bitcast<f32>(params.operation.z);
+    let s = bitcast<f32>(params.operation.w);
+    let local = vec2<f32>(delta.x*c-delta.y*s, (delta.x*s+delta.y*c)/ratio);
+    return mask_at(length(local),dab.radius,dab.hardness);
 }

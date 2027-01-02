@@ -306,6 +306,12 @@ pub(crate) fn round_action(state: &HostState, kind: &str, value: i32) -> Option<
                 percent: value as u8,
             }
         }
+        "roundness" if (1..=100).contains(&value) => RoundBrushEdit::Roundness {
+            percent: value as u8,
+        },
+        "angle" if (0..=360).contains(&value) => RoundBrushEdit::Angle {
+            degrees: value as u16,
+        },
         "rgb" if (0..=0xffffff).contains(&value) => RoundBrushEdit::Color {
             rgb: [(value >> 16) as u8, (value >> 8) as u8, value as u8],
         },

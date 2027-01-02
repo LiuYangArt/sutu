@@ -79,7 +79,12 @@ fn params(gpu: &Executor, batch: &RoundBatch, region: ScratchRegion) -> wgpu::Bu
     for c in batch.color_opacity {
         bytes.extend_from_slice(&c.to_le_bytes());
     }
-    for value in [u32::from(batch.erase), 0, 0, 0] {
+    for value in [
+        u32::from(batch.erase),
+        batch.shape_bits[0],
+        batch.shape_bits[1],
+        batch.shape_bits[2],
+    ] {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
     for value in region.clip.min().into_iter().chain(region.clip.max()) {

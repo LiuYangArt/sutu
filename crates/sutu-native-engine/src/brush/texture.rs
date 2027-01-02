@@ -151,6 +151,10 @@ impl StaticTip {
         &self.texture
     }
 
+    pub(super) fn geometry(&self) -> [f64; 2] {
+        [self.roundness, self.angle]
+    }
+
     pub fn roundness(&self) -> f32 {
         self.roundness as f32
     }

@@ -233,6 +233,8 @@ fn actual_foreground_color_popover_emits_one_versioned_rgb_edit() {
         flow_percent: 100,
         opacity_percent: 100,
         hardness_percent: 100,
+        roundness_percent: 100,
+        angle_degrees: 0,
         rgb: [255, 0, 0],
         pressure_size: true,
         pressure_flow: false,
@@ -298,6 +300,8 @@ fn achromatic_foreground_remembers_hue_across_popover_reopen() {
         flow_percent: 100,
         opacity_percent: 100,
         hardness_percent: 100,
+        roundness_percent: 100,
+        angle_degrees: 0,
         rgb: [255; 3],
         pressure_size: true,
         pressure_flow: false,
@@ -447,6 +451,8 @@ fn actual_brush_eraser_buttons_emit_versioned_actions_and_gate_erase_toggle() {
         flow_percent: 100,
         opacity_percent: 100,
         hardness_percent: 100,
+        roundness_percent: 100,
+        angle_degrees: 0,
         rgb: [0, 0, 0],
         pressure_size: false,
         pressure_flow: false,
@@ -493,6 +499,55 @@ fn actual_brush_eraser_buttons_emit_versioned_actions_and_gate_erase_toggle() {
         )
         .unwrap();
     assert!(panel.get_eraser_tool());
+    // Shape controls work on the independent eraser profile too, one edit per commit.
+    crate::tap(panel.window(), 118., 298.);
+    crate::enter_value(panel.window(), 180., 496., "42");
+    let shape = rx.try_recv().unwrap();
+    assert_eq!(
+        shape.action,
+        PanelAction::EditRoundBrush {
+            expected_config_revision: 1,
+            edit: RoundBrushEdit::Roundness { percent: 42 },
+        }
+    );
+    s.config_revision = 2;
+    s.round_brush.as_mut().unwrap().roundness_percent = 42;
+    model
+        .lock()
+        .unwrap()
+        .apply(
+            &panel,
+            PanelUpdate::Reply {
+                request_id: shape.request_id,
+                reply: PanelReply::Accepted { state: s.clone() },
+            },
+        )
+        .unwrap();
+    crate::enter_value(panel.window(), 180., 528., "90");
+    let angle = rx.try_recv().unwrap();
+    assert_eq!(
+        angle.action,
+        PanelAction::EditRoundBrush {
+            expected_config_revision: 2,
+            edit: RoundBrushEdit::Angle { degrees: 90 }
+        }
+    );
+    s.config_revision = 3;
+    s.round_brush.as_mut().unwrap().angle_degrees = 90;
+    model
+        .lock()
+        .unwrap()
+        .apply(
+            &panel,
+            PanelUpdate::Reply {
+                request_id: angle.request_id,
+                reply: PanelReply::Accepted { state: s.clone() },
+            },
+        )
+        .unwrap();
+    assert_eq!(panel.get_round_brush().roundness, 42);
+    assert_eq!(panel.get_round_brush().angle, 90);
+    assert!(rx.try_recv().is_err());
     // Independent eraser cannot be flipped to paint by its legacy composite toggle.
     crate::tap(panel.window(), 211., 298.);
     crate::tap(panel.window(), 266., 298.);
@@ -502,7 +557,7 @@ fn actual_brush_eraser_buttons_emit_versioned_actions_and_gate_erase_toggle() {
     assert_eq!(
         request.action,
         PanelAction::SetTool {
-            expected_config_revision: 1,
+            expected_config_revision: 3,
             tool: CanvasTool::Brush
         }
     );
@@ -557,6 +612,8 @@ fn actual_eyedropper_button_and_sample_select_emit_versioned_commands() {
         flow_percent: 100,
         opacity_percent: 100,
         hardness_percent: 100,
+        roundness_percent: 100,
+        angle_degrees: 0,
         rgb: [10, 20, 30],
         pressure_size: false,
         pressure_flow: false,
@@ -642,6 +699,8 @@ fn temporary_pick_retires_stale_control_identity_without_permanent_tool_change()
         flow_percent: 100,
         opacity_percent: 100,
         hardness_percent: 100,
+        roundness_percent: 100,
+        angle_degrees: 0,
         rgb: [0, 0, 0],
         pressure_size: false,
         pressure_flow: false,
