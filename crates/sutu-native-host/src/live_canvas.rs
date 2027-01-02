@@ -389,6 +389,10 @@ impl LiveCanvas {
         }
         self.cancel_modal_tools(worker).map(|_| ())
     }
+    #[cfg(feature = "gpu-psd-copy")]
+    pub(crate) fn idle_floating_move(&self) -> bool {
+        self.session.idle_floating_move()
+    }
     pub fn apply_transform(&mut self, worker: &GpuWorker) -> Result<Option<crate::PanelError>> {
         let result = self.session.apply_current_transform();
         self.refresh(worker)?;

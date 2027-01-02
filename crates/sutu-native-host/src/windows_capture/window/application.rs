@@ -80,7 +80,7 @@ struct Application {
     #[cfg(feature = "gpu-psd-copy")]
     save_as: Option<save_as::SaveAs>,
     #[cfg(feature = "gpu-psd-copy")]
-    save_picker: Option<save_picker::SavePicker>,
+    save_picker: Option<save_picker::SaveFlow>,
 }
 struct StartupRoot {
     hidden: bool,
@@ -511,6 +511,10 @@ impl Application {
     }
     fn event(&mut self, event: Event, hwnd: HWND, ctx: &Context, gpu: &GpuWorker) -> Result<bool> {
         if self.frozen.is_some() {
+            #[cfg(feature = "gpu-psd-copy")]
+            if matches!(self.save_picker, Some(save_picker::SaveFlow::Anchoring(_))) {
+                self.save_picker = None;
+            }
             match event {
                 Event::PanelWake => self.panel_wake(hwnd, ctx, gpu)?,
                 Event::Close => {
@@ -564,17 +568,7 @@ impl Application {
                 if ctx.backend == NativeInputBackend::WinTab {
                     self.wintab_wake(hwnd, ctx, gpu)?;
                 }
-                if only_dirty
-                    && !self.live.durability().has_unsaved_changes()
-                    && self.admits_edit()
-                    && !self.live.capture_held()
-                    && !self.live.state().drawing
-                {
-                    self.copy_status =
-                        Some("No new edits; no file written. Use Save As for a copy.".into());
-                } else {
-                    self.request_runtime_picker(hwnd, ctx, gpu)?;
-                }
+                self.request_save_key(hwnd, ctx, gpu, only_dirty)?;
             }
             #[cfg(feature = "gpu-psd-copy")]
             Event::PickSaveAs(..) => {}
@@ -713,6 +707,8 @@ impl Application {
                 self.capture_warning = Some(error);
             }
             Event::Close => {
+                #[cfg(feature = "gpu-psd-copy")]
+                self.cancel_anchor_save(ctx, gpu)?;
                 if self.file_picker_pending() {
                     return Ok(false);
                 }
@@ -737,6 +733,8 @@ impl Application {
             }
             Event::Confirm => {}
             Event::Cancel if self.close_prompt.is_some() => {}
+            #[cfg(feature = "gpu-psd-copy")]
+            Event::Cancel if self.cancel_anchor_save(ctx, gpu)? => {}
             Event::Cancel => {
                 let failed = matches!(self.close.state(), CloseState::EditFailed { .. });
                 if self.close.cancel() {

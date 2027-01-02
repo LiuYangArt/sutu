@@ -22,6 +22,12 @@ impl PickerTicket {
             revision: status.committed,
         }
     }
+    pub fn after_move(status: DurabilityStatus) -> Option<Self> {
+        Some(Self {
+            document: status.document,
+            revision: status.committed.checked_add(1)?,
+        })
+    }
     pub fn matches(self, status: DurabilityStatus) -> bool {
         self == Self::from_status(status) && !status.save_pending
     }
@@ -29,6 +35,10 @@ impl PickerTicket {
 
 type PickResult<T> = std::result::Result<Option<T>, String>;
 pub(super) type SavePicker = ModalPicker<PickerTicket, PathBuf>;
+pub(super) enum SaveFlow {
+    Anchoring(PickerTicket),
+    Choosing(SavePicker),
+}
 pub(super) struct ModalPicker<Ticket, T> {
     pub ticket: Ticket,
     rx: Receiver<PickResult<T>>,
@@ -102,6 +112,21 @@ mod tests {
             ..s
         }));
     }
+    #[test]
+    fn anchor_ticket_accepts_only_next_committed_revision() {
+        let old = status(7, 11);
+        let ticket = PickerTicket::after_move(old).unwrap();
+        assert!(!ticket.matches(old));
+        assert!(ticket.matches(status(7, 12)));
+        assert!(!ticket.matches(status(8, 12)));
+        assert!(!ticket.matches(status(7, 13)));
+        assert!(!ticket.matches(DurabilityStatus {
+            save_pending: true,
+            ..status(7, 12)
+        }));
+        assert!(PickerTicket::after_move(status(7, u64::MAX)).is_none());
+    }
+
     #[test]
     fn chooser_is_async_and_cancellation_or_failure_are_distinct() {
         let ticket = PickerTicket::from_status(status(7, 2));

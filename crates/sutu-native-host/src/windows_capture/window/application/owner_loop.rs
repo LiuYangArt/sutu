@@ -25,6 +25,12 @@ pub(super) fn run_loop(
     } = options;
     let mut probe = HiddenProbe::default();
     probe.layer_probe = launch.as_ref().is_some_and(|v| v.layer_probe);
+    #[cfg(all(test, feature = "gpu-psd-copy"))]
+    if hidden {
+        probe.floating_save = save_as_target
+            .as_ref()
+            .and_then(|path| super::probe::floating_save::FloatingSaveProof::for_target(path));
+    }
     let mut msg = MSG::default();
     loop {
         ctx.set_waiting_message(true);

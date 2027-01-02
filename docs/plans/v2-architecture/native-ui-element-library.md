@@ -220,3 +220,5 @@
 - **R141** Move Ctrl+click 通过现有 Pick owner 冻结 Down 坐标，异步取每个候选层单像素 alpha，从顶层找可见非透明命中（允许锁定层）；同一图层选择入口，无 raster/history mutation。Tool页提示先 Apply 浮动选区再 Ctrl 选层；真实GPU与隐藏窗口合成输入验证通过。
 
 - **R142** 控制面板退出/复连与 Canvas Move 所有者解耦：不取消已接受的拖动或浮动选区，重连只更新 lease，旧面板请求拒绝。Free Transform/Curves/Feather 面板模态退役语义不变；CPU 和 RTX5090 hidden owner 验证通过。
+
+- **R143** 画布浮动 Move 的 Ctrl+S / Ctrl+Shift+S 自动锚定。等待准确的 GPU 文档版本才打开现有 Save As，Esc/Close 可取消等待的文件动作而不丢已接纳移动；已保存 clean root 上的浮动 Move 也能保存。新目标、旧目标保护、exact F16/选区回读均实际隐藏应用验证通过。

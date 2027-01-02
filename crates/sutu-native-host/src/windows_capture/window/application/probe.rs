@@ -13,6 +13,8 @@ use crate::windows_capture::{
 use sutu_input::types::{InputPhaseV3, InputSourceV3};
 use windows::Win32::UI::WindowsAndMessaging::*;
 mod camera;
+#[cfg(all(test, feature = "gpu-psd-copy"))]
+pub(super) mod floating_save;
 mod large_cursor;
 mod pick;
 #[cfg(feature = "gpu-psd-copy")]
@@ -38,6 +40,8 @@ pub(super) enum Probe {
 }
 pub(super) struct HiddenProbe {
     pub(super) layer_probe: bool,
+    #[cfg(all(test, feature = "gpu-psd-copy"))]
+    pub(super) floating_save: Option<floating_save::FloatingSaveProof>,
     phase: Probe,
     erase: EraseWindowProof,
     retired_wintab: Option<u64>,
@@ -69,6 +73,8 @@ impl Default for HiddenProbe {
             camera: Default::default(),
             wintab_pan: Default::default(),
             layer_probe: false,
+            #[cfg(all(test, feature = "gpu-psd-copy"))]
+            floating_save: None,
             #[cfg(feature = "gpu-psd-copy")]
             open_verified: false,
             #[cfg(feature = "gpu-psd-copy")]
@@ -90,6 +96,10 @@ impl HiddenProbe {
         has_panel: bool,
         has_export: bool,
     ) -> Result<()> {
+        #[cfg(all(test, feature = "gpu-psd-copy"))]
+        if let Some(proof) = self.floating_save.as_mut() {
+            return proof.advance(owner, hwnd, ctx, gpu);
+        }
         let baseline = owner
             .restored
             .as_ref()
@@ -407,6 +417,10 @@ impl HiddenProbe {
         has_panel: bool,
         has_export: bool,
     ) -> Result<()> {
+        #[cfg(all(test, feature = "gpu-psd-copy"))]
+        if let Some(proof) = self.floating_save.as_ref() {
+            return proof.verify(owner, hwnd);
+        }
         let baseline = owner
             .restored
             .as_ref()

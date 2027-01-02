@@ -2,7 +2,7 @@
 //! The underlying file worker is shared with compatibility exports, but only
 //! this owner-level matching receipt can establish the document save target.
 use super::{
-    save_picker::{PickerTicket, SavePicker},
+    save_picker::{PickerTicket, SaveFlow, SavePicker},
     Application, Context, GpuWorker, PathBuf, Result, HWND, LPARAM, WAKE, WPARAM,
 };
 use crate::{CopyToken, SaveToken};
@@ -160,6 +160,64 @@ impl Application {
 }
 
 impl Application {
+    pub(super) fn request_save_key(
+        &mut self,
+        hwnd: HWND,
+        ctx: &Context,
+        gpu: &GpuWorker,
+        only_dirty: bool,
+    ) -> Result<()> {
+        if self.admits_edit()
+            && !self.live.capture_held()
+            && self.live.idle_floating_move()
+            && !self.live.durability().save_pending
+            && !self.copy_pending()
+        {
+            // The old floating source is not in the committed root. Anchor
+            // first and wait for that *specific* publication, never save the
+            // pre-Move snapshot or block the native message loop.
+            let Some(ticket) = PickerTicket::after_move(self.live.durability()) else {
+                self.copy_status = Some("Save As revision exhausted".into());
+                return Ok(());
+            };
+            ctx.set_input(false);
+            self.live.fence(gpu, ctx.bump())?;
+            if let Some(error) = self.live.apply_transform(gpu)? {
+                self.copy_status = Some(format!("Save As Move rejected: {error:?}"));
+                ctx.set_input(self.admits_edit());
+                return Ok(());
+            }
+            self.save_picker = Some(SaveFlow::Anchoring(ticket));
+            self.copy_status = Some("Applying floating Move before Save As".into());
+            return Ok(());
+        }
+        if only_dirty
+            && !self.live.durability().has_unsaved_changes()
+            && self.admits_edit()
+            && !self.live.capture_held()
+            && !self.live.state().drawing
+        {
+            self.copy_status =
+                Some("No new edits; no file written. Use Save As for a copy.".into());
+            return Ok(());
+        }
+        self.request_runtime_picker(hwnd, ctx, gpu)
+    }
+
+    pub(super) fn cancel_anchor_save(&mut self, ctx: &Context, gpu: &GpuWorker) -> Result<bool> {
+        if !matches!(self.save_picker, Some(SaveFlow::Anchoring(_))) {
+            return Ok(false);
+        }
+        // The Move is an already accepted edit; only cancel the pending
+        // file operation. Old input cannot become a new contact on resume.
+        self.save_picker = None;
+        self.copy_status = Some("Save As cancelled".into());
+        self.live.fence(gpu, ctx.bump())?;
+        self.ensure_wintab_available(ctx, gpu)?;
+        ctx.set_input(self.admits_edit());
+        Ok(true)
+    }
+
     pub(super) fn request_runtime_picker(
         &mut self,
         hwnd: HWND,
@@ -220,7 +278,7 @@ impl Application {
         );
         match picker {
             Ok(picker) => {
-                self.save_picker = Some(picker);
+                self.save_picker = Some(SaveFlow::Choosing(picker));
                 self.copy_status = None;
             }
             Err(error) => {
@@ -237,7 +295,24 @@ impl Application {
         ctx: &Context,
         gpu: &GpuWorker,
     ) -> Result<()> {
-        let Some(picker) = self.save_picker.as_mut() else {
+        if let Some(SaveFlow::Anchoring(ticket)) = self.save_picker.as_ref() {
+            // GPU wakes may be for a preview or recovery first. No chooser
+            // until the accepted raster/selection edit has actually retired.
+            if self.live.state().drawing {
+                return Ok(());
+            }
+            let matched = ticket.matches(self.live.durability());
+            self.save_picker = None;
+            if matched && self.admits_edit() {
+                return self.request_runtime_picker(hwnd, ctx, gpu);
+            }
+            self.copy_status = Some("Save As retired: floating Move did not publish".into());
+            self.live.fence(gpu, ctx.bump())?;
+            self.ensure_wintab_available(ctx, gpu)?;
+            ctx.set_input(self.admits_edit());
+            return Ok(());
+        }
+        let Some(SaveFlow::Choosing(picker)) = self.save_picker.as_mut() else {
             return Ok(());
         };
         let Some(result) = picker.poll() else {
