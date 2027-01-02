@@ -359,6 +359,13 @@ fn actual_gpu_transform_session_preview_commit_and_undo_match_cpu() {
     drag(&mut actual, 12, 5, [350., 68.], [370., 80.]);
     drag(&mut cpu, 12, 5, [350., 68.], [370., 80.]);
     assert_ne!(settings(&actual).corners, [[0; 2]; 4]);
+    mode(&mut actual, 2, TransformMode::Warp);
+    mode(&mut cpu, 2, TransformMode::Warp);
+    // Pull TL outgoing boundary tangent outward, retaining corner geometry.
+    drag(&mut actual, 15, 6, [363.333, 182.667], [395., 187.]);
+    drag(&mut cpu, 15, 6, [363.333, 182.667], [395., 187.]);
+    assert_ne!(settings(&actual).warp_handles, [[[0; 2]; 2]; 4]);
+
     assert_eq!(settings(&actual), settings(&cpu));
     let key = actual.preview_key().unwrap();
     gpu.dispatch_preview(actual.preview_work().unwrap().unwrap())
@@ -377,8 +384,8 @@ fn actual_gpu_transform_session_preview_commit_and_undo_match_cpu() {
         gpu.readback_for_validation(actual.snapshot()).unwrap(),
         before
     );
-    finish(&mut actual, 2, true);
-    finish(&mut cpu, 2, true);
+    finish(&mut actual, 3, true);
+    finish(&mut cpu, 3, true);
     assert_eq!(complete(&mut actual), Complete::Published(3));
     let job = cpu.dispatch_next().unwrap().unwrap();
     assert_eq!(
@@ -412,7 +419,7 @@ fn actual_gpu_transform_session_preview_commit_and_undo_match_cpu() {
     assert_ne!(transformed, selection);
     accepted(panel(
         &mut actual,
-        3,
+        4,
         PanelAction::Undo {
             expected_doc_revision: 3,
         },
@@ -424,7 +431,7 @@ fn actual_gpu_transform_session_preview_commit_and_undo_match_cpu() {
     assert_eq!(actual.snapshot().pixel_selection().shape, selection);
     accepted(panel(
         &mut actual,
-        4,
+        5,
         PanelAction::Redo {
             expected_doc_revision: 4,
         },
@@ -434,7 +441,7 @@ fn actual_gpu_transform_session_preview_commit_and_undo_match_cpu() {
         result
     );
     assert_eq!(actual.snapshot().pixel_selection().shape, transformed);
-    println!("PASS native transform drag/scale/rotate/perspective GPU preview + single commit + exact undo/redo, alpha delta {max_alpha}, premul bound {max_pm}");
+    println!("PASS native transform drag/scale/rotate/perspective/warp boundary GPU preview + single commit + exact undo/redo, alpha delta {max_alpha}, premul bound {max_pm}");
 }
 
 #[test]

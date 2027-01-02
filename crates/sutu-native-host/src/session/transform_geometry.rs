@@ -1,6 +1,6 @@
 //! Geometry and handle gestures for the one native transform owner.
 use super::*;
-use transform::Quad;
+use transform::{warp::WarpSurface, Quad};
 
 const OFFSET_UNITS: f64 = 256.;
 const MAX_OFFSET: i32 = 65536 * 256;
@@ -19,10 +19,22 @@ pub(super) fn make_edit(
             .iter()
             .flatten()
             .any(|v| !(-MAX_OFFSET..=MAX_OFFSET).contains(v))
+        || settings
+            .warp_handles
+            .iter()
+            .flatten()
+            .flatten()
+            .any(|v| !(-MAX_OFFSET..=MAX_OFFSET).contains(v))
     {
         return Err(EngineError::InvalidStroke);
     }
-    TransformEdit::new(source, quad_for(source, settings)).map(TransformEdit::with_cell_centers)
+    let edit = TransformEdit::new(source, quad_for(source, settings))?.with_cell_centers();
+    let surface = warp_surface(source, settings);
+    if surface.is_linear() {
+        Ok(edit)
+    } else {
+        edit.with_warp(surface)
+    }
 }
 fn source_metrics(source: PixelRect) -> ([f64; 2], [f64; 2]) {
     let a = source.min().map(f64::from);
@@ -57,6 +69,21 @@ fn quad_for(source: PixelRect, s: TransformSettings) -> Quad {
             c[1] + f64::from(s.dy) + u[1] * x + v[1] * y,
         ]
     })
+}
+pub(super) fn warp_surface(source: PixelRect, s: TransformSettings) -> WarpSurface {
+    let mut surface = WarpSurface::from_quad(quad_for(source, s));
+    let (u, v) = axes(s.angle);
+    let scales = signed_scales(s);
+    for (handles, offsets) in surface.handles.iter_mut().zip(s.warp_handles) {
+        for (handle, d) in handles.iter_mut().zip(offsets) {
+            let dx = f64::from(d[0]) / OFFSET_UNITS * scales[0];
+            let dy = f64::from(d[1]) / OFFSET_UNITS * scales[1];
+            for i in 0..2 {
+                handle[i] += u[i] * dx + v[i] * dy;
+            }
+        }
+    }
+    surface
 }
 pub(super) fn point_for(
     source: PixelRect,
@@ -95,6 +122,8 @@ pub(in crate::session) enum Handle {
     Rotate,
     Corner(u8),
     Edge(u8),
+    WarpCorner(u8),
+    WarpTangent(u8, u8),
 }
 pub(super) struct TransformGesture {
     pub(super) handle: Handle,
@@ -126,6 +155,18 @@ pub(super) fn handles(
         TransformMode::Distort | TransformMode::Perspective => {
             (0..4).map(|i| (Handle::Corner(i as u8), q[i])).collect()
         }
+        TransformMode::Warp => {
+            let surface = warp_surface(source, s);
+            (0..4)
+                .flat_map(|i| {
+                    [
+                        (Handle::WarpTangent(i as u8, 0), surface.handles[i][0]),
+                        (Handle::WarpTangent(i as u8, 1), surface.handles[i][1]),
+                    ]
+                })
+                .chain((0..4).map(|i| (Handle::WarpCorner(i as u8), q[i])))
+                .collect()
+        }
         TransformMode::Skew => (0..4)
             .map(|i| {
                 (
@@ -150,7 +191,7 @@ pub(super) fn hit(
     {
         return Some(h);
     }
-    let p = edit.inverse().project(p)?;
+    let p = edit.project_source(p)?;
     let lo = source.min().map(f64::from);
     let hi = source.max().map(f64::from);
     ((0..2).all(|i| p[i] >= lo[i] && p[i] <= hi[i])).then_some(Handle::Move)
@@ -233,6 +274,33 @@ pub(super) fn drag_settings(
                 offset_corner(&mut s, (i as usize + 2) % 4, [-dx, -dy]);
             }
         }
+        Handle::WarpTangent(i, j) => {
+            let current = warp_surface(source, s).handles[i as usize][j as usize];
+            let delta = local_delta(s, [point[0] - current[0], point[1] - current[1]]);
+            add_offset(&mut s.warp_handles[i as usize][j as usize], delta);
+        }
+        Handle::WarpCorner(i) => {
+            let k = i as usize;
+            let before = warp_surface(source, s);
+            let delta = [
+                point[0] - before.corners[k][0],
+                point[1] - before.corners[k][1],
+            ];
+            offset_corner(&mut s, k, delta);
+            // Preserve the other corners' handles, moving both of the dragged
+            // corner's handles with its anchor (legacy updateWarpCornerFromAnchor).
+            let after = warp_surface(source, s);
+            for i in 0..4 {
+                for j in 0..2 {
+                    let d = std::array::from_fn(|axis| {
+                        before.handles[i][j][axis] + if i == k { delta[axis] } else { 0. }
+                            - after.handles[i][j][axis]
+                    });
+                    let local = local_delta(s, d);
+                    add_offset(&mut s.warp_handles[i][j], local);
+                }
+            }
+        }
         Handle::Edge(i) => {
             // Explicit old skew mode is unconstrained; both edge endpoints move together.
             offset_corner(&mut s, i as usize, [dx, dy]);
@@ -241,15 +309,20 @@ pub(super) fn drag_settings(
     }
     s
 }
-fn offset_corner(s: &mut TransformSettings, i: usize, delta: [f64; 2]) {
+fn local_delta(s: TransformSettings, delta: [f64; 2]) -> [f64; 2] {
     let (u, v) = axes(s.angle);
-    let scales = signed_scales(*s);
-    let local = [
+    let scales = signed_scales(s);
+    [
         (delta[0] * u[0] + delta[1] * u[1]) / scales[0],
         (delta[0] * v[0] + delta[1] * v[1]) / scales[1],
-    ];
-    for (old, d) in s.corners[i].iter_mut().zip(local) {
-        // Do not silently clamp invalid coordinates into a different valid edit.
+    ]
+}
+fn add_offset(offset: &mut [i32; 2], local: [f64; 2]) {
+    for (old, d) in offset.iter_mut().zip(local) {
         *old = (f64::from(*old) + d * OFFSET_UNITS).round() as i32;
     }
+}
+fn offset_corner(s: &mut TransformSettings, i: usize, delta: [f64; 2]) {
+    let local = local_delta(*s, delta);
+    add_offset(&mut s.corners[i], local);
 }

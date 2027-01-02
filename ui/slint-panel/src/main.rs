@@ -70,7 +70,7 @@ fn show_state(panel: &Panel, state: &HostState) {
             linked: t.settings.linked,
             flip_x: t.settings.flip_x,
             flip_y: t.settings.flip_y,
-            mode: match t.settings.mode { sutu_native_protocol::TransformMode::Free=>0, sutu_native_protocol::TransformMode::Distort=>1, sutu_native_protocol::TransformMode::Perspective=>2, sutu_native_protocol::TransformMode::Skew=>3 },
+            mode: match t.settings.mode { sutu_native_protocol::TransformMode::Free=>0, sutu_native_protocol::TransformMode::Distort=>1, sutu_native_protocol::TransformMode::Perspective=>2, sutu_native_protocol::TransformMode::Skew=>3, sutu_native_protocol::TransformMode::Warp=>4 },
             selected_region: state.has_pixel_selection,
             bounds_pending:t.bounds_pending,
             exact_layer_bounds:t.exact_layer_bounds,

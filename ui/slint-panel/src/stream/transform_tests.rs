@@ -73,7 +73,7 @@ fn actual_slint_transform_panel_edits_authoritative_settings_and_applies() {
     reply(begin.request_id, &s);
     assert!(panel.get_transform_active());
     assert!(panel.get_transform_view().bounds_pending);
-    crate::tap(panel.window(), 180., 359.);
+    crate::tap(panel.window(), 150., 359.);
     assert!(rx.try_recv().is_err());
     crate::tap(panel.window(), 220., 466.);
     assert!(rx.try_recv().is_err());
@@ -175,7 +175,7 @@ fn actual_slint_transform_panel_edits_authoritative_settings_and_applies() {
     s.config_revision = 5;
     reply(flip.request_id, &s);
     assert!(panel.get_transform_view().flip_x);
-    crate::tap(panel.window(), 180., 359.);
+    crate::tap(panel.window(), 150., 359.);
     let mode = rx.try_recv().unwrap();
     expected.mode = sutu_native_protocol::TransformMode::Perspective;
     assert_eq!(

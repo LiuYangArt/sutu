@@ -5,7 +5,8 @@ use crate::{
     CanvasSize, CpuTile, EngineError, Limits, MaskTile, PixelRect, PixelSelection, SelectionMask,
     Snapshot, TileCoord, TileData, TILE_EDGE,
 };
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, sync::Arc};
+pub mod warp;
 pub type TransformPoint = [f64; 2];
 pub type Quad = [TransformPoint; 4];
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -220,6 +221,7 @@ pub struct TransformEdit {
     destination: Quad,
     inverse: Homography,
     cell_centers: bool,
+    warp: Option<Arc<warp::WarpMesh>>,
 }
 impl TransformEdit {
     pub fn new(source: PixelRect, destination: Quad) -> Result<Self, EngineError> {
@@ -242,6 +244,7 @@ impl TransformEdit {
             destination,
             inverse,
             cell_centers: false,
+            warp: None,
         })
     }
     /// Native free-transform handles refer to pixel-cell boundaries, not
@@ -249,6 +252,23 @@ impl TransformEdit {
     pub fn with_cell_centers(mut self) -> Self {
         self.cell_centers = true;
         self
+    }
+    pub fn with_warp(mut self, surface: warp::WarpSurface) -> Result<Self, EngineError> {
+        if surface.corners != self.destination {
+            return Err(EngineError::InvalidStroke);
+        }
+        self.warp = Some(Arc::new(warp::WarpMesh::new(self.source, surface)?));
+        self.cell_centers = true;
+        Ok(self)
+    }
+    pub fn warp(&self) -> Option<&warp::WarpMesh> {
+        self.warp.as_deref()
+    }
+    pub fn project_source(&self, p: TransformPoint) -> Option<TransformPoint> {
+        match self.warp() {
+            Some(w) => w.project(p),
+            None => self.inverse.project(p),
+        }
     }
     pub fn uses_cell_centers(&self) -> bool {
         self.cell_centers
@@ -266,7 +286,7 @@ impl TransformEdit {
         self.source.validate(size)
     }
     pub fn identity(&self) -> bool {
-        self.destination == rect_quad(self.source)
+        self.warp.is_none() && self.destination == rect_quad(self.source)
     }
 }
 #[derive(Debug)]
@@ -388,7 +408,10 @@ fn destination_rect(
     size: CanvasSize,
     edit: &TransformEdit,
 ) -> Result<Option<PixelRect>, EngineError> {
-    let bounds = quad_bounds(edit.destination()).ok_or(EngineError::InvalidStroke)?;
+    let bounds = match edit.warp() {
+        Some(w) => w.bounds(),
+        None => quad_bounds(edit.destination()).ok_or(EngineError::InvalidStroke)?,
+    };
     let extent = [f64::from(size.width()), f64::from(size.height())];
     let min = [
         bounds.x.floor().clamp(0., extent[0]) as u32,
@@ -405,7 +428,7 @@ fn destination_rect(
 /// geometry. Unrestricted layer transforms retain the proven legacy sampler.
 fn samples(edit: &TransformEdit, p: [u32; 2], selected: bool) -> Option<([[u32; 2]; 4], [f64; 2])> {
     let offset = if selected { 0.5 } else { 0. };
-    let projected = edit.inverse.project(p.map(|v| f64::from(v) + offset))?;
+    let projected = edit.project_source(p.map(|v| f64::from(v) + offset))?;
     let min = edit.source.min().map(f64::from);
     let max = edit.source.max().map(|v| f64::from(v - 1));
     if selected {
@@ -535,6 +558,9 @@ pub(crate) fn transformed_selection<T: TileData>(
                 return Ok(Some(PixelSelection::Rect(rect)));
             }
             plan_transform(root, edit, limits)?;
+            if let Some(w) = edit.warp() {
+                return Ok(Some(crate::polygon_selection(root.size(), w.boundary())?));
+            }
             let quad = edit.destination();
             let bounds = quad_bounds(quad).ok_or(EngineError::InvalidStroke)?;
             let lo = [bounds.x, bounds.y];

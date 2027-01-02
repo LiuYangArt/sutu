@@ -23,6 +23,7 @@ pub(super) fn wire(panel: &Panel, model: Arc<Mutex<Client>>, tx: SyncSender<Pane
                         1 => sutu_native_protocol::TransformMode::Distort,
                         2 => sutu_native_protocol::TransformMode::Perspective,
                         3 => sutu_native_protocol::TransformMode::Skew,
+                        4 => sutu_native_protocol::TransformMode::Warp,
                         _ => return,
                     }
                 }

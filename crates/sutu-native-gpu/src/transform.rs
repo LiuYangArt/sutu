@@ -107,8 +107,36 @@ impl TransformPipeline {
             } else {
                 0.
             };
+        // Warp uses the same frozen color/mask atlas and the same compositing
+        // kernel as projective editing. Only the inverse map changes.
+        let warp = edit.warp();
+        let mesh_bytes: Vec<u8> = warp.map_or_else(
+            || vec![0; 4],
+            |w| w.triangles().iter().flat_map(|t| t.bytes()).collect(),
+        );
+        let mesh = gpu
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("Warp inverse triangles"),
+                contents: &mesh_bytes,
+                usage: wgpu::BufferUsages::STORAGE,
+            });
         for &coord in &plan.tiles {
             let origin = [coord.0 * EDGE, coord.1 * EDGE];
+            let bin_buffer = warp.map(|w| {
+                let bytes: Vec<u8> = w
+                    .tile_bins(coord)
+                    .into_iter()
+                    .flat_map(u32::to_le_bytes)
+                    .collect();
+                gpu.device
+                    .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("Warp tile inverse bins"),
+                        contents: &bytes,
+                        usage: wgpu::BufferUsages::STORAGE,
+                    })
+            });
+            let bins = bin_buffer.as_ref().unwrap_or(&mesh);
             let base = root.tile(coord).map_or(&blank, |v| v.tile());
             gpu.owns(base)?;
             let output = gpu.blank(origin)?;
@@ -133,6 +161,7 @@ impl TransformPipeline {
                 let flag = match i {
                     0 => offset,
                     1 if mask_atlas.is_some() => 1.,
+                    2 if warp.is_some() => 1.,
                     _ => 0.,
                 };
                 bytes.extend_from_slice(&flag.to_le_bytes());
@@ -169,6 +198,14 @@ impl TransformPipeline {
                     wgpu::BindGroupEntry {
                         binding: 4,
                         resource: wgpu::BindingResource::TextureView(mask_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 5,
+                        resource: mesh.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 6,
+                        resource: bins.as_entire_binding(),
                     },
                 ],
             });

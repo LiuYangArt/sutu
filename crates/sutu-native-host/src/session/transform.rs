@@ -147,8 +147,44 @@ impl<T: TileData> HostSession<T> {
         let mut line = |a: [f64; 2], b: [f64; 2]| {
             lines.push([a[0] as f32, a[1] as f32, b[0] as f32, b[1] as f32])
         };
-        for i in 0..4 {
-            line(q[i], q[(i + 1) % 4]);
+        if s.settings.mode == TransformMode::Warp {
+            let surface = warp_surface(s.source, s.settings);
+            let forward = s.edit.inverse().inverse()?;
+            let lo = s.source.min().map(f64::from);
+            let hi = s.source.max().map(f64::from);
+            let eval = |u: f64, v: f64| {
+                if s.edit.warp().is_some() {
+                    surface.evaluate(u, v)
+                } else {
+                    // Undeformed perspective maps the grid with the actual homography.
+                    forward
+                        .project([lo[0] + (hi[0] - lo[0]) * u, lo[1] + (hi[1] - lo[1]) * v])
+                        .unwrap_or_else(|| surface.evaluate(u, v))
+                }
+            };
+            for grid in 0..4 {
+                let u = grid as f64 / 3.;
+                for step in 0..24 {
+                    let a = step as f64 / 24.;
+                    let b = (step + 1) as f64 / 24.;
+                    line(eval(u, a), eval(u, b));
+                    line(eval(a, u), eval(b, u));
+                }
+            }
+            for (i, corner) in q.into_iter().enumerate() {
+                for handle in surface.handles[i] {
+                    line(corner, handle);
+                }
+            }
+        } else if let Some(warp) = s.edit.warp() {
+            let boundary = warp.boundary();
+            for i in 0..boundary.len() {
+                line(boundary[i], boundary[(i + 1) % boundary.len()]);
+            }
+        } else {
+            for i in 0..4 {
+                line(q[i], q[(i + 1) % 4]);
+            }
         }
         let unit = self.canvas_units_per_logical_pixel;
         let r = 4. * unit;

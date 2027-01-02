@@ -200,3 +200,5 @@
 正式 Tool 弹层与实际 Slint Dev Mode 展厅共享 TransformEditor：X/Y、比例、Link、角度用统一 SliderField，取消实心灰/主操作强调色，右对齐标签，画布原生轮廓8缩放点和1旋转点采用固定逻辑尺寸。R127/R128 同一工具可变换矩形、套索和羽化选区，图像与覆盖原子提交；标题统一 Free Transform，明确区分 Selected region 与 Whole layer（R130实际 GPU 冷归约精确非透明内容框，准备中禁止编辑/可取消；选区直接使用覆盖范围）；R129 通过共用按钮 Flip H/V 复用旧按照文档X/Y轴绕中心翻转行为，几何手柄不另外复制，不改原 UI token。数值/拖动与owner同一会话并最终一次提交；Warp/透视UI、任意大图层及最终gizmo样式未迁。基于真实 offscreen 渲染与hidden GPU frame/事务验证，仍待物理可见和实际绘画验收。
 
 - **R131** Free Transform 共享 Slint TransformEditor / 画布 guide 新增 Free、Distort、Perspective、Skew 显式模式；分别绘制原8缩放/旋转、4角、4角反向对角、4边中点手柄。模式选中颜色与禁用状态沿用 SutuButton，准备中不可编辑；真实 owner 模式切换不丢已有四边形，仍用单会话 Apply/Cancel。Warp 曲面及自动 modifier 模式待迁。
+
+- **R132** Warp 边界工具使用 Free Transform 共享模式选择与 Apply/Cancel，画布 4×4 Coons 网格、4角/8 Bézier tangent 复用同一 owner 捕获；弯曲形状能随后平移/缩放/旋转/反射。内部 push/pull 与 smooth/Alt 自动模式待迁，非新增一套 UI。

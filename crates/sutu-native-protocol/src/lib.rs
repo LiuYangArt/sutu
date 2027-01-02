@@ -297,6 +297,7 @@ pub enum TransformMode {
     Distort,
     Perspective,
     Skew,
+    Warp,
 }
 
 /// Versioned free-transform controls. Values are fixed-point/UI
@@ -320,6 +321,9 @@ pub struct TransformSettings {
     /// Order follows the canonical source quad: TL, TR, BR, BL.
     #[serde(default)]
     pub corners: [[i32; 2]; 4],
+    /// Offset for each corner's incoming/outgoing cubic boundary control.
+    #[serde(default)]
+    pub warp_handles: [[[i32; 2]; 2]; 4],
 }
 impl TransformSettings {
     /// Flip the current transformed quad in document X about its pivot.
@@ -346,6 +350,7 @@ impl Default for TransformSettings {
             flip_y: false,
             mode: TransformMode::Free,
             corners: [[0; 2]; 4],
+            warp_handles: [[[0; 2]; 2]; 4],
         }
     }
 }
