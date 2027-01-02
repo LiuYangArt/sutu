@@ -60,6 +60,7 @@ pub struct HostSession<T: TileData = CpuTile> {
     brush: crate::paint_profiles::PaintProfiles,
     tool: CanvasTool,
     pick: tools::PickInbox,
+    cursor_screen: Option<[f32; 2]>,
     pan_modifier: bool,
     pick_modifier: bool,
     pan_delta: [f64; 2],
@@ -114,6 +115,7 @@ impl<T: TileData> HostSession<T> {
             brush: crate::paint_profiles::PaintProfiles::new(brush),
             tool: CanvasTool::Brush,
             pick: tools::PickInbox::default(),
+            cursor_screen: None,
             pan_modifier: false,
             pick_modifier: false,
             pan_delta: [0.; 2],
@@ -249,6 +251,12 @@ impl<T: TileData> HostSession<T> {
         self.preview_key() == Some(key) && !self.engine.requires_recovery()
     }
 
+    pub fn cursor_screen(&self) -> Option<[f32; 2]> {
+        self.cursor_screen
+    }
+    pub fn clear_cursor(&mut self) {
+        self.cursor_screen = None;
+    }
     pub fn generation(&self) -> u64 {
         self.ingress.generation()
     }
@@ -274,6 +282,7 @@ impl<T: TileData> HostSession<T> {
         self.pick_modifier = false;
         self.pan_delta = [0.; 2];
         self.pick.clear();
+        self.cursor_screen = None;
         self.ingress.fence().map_err(HostError::Input)
     }
 
@@ -303,6 +312,7 @@ impl<T: TileData> HostSession<T> {
         let pick = self.tool == CanvasTool::Eyedropper || self.pick_modifier();
         let down = event.phase == sutu_input::types::InputPhaseV3::Down;
         let capture_ids = (event.stroke_id, event.seq);
+        let screen = [event.x_px, event.y_px];
         let tool = if self.pan_modifier {
             CaptureTool::Pan
         } else if pick {
@@ -328,9 +338,13 @@ impl<T: TileData> HostSession<T> {
             Ok(route) => route,
             Err(error) => {
                 self.pick.clear();
+                self.cursor_screen = None;
                 return Err(HostError::Input(error));
             }
         };
+        if !matches!(route, Route::Ignored) {
+            self.cursor_screen = screen.into_iter().all(f32::is_finite).then_some(screen);
+        }
         if down && matches!(route, Route::Buffered) {
             self.pick.clear();
         }

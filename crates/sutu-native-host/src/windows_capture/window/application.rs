@@ -612,6 +612,8 @@ impl Application {
                 }
             }
             Event::PickModifier(..) => {}
+            Event::CursorLeave(epoch) if epoch == ctx.epoch.get() => self.live.cursor_leave(gpu)?,
+            Event::CursorLeave(..) => {}
             Event::Fence(epoch) => self.live.fence(gpu, epoch)?,
             Event::Geometry(epoch, placement) => {
                 let geom = self
@@ -732,7 +734,7 @@ fn run_loop(
                         false
                     }
                 };
-                ctx.refresh_hardware_cursor(owner);
+                ctx.refresh_hardware_cursor(hwnd, owner);
                 if close {
                     if hidden {
                         probe.verify(owner, hwnd, launch.is_some(), export.is_some())?;
@@ -776,7 +778,7 @@ fn run_loop(
                                     let _ = ShowWindow(hwnd, SW_SHOW);
                                 }
                             }
-                            ctx.refresh_hardware_cursor(&owner);
+                            ctx.refresh_hardware_cursor(hwnd, &owner);
                             *app = Some(owner);
                         }
                     }

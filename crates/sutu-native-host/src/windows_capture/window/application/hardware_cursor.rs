@@ -1,6 +1,7 @@
 //! Local Win32 small brush cursor: actual HCURSOR resource, independently
 //! rendered by the OS. Larger/texture tips require the separate overlay path.
 use crate::{CanvasGeometry, HostState};
+#[cfg(test)]
 use sutu_native_protocol::CanvasTool;
 use windows::Win32::{
     Foundation::{BOOL, HANDLE},
@@ -21,28 +22,13 @@ struct Spec {
 }
 impl Spec {
     fn new(state: &HostState, geometry: CanvasGeometry, pan: bool) -> Option<Self> {
-        if pan
-            || state.temporary_eyedropper
-            || !matches!(state.tool, CanvasTool::Brush | CanvasTool::Eraser)
-            || !state.round_brush.is_some_and(|r| !r.static_tip)
-        {
-            return None;
-        }
-        let p = geometry.placement();
-        let logical = state.brush_size as f32 * p.logical_zoom;
-        let physical = logical * p.dpi_scale;
-        // Match the previous small hardware range, bounded by actual device
-        // pixels too; do not silently clamp a genuinely oversize cursor.
-        if !logical.is_finite()
-            || logical > 96.
-            || physical > 96.
-            || !(0.5..=8.).contains(&p.dpi_scale)
-        {
+        let metrics = crate::cursor_policy::round_cursor_metrics(state, geometry, pan)?;
+        if !metrics.hardware {
             return None;
         }
         Some(Self {
-            diameter_q4: (physical.max(2.) * 4.).round() as u16,
-            dpi_q4: (p.dpi_scale * 4.).round() as u16,
+            diameter_q4: (metrics.diameter * 4.).round() as u16,
+            dpi_q4: (metrics.dpi * 4.).round() as u16,
         })
     }
     fn bitmap(self) -> CursorBitmap {

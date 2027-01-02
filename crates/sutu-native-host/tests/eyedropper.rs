@@ -249,3 +249,38 @@ fn temporary_pick_preserves_held_tool_and_restores_independent_eraser() {
     h.set_pick_modifier(true);
     assert!(!h.state().temporary_eyedropper);
 }
+
+#[test]
+fn cursor_position_uses_only_accepted_local_samples_and_fences() {
+    use Phase::*;
+    let recipe =
+        BrushRecipe::round_v1(RoundBrushSettings::default(), PressureLut::linear()).unwrap();
+    let mut h = HostSession::new_round(
+        Engine::new(8, CanvasSize::new(520, 260).unwrap(), Limits::default()),
+        Backend::WinTab,
+        recipe,
+    );
+    let v = viewport();
+    h.admit_input(0, event(1, 0, Hover, 12., 30.), v).unwrap();
+    assert_eq!(h.cursor_screen(), Some([12., 30.]));
+    h.admit_input(0, event(1, 0, Hover, 80., 80.), v).unwrap();
+    assert_eq!(h.cursor_screen(), Some([12., 30.]));
+    h.admit_input(0, event(2, 1, Down, 40., 50.), v).unwrap();
+    let mut foreign = event(3, 1, Move, 300., 100.);
+    foreign.device_id = "other".into();
+    h.admit_input(0, foreign, v).unwrap();
+    assert_eq!(h.cursor_screen(), Some([40., 50.]));
+    h.admit_input(0, event(4, 1, Up, 42., 54.), v).unwrap();
+    assert_eq!(h.cursor_screen(), Some([42., 54.]));
+    let generation = h.fence().unwrap();
+    assert_eq!(h.cursor_screen(), None);
+    h.admit_input(0, event(5, 0, Hover, 80., 80.), v).unwrap();
+    assert_eq!(h.cursor_screen(), None);
+    h.admit_input(generation, event(1, 0, Hover, 80., 80.), v)
+        .unwrap();
+    assert_eq!(h.cursor_screen(), Some([80., 80.]));
+    assert!(h
+        .admit_input(generation, event(3, 0, Hover, 81., 81.), v)
+        .is_err());
+    assert_eq!(h.cursor_screen(), None);
+}

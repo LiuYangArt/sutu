@@ -58,6 +58,8 @@ pub(super) const SAVE_AS: usize = 0x78; // diagnostic F9 preselected target
 #[cfg(feature = "gpu-psd-copy")]
 pub(super) const PICK_SAVE_AS_PROBE: u32 = WM_APP + 23;
 
+#[path = "hardware_cursor_context.rs"]
+mod cursor_context;
 #[path = "lifetime_keys.rs"]
 mod keys;
 use keys::{canvas_key, key_modifiers};
@@ -80,6 +82,7 @@ pub(super) enum Event {
     Wheel(u64, [f32; 2], i16),
     PanModifier(u64, bool),
     PickModifier(u64, bool),
+    CursorLeave(u64),
     #[cfg(feature = "gpu-psd-copy")]
     ExportCopy,
     #[cfg(feature = "gpu-psd-copy")]
@@ -101,19 +104,12 @@ pub(super) struct Context {
     pub(super) input: Cell<bool>,
     hardware_cursor: std::cell::RefCell<super::hardware_cursor::HardwareCursor>,
     cursor_handle: Cell<HCURSOR>,
+    hide_cursor: Cell<bool>,
+    tracking_mouse: Cell<bool>,
     stopping: Cell<bool>,
     pub(super) overflow: Arc<AtomicBool>,
 }
 impl Context {
-    pub(super) fn refresh_hardware_cursor(&self, owner: &Application) {
-        let handle = self.hardware_cursor.borrow_mut().update(
-            &owner.live.state(),
-            owner.live.geometry(),
-            owner.live.pan_modifier() || !self.input.get(),
-            self.hidden,
-        );
-        self.cursor_handle.set(handle);
-    }
     pub(super) fn set_input(&self, enabled: bool) {
         self.input.set(enabled);
         if let Some(stream) = self.wintab.get() {
@@ -208,16 +204,16 @@ unsafe extern "system" fn procedure(
     let ptr = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *const Context;
     if let Some(ctx) = unsafe { ptr.as_ref() } {
         match message {
-            WM_SETCURSOR
-                if (lparam.0 & 0xffff) == HTCLIENT as isize
-                    && !ctx.hidden
-                    && ctx.input.get()
-                    && !ctx.cursor_handle.get().is_invalid() =>
-            {
-                unsafe {
-                    SetCursor(ctx.cursor_handle.get());
-                }
-                return LRESULT(1);
+            WM_SETCURSOR if (lparam.0 & 0xffff) == HTCLIENT as isize && ctx.set_client_cursor() => {
+                return LRESULT(1)
+            }
+            WM_POINTERLEAVE => {
+                ctx.deliver(Event::CursorLeave(ctx.epoch.get()));
+            }
+            0x02a3 => {
+                // WM_MOUSELEAVE; avoid adding the broad Win32_UI_Controls feature.
+                ctx.tracking_mouse.set(false);
+                ctx.deliver(Event::CursorLeave(ctx.epoch.get()));
             }
             WM_POINTERDOWN | WM_POINTERUPDATE | WM_POINTERUP => {
                 if ctx.backend == NativeInputBackend::Pointer && ctx.input.get() {
@@ -243,7 +239,11 @@ unsafe extern "system" fn procedure(
             }
             // Mouse is explicitly opted into WM_POINTER, no duplicate WM_MOUSE
             // input even when a digitizer synthesizes compatibility messages.
-            WM_LBUTTONDOWN | WM_LBUTTONUP | WM_MOUSEMOVE => return LRESULT(0),
+            WM_MOUSEMOVE => {
+                ctx.track_cursor_leave(hwnd);
+                return LRESULT(0);
+            }
+            WM_LBUTTONDOWN | WM_LBUTTONUP => return LRESULT(0),
             WM_POINTERWHEEL | WM_MOUSEWHEEL => {
                 // Mouse-in-pointer uses the pointer wheel; WinTab's mouse
                 // wheel remains a normal mouse message. Never route both.
@@ -557,6 +557,8 @@ pub(super) fn run(
         input: Cell::new(false),
         hardware_cursor: Default::default(),
         cursor_handle: Cell::new(HCURSOR::default()),
+        hide_cursor: Cell::new(false),
+        tracking_mouse: Cell::new(false),
         stopping: Cell::new(false),
         overflow: Arc::new(AtomicBool::new(false)),
     };

@@ -24,6 +24,8 @@ mod durability;
 pub use durability::{Durability, DurabilityError, DurabilityStatus, RecoveryToken, SaveToken};
 
 #[cfg(all(windows, feature = "gpu-runtime"))]
+mod cursor_policy;
+#[cfg(all(windows, feature = "gpu-runtime"))]
 mod live_canvas;
 #[cfg(all(windows, feature = "gpu-runtime"))]
 mod live_display;

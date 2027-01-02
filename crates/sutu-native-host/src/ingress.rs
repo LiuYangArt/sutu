@@ -245,6 +245,7 @@ pub struct CapturedStroke {
 #[derive(Debug)]
 pub enum Route {
     Ignored,
+    Hover,
     Buffered,
     Finished(CapturedStroke),
     SelectionFinished(PixelSelection),
@@ -515,7 +516,7 @@ impl Ingress {
             }
         }
         match event.phase {
-            Phase::Hover if self.active.is_none() => Ok(Route::Ignored),
+            Phase::Hover if self.active.is_none() => Ok(Route::Hover),
             Phase::Down if self.active.is_none() => {
                 if self.max_points == 0 {
                     return Err(IngressError::PointBudget);
