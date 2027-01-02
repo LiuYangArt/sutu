@@ -141,6 +141,7 @@ fn actual_bounded_pick_matches_composite_and_retires_request_identity() {
             .composite_rgba8(2 * 1024 * 1024, 4 * 1024 * 1024)
             .unwrap();
         let request = || PickRequest {
+            mode: sutu_native_gpu::PickMode::Color,
             id: count,
             root: root.clone(),
             point: [255, 255],
@@ -185,6 +186,7 @@ fn actual_bounded_pick_matches_composite_and_retires_request_identity() {
         count += 1;
         worker
             .dispatch_pick(PickRequest {
+                mode: sutu_native_gpu::PickMode::Color,
                 id: count,
                 root,
                 point: [255, 255],
@@ -204,6 +206,7 @@ fn actual_bounded_pick_matches_composite_and_retires_request_identity() {
     let root = g.snapshot();
     worker
         .dispatch_pick(PickRequest {
+            mode: sutu_native_gpu::PickMode::Color,
             id: count,
             root: root.clone(),
             point: [0, 0],
@@ -220,6 +223,7 @@ fn actual_bounded_pick_matches_composite_and_retires_request_identity() {
     count += 1;
     worker
         .dispatch_pick(PickRequest {
+            mode: sutu_native_gpu::PickMode::Color,
             id: count,
             root: g.snapshot(),
             point: [500, 500],
@@ -233,6 +237,7 @@ fn actual_bounded_pick_matches_composite_and_retires_request_identity() {
     count += 1;
     worker
         .dispatch_pick(PickRequest {
+            mode: sutu_native_gpu::PickMode::Color,
             id: count,
             root: g.snapshot(),
             point: [519, 519],
@@ -246,6 +251,7 @@ fn actual_bounded_pick_matches_composite_and_retires_request_identity() {
     count += 1;
     worker
         .dispatch_pick(PickRequest {
+            mode: sutu_native_gpu::PickMode::Color,
             id: count,
             root: g.snapshot(),
             point: [520, 0],
@@ -270,4 +276,135 @@ fn actual_bounded_pick_matches_composite_and_retires_request_identity() {
     );
     assert!(!worker.pick_pending());
     println!("PASS actual GPU explicit pick: all 27 blend modes, all 7 sample sizes, four-tile seam, clipped corner, hidden layer, transparent None, invalid point, pinned revision, duplicate/stale IDs, source immutable; max byte error {worst}; 1px staging 256B; 101px four-patch staging 103424B");
+}
+
+#[test]
+#[ignore = "actual GPU layer pixel staging; synthetic pixels only"]
+fn actual_layer_hit_uses_one_packed_pixel_per_visible_candidate() {
+    let worker = GpuWorker::start().unwrap();
+    let size = CanvasSize::new(520, 520).unwrap();
+    let mut g = Engine::<GpuTile>::new_with_tiles(18, size, Limits::default());
+    let mut c = Engine::new(18, size, Limits::default());
+    paint(
+        &worker,
+        &mut g,
+        &mut c,
+        1,
+        stroke([40, 60, 210, 255], [255, 255], 38),
+    );
+    let top = g.add_raster_layer("Top locked".into()).unwrap();
+    assert_eq!(c.add_raster_layer("Top locked".into()).unwrap(), top);
+    paint(
+        &worker,
+        &mut g,
+        &mut c,
+        2,
+        stroke([210, 70, 30, 128], [256, 256], 24),
+    );
+    g.edit_layer(g.snapshot().revision(), top, LayerEdit::Locked(true))
+        .unwrap();
+    c.edit_layer(c.snapshot().revision(), top, LayerEdit::Locked(true))
+        .unwrap();
+    let transparent = g.add_raster_layer("Other allocated tile".into()).unwrap();
+    assert_eq!(
+        c.add_raster_layer("Other allocated tile".into()).unwrap(),
+        transparent
+    );
+    paint(
+        &worker,
+        &mut g,
+        &mut c,
+        3,
+        stroke([255, 1, 2, 255], [240, 240], 3),
+    ); // tile allocated but Alpha(255,255)=0
+    let hidden = g.add_raster_layer("Hidden".into()).unwrap();
+    assert_eq!(c.add_raster_layer("Hidden".into()).unwrap(), hidden);
+    paint(
+        &worker,
+        &mut g,
+        &mut c,
+        4,
+        stroke([255, 255, 0, 255], [255, 255], 18),
+    );
+    g.edit_layer(g.snapshot().revision(), hidden, LayerEdit::Visible(false))
+        .unwrap();
+    c.edit_layer(c.snapshot().revision(), hidden, LayerEdit::Visible(false))
+        .unwrap();
+    let zero = g.add_raster_layer("Opacity zero".into()).unwrap();
+    assert_eq!(c.add_raster_layer("Opacity zero".into()).unwrap(), zero);
+    paint(
+        &worker,
+        &mut g,
+        &mut c,
+        5,
+        stroke([255, 255, 255, 255], [255, 255], 18),
+    );
+    g.edit_layer(g.snapshot().revision(), zero, LayerEdit::Opacity(0))
+        .unwrap();
+    c.edit_layer(c.snapshot().revision(), zero, LayerEdit::Opacity(0))
+        .unwrap();
+    let baseline = g.snapshot();
+    let layer_pixels = |root: sutu_native_engine::Snapshot<GpuTile>| {
+        root.layer_info()
+            .map(|layer| {
+                worker
+                    .readback_layer_for_validation(root.for_layer(layer.id).unwrap())
+                    .unwrap()
+            })
+            .collect::<Vec<_>>()
+    };
+    let before = layer_pixels(baseline.clone());
+    let mut copied = 0;
+    for (i, point) in [[255, 255], [256, 256], [240, 240], [519, 519], [270, 255]]
+        .into_iter()
+        .enumerate()
+    {
+        let root = c.snapshot();
+        let expected = root
+            .layer_info()
+            .filter(|layer| layer.visible && layer.opacity > 0)
+            .filter_map(|layer| {
+                (root
+                    .for_layer(layer.id)
+                    .unwrap()
+                    .pixel(point[0], point[1])
+                    .unwrap()[3]
+                    > 0)
+                .then_some(layer.id)
+            })
+            .last();
+        let coord = sutu_native_engine::TileCoord(point[0] / 256, point[1] / 256);
+        let candidates = root
+            .layer_info()
+            .filter(|layer| {
+                layer.visible
+                    && layer.opacity > 0
+                    && root
+                        .layer_tile(sutu_native_engine::LayerTileKey {
+                            layer: layer.id,
+                            coord,
+                        })
+                        .is_some()
+            })
+            .count();
+        let id = i as u64 + 1;
+        worker
+            .dispatch_pick(PickRequest {
+                mode: sutu_native_gpu::PickMode::Layer,
+                id,
+                root: baseline.clone(),
+                point,
+                sample_size: 1,
+            })
+            .unwrap();
+        let actual = poll(&worker, id);
+        assert_eq!(actual.hit_layer, expected, "{point:?}");
+        assert!(actual.rgb.is_none());
+        assert_eq!(actual.copied_bytes, candidates as u64 * 8);
+        assert_eq!(actual.patches, candidates);
+        copied += actual.copied_bytes;
+    }
+    assert_eq!(layer_pixels(g.snapshot()), before);
+    assert_eq!(g.snapshot().revision(), baseline.revision());
+    println!("PASS actual Ctrl layer hit 5 points, {copied} copied bytes total, hidden/zero/locked/transparent semantics, no root change");
 }

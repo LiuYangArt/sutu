@@ -14,6 +14,7 @@ pub(super) struct MoveGesture {
 pub(super) struct MoveTool {
     pub gesture: Option<MoveGesture>,
     pub warning: Option<PanelError>,
+    pub control: bool,
 }
 impl MoveTool {
     pub fn pending(&self) -> bool {
@@ -25,9 +26,16 @@ impl MoveTool {
     pub fn clear(&mut self) {
         self.gesture = None;
         self.warning = None;
+        self.control = false;
     }
 }
 impl<T: TileData> HostSession<T> {
+    pub fn move_tool_active(&self) -> bool {
+        self.tool == CanvasTool::Move && (self.transform.is_none() || self.moving_transform())
+    }
+    pub fn set_move_control(&mut self, held: bool) {
+        self.move_tool.control = held && self.move_tool_active();
+    }
     pub(super) fn begin_move_capture(&mut self, anchor: [f64; 2]) {
         self.move_tool.gesture = Some(MoveGesture {
             anchor,

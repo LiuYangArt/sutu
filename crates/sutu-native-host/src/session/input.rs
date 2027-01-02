@@ -34,7 +34,15 @@ impl<T: TileData> HostSession<T> {
         let screen = [event.x_px, event.y_px];
         let transforming = self.transform.is_some();
         let moving = self.tool == CanvasTool::Move && (!transforming || self.moving_transform());
-        let move_start = if moving && !self.pan_modifier && down && self.accepts_move_down() {
+        let move_layer_pick =
+            moving && !transforming && self.move_tool.control && down && !self.pan_modifier;
+        let move_start = if moving
+            && !self.pan_modifier
+            && down
+            && self.accepts_move_down()
+            && !self.move_tool.control
+            && !self.layer_pick_pending()
+        {
             viewport.unbounded_document_point(&event).ok()
         } else {
             None
@@ -54,6 +62,8 @@ impl<T: TileData> HostSession<T> {
         };
         let tool = if self.pan_modifier {
             CaptureTool::Pan
+        } else if move_layer_pick {
+            CaptureTool::Pick
         } else if transforming || moving {
             CaptureTool::Transform
         } else if pick {
@@ -80,14 +90,17 @@ impl<T: TileData> HostSession<T> {
             Some(ContactBlock::OutsideClient)
         } else if !self.pan_modifier
             && down
-            && ((moving && move_start.is_none())
+            && ((moving && !move_layer_pick && move_start.is_none())
                 || (transforming && !moving && transform_start.is_none()))
         {
             Some(ContactBlock::TransformModal)
         } else if !inside_round_down {
             Some(ContactBlock::OutsideDocument)
         } else if !self.layer_editable
-            && (transforming || moving || !scoped_tool || (gradient && !self.pan_modifier && !pick))
+            && (transforming
+                || (moving && !move_layer_pick)
+                || !scoped_tool
+                || (gradient && !self.pan_modifier && !pick))
         {
             Some(ContactBlock::LayerNotEditable)
         } else if (scoped_tool && self.engine.queue_len() != 0)
@@ -138,7 +151,9 @@ impl<T: TileData> HostSession<T> {
             Route::Finished(stroke) => stroke,
             Route::GradientFinished(fill) => return self.finish_gradient(fill),
             Route::PickPoint(point) => {
-                self.record_pick(generation, viewport.revision, capture_ids, point);
+                if self.tool != CanvasTool::Move || move_layer_pick {
+                    self.record_pick(generation, viewport.revision, capture_ids, point);
+                }
                 return Ok(None);
             }
             Route::TransformMoved { position, finished } => {

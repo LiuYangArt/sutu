@@ -216,3 +216,5 @@
 - **R138** Selection Feather radius 0–1000 共用 SliderField、确认/取消、不在数值拖动时重建遮罩；独立可取消 CPU 冷任务，pending 禁用冲突操作，完成一次选择历史。实际 Slint 与隐藏 HWND/GPU recovery 验证通过；大 radius 预算限制有提示。
 
 - **R140** 原生 Move (V) 独立工具按钮，系统移动光标、整层 Up commit、带选择的浮动偏移/Apply/Cancel，Ctrl+T 交接共用 TransformEditor；切换画笔单次锚定。未迁 Ctrl 点击选层与其他外部操作自动锚定，GPU/Slint 已验证核心路径。
+
+- **R141** Move Ctrl+click 通过现有 Pick owner 冻结 Down 坐标，异步取每个候选层单像素 alpha，从顶层找可见非透明命中（允许锁定层）；同一图层选择入口，无 raster/history mutation。Tool页提示先 Apply 浮动选区再 Ctrl 选层；真实GPU与隐藏窗口合成输入验证通过。

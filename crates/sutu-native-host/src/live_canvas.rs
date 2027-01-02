@@ -185,6 +185,12 @@ impl LiveCanvas {
     pub fn pan_active(&self) -> bool {
         self.session.pan_active()
     }
+    pub fn move_tool_active(&self) -> bool {
+        self.session.move_tool_active()
+    }
+    pub fn set_move_control(&mut self, held: bool) {
+        self.session.set_move_control(held);
+    }
     pub fn selection_tool_active(&self) -> bool {
         self.session.selection_tool_active()
     }

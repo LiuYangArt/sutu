@@ -10,13 +10,21 @@ use std::{
     sync::mpsc::{self, Receiver, TryRecvError},
     time::{Duration, Instant},
 };
-use sutu_native_engine::{CanvasSize, LayerTileKey, Snapshot, TileCoord};
+use sutu_native_engine::{CanvasSize, LayerId, LayerTileKey, Snapshot, TileCoord};
+#[path = "pick_layer.rs"]
+mod layer_hit;
 use wgpu::util::DeviceExt;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const MAX_EDGE: u32 = 101;
 const MAX_STAGING: u64 = 2 * 1024 * MAX_EDGE as u64;
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PickMode {
+    Color,
+    Layer,
+}
 pub struct PickRequest {
+    pub mode: PickMode,
     pub id: u64,
     pub root: Snapshot<GpuTile>,
     pub point: [u32; 2],
@@ -32,6 +40,7 @@ pub struct PickSample {
     pub document: u64,
     pub revision: u64,
     pub rgb: Option<[u8; 3]>,
+    pub hit_layer: Option<LayerId>,
     pub copied_bytes: u64,
     pub patches: usize,
 }
@@ -177,6 +186,7 @@ impl PickPipeline {
             document: root.document(),
             revision: root.revision(),
             rgb: None,
+            hit_layer: None,
             copied_bytes: offset,
             patches: patches.len(),
         };
@@ -307,15 +317,19 @@ impl PickPipeline {
             deadline: Instant::now() + Duration::from_secs(30),
             staging: Some(Staging {
                 buffer,
-                patches,
+                interpretation: Readback::Color(patches),
                 rx,
             }),
         })
     }
 }
+enum Readback {
+    Color(Vec<Patch>),
+    Layer(Vec<LayerId>),
+}
 struct Staging {
     buffer: wgpu::Buffer,
-    patches: Vec<Patch>,
+    interpretation: Readback,
     rx: Receiver<std::result::Result<(), wgpu::BufferAsyncError>>,
 }
 pub(crate) struct PickTask {
@@ -341,38 +355,46 @@ impl PickTask {
             Ok(result) => result?,
         }
         let data = staging.buffer.slice(..).get_mapped_range()?;
-        let mut total = [0f64; 4];
-        for p in &staging.patches {
-            for row in 0..p.extent[1] {
-                let start = (p.offset + u64::from(row * p.padded)) as usize;
-                for px in data[start..start + (p.extent[0] * 8) as usize]
-                    .as_chunks::<8>()
-                    .0
-                {
-                    let v: [f64; 4] = std::array::from_fn(|i| {
-                        f16::from_bits(u16::from_le_bytes([px[i * 2], px[i * 2 + 1]])).to_f64()
-                    });
-                    if !v.into_iter().all(f64::is_finite) {
-                        return Err("nonfinite sampled pixel".into());
-                    }
-                    let a = v[3].clamp(0., 1.);
-                    if a > 0. {
-                        for i in 0..3 {
-                            total[i] += v[i].clamp(0., a);
+        match &staging.interpretation {
+            Readback::Color(patches) => {
+                let mut total = [0f64; 4];
+                for p in patches {
+                    for row in 0..p.extent[1] {
+                        let start = (p.offset + u64::from(row * p.padded)) as usize;
+                        for px in data[start..start + (p.extent[0] * 8) as usize]
+                            .as_chunks::<8>()
+                            .0
+                        {
+                            let v: [f64; 4] = std::array::from_fn(|i| {
+                                f16::from_bits(u16::from_le_bytes([px[i * 2], px[i * 2 + 1]]))
+                                    .to_f64()
+                            });
+                            if !v.into_iter().all(f64::is_finite) {
+                                return Err("nonfinite sampled pixel".into());
+                            }
+                            let a = v[3].clamp(0., 1.);
+                            if a > 0. {
+                                for i in 0..3 {
+                                    total[i] += v[i].clamp(0., a);
+                                }
+                                total[3] += a;
+                            }
                         }
-                        total[3] += a;
                     }
                 }
+                if total[3] > 0. {
+                    self.result.rgb = Some(std::array::from_fn(|i| {
+                        (total[i] / total[3] * 255.).clamp(0., 255.).round() as u8
+                    }));
+                }
+            }
+            Readback::Layer(layers) => {
+                self.result.hit_layer = layer_hit::top_visible(&data, layers)?;
             }
         }
         drop(data);
         staging.buffer.unmap();
         self.staging.take();
-        if total[3] > 0. {
-            self.result.rgb = Some(std::array::from_fn(|i| {
-                (total[i] / total[3] * 255.).clamp(0., 255.).round() as u8
-            }));
-        }
         Ok(Some(self.result))
     }
 }

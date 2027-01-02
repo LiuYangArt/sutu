@@ -50,11 +50,11 @@ mod curves;
 mod curves_proof;
 #[cfg(all(windows, feature = "runtime"))]
 mod gradient;
-#[cfg(all(windows,feature="runtime"))]
+#[cfg(all(windows, feature = "runtime"))]
 mod transform;
-#[cfg(all(windows,feature="runtime"))]
+#[cfg(all(windows, feature = "runtime"))]
 mod transform_proof;
-#[cfg(all(windows,feature="runtime"))]
+#[cfg(all(windows, feature = "runtime"))]
 pub use transform_proof::run_gpu_transform_probe;
 #[cfg(all(windows, feature = "runtime"))]
 mod gradient_proof;
@@ -90,11 +90,11 @@ mod layer_blend;
 #[cfg(all(windows, feature = "runtime"))]
 mod pick;
 #[cfg(all(windows, feature = "runtime"))]
-pub use pick::{PickCompletion, PickRequest, PickSample};
+pub use pick::{PickCompletion, PickMode, PickRequest, PickSample};
 #[cfg(all(windows, feature = "runtime"))]
 mod alpha_bounds;
 #[cfg(all(windows, feature = "runtime"))]
-pub use alpha_bounds::{AlphaBoundsRequest, AlphaBoundsCompletion};
+pub use alpha_bounds::{AlphaBoundsCompletion, AlphaBoundsRequest};
 #[cfg(all(windows, feature = "recovery-runtime"))]
 mod layer_blend_proof;
 #[cfg(all(windows, feature = "runtime"))]
@@ -113,9 +113,9 @@ mod selection_outline;
 mod selection_path;
 
 #[cfg(all(windows, feature = "runtime"))]
-mod surface;
-#[cfg(all(windows,feature="runtime"))]
 mod canvas_exterior;
+#[cfg(all(windows, feature = "runtime"))]
+mod surface;
 #[cfg(all(windows, feature = "runtime"))]
 mod surface_proof;
 #[cfg(all(windows, feature = "runtime"))]
@@ -167,7 +167,7 @@ mod round;
 #[cfg(all(windows, feature = "runtime"))]
 mod round_proof;
 #[cfg(all(windows, feature = "runtime"))]
-pub use round_proof::{run_gpu_round_probe,run_gpu_round_edge_probe};
+pub use round_proof::{run_gpu_round_edge_probe, run_gpu_round_probe};
 
 #[cfg(all(windows, feature = "runtime"))]
 mod round_owner_proof;

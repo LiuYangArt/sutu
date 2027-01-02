@@ -612,7 +612,10 @@ impl Application {
                 }
             }
             Event::Pen(epoch, batch) if self.admits_edit() => {
-                if !ctx.hidden && self.live.transform_active() {
+                if !ctx.hidden && self.live.move_tool_active() {
+                    let (_, control) = lifetime::selection_modifiers();
+                    self.live.set_move_control(control);
+                } else if !ctx.hidden && self.live.transform_active() {
                     self.live
                         .set_transform_shift(lifetime::gradient_shift_pressed());
                 } else if !ctx.hidden && self.live.gradient_tool_active() {

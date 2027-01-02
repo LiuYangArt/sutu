@@ -230,21 +230,7 @@ impl<T: TileData> HostSession<T> {
                     true,
                 )?;
                 let layer = LayerId::from_raw(layer).map_err(layer_error)?;
-                if self.engine.snapshot().layer_id() != layer
-                    || self.layer_page_start != self.active_page()
-                {
-                    let next = self.bump_layer_view()?;
-                    self.engine.select_layer(layer).map_err(layer_error)?;
-                    self.layer_view_revision = next;
-                    let page = self.active_page();
-                    if page != self.layer_page_start {
-                        self.layer_page_start = page;
-                        self.refresh_layer_page();
-                    } else {
-                        self.layer_editable = self.engine.snapshot().target_editable();
-                    }
-                }
-                Ok(())
+                self.select_layer_owner(layer).map(|_| ())
             }
             PanelAction::LayerEdit {
                 expected_doc_revision,

@@ -7,7 +7,7 @@ use crate::{
     alpha_bounds::{AlphaBoundsCompletion, AlphaBoundsPipeline, AlphaBoundsRequest},
     document::{cold_layer_rgba8, cold_rgba8, GpuTile},
     executor::Executor,
-    pick::{PickCompletion, PickPipeline, PickRequest, PickTask},
+    pick::{PickCompletion, PickMode, PickPipeline, PickRequest, PickTask},
     preview::PreviewFrame,
     residency::{ResidencyStats, ResidentBudget, DEFAULT_RESIDENT_TILES},
     surface::SurfaceOutput,
@@ -473,15 +473,29 @@ impl GpuWorker {
                                 break;
                             }
                             let id = request.id;
-                            let result = (|| {
-                                if pick_pipeline.is_none() {
-                                    pick_pipeline = Some(PickPipeline::new(&gpu)?);
-                                }
-                                pick_pipeline
-                                    .as_ref()
-                                    .expect("pick pipeline initialized")
-                                    .start(&gpu, &request.root, request.point, request.sample_size)
-                            })();
+                            let result = if request.mode == PickMode::Layer {
+                                PickTask::start_layer(
+                                    &gpu,
+                                    &request.root,
+                                    request.point,
+                                    request.sample_size,
+                                )
+                            } else {
+                                (|| {
+                                    if pick_pipeline.is_none() {
+                                        pick_pipeline = Some(PickPipeline::new(&gpu)?);
+                                    }
+                                    pick_pipeline
+                                        .as_ref()
+                                        .expect("pick pipeline initialized")
+                                        .start(
+                                            &gpu,
+                                            &request.root,
+                                            request.point,
+                                            request.sample_size,
+                                        )
+                                })()
+                            };
                             match result {
                                 Ok(task) => pick = Some((id, task)),
                                 Err(error) => {

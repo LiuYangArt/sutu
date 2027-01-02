@@ -77,6 +77,40 @@ impl Tile {
     pub(crate) fn view(&self) -> wgpu::TextureView {
         self.texture.create_view(&Default::default())
     }
+    /// Explicit cold single-pixel query; no whole tile or render target readback.
+    pub(crate) fn copy_pixel_to(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        buffer: &wgpu::Buffer,
+        source: [u32; 2],
+        offset: u64,
+    ) {
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d {
+                    x: source[0],
+                    y: source[1],
+                    z: 0,
+                },
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset,
+                    bytes_per_row: None,
+                    rows_per_image: None,
+                },
+            },
+            wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
     pub(crate) fn copy_to_atlas(
         &self,
         encoder: &mut wgpu::CommandEncoder,
@@ -214,7 +248,8 @@ impl Executor {
         }
         let monitored = residency.driver_monitored();
         if monitored
-            && !residency.admit_capacity(crate::LocalMemoryBudget::read(adapter)?.additional_tiles())
+            && !residency
+                .admit_capacity(crate::LocalMemoryBudget::read(adapter)?.additional_tiles())
         {
             return Err("DXGI budget cannot admit requested GPU capacity".into());
         }
@@ -223,7 +258,8 @@ impl Executor {
             ..Default::default()
         }))?;
         if monitored
-            && !residency.admit_capacity(crate::LocalMemoryBudget::read(adapter)?.additional_tiles())
+            && !residency
+                .admit_capacity(crate::LocalMemoryBudget::read(adapter)?.additional_tiles())
         {
             return Err(
                 "DXGI budget cannot admit requested GPU capacity after device creation".into(),

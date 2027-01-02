@@ -969,3 +969,8 @@ macOS hosted 53148110040 旧 .sutu fixture 并行创建时同一时钟粒度/同
 - Rect/Mask 羽化选择保留同一冻结源，重复拖只累计整数 offset、Up 不写 root；选区实际边界平移，工具切换/Enter/Apply/关闭锚定一次变换，Ctrl+T 转入 Free Transform保留源与 offset。held gesture fence 恢复前一个浮动态，老 config/新工具不合法时不偷提交。浮动状态其他选择/历史/保存命令仍需 Apply 后执行；Ctrl+点击选层等旧行为下一批，不宣称完整旧 Move。仍受现有 Transform 64 changed tile、16Mi work 等 budget，超限明确拒绝，不无证据扩大。
 - 实际 Slint Move（V）按钮、共享浮动 Apply/Cancel、可切换 Brush 与 Ctrl+T，复用系统 SIZEALL（缓存共享 HCURSOR，不重建 GPU cursor）。命令分派拆独立 actions 模块，保留原 panel 最大帧及 800 行约束，新 move_only=false 省略。完整 native workspace、owner 3 项 Move（软选择连续拖/旧阈值/负半/门控）、实际冷 bounds 测试、系统资源、Slint15、默认/组合/native-window strict+audit 通过。
 - RTX5090 原真实 hidden LiveCanvas：rev12 羽化后两次合成 PointerOwner Move、Ctrl+T 一次 rev13 提交，CPU/GPU alpha delta0、premul0、选区覆盖 exact，preview 根不动；Deselect 后整层 Move Up 等真实精确 bounds、focus/lease 更换，rev15 540800 RGBA bytes 全字节一致，一次历史。此处为 debug hidden（非物理 Wacom/可见 Present），未生成新测试包。R139 f2b1327e 云端 Native 与 Slint CI 均 success。
+
+
+### R141 — Move 的 Ctrl+click 实际像素选层
+- Ctrl+click 在 Down 冻结文档坐标，复用已有异步 Pick owner/worker 查询而非增加新的输入或 GPU 队列。每个可见且 opacity>0、当前坐标有 Mip0 tile 的候选只拷贝 1 个 RGBA16F texel（8 bytes），有界 256 层/2048 bytes、一次提交及异步 map，自顶向下选 alpha>0 的层；隐藏/零不透明/该像素透明跳过，锁定层可选但不可绘制。未读整层/整 tile，不进笔触热路径，不修改光栅、历史或文档 revision。选择层通过同一个 LayerSelect owner 更新活动层/页码，按文档、视图、配置、viewport、generation 校验旧结果；无命中或错误退役，pending 普通 Move drag 不会误移动旧层。浮动选区需要先 Apply 才 Ctrl 选层，其他操作自动锚定待迁。
+- CPU Move 4 tests（点击冻结、锁定选层、陈旧/空命中、pending 不误移动）、GPU 单像素解释测试及 RTX5090 实际5坐标共80B staging，CPU topmost oracle与所有层前后像素一致；现有RGB采样27混合模式/7采样范围最大误差1。真实hidden LiveCanvas从羽化/Move变换到新增空层，再通过合成Ctrl click选中原下层，文档/撤销不变、图层view+1、540800 RGBA bytes exact、上层仍空。Slint 15 tests、默认/组合 host strict、GPU all-target strict、Slint native-window strict、结构审计通过；无新依赖或测试包，不是物理Wacom/可见Present。

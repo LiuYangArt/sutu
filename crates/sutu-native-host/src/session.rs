@@ -354,6 +354,7 @@ impl<T: TileData> HostSession<T> {
     pub fn fence(&mut self) -> Result<u64, HostError> {
         self.cancel_transform_drag().map_err(HostError::Input)?;
         self.selection_modes = Default::default();
+        self.move_tool.control = false;
         self.pan_modifier = false;
         self.gradient.snap = false;
         self.pick_modifier = false;

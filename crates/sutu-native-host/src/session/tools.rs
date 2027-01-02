@@ -9,6 +9,7 @@ pub struct PickIntent {
     pub tool: CanvasTool,
     pub revision: u64,
     pub config: u64,
+    pub layer_view_revision: u64,
     pub viewport: u64,
     pub generation: u64,
     pub stroke: u64,
@@ -292,7 +293,9 @@ impl<T: TileData> HostSession<T> {
         }
         self.pick
             .latest
-            .filter(|i| i.tool != CanvasTool::Eyedropper && self.current_pick(*i))
+            .filter(|i| {
+                matches!(i.tool, CanvasTool::Brush | CanvasTool::Eraser) && self.current_pick(*i)
+            })
             .map(|i| (i, self.pick.queued))
     }
     #[cfg(all(windows, feature = "gpu-runtime"))]
@@ -318,18 +321,27 @@ impl<T: TileData> HostSession<T> {
             tool: self.tool,
             revision: root.revision(),
             config: self.config_revision,
+            layer_view_revision: self.layer_view_revision,
             viewport,
             generation,
             stroke: ids.0,
             seq: ids.1,
             point,
-            sample_size: self.pick.sample_size,
+            sample_size: if self.tool == CanvasTool::Move {
+                1
+            } else {
+                self.pick.sample_size
+            },
         });
     }
     pub fn current_pick(&self, intent: PickIntent) -> bool {
         let root = self.engine.snapshot();
         self.tool == intent.tool
-            && (self.tool == CanvasTool::Eyedropper || self.supports_temporary_pick())
+            && (self.tool == CanvasTool::Eyedropper
+                || self.supports_temporary_pick()
+                || (self.tool == CanvasTool::Move
+                    && self.transform.is_none()
+                    && self.layer_view_revision == intent.layer_view_revision))
             && self.ingress.generation() == intent.generation
             && self.config_revision == intent.config
             && root.document() == intent.document
@@ -344,8 +356,67 @@ impl<T: TileData> HostSession<T> {
             self.pick.queued = false;
         }
     }
+    pub(super) fn layer_pick_pending(&self) -> bool {
+        self.pick
+            .latest
+            .is_some_and(|intent| intent.tool == CanvasTool::Move && self.current_pick(intent))
+    }
+    pub fn retire_layer_pick(&mut self, intent: PickIntent) {
+        if intent.tool == CanvasTool::Move && self.pick.latest == Some(intent) {
+            self.pick.clear();
+        }
+    }
+    pub(super) fn select_layer_owner(&mut self, layer: LayerId) -> Result<bool, PanelError> {
+        if self.engine.snapshot().layer_id() == layer && self.layer_page_start == self.active_page()
+        {
+            return Ok(false);
+        }
+        let next = self.bump_layer_view()?;
+        self.engine.select_layer(layer).map_err(layer_error)?;
+        self.layer_view_revision = next;
+        let page = self.active_page();
+        if page != self.layer_page_start {
+            self.layer_page_start = page;
+            self.refresh_layer_page();
+        } else {
+            self.layer_editable = self.engine.snapshot().target_editable();
+        }
+        Ok(true)
+    }
+    pub fn commit_layer_pick(
+        &mut self,
+        intent: PickIntent,
+        layer: Option<LayerId>,
+    ) -> Result<bool, PanelError> {
+        if intent.tool != CanvasTool::Move
+            || !self.current_pick(intent)
+            || self.pick.queued
+            || intent.point.is_none()
+        {
+            return Ok(false);
+        }
+        self.pick.clear();
+        let Some(layer) = layer else {
+            return Ok(false);
+        };
+        if self.engine.queue_len() != 0 || self.in_flight.is_some() {
+            return Ok(false);
+        }
+        if !self
+            .snapshot()
+            .layer_info()
+            .any(|info| info.id == layer && info.visible && info.opacity != 0)
+        {
+            return Ok(false);
+        }
+        self.select_layer_owner(layer)
+    }
     pub fn commit_pick(&mut self, intent: PickIntent, rgb: [u8; 3]) -> Result<bool, PanelError> {
-        if !self.current_pick(intent) || intent.point.is_none() || self.pick.queued {
+        if intent.tool == CanvasTool::Move
+            || !self.current_pick(intent)
+            || intent.point.is_none()
+            || self.pick.queued
+        {
             return Ok(false);
         }
         let before = self.config_revision;

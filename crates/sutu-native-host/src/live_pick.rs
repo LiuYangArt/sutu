@@ -2,7 +2,8 @@
 //! for a paint stroke, and retires results against all relevant identities.
 use crate::{HostSession, PickIntent};
 use sutu_native_engine::EngineError;
-use sutu_native_gpu::{GpuTile, GpuWorker, PickRequest};
+use sutu_native_gpu::{GpuTile, GpuWorker, PickMode, PickRequest};
+use sutu_native_protocol::CanvasTool;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 #[derive(Default)]
@@ -36,6 +37,7 @@ impl LivePick {
             || intent.point.is_none()
         {
             session.handled_pick(intent);
+            session.retire_layer_pick(intent);
             return Ok(());
         }
         let id = self
@@ -43,6 +45,11 @@ impl LivePick {
             .checked_add(1)
             .ok_or(EngineError::IdentityExhausted)?;
         let request = PickRequest {
+            mode: if intent.tool == CanvasTool::Move {
+                PickMode::Layer
+            } else {
+                PickMode::Color
+            },
             id,
             root: session.snapshot(),
             point: intent.point.expect("checked point"),
@@ -83,13 +90,30 @@ impl LivePick {
                 if sample.document != intent.document || sample.revision != intent.revision {
                     return Err("pick root identity mismatch".into());
                 }
-                if let Some(rgb) = sample.rgb {
+                if intent.tool == CanvasTool::Move {
+                    if sample.rgb.is_some() {
+                        return Err("layer hit returned a color".into());
+                    }
+                    session
+                        .commit_layer_pick(intent, sample.hit_layer)
+                        .map_err(|e| format!("layer hit rejected: {e:?}"))?;
+                } else if let Some(rgb) = sample.rgb {
                     session
                         .commit_pick(intent, rgb)
                         .map_err(|e| format!("sample foreground update rejected: {e:?}"))?;
                 }
             }
-            Err(error) => self.warning = Some(format!("Eyedropper sample failed: {error}")),
+            Err(error) => {
+                session.retire_layer_pick(intent);
+                self.warning = Some(format!(
+                    "{} sample failed: {error}",
+                    if intent.tool == CanvasTool::Move {
+                        "Layer hit"
+                    } else {
+                        "Eyedropper"
+                    }
+                ));
+            }
         }
         Ok(())
     }

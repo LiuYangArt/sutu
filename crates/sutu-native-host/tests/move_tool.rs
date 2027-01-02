@@ -264,3 +264,76 @@ fn switch_tool_anchors_floating_selection_once_and_blocks_contact_tails() {
     );
     assert!(h.dispatch_next().unwrap().is_none());
 }
+
+#[test]
+fn ctrl_layer_hit_freezes_click_rejects_stale_and_never_moves_wrong_layer() {
+    let mut engine = Engine::from_recovered_root(cpu_root(), Limits::default()).unwrap();
+    let top = engine.add_raster_layer("Top".into()).unwrap();
+    let locked = engine.add_raster_layer("Locked visible".into()).unwrap();
+    engine
+        .edit_layer(
+            engine.snapshot().revision(),
+            locked,
+            LayerEdit::Locked(true),
+        )
+        .unwrap();
+    let mut h = HostSession::new(engine, Backend::WinTab);
+    h.attach_panel().unwrap();
+    h.local_command(Cmd::Move).unwrap();
+    let before = h.state();
+    assert!(!before.layer_editable);
+    h.set_move_control(true);
+    assert!(admit(&mut h, 1, 1, Phase::Down, [250.8, 100.8]).is_none());
+    let intent = h.queued_pick().expect("Ctrl layer hit");
+    assert_eq!(intent.tool, CanvasTool::Move);
+    assert_eq!(intent.point, Some([250, 100]));
+    assert_eq!(intent.sample_size, 1);
+    h.handled_pick(intent);
+    // Release Ctrl during the same contact; its motion and Up do not change hit.
+    h.set_move_control(false);
+    assert!(admit(&mut h, 2, 1, Phase::Move, [480., 200.]).is_none());
+    assert!(admit(&mut h, 3, 1, Phase::Up, [480., 200.]).is_none());
+    assert!(h.current_pick(intent));
+    assert!(h.queued_pick().is_none());
+    // A new plain Move while the hit is not resolved is suppressed until Up.
+    assert!(admit(&mut h, 4, 2, Phase::Down, [250., 100.]).is_none());
+    assert!(h.commit_layer_pick(intent, Some(LayerId::BASE)).unwrap());
+    assert!(admit(&mut h, 5, 2, Phase::Move, [280., 100.]).is_none());
+    assert!(admit(&mut h, 6, 2, Phase::Up, [280., 100.]).is_none());
+    assert_eq!(h.state().active_layer, LayerId::BASE.get());
+    assert_eq!(h.state().doc_revision, before.doc_revision);
+    assert_eq!(h.state().undo, before.undo);
+    assert!(h.state().transform.is_none());
+    assert!(h.dispatch_next().unwrap().is_none());
+    // A later UI layer switch (no document revision) invalidates a hit.
+    h.set_move_control(true);
+    assert!(admit(&mut h, 7, 3, Phase::Down, [250., 100.]).is_none());
+    let stale = h.queued_pick().unwrap();
+    h.handled_pick(stale);
+    assert!(admit(&mut h, 8, 3, Phase::Up, [250., 100.]).is_none());
+    let s = h.state();
+    assert!(matches!(
+        h.panel(PanelRequest {
+            document: s.document,
+            panel_lease: s.panel_lease,
+            request_id: 1,
+            action: PanelAction::LayerSelect {
+                expected_doc_revision: s.doc_revision,
+                expected_layer_view_revision: s.layer_view_revision,
+                layer: top.get()
+            }
+        }),
+        PanelReply::Accepted { .. }
+    ));
+    assert!(!h.commit_layer_pick(stale, Some(LayerId::BASE)).unwrap());
+    assert_eq!(h.state().active_layer, top.get());
+    // Empty result retires the pending hit without changing target/undo.
+    assert!(admit(&mut h, 9, 4, Phase::Down, [0., 0.]).is_none());
+    let empty = h.queued_pick().unwrap();
+    h.handled_pick(empty);
+    assert!(admit(&mut h, 10, 4, Phase::Up, [0., 0.]).is_none());
+    assert!(!h.commit_layer_pick(empty, None).unwrap());
+    assert_eq!(h.state().active_layer, top.get());
+    assert_eq!(h.state().doc_revision, before.doc_revision);
+    assert_eq!(h.state().undo, before.undo);
+}

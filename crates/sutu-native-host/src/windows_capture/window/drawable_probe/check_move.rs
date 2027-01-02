@@ -178,14 +178,7 @@ pub(super) fn run(
     let size = owner.snapshot().size();
     let selection = owner.snapshot().pixel_selection().shape;
     command(owner, worker, CanvasCommand::Move)?;
-    let first = move_drag(
-        owner,
-        worker,
-        ctx.epoch.get(),
-        50,
-        [100., 80.],
-        [112., 85.],
-    )?;
+    let first = move_drag(owner, worker, ctx.epoch.get(), 50, [100., 80.], [112., 85.])?;
     let second = move_drag(
         owner,
         worker,
@@ -284,5 +277,66 @@ pub(super) fn run(
         return Err("whole-layer accepted Up did not preserve exact pixels/history".into());
     }
     println!("PASS hidden whole-layer Move Up waits exact alpha bounds, survives focus and panel lease; rev {revision} {} RGBA bytes exact",actual.len());
+    let state = owner.attach_panel()?;
+    let base_layer = state.active_layer;
+    let request = crate::PanelRequest {
+        panel_lease: state.panel_lease,
+        document: state.document,
+        request_id: 1,
+        action: crate::PanelAction::LayerAdd {
+            expected_doc_revision: state.doc_revision,
+            expected_layer_view_revision: state.layer_view_revision,
+            name: "Layer hit fixture".into(),
+        },
+    };
+    if !matches!(
+        owner.panel(worker, request)?,
+        crate::PanelReply::Accepted { .. }
+    ) {
+        return Err("layer hit fixture add rejected".into());
+    }
+    let after = owner.state();
+    if after.active_layer == base_layer {
+        return Err("new hit fixture layer not selected".into());
+    }
+    let point = (3..h - 3)
+        .flat_map(|y| (3..w - 3).map(move |x| [x, y]))
+        .find(|[x, y]| {
+            (-2..=2)
+                .all(|dy| (-2..=2).all(|dx| actual[(((y + dy) * w + x + dx) * 4 + 3) as usize] > 0))
+        })
+        .ok_or("no interior Move pixel for Ctrl hit")?;
+    owner.set_move_control(true);
+    move_drag(
+        owner,
+        worker,
+        ctx.epoch.get(),
+        80,
+        point.map(|v| v as f32 + 0.2),
+        point.map(|v| v as f32 + 0.2),
+    )?;
+    owner.set_move_control(false);
+    wait_frame(ctx, rx, owner, worker, |o| {
+        o.state().active_layer == base_layer
+    })?;
+    let picked = owner.state();
+    let root = owner.snapshot();
+    let layer = root.layer_id();
+    let upper = root
+        .layer_info()
+        .find(|info| info.id.get() == after.active_layer)
+        .ok_or("new layer missing after hit")?
+        .id;
+    let upper_pixels = worker.readback_layer_for_validation(root.for_layer(upper)?)?;
+    if picked.doc_revision != after.doc_revision
+        || picked.undo != after.undo
+        || picked.layer_view_revision != after.layer_view_revision + 1
+        || picked.transform.is_some()
+        || worker.readback_layer_for_validation(root.for_layer(layer)?)? != actual
+        || upper_pixels.iter().any(|byte| *byte != 0)
+    {
+        return Err("Ctrl layer hit changed pixels/history or selected wrong target".into());
+    }
+    println!("PASS hidden LiveCanvas Ctrl+click selects visible lower layer {base_layer}, no raster/history mutation");
     Ok(())
 }
