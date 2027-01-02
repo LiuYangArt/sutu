@@ -31,10 +31,16 @@ impl Application {
         if save.pending.is_some() {
             return Ok(());
         }
-        if crate::live_psd_copy::is_native_snapshot_target(&save.target) {
-            if let Err(error) = super::native_capacity::admit_snapshot_save(self.recovery.budget())
+        let root = self.live.snapshot();
+        if let Err(error) = super::native_capacity::admit_snapshot_save(root.total_tile_count()) {
+            self.copy_status = Some(format!("Save As not started: {error}"));
+            return Ok(());
+        }
+        if !crate::live_psd_copy::is_native_snapshot_target(&save.target) {
+            if let Err(error) =
+                super::native_capacity::admit_psd_save(root.size(), root.layer_count())
             {
-                self.copy_status = Some(format!("Native Save As not started: {error}"));
+                self.copy_status = Some(format!("PSD Save As not started: {error}"));
                 return Ok(());
             }
         }
@@ -42,7 +48,7 @@ impl Application {
             let hwnd_value = hwnd.0;
             self.copy = Some(crate::LivePsdCopy::start(
                 self.recovery.budget(),
-                sutu_native_protocol::PSD8_RASTER_BUDGET_BYTES,
+                super::native_capacity::MAX_PSD_IO_BYTES,
                 move || {
                     unsafe { PostMessageW(HWND(hwnd_value), WAKE, WPARAM(0), LPARAM(0)) }.is_ok()
                 },

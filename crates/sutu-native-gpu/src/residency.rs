@@ -98,13 +98,11 @@ impl ResidentBudget {
         if !interactive {
             return Self::new(minimum);
         }
-        // History holds immutable versions. Reserve the existing history
-        // length, edit and preview outputs in addition to the current root.
-        let limits = sutu_native_engine::Limits::default();
-        let desired = minimum.max(limits.max_tiles)
-            + (limits.max_history + 2) * limits.max_changed_tiles
-            + PROTECTED_TILES;
-        Self::interactive(minimum, desired)
+        // No texture is preallocated by the permit count. The exact selected
+        // adapter determines the ceiling at cold admission (with driver headroom),
+        // and every later allocation still obeys both permits and fresh pressure.
+        // Avoid an artificial 32 x 64 historical edit estimate on large canvases.
+        Self::interactive(minimum, usize::MAX / RAW_TILE_BYTES)
     }
     fn build(capacity: usize, interactive_minimum: Option<usize>) -> Option<Arc<Self>> {
         (capacity != 0).then(|| {

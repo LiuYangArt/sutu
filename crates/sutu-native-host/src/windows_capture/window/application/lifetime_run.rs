@@ -37,7 +37,10 @@ pub(in crate::windows_capture::window::application) fn run(
     #[cfg(not(feature = "gpu-psd-copy"))]
     let new_native = None;
     #[cfg(feature = "gpu-psd-copy")]
-    let new_capacity = if let Some(spec) = new_native {
+    let mut new_capacity = if let Some(spec) = new_native
+        .or_else(|| new_spec.map(Into::into))
+        .filter(|_| hidden)
+    {
         super::super::native_capacity::admit(
             sutu_native_engine::CanvasSize::new(spec.width, spec.height)?,
             0,
@@ -153,15 +156,31 @@ pub(in crate::windows_capture::window::application) fn run(
                 Some(StartupSource::Psd(source)) => {
                     let loaded = super::super::import::prepare(source, &ctx, &rx)?;
                     opened = Some(loaded.meta);
-                    GpuWorker::start_surface_restore_async(
-                        raw,
-                        placement(hwnd)?.physical_extent,
-                        !hidden,
-                        loaded.image,
-                        7,
-                        sutu_native_storage::recovery::RecoveryBudget::default(),
-                        move || PostMessageW(HWND(hwnd_value), WAKE, WPARAM(0), LPARAM(0)).is_ok(),
-                    )?
+                    new_capacity = loaded.capacity;
+                    let extent = placement(hwnd)?.physical_extent;
+                    let wake =
+                        move || PostMessageW(HWND(hwnd_value), WAKE, WPARAM(0), LPARAM(0)).is_ok();
+                    if let Some(capacity) = new_capacity {
+                        GpuWorker::start_surface_restore_with_capacity_async(
+                            raw,
+                            extent,
+                            !hidden,
+                            loaded.image,
+                            7,
+                            capacity,
+                            wake,
+                        )?
+                    } else {
+                        GpuWorker::start_surface_restore_async(
+                            raw,
+                            extent,
+                            !hidden,
+                            loaded.image,
+                            7,
+                            sutu_native_storage::recovery::RecoveryBudget::default(),
+                            wake,
+                        )?
+                    }
                 }
                 #[cfg(feature = "gpu-legacy-sutu")]
                 Some(StartupSource::LegacySutu { path: source, item }) => {

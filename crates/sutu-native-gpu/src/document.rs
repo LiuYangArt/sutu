@@ -410,19 +410,28 @@ fn check_tile_budget<P>(
         .keys()
         .filter(|coord| snapshot.tile(**coord).is_none())
         .count();
-    if snapshot
+    let required = snapshot
         .total_tile_count()
         .saturating_add(extra)
-        .saturating_add(missing)
-        > limits.max_tiles
-        || !gpu.can_admit_work(
+        .saturating_add(missing);
+    if required > limits.max_tiles {
+        eprintln!(
+            "Native GPU budget: document tile count rejected; required={required} cap={}",
+            limits.max_tiles
+        );
+        return Err(EngineError::BudgetExceeded);
+    }
+    if !gpu.can_admit_work(
+        plan.len()
+            + usize::from(
+                matches!(snapshot.pixel_selection().shape, PixelSelection::Mask(_))
+                    && !plan.is_empty(),
+            ),
+    ) {
+        eprintln!(
+            "Native GPU budget: candidate residency rejected; outputs={}",
             plan.len()
-                + usize::from(
-                    matches!(snapshot.pixel_selection().shape, PixelSelection::Mask(_))
-                        && !plan.is_empty(),
-                ),
-        )
-    {
+        );
         return Err(EngineError::BudgetExceeded);
     }
     Ok(())
@@ -492,14 +501,15 @@ pub(crate) fn cold_layer_rgba8(
                 }
                 let p = ((global[1] * size.width() + global[0]) * 4) as usize;
                 let a = px[3];
+                let alpha8 = (a * 255.0).round().clamp(0.0, 255.0) as u8;
                 for k in 0..3 {
-                    rgba[p + k] = if a > 0.0 {
+                    rgba[p + k] = if alpha8 != 0 {
                         (px[k] / a * 255.0).round().clamp(0.0, 255.0) as u8
                     } else {
                         0
                     };
                 }
-                rgba[p + 3] = (a * 255.0).round().clamp(0.0, 255.0) as u8;
+                rgba[p + 3] = alpha8;
             }
         }
     }

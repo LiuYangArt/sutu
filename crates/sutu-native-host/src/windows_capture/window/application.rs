@@ -113,8 +113,8 @@ impl Application {
             new_native,
             new_capacity,
         } = startup;
-        if new_capacity.is_some() && new_native.is_none() {
-            return Err("unexpected new canvas capacity".into());
+        if new_capacity.is_some() && new_native.is_none() && new_spec.is_none() && root.is_none() {
+            return Err("unexpected startup canvas capacity".into());
         }
         if new_native.is_some() && (root.is_some() || new_spec.is_some()) {
             return Err("new native specification conflicts with another startup root".into());
@@ -133,10 +133,14 @@ impl Application {
             return Err("expected imported GPU startup root missing or unexpected".into());
         }
         let restored_capacity = restored.as_ref().and_then(|origin| origin.capacity);
-        if restored_capacity.is_some() != seed.is_some() {
+        if (restored_capacity.is_some() || (has_source && new_capacity.is_some())) != seed.is_some() {
             return Err("expected restore startup seed missing or unexpected".into());
         }
         let capacity = restored_capacity.or(new_capacity);
+        #[cfg(feature = "gpu-psd-copy")]
+        let capacity = if !hidden {
+            Some(native_capacity::interactive_admit(gpu.residency_stats().capacity_tiles, root.as_ref().map_or(0, |v| v.total_tile_count()))?)
+        } else { capacity };
         let mut limits = capacity.map_or_else(
             Limits::default,
             sutu_native_gpu::RecoveryGpuCapacity::engine_limits,

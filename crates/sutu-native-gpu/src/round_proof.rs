@@ -475,3 +475,117 @@ fn continuous_large_round_history_exposes_small_residency_ceiling() {
         }
     }
 }
+
+#[test]
+#[ignore = "actual DX12 GPU; sustained wide stroke + full undo history"]
+fn interactive_wide_history_rolls_without_artificial_residency_cap() {
+    use crate::document::GpuTile;
+    use sutu_native_engine::{
+        brush::{BrushPhase, BrushSample, RoundStroke},
+        Complete, Engine, PreviewDomain, PreviewKey, Source,
+    };
+    let residency = crate::residency::ResidentBudget::for_worker((128, true)).unwrap();
+    let gpu = Executor::with_residency(residency.clone()).unwrap();
+    let size = CanvasSize::new(4386, 5397).unwrap();
+    let limits = Limits {
+        max_tiles: residency.stats().capacity_tiles / 3,
+        full_document_round_budget: true,
+        ..Limits::default()
+    };
+    let mut engine = Engine::<GpuTile>::new_with_tiles(7, size, limits);
+    let mut last_two = Vec::new();
+    for id in 1..=34 {
+        let recipe = BrushRecipe::round_v1(
+            RoundBrushSettings {
+                size_px: 1024.,
+                hardness: 0.7,
+                flow: 0.7,
+                color: if id % 2 == 0 {
+                    [17, 180, 80]
+                } else {
+                    [200, 40, 30]
+                },
+                ..Default::default()
+            },
+            PressureLut::linear(),
+        )
+        .unwrap();
+        let samples = (0..424)
+            .map(|i| {
+                let t = f64::from(i) / 423.;
+                BrushSample {
+                    position: [300. + 3700. * t, 300. + 4700. * t],
+                    pressure: if i == 423 { 0. } else { 1. },
+                    tilt_deg: [0.; 2],
+                    rotation_deg: 0.,
+                    time_us: (i as u64 + 1) * 5000,
+                    phase: if i == 0 {
+                        BrushPhase::Down
+                    } else if i == 423 {
+                        BrushPhase::Up
+                    } else {
+                        BrushPhase::Move
+                    },
+                }
+            })
+            .collect();
+        let stroke = RoundStroke::new(recipe.clone(), samples);
+        let root = engine.snapshot();
+        let mut cache = None;
+        for n in [211, 423] {
+            let key = PreviewKey {
+                domain: PreviewDomain::Paint,
+                document: root.document(),
+                revision: root.revision(),
+                layer: root.layer_id(),
+                generation: 0,
+                pending: None,
+                active: true,
+                stroke: id,
+                stroke_start: 1,
+                sequence: n as u64,
+            };
+            let prefix = RoundStroke::new(recipe.clone(), stroke.samples()[..n].to_vec());
+            let work = engine.preview_paint(key, Some(prefix.into())).unwrap();
+            let (frame, _) = crate::preview::execute_cached_preview(&gpu, &work, &mut cache)
+                .unwrap_or_else(|e| {
+                    panic!("preview {id}/{n} failed: {e:?}; {:?}", residency.stats())
+                });
+            drop(frame);
+        }
+        engine
+            .submit(id, root.revision(), Source::Human, stroke)
+            .unwrap();
+        let job = engine.next_job().unwrap().unwrap();
+        let outcome = cache.take().unwrap().render_job(&gpu, &job).unwrap();
+        let status = engine.complete(job.ticket(), outcome);
+        assert_eq!(
+            status,
+            Complete::Published(id),
+            "stroke {id}; {:?}",
+            residency.stats()
+        );
+        if id >= 33 {
+            let s = engine.snapshot();
+            last_two.push(
+                gpu.readback_for_validation(s.tile(TileCoord(8, 10)).unwrap().tile())
+                    .unwrap(),
+            );
+        }
+    }
+    assert_eq!(engine.history_depth(), (32, 0));
+    assert_ne!(last_two[0], last_two[1]);
+    engine.undo().unwrap();
+    assert_eq!(
+        gpu.readback_for_validation(engine.snapshot().tile(TileCoord(8, 10)).unwrap().tile())
+            .unwrap(),
+        last_two[0]
+    );
+    engine.redo().unwrap();
+    assert_eq!(
+        gpu.readback_for_validation(engine.snapshot().tile(TileCoord(8, 10)).unwrap().tile())
+            .unwrap(),
+        last_two[1]
+    );
+    println!("PASS 34 consecutive 1024px strokes on 4386x5397, two actual GPU preview prefixes each, 32 undo, undo/redo exact selected tile; {:?}",residency.stats());
+}

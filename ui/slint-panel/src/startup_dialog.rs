@@ -105,7 +105,7 @@ pub fn live() -> Result<()> {
 pub fn probe(mode: &str) -> Result<()> {
     let dialog = StartupDialog::new()?;
     let decision = configure(&dialog, Rc::new(|| {}));
-    let scale = if mode == "new-150" { 1.5 } else { 1.0 };
+    let scale = if mode.ends_with("-150") { 1.5 } else { 1.0 };
     dialog
         .window()
         .dispatch_event(WindowEvent::ScaleFactorChanged {
@@ -118,25 +118,21 @@ pub fn probe(mode: &str) -> Result<()> {
     dialog.show()?;
     let w = dialog.window();
     let expected = match mode {
-        "new" | "new-150" => {
+        "new" | "new-150" | "new-large" | "new-large-150" => {
             if spec(&dialog) != NewPsdSpec::default() {
                 return Err("new defaults changed".into());
             }
-            enter_value(w, 200., 79., "8192");
-            enter_value(w, 200., 117., "8192");
-            if dialog.get_validation_message().is_empty() {
-                return Err("oversized PSD not visibly rejected".into());
-            }
-            tap(w, 352., 253.);
-            if decision.borrow().is_some() {
-                return Err("disabled create sent invalid dimensions".into());
-            }
-            enter_value(w, 200., 79., "1600");
-            enter_value(w, 200., 117., "900");
+            let (width, height) = if mode.starts_with("new-large") {
+                (4386, 5397)
+            } else {
+                (1600, 900)
+            };
+            enter_value(w, 200., 79., &width.to_string());
+            enter_value(w, 200., 117., &height.to_string());
             enter_value(w, 200., 155., "300");
             let expected_spec = NewPsdSpec {
-                width: 1600,
-                height: 900,
+                width,
+                height,
                 dpi: 300,
             };
             if spec(&dialog) != expected_spec || !dialog.get_validation_message().is_empty() {
@@ -155,8 +151,8 @@ pub fn probe(mode: &str) -> Result<()> {
             enter_value(w, 200., 79., "8192");
             enter_value(w, 200., 117., "8192");
             enter_value(w, 200., 155., "300");
-            if dialog.get_validation_message().is_empty() {
-                return Err("PSD budget not rejected before format change".into());
+            if !dialog.get_validation_message().is_empty() {
+                return Err("valid sparse PSD extent incorrectly rejected".into());
             }
             tap(w, 330., 38.);
             tap(w, 320., 88.);

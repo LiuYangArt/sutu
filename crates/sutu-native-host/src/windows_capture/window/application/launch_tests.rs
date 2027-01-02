@@ -43,8 +43,22 @@ fn new_open_cancel_invalid_and_protected_target() {
         choice_from_decision(StartupDecision::Open {}).unwrap(),
         Some(Choice::Open)
     ));
+    let large = NewPsdSpec {
+        width: 4386,
+        height: 5397,
+        dpi: 72,
+    };
+    assert!(
+        matches!(choice_from_decision(StartupDecision::New { spec: large }).unwrap(),Some(Choice::New(spec)) if spec==large)
+    );
+    let large_plan = choose_plan(Choice::New(large), |_| {
+        panic!("Large New must remain untitled")
+    })
+    .unwrap()
+    .unwrap();
+    assert!(large_plan.target.is_none());
     let impossible = NewPsdSpec {
-        width: 8192,
+        width: 15001,
         height: 8192,
         dpi: 300,
     };

@@ -174,15 +174,7 @@ pub fn compatibility_layers_rgba8(
         .manifest
         .layers
         .iter()
-        .map(|layer| {
-            let mut rgba = layer_rgba8_validated(image, layer.id, len)?;
-            for p in rgba.as_chunks_mut::<4>().0 {
-                if p[3] == 0 {
-                    p[..3].fill(0);
-                }
-            }
-            Ok((layer.clone(), rgba))
-        })
+        .map(|layer| Ok((layer.clone(), layer_rgba8_validated(image, layer.id, len)?)))
         .collect()
 }
 
@@ -222,12 +214,16 @@ fn layer_rgba8_validated(
                     + coord.0 as usize * EDGE as usize
                     + x as usize)
                     * 4;
-                if alpha > 0.0 {
+                let quantized_alpha = (alpha * 255.).round() as u8;
+                // Quantizing very small nonzero F16 alpha to zero must not
+                // synthesize hidden RGB that our premultiplied PSD importer
+                // cannot represent. Exact F16 remains in the native snapshot.
+                if quantized_alpha != 0 {
                     for i in 0..3 {
                         output[at + i] = (px[i] / alpha * 255.).round() as u8;
                     }
                 }
-                output[at + 3] = (alpha * 255.).round() as u8;
+                output[at + 3] = quantized_alpha;
             }
         }
     }
@@ -479,6 +475,12 @@ mod compat_tests {
         );
         assert_eq!(
             compatibility_rgba8(&fixture([0.; 4]), budget, 4).unwrap(),
+            vec![0; 4]
+        );
+        // A valid near-transparent F16 edge may round to alpha 0 in PSD8.
+        // Our own writer must never introduce hidden RGB that cannot reopen.
+        assert_eq!(
+            compatibility_rgba8(&fixture([0.0005, 0., 0., 0.001]), budget, 4).unwrap(),
             vec![0; 4]
         );
         for px in [

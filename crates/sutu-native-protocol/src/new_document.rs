@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 pub const NEW_PSD_MAX_AXIS: u32 = 15_000;
 pub const NEW_PSD_MAX_DPI: u32 = 65_535;
-/// Current declared PSD writer bounds aggregate straight RGBA8 layers and
+/// Default bounded diagnostic PSD writer budget for aggregate straight RGBA8 layers and
 /// composite. This is a file-format budget, NOT a GPU residency limit.
 pub const PSD8_RASTER_BUDGET_BYTES: usize = 128 * 1024 * 1024;
 
@@ -25,13 +25,9 @@ impl Default for NewPsdSpec {
 }
 impl NewPsdSpec {
     pub fn validate(self) -> Result<(), &'static str> {
-        validate_extent(self.width, self.height, self.dpi)?;
-        // One initial 8-bit RGBA layer plus the composite must fit. More
-        // layers and actual encoded bytes are still checked on Save As.
-        if u64::from(self.width) * u64::from(self.height) * 8 > PSD8_RASTER_BUDGET_BYTES as u64 {
-            return Err("Canvas exceeds the current one-layer PSD raster budget");
-        }
-        Ok(())
+        // Creating a sparse document does not allocate a PSD file raster.
+        // Encoding and memory admission belong to the explicit file operation.
+        validate_extent(self.width, self.height, self.dpi)
     }
 }
 fn validate_extent(width: u32, height: u32, dpi: u32) -> Result<(), &'static str> {
@@ -80,7 +76,7 @@ pub enum StartupDecision {
 mod tests {
     use super::*;
     #[test]
-    fn native_sparse_extent_is_independent_of_psd_raster_budget() {
+    fn both_sparse_extents_are_independent_of_psd_file_raster_budget() {
         let native = NewNativeSpec {
             width: 8192,
             height: 8192,
@@ -93,7 +89,7 @@ mod tests {
             dpi: native.dpi
         }
         .validate()
-        .is_err());
+        .is_ok());
         assert!(NewNativeSpec {
             width: 15001,
             ..native
@@ -148,12 +144,14 @@ mod tests {
         }
         .validate()
         .is_ok());
+        assert!(NewPsdSpec {
+            width: 4386,
+            height: 5397,
+            dpi: 72
+        }
+        .validate()
+        .is_ok());
         for invalid in [
-            NewPsdSpec {
-                width: 4097,
-                height: 4096,
-                dpi: 72,
-            },
             NewPsdSpec { width: 0, ..custom },
             NewPsdSpec {
                 width: 15001,

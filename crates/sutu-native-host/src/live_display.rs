@@ -90,19 +90,28 @@ impl LiveDisplay {
                 if frame.key() != result.key {
                     return Err(EngineError::InvalidCandidate);
                 }
+                self.warning = None;
                 self.last_preview = Some(frame.clone());
                 self.ready = Some(frame);
                 self.base_dirty = false;
             }
             Err(EngineError::DeviceLost) => return Err(EngineError::DeviceLost),
             Err(error) => {
-                self.warning = Some(format!("Preview deferred: {error:?}"));
-                self.last_preview = None;
-                self.ready = None;
-                self.base_dirty = true;
+                // The accepted display prefix is still valid for this active
+                // context. Never replace it with the bare committed root on a
+                // transient resource failure; that visibly flashes the stroke.
+                self.defer_preview(error);
             }
         }
         Ok(())
+    }
+    fn defer_preview(&mut self, error: EngineError) {
+        let warning = format!("Preview deferred: {error:?}");
+        if self.warning.as_deref() != Some(&warning) {
+            eprintln!("Native preview deferred: {error:?}; retaining valid display prefix");
+        }
+        self.warning = Some(warning);
+        self.base_dirty = false;
     }
     pub(crate) fn frame_done(
         &mut self,
@@ -173,9 +182,7 @@ impl LiveDisplay {
                         EngineError::Busy | EngineError::BudgetExceeded,
                     )) => {
                         self.requested = Some(key);
-                        self.warning =
-                            Some("Preview deferred by resource/dependency budget".into());
-                        self.base_dirty = true;
+                        self.defer_preview(EngineError::BudgetExceeded);
                     }
                     Err(error) => return Err(format!("{error:?}").into()),
                 }
@@ -263,5 +270,110 @@ impl LiveDisplay {
             sample_us,
         ));
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Viewport;
+    use std::time::{Duration, Instant};
+    use sutu_input::types::{InputPhaseV3 as Phase, InputSourceV3 as Backend, NativeTabletEventV3};
+    use sutu_native_engine::{CanvasSize, Engine, Limits};
+
+    fn event(seq: u64, phase: Phase) -> NativeTabletEventV3 {
+        NativeTabletEventV3 {
+            seq,
+            stroke_id: 1,
+            pointer_id: 1,
+            device_id: "fixture".into(),
+            source: Backend::WinTab,
+            phase,
+            x_px: 20. + seq as f32 * 10.,
+            y_px: 30.,
+            pressure_0_1: if phase == Phase::Up { 0. } else { 1. },
+            raw_pressure: None,
+            raw_pressure_max: None,
+            tilt_x_deg: 0.,
+            tilt_y_deg: 0.,
+            rotation_deg: 0.,
+            host_time_us: seq * 1000,
+            device_time_us: None,
+            driver_time_us: None,
+            debug_coords: None,
+        }
+    }
+    #[test]
+    #[ignore = "actual GPU preview; injected transient failure tests the owner scheduler"]
+    fn preview_budget_failure_retains_previous_visible_prefix() {
+        let gpu = GpuWorker::start().unwrap();
+        let mut session = HostSession::new(
+            Engine::<GpuTile>::new_with_tiles(
+                7,
+                CanvasSize::new(520, 260).unwrap(),
+                Limits::default(),
+            ),
+            Backend::WinTab,
+        );
+        let view = Viewport {
+            revision: 1,
+            physical_origin_x: 0.,
+            physical_origin_y: 0.,
+            physical_per_document_pixel: 1.,
+        };
+        session.admit_input(0, event(1, Phase::Down), view).unwrap();
+        session.admit_input(0, event(2, Phase::Move), view).unwrap();
+        let mut display = LiveDisplay::default();
+        fn real_preview(
+            gpu: &GpuWorker,
+            session: &HostSession<GpuTile>,
+            display: &mut LiveDisplay,
+        ) {
+            gpu.dispatch_preview(session.preview_work().unwrap().unwrap())
+                .unwrap();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                if let Some(done) = gpu.poll_preview().unwrap() {
+                    assert!(done.result.is_ok());
+                    display.preview_done(session, done).unwrap();
+                    break;
+                }
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+        real_preview(&gpu, &session, &mut display);
+        let visible = display.ready.take().unwrap();
+        assert_eq!(visible.key().sequence, 2);
+        session.admit_input(0, event(3, Phase::Move), view).unwrap();
+        let key = session.preview_key().unwrap();
+        display
+            .preview_done(
+                &session,
+                GpuPreviewCompletion {
+                    key,
+                    result: Err(EngineError::BudgetExceeded),
+                },
+            )
+            .unwrap();
+        assert!(
+            !display.base_dirty,
+            "transient preview failure must not present the blank/committed root"
+        );
+        assert!(Arc::ptr_eq(
+            display.last_preview.as_ref().unwrap(),
+            &visible
+        ));
+        assert!(display.ready.is_none());
+        // An expose while the next preview is deferred must redraw that same
+        // valid prefix rather than returning to the unpainted canvas.
+        display.redraw(&session);
+        assert!(Arc::ptr_eq(display.ready.as_ref().unwrap(), &visible));
+        session.admit_input(0, event(4, Phase::Move), view).unwrap();
+        real_preview(&gpu, &session, &mut display);
+        assert_eq!(display.ready.as_ref().unwrap().key().sequence, 4);
+        assert!(display.warning.is_none());
+        assert_eq!(session.snapshot().revision(), 0);
+        println!("PASS live preview retains visible prefix across budget defer/expose, then accepts new actual GPU prefix without document mutation");
     }
 }
