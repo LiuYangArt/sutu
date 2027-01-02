@@ -323,6 +323,40 @@ pub struct LegacyCanvasEntry {
     pub layer_count: usize,
 }
 
+/// Stable, read-only snapshot of a closed legacy board. Selections carry
+/// the exact inspected file digest, not a display name or a list position.
+pub struct LegacyCanvasListing {
+    source_sha256: [u8; 32],
+    pub board_item_count: usize,
+    entries: Vec<LegacyCanvasEntry>,
+}
+#[derive(Clone, Debug)]
+pub struct LegacyCanvasSelection {
+    source_sha256: [u8; 32],
+    item_id: String,
+}
+impl LegacyCanvasListing {
+    pub fn entries(&self) -> &[LegacyCanvasEntry] {
+        &self.entries
+    }
+    pub fn select(&self, item_id: &str) -> LegacyResult<LegacyCanvasSelection> {
+        let entry = self
+            .entries
+            .iter()
+            .find(|e| e.item_id == item_id)
+            .ok_or("selected canvas was not in the inspected embedded list")?;
+        Ok(LegacyCanvasSelection {
+            source_sha256: self.source_sha256,
+            item_id: entry.item_id.clone(),
+        })
+    }
+}
+impl LegacyCanvasSelection {
+    pub fn item_id(&self) -> &str {
+        &self.item_id
+    }
+}
+
 fn validate_path(path: &Path) -> LegacyResult<()> {
     if !path.is_absolute()
         || !path
@@ -338,6 +372,10 @@ fn validate_path(path: &Path) -> LegacyResult<()> {
 /// List only embedded managed canvases from a stable closed source. This
 /// inspection does not decode pixels or read linked external file paths.
 pub fn list_canvases(path: &Path, budget: LegacyBudget) -> LegacyResult<Vec<LegacyCanvasEntry>> {
+    Ok(inspect_canvases(path, budget)?.entries)
+}
+
+pub fn inspect_canvases(path: &Path, budget: LegacyBudget) -> LegacyResult<LegacyCanvasListing> {
     validate_path(path)?;
     let before = fingerprint(path, budget)?;
     let c = open_immutable(path, budget)?;
@@ -345,10 +383,10 @@ pub fn list_canvases(path: &Path, budget: LegacyBudget) -> LegacyResult<Vec<Lega
     let board = board(&c)?;
     let mut ids = HashSet::new();
     let mut result = Vec::new();
-    for item in board["items"]
+    let items = board["items"]
         .as_array()
-        .ok_or("legacy board has no item list")?
-    {
+        .ok_or("legacy board has no item list")?;
+    for item in items {
         let id = item["id"]
             .as_str()
             .filter(|v| !v.is_empty() && v.len() <= 256)
@@ -386,7 +424,11 @@ pub fn list_canvases(path: &Path, budget: LegacyBudget) -> LegacyResult<Vec<Lega
     if fingerprint(path, budget)? != before {
         return Err("legacy source changed during listing".into());
     }
-    Ok(result)
+    Ok(LegacyCanvasListing {
+        source_sha256: before,
+        board_item_count: items.len(),
+        entries: result,
+    })
 }
 
 pub fn extract_canvas(
@@ -394,11 +436,37 @@ pub fn extract_canvas(
     item_id: &str,
     budget: LegacyBudget,
 ) -> LegacyResult<LegacyCanvas> {
+    extract(path, item_id, budget, None)
+}
+
+/// Reject a changed source before any raster decoding. The ordinary
+/// extraction still verifies the source digest again after decoding.
+pub fn extract_selected_canvas(
+    path: &Path,
+    selection: &LegacyCanvasSelection,
+    budget: LegacyBudget,
+) -> LegacyResult<LegacyCanvas> {
+    extract(
+        path,
+        selection.item_id(),
+        budget,
+        Some(selection.source_sha256),
+    )
+}
+fn extract(
+    path: &Path,
+    item_id: &str,
+    budget: LegacyBudget,
+    expected_source: Option<[u8; 32]>,
+) -> LegacyResult<LegacyCanvas> {
     validate_path(path)?;
     if item_id.is_empty() || item_id.len() > 256 {
         return Err("explicit managed canvas item ID required".into());
     }
     let source_sha256 = fingerprint(path, budget)?;
+    if expected_source.is_some_and(|expected| expected != source_sha256) {
+        return Err("legacy source changed since canvas selection; inspect it again".into());
+    }
     let c = open_immutable(path, budget)?;
     let source_commit = head(&c)?;
     let (name, source_format, board_item_count) = board_item(&c, item_id)?;

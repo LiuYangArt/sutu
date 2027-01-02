@@ -26,8 +26,25 @@ pub(super) enum StartupSource {
     #[cfg(feature = "gpu-legacy-sutu")]
     LegacySutu {
         path: PathBuf,
-        item: String,
+        item: LegacyItem,
     },
+}
+#[cfg(feature = "gpu-legacy-sutu")]
+#[derive(Clone)]
+pub(super) enum LegacyItem {
+    Explicit(String),
+    #[cfg(feature = "gpu-psd-copy")]
+    Bound(sutu_native_storage::legacy_sutu::LegacyCanvasSelection),
+}
+#[cfg(feature = "gpu-legacy-sutu")]
+impl LegacyItem {
+    pub(super) fn item_id(&self) -> &str {
+        match self {
+            Self::Explicit(id) => id,
+            #[cfg(feature = "gpu-psd-copy")]
+            Self::Bound(selection) => selection.item_id(),
+        }
+    }
 }
 
 #[derive(Clone)]

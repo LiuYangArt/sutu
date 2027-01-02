@@ -9,7 +9,9 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
-use sutu_native_storage::legacy_sutu::{extract_canvas, list_canvases, LegacyBudget};
+use sutu_native_storage::legacy_sutu::{
+    extract_canvas, extract_selected_canvas, inspect_canvases, list_canvases, LegacyBudget,
+};
 const TILE: usize = 256 * 256 * 4;
 static NEXT_FIXTURE: AtomicUsize = AtomicUsize::new(0);
 
@@ -24,6 +26,7 @@ impl Drop for Fixture {
             path.push(suffix);
             let _ = std::fs::remove_file(path);
         }
+        let _ = std::fs::remove_file(self.dir.join("not-to-be-read.psd"));
         let _ = std::fs::remove_dir(&self.dir);
     }
 }
@@ -129,6 +132,92 @@ impl Fixture {
         c.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);").unwrap();
         drop(c);
     }
+}
+
+#[test]
+fn duplicate_names_are_bound_to_stable_ids_and_inspected_source() {
+    let f = Fixture::new();
+    let unrelated = f.dir.join("not-to-be-read.psd");
+    std::fs::write(
+        &unrelated,
+        b"not a valid PSD; not part of the managed board",
+    )
+    .unwrap();
+    let c = Connection::open(&f.file).unwrap();
+    let text: String = c
+        .query_row("SELECT board_json FROM artboard_document", [], |r| r.get(0))
+        .unwrap();
+    let mut board: serde_json::Value = serde_json::from_str(&text).unwrap();
+    board["items"].as_array_mut().unwrap().insert(
+        1,
+        serde_json::json!({
+            "id":"embedded-second","name":"画稿","kind":"canvas",
+            "source":{"ownership":"managed","runtime":"desktop-file","format":"ora"}
+        }),
+    );
+    board["items"][2]["source"]["path"] = serde_json::json!(unrelated);
+    c.execute(
+        "UPDATE artboard_document SET board_json=?1",
+        [board.to_string()],
+    )
+    .unwrap();
+    c.execute(
+        "INSERT INTO canvas_snapshots VALUES('embedded-second',32,48,300,1,NULL,NULL,2)",
+        [],
+    )
+    .unwrap();
+    c.execute("INSERT INTO canvas_layers VALUES('embedded-second',0,'second','Second','raster',1,0,1.0,'normal',0,0,0,NULL)",[]).unwrap();
+    let raw = [80, 120, 180, 255].repeat(TILE / 4);
+    let hash = digest(&raw);
+    c.execute(
+        "INSERT INTO tile_blobs VALUES(?1,'solid_rgba',256,256,?1,0,1,'5078b4ff',0,NULL,1)",
+        [&hash],
+    )
+    .unwrap();
+    c.execute(
+        "INSERT INTO layer_tile_heads VALUES('embedded-second','second',0,0,?1,'c1',1)",
+        [&hash],
+    )
+    .unwrap();
+    c.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);").unwrap();
+    drop(c);
+    let before = std::fs::read(&f.file).unwrap();
+    let listing = inspect_canvases(&f.file, LegacyBudget::default()).unwrap();
+    assert_eq!(listing.board_item_count, 3);
+    assert_eq!(listing.entries().len(), 2);
+    assert_eq!(listing.entries()[0].name, listing.entries()[1].name);
+    assert!(listing.select("画稿").is_err());
+    assert!(listing.select("outside").is_err());
+    let chosen = listing.select("embedded-second").unwrap();
+    let canvas = extract_selected_canvas(&f.file, &chosen, LegacyBudget::default()).unwrap();
+    assert_eq!(canvas.item_id, "embedded-second");
+    assert_eq!(
+        (canvas.size.width(), canvas.size.height(), canvas.dpi),
+        (32, 48, 300)
+    );
+    assert_eq!(canvas.layers[0].rgba8, [80, 120, 180, 255].repeat(32 * 48));
+    assert!(canvas.native_manifest().is_ok());
+    assert_eq!(std::fs::read(&f.file).unwrap(), before);
+    assert_eq!(
+        std::fs::read(&unrelated).unwrap(),
+        b"not a valid PSD; not part of the managed board"
+    );
+    for suffix in ["-wal", "-shm", "-journal"] {
+        let mut side = f.file.as_os_str().to_os_string();
+        side.push(suffix);
+        assert!(!std::path::Path::new(&side).exists());
+    }
+    // Changes after chooser display invalidate even an otherwise valid ID.
+    f.edit("UPDATE sutu_meta SET updated_at=3;");
+    let err = extract_selected_canvas(&f.file, &chosen, LegacyBudget::default()).unwrap_err();
+    assert!(err.to_string().contains("changed since canvas selection"));
+    let current = inspect_canvases(&f.file, LegacyBudget::default()).unwrap();
+    assert!(extract_selected_canvas(
+        &f.file,
+        &current.select("embedded-second").unwrap(),
+        LegacyBudget::default()
+    )
+    .is_ok());
 }
 
 #[test]

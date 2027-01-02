@@ -106,9 +106,20 @@ pub(super) fn validate_new_psd(path: &Path) -> Result<()> {
     }
 }
 
+#[cfg(test)]
 fn choose_plan(
     choice: Choice,
+    pick: impl FnMut(Intent) -> Result<Option<PathBuf>>,
+) -> Result<Option<Plan>> {
+    choose_plan_with_legacy(choice, pick, |_| {
+        Err("test did not supply a legacy chooser".into())
+    })
+}
+
+fn choose_plan_with_legacy(
+    choice: Choice,
     mut pick: impl FnMut(Intent) -> Result<Option<PathBuf>>,
+    _pick_legacy: impl FnOnce(PathBuf) -> Result<Option<StartupSource>>,
 ) -> Result<Option<Plan>> {
     let source = match choice {
         Choice::New(spec) => {
@@ -144,6 +155,13 @@ fn choose_plan(
             target: None,
         }));
     }
+    #[cfg(feature = "gpu-legacy-sutu")]
+    if is_extension(&source, "sutu") {
+        return Ok(_pick_legacy(source)?.map(|source| Plan {
+            source: Some(source),
+            target: None,
+        }));
+    }
     if is_extension(&source, "sqlite") || is_extension(&source, "sutr") {
         return Ok(Some(Plan {
             source: Some(StartupSource::Recovery(source, None)),
@@ -153,13 +171,28 @@ fn choose_plan(
     Err("Unsupported source extension; only the enabled strict native readers are available".into())
 }
 
+#[cfg(feature = "gpu-legacy-sutu")]
+#[path = "legacy_picker.rs"]
+mod legacy_picker;
+
 fn open_filter() -> Vec<u16> {
-    #[cfg(feature = "gpu-ora-import")]
-    let filter = "Supported documents (*.psd;*.ora;*.sqlite;*.sutr)\0*.psd;*.ora;*.sqlite;*.sutr\0PSD (*.psd)\0*.psd\0OpenRaster (*.ora)\0*.ora\0Sutu native recovery (*.sqlite;*.sutr)\0*.sqlite;*.sutr\0\0";
-    #[cfg(not(feature = "gpu-ora-import"))]
-    let filter = "Supported documents (*.psd;*.sqlite;*.sutr)\0*.psd;*.sqlite;*.sutr\0PSD (*.psd)\0*.psd\0Sutu native recovery (*.sqlite;*.sutr)\0*.sqlite;*.sutr\0\0";
-    filter.encode_utf16().collect()
+    let mut patterns = String::from("*.psd;*.sqlite;*.sutr");
+    let mut entries = String::from(
+        "PSD (*.psd)\0*.psd\0Sutu native recovery (*.sqlite;*.sutr)\0*.sqlite;*.sutr\0",
+    );
+    if cfg!(feature = "gpu-ora-import") {
+        patterns.push_str(";*.ora");
+        entries.push_str("OpenRaster (*.ora)\0*.ora\0");
+    }
+    if cfg!(feature = "gpu-legacy-sutu") {
+        patterns.push_str(";*.sutu");
+        entries.push_str("Legacy Sutu canvas copy (*.sutu)\0*.sutu\0");
+    }
+    format!("Supported documents ({patterns})\0{patterns}\0{entries}\0")
+        .encode_utf16()
+        .collect()
 }
+
 fn decode_dialog(accepted: bool, extended_error: u32, buffer: &[u16]) -> Result<Option<PathBuf>> {
     if !accepted {
         return if extended_error == 0 {
@@ -267,7 +300,16 @@ pub fn run_native_launch(panel: PathBuf, dev_mode: bool, input: NativeInputBacke
     let Some(choice) = startup_choice(&panel, &["--startup-dialog"])? else {
         return Ok(());
     };
-    let plan = match choose_plan(choice, pick_file) {
+    let plan = match choose_plan_with_legacy(choice, pick_file, |_path| {
+        #[cfg(feature = "gpu-legacy-sutu")]
+        {
+            legacy_picker::choose(&_path, &panel, &["--legacy-picker"])
+        }
+        #[cfg(not(feature = "gpu-legacy-sutu"))]
+        {
+            Err("legacy .sutu reader not enabled".into())
+        }
+    }) {
         Ok(value) => value,
         Err(error) => {
             let message: Vec<u16> = error.to_string().encode_utf16().chain([0]).collect();
@@ -526,6 +568,79 @@ mod tests {
         assert!(!image.tiles.is_empty());
         println!("PASS custom New PSD through actual hidden owner: {}x{} @{}dpi, independent PSD copy and recovery metadata/ink",spec.width,spec.height,spec.dpi);
     }
+    #[cfg(feature = "gpu-legacy-sutu")]
+    #[test]
+    #[ignore = "requires a generated two-canvas legacy fixture, actual Slint peer and hidden GPU HWND"]
+    fn gpu_legacy_second_canvas_from_picker_plan() {
+        use super::super::startup::LegacyItem;
+        use sutu_native_storage::legacy_sutu::{
+            extract_selected_canvas, inspect_canvases, LegacyBudget,
+        };
+        let fixture = PathBuf::from(std::env::var_os("SUTU_NATIVE_LEGACY_PICKER_FIXTURE").unwrap());
+        let panel = PathBuf::from(std::env::var_os("SUTU_NATIVE_STARTUP_PROBE_PANEL").unwrap());
+        let scratch = Scratch::new();
+        let source = scratch.0.join("multi.sutu");
+        std::fs::copy(fixture, &source).unwrap();
+        let before = std::fs::read(&source).unwrap();
+        let listing = inspect_canvases(&source, LegacyBudget::default()).unwrap();
+        assert_eq!(listing.board_item_count, 3);
+        assert_eq!(listing.entries().len(), 2);
+        assert_eq!(listing.entries()[0].name, listing.entries()[1].name);
+        assert_ne!(listing.entries()[0].item_id, listing.entries()[1].item_id);
+        let expected = listing.entries()[1].item_id.clone();
+        let selected = listing.select(&expected).unwrap();
+        let selected_image =
+            extract_selected_canvas(&source, &selected, LegacyBudget::default()).unwrap();
+        assert_eq!(
+            (
+                selected_image.size.width(),
+                selected_image.size.height(),
+                selected_image.dpi
+            ),
+            (512, 384, 300)
+        );
+        assert_eq!(&selected_image.layers[0].rgba8[..4], &[80, 120, 180, 255]);
+        let choose = |mode| {
+            choose_plan_with_legacy(
+                startup_choice(&panel, &["--startup-dialog-probe", "open"])
+                    .unwrap()
+                    .unwrap(),
+                |_| Ok(Some(source.clone())),
+                |path| legacy_picker::choose(&path, &panel, &["--legacy-picker-probe", mode]),
+            )
+            .unwrap()
+        };
+        let recovery = scratch.0.join("new.sqlite");
+        assert!(choose("cancel").is_none());
+        assert!(!recovery.exists());
+        assert_eq!(std::fs::read(&source).unwrap(), before);
+        let plan = choose("second").unwrap();
+        assert!(plan.target.is_none());
+        let Some(StartupSource::LegacySutu {
+            path,
+            item: LegacyItem::Bound(selection),
+        }) = plan.source
+        else {
+            panic!("normal Open did not produce bound copy");
+        };
+        assert_eq!(path, source);
+        assert_eq!(selection.item_id(), expected);
+        super::super::legacy_import::probe_item(
+            path,
+            LegacyItem::Bound(selection),
+            recovery.clone(),
+        )
+        .unwrap();
+        assert!(recovery.exists());
+        assert_eq!(std::fs::read(&source).unwrap(), before);
+        for suffix in ["-wal", "-shm", "-journal"] {
+            let mut side = source.as_os_str().to_os_string();
+            side.push(suffix);
+            assert!(!Path::new(&side).exists());
+        }
+        println!("PASS normal Open selected second duplicate-name embedded canvas by stable ID; Cancel no target, exact original and independent hidden GPU document");
+    }
+
     #[test]
     fn recovery_path_skips_existing_file_and_sidecar_without_writing_target() {
         let scratch = Scratch::new();

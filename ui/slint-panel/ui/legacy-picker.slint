@@ -1,0 +1,28 @@
+import { SutuTheme } from "components/theme.slint";
+import { SutuButton, ButtonVariant } from "components/button.slint";
+import { SutuSelect } from "components/select.slint";
+
+export component LegacyPicker inherits Window {
+    title:"Sutu · Extract a canvas";
+    width:480px; height:328px; background:SutuTheme.background;
+    in property <[string]> options;
+    in-out property <int> current-index:-1;
+    callback confirm-requested();
+    callback cancel-requested();
+    Rectangle {
+        x:12px;y:12px;width:parent.width - 24px;height:parent.height - 24px;
+        background:SutuTheme.panel;border-radius:SutuTheme.shell-radius;
+        Text { x:16px;y:12px;width:parent.width - 32px;height:26px;
+            text:"Open an embedded canvas";color:SutuTheme.text;font-size:18px;vertical-alignment:center; }
+        Text { x:16px;y:42px;width:parent.width - 32px;height:42px;
+            text:"Creates an independent editable copy. The original board and linked files are not changed.";color:SutuTheme.secondary;font-size:SutuTheme.font;wrap:word-wrap; }
+        SutuSelect { x:16px;y:94px;width:parent.width - 32px;height:32px;
+            options:root.options;current-index:root.current-index;label:"Embedded canvas";identity:"legacy-list";max-visible-rows:5;
+            committed(index)=>{ root.current-index=index; } }
+        SutuButton { x:16px;y:parent.height - 48px;width:100px;height:32px;
+            label:"Cancel";variant:ButtonVariant.secondary;activated=>{root.cancel-requested();} }
+        SutuButton { x:parent.width - 156px;y:parent.height - 48px;width:140px;height:32px;
+            label:"Open copy";variant:ButtonVariant.primary;enabled:root.current-index>=0 && root.current-index<root.options.length;
+            activated=>{root.confirm-requested();} }
+    }
+}

@@ -1,5 +1,7 @@
 //! Stable panel protocol. No engine or GUI dependency.
 mod framing;
+mod legacy_picker;
+pub use legacy_picker::{LegacyPickerDecision, LegacyPickerRow, MAX_LEGACY_PICKER_ROWS};
 mod new_document;
 pub use framing::{read_frame, write_frame};
 pub use new_document::{

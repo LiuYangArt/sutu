@@ -3,6 +3,7 @@ use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferTyp
 use slint::platform::{Platform, PlatformError, PointerEventButton, WindowAdapter, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, ModelRc, VecModel};
 mod gallery_probe;
+mod legacy_picker;
 mod startup_dialog;
 mod stream;
 use std::{
@@ -165,6 +166,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .nth(2)
             .ok_or("expected new/open/cancel startup probe")?;
         return startup_dialog::probe(&choice);
+    }
+    #[cfg(feature = "native-window")]
+    if mode == "--legacy-picker" {
+        return legacy_picker::live();
+    }
+    if mode == "--legacy-picker-probe" {
+        slint::platform::set_platform(Box::new(Offscreen))?;
+        return legacy_picker::probe(
+            &std::env::args()
+                .nth(2)
+                .ok_or("missing legacy picker probe choice")?,
+        );
     }
     #[cfg(feature = "native-window")]
     if mode == "--live" {

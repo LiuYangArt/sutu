@@ -319,7 +319,10 @@ pub fn run_native_paint_legacy_sutu(
             layer_probe: false,
         }),
         restored_export(&source, export)?,
-        Some(StartupSource::LegacySutu { path: source, item }),
+        Some(StartupSource::LegacySutu {
+            path: source,
+            item: super::startup::LegacyItem::Explicit(item),
+        }),
         None,
         mode,
     )

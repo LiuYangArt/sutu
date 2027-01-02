@@ -1,7 +1,7 @@
 //! Explicit selected legacy canvas copy. It shares the existing startup
 //! reader/GPU upload/SUTR baseline gate; original board is never saved over.
 use super::{
-    startup::{self, LoadedRecovery, OriginKind, RecoveryOrigin},
+    startup::{self, LegacyItem, LoadedRecovery, OriginKind, RecoveryOrigin},
     Context, Event, PathBuf, Result,
 };
 use std::{
@@ -14,8 +14,16 @@ use sutu_native_storage::{
     recovery::{read_recovery, RecoveryBudget},
 };
 
-fn load(path: PathBuf, item: String) -> Result<LoadedRecovery> {
-    let canvas = extract_canvas(&path, &item, LegacyBudget::default())?;
+fn load(path: PathBuf, item: LegacyItem) -> Result<LoadedRecovery> {
+    let canvas = match item {
+        LegacyItem::Explicit(item) => extract_canvas(&path, &item, LegacyBudget::default())?,
+        #[cfg(feature = "gpu-psd-copy")]
+        LegacyItem::Bound(selection) => sutu_native_storage::legacy_sutu::extract_selected_canvas(
+            &path,
+            &selection,
+            LegacyBudget::default(),
+        )?,
+    };
     let manifest = canvas.native_manifest()?;
     let pixels = canvas
         .layers
@@ -49,7 +57,7 @@ fn load(path: PathBuf, item: String) -> Result<LoadedRecovery> {
 
 pub(super) fn prepare(
     path: PathBuf,
-    item: String,
+    item: LegacyItem,
     ctx: &Context,
     events: &Receiver<Event>,
 ) -> Result<LoadedRecovery> {
@@ -57,11 +65,14 @@ pub(super) fn prepare(
 }
 
 pub(super) fn probe(source: PathBuf, item: String, target: PathBuf) -> Result<()> {
+    probe_item(source, LegacyItem::Explicit(item), target)
+}
+pub(super) fn probe_item(source: PathBuf, item: LegacyItem, target: PathBuf) -> Result<()> {
     use super::{lifetime::run, startup::StartupSource};
     use crate::windows_capture::{NativeBrushMode, NativeInputBackend, NativePaintMode};
     // Explicit caller-owned new recovery destination. The source is
     // validated and compared again after the authoritative shutdown.
-    let before = extract_canvas(&source, &item, LegacyBudget::default())?;
+    let before = extract_canvas(&source, item.item_id(), LegacyBudget::default())?;
     let baseline = load(source.clone(), item.clone())?.image;
     let active = baseline.manifest.active;
     run(
@@ -79,7 +90,7 @@ pub(super) fn probe(source: PathBuf, item: String, target: PathBuf) -> Result<()
             brush: NativeBrushMode::Round,
         },
     )?;
-    let after = extract_canvas(&source, &item, LegacyBudget::default())?;
+    let after = extract_canvas(&source, item.item_id(), LegacyBudget::default())?;
     if before.source_sha256 != after.source_sha256 || before.source_commit != after.source_commit {
         return Err("legacy source changed during actual application probe".into());
     }
