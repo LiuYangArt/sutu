@@ -186,6 +186,12 @@ pub enum PanelAction {
         expected_config_revision: u64,
         sample_size: u16,
     },
+    RequestBrushTip {
+        expected_config_revision: u64,
+    },
+    ResetBrushTip {
+        expected_config_revision: u64,
+    },
     EditRoundBrush {
         expected_config_revision: u64,
         edit: RoundBrushEdit,

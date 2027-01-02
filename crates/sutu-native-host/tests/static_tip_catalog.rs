@@ -374,3 +374,57 @@ fn held_contact_and_new_document_revision_reject_stale_tip() {
     assert_eq!(host.state().doc_revision, 1);
     assert_eq!(host.state().undo, 1);
 }
+
+#[cfg(all(windows, feature = "gpu-psd-copy"))]
+#[test]
+fn brush_tip_request_replay_cannot_open_second_modal() {
+    use sutu_input::types::InputSourceV3 as Backend;
+    use sutu_native_engine::{
+        brush::{BrushRecipe, PressureLut, RoundBrushSettings},
+        CanvasSize, Engine, Limits,
+    };
+    use sutu_native_host::{HostSession, PanelAction, PanelReply, PanelRequest};
+    let mut host = HostSession::new_round(
+        Engine::new(7, CanvasSize::new(256, 256).unwrap(), Limits::default()),
+        Backend::WinTab,
+        BrushRecipe::round_v1(RoundBrushSettings::default(), PressureLut::linear()).unwrap(),
+    );
+    let lease = host.attach_panel().unwrap().panel_lease;
+    let req = PanelRequest {
+        panel_lease: lease,
+        document: 7,
+        request_id: 1,
+        action: PanelAction::RequestBrushTip {
+            expected_config_revision: 0,
+        },
+    };
+    let reply = host.panel(req.clone());
+    assert!(matches!(reply, PanelReply::Accepted { .. }));
+    let ticket = host.take_requested_brush_tip().unwrap();
+    assert_eq!(host.panel(req), reply);
+    assert!(host.take_requested_brush_tip().is_none());
+    host.apply_brush_tip_change(
+        ticket,
+        Some(
+            StaticTipCatalog::from_bytes(&fixture())
+                .unwrap()
+                .choose(2)
+                .unwrap(),
+        ),
+    )
+    .unwrap();
+    let reset = PanelRequest {
+        panel_lease: lease,
+        document: 7,
+        request_id: 2,
+        action: PanelAction::ResetBrushTip {
+            expected_config_revision: 1,
+        },
+    };
+    let reply = host.panel(reset.clone());
+    assert!(matches!(reply, PanelReply::Accepted { .. }));
+    assert_eq!(host.panel(reset), reply);
+    assert_eq!(host.state().config_revision, 2);
+    assert_eq!(host.state().doc_revision, 0);
+    assert!(!host.state().round_brush.unwrap().static_tip);
+}

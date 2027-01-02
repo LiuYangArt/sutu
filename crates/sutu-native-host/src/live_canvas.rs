@@ -211,11 +211,24 @@ impl LiveCanvas {
         Ok(reply)
     }
     #[cfg(feature = "gpu-brush-assets")]
+    pub fn take_requested_brush_tip(&mut self) -> Option<crate::BrushTipTicket> {
+        self.session.take_requested_brush_tip()
+    }
+
+    #[cfg(feature = "gpu-brush-assets")]
     pub fn begin_brush_tip_change(
         &self,
         expected_config: u64,
     ) -> std::result::Result<crate::BrushTipTicket, crate::PanelError> {
         self.session.begin_brush_tip_change(expected_config)
+    }
+
+    #[cfg(all(feature = "gpu-brush-assets", feature = "gpu-psd-copy"))]
+    pub(crate) fn renew_modal_tip_ticket(
+        &self,
+        old: crate::BrushTipTicket,
+    ) -> std::result::Result<crate::BrushTipTicket, crate::PanelError> {
+        self.session.renew_modal_tip_ticket(old)
     }
 
     #[cfg(feature = "gpu-brush-assets")]

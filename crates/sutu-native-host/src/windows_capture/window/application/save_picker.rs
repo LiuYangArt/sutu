@@ -27,16 +27,17 @@ impl PickerTicket {
     }
 }
 
-type PickResult = std::result::Result<Option<PathBuf>, String>;
-pub(super) struct SavePicker {
-    pub ticket: PickerTicket,
-    rx: Receiver<PickResult>,
+type PickResult<T> = std::result::Result<Option<T>, String>;
+pub(super) type SavePicker = ModalPicker<PickerTicket, PathBuf>;
+pub(super) struct ModalPicker<Ticket, T> {
+    pub ticket: Ticket,
+    rx: Receiver<PickResult<T>>,
     retired: Arc<AtomicBool>,
 }
-impl SavePicker {
+impl<Ticket, T: Send + 'static> ModalPicker<Ticket, T> {
     pub fn start(
-        ticket: PickerTicket,
-        choose: impl FnOnce() -> PickResult + Send + 'static,
+        ticket: Ticket,
+        choose: impl FnOnce() -> PickResult<T> + Send + 'static,
         wake: impl FnOnce() + Send + 'static,
     ) -> Result<Self> {
         let (tx, rx) = mpsc::sync_channel(1);
@@ -47,7 +48,7 @@ impl SavePicker {
             .spawn(move || {
                 // Panics must also wake the owner so the modal gate can recover.
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(choose))
-                    .unwrap_or_else(|_| Err("Native Save As chooser failed".into()));
+                    .unwrap_or_else(|_| Err("Native modal chooser failed".into()));
                 if tx.send(result).is_ok() && !cancelled.load(Ordering::Acquire) {
                     wake();
                 }
@@ -58,17 +59,17 @@ impl SavePicker {
             retired,
         })
     }
-    pub fn poll(&mut self) -> Option<PickResult> {
+    pub fn poll(&mut self) -> Option<PickResult<T>> {
         match self.rx.try_recv() {
             Ok(value) => Some(value),
             Err(TryRecvError::Empty) => None,
             Err(TryRecvError::Disconnected) => {
-                Some(Err("Native Save As chooser disconnected".into()))
+                Some(Err("Native modal chooser disconnected".into()))
             }
         }
     }
 }
-impl Drop for SavePicker {
+impl<Ticket, T> Drop for ModalPicker<Ticket, T> {
     fn drop(&mut self) {
         // Normal close waits for the dialog result. On abnormal teardown
         // retire the callback without blocking the owner on user interaction.

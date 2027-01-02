@@ -161,6 +161,39 @@ impl<T: TileData> HostSession<T> {
         }
         Ok(())
     }
+    pub(super) fn request_brush_tip(&mut self, expected_config: u64) -> Result<(), PanelError> {
+        #[cfg(all(windows, feature = "gpu-brush-assets", feature = "gpu-psd-copy"))]
+        {
+            if self.requested_tip.is_some() {
+                return Err(PanelError::Busy);
+            }
+            self.requested_tip = Some(self.begin_brush_tip_change(expected_config)?);
+            Ok(())
+        }
+        #[cfg(not(all(windows, feature = "gpu-brush-assets", feature = "gpu-psd-copy")))]
+        {
+            let _ = expected_config;
+            Err(PanelError::Rejected)
+        }
+    }
+    pub(super) fn reset_brush_tip(&mut self, expected_config: u64) -> Result<(), PanelError> {
+        #[cfg(feature = "gpu-brush-assets")]
+        {
+            let ticket = self.begin_brush_tip_change(expected_config)?;
+            self.apply_brush_tip_change(ticket, None)
+        }
+        #[cfg(not(feature = "gpu-brush-assets"))]
+        {
+            let _ = expected_config;
+            Err(PanelError::Rejected)
+        }
+    }
+
+    #[cfg(feature = "gpu-brush-assets")]
+    pub fn take_requested_brush_tip(&mut self) -> Option<BrushTipTicket> {
+        self.requested_tip.take()
+    }
+
     #[cfg(feature = "gpu-brush-assets")]
     pub fn begin_brush_tip_change(
         &self,
@@ -185,6 +218,20 @@ impl<T: TileData> HostSession<T> {
             generation: self.ingress.generation(),
             lease: self.panel_lease,
         })
+    }
+
+    /// Only the locally gated native modal may retire its expected focus fence.
+    #[cfg(all(windows, feature = "gpu-brush-assets", feature = "gpu-psd-copy"))]
+    pub(crate) fn renew_modal_tip_ticket(
+        &self,
+        mut old: BrushTipTicket,
+    ) -> Result<BrushTipTicket, PanelError> {
+        let fresh = self.begin_brush_tip_change(old.config)?;
+        old.generation = fresh.generation;
+        if old != fresh {
+            return Err(PanelError::RevisionConflict);
+        }
+        Ok(fresh)
     }
 
     #[cfg(feature = "gpu-brush-assets")]

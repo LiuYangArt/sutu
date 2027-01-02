@@ -151,6 +151,8 @@ fn setup(panel: &Panel, model: Arc<Mutex<Client>>, tx: SyncSender<PanelRequest>)
                     sutu_native_protocol::CanvasTool::Brush
                 },
             },
+            "request-tip" if panel.get_static_tip_controls() => PanelAction::RequestBrushTip { expected_config_revision:state.config_revision },
+            "reset-tip" if panel.get_static_tip_controls() => PanelAction::ResetBrushTip { expected_config_revision:state.config_revision },
             "rectangle" => PanelAction::SetTool {
                 expected_config_revision: state.config_revision,
                 tool: if state.tool == sutu_native_protocol::CanvasTool::RectangleSelect {
@@ -408,9 +410,10 @@ impl Inbox {
     }
 }
 #[cfg(feature = "native-window")]
-pub fn run_live(dev_mode: bool) -> Result<()> {
+pub fn run_live(dev_mode: bool, static_tip_controls: bool) -> Result<()> {
     let panel = Panel::new()?;
     panel.set_dev_mode(dev_mode);
+    panel.set_static_tip_controls(static_tip_controls);
     let gallery = Rc::new(RefCell::new(None::<ElementGallery>));
     let stored = gallery.clone();
     let weak = panel.as_weak();
@@ -578,6 +581,9 @@ fn round_probe_step(panel: &Panel, step: i32) -> bool {
 }
 pub fn run_stream_probe(layer_probe: bool) -> Result<()> {
     let panel = Panel::new()?;
+    let tip_probe = std::env::var_os("SUTU_NATIVE_STATIC_TIP_PROBE_ABR").is_some();
+    panel.set_static_tip_controls(tip_probe);
+    let mut tip_stage = if tip_probe { 0 } else { 2 };
     panel.window().set_size(slint::PhysicalSize::new(
         300,
         if layer_probe { 678 } else { 264 },
@@ -601,6 +607,20 @@ pub fn run_stream_probe(layer_probe: bool) -> Result<()> {
             let m = model.lock().map_err(|_| "panel model poisoned")?;
             m.accepting && m.pending.is_none()
         };
+        if tip_stage < 2 {
+            if ready && panel.get_has_round() {
+                if tip_stage == 0 && !panel.get_round_brush().static_tip {
+                    super::tap(panel.window(), 55., 222.);
+                    tip_stage = 1;
+                } else if tip_stage == 1 && panel.get_round_brush().static_tip {
+                    super::tap(panel.window(), 151., 222.);
+                    tip_stage = 2;
+                    eprintln!("PASS actual Slint Brush ABR request and selected static tip; Round reset requested");
+                }
+            }
+            while let Ok(request) = rx.try_recv() { write_frame(&mut output, &request)?; }
+            continue;
+        }
         if ready && layer_probe && stage == 0 && panel.get_layer_count() == 1 {
             super::tap(panel.window(), 265., 286.);
             stage = 1;

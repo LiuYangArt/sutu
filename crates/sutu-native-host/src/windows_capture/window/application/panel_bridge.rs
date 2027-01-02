@@ -70,6 +70,10 @@ impl PanelBridge {
                     .stdin(Stdio::piped())
                     .stdout(Stdio::piped())
                     .stderr(Stdio::inherit());
+                #[cfg(all(feature = "gpu-psd-copy", feature = "gpu-brush-assets"))]
+                if !launch.probe && !launch.layer_probe {
+                    command.arg("--static-tip-controls");
+                }
                 if launch.dev_mode && !launch.probe {
                     command.arg("--dev-mode");
                 }

@@ -67,6 +67,8 @@ pub struct HostSession<T: TileData = CpuTile> {
     pick_modifier: bool,
     pan_delta: [f64; 2],
     config_revision: u64,
+    #[cfg(feature = "gpu-brush-assets")]
+    requested_tip: Option<BrushTipTicket>,
     canvas_units_per_logical_pixel: f64,
     panel_lease: u64,
     replies: BTreeMap<u64, (PanelRequest, PanelReply)>,
@@ -122,6 +124,8 @@ impl<T: TileData> HostSession<T> {
             pick_modifier: false,
             pan_delta: [0.; 2],
             config_revision: 0,
+            #[cfg(feature = "gpu-brush-assets")]
+            requested_tip: None,
             canvas_units_per_logical_pixel,
             panel_lease: 0,
             replies: BTreeMap::new(),
@@ -143,6 +147,10 @@ impl<T: TileData> HostSession<T> {
             .panel_lease
             .checked_add(1)
             .ok_or(HostError::InvalidLease)?;
+        #[cfg(feature = "gpu-brush-assets")]
+        {
+            self.requested_tip = None;
+        }
         self.replies.clear();
         self.last_panel_request = 0;
         Ok(self.state())
@@ -576,6 +584,12 @@ impl<T: TileData> HostSession<T> {
                 expected_config_revision,
                 diameter,
             } => self.set_brush_size(expected_config_revision, diameter),
+            PanelAction::RequestBrushTip {
+                expected_config_revision,
+            } => self.request_brush_tip(expected_config_revision),
+            PanelAction::ResetBrushTip {
+                expected_config_revision,
+            } => self.reset_brush_tip(expected_config_revision),
             PanelAction::EditRoundBrush {
                 expected_config_revision,
                 edit,

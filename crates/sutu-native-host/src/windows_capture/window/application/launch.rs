@@ -23,6 +23,8 @@ use windows::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Intent {
     Open,
+    #[cfg(feature = "gpu-brush-assets")]
+    BrushTip,
     NewPsd,
     SaveAsPsd,
     SaveAsNative,
@@ -213,6 +215,8 @@ fn file_filter(intent: Intent) -> Vec<u16> {
         return open_filter();
     }
     let entries = match intent {
+        #[cfg(feature = "gpu-brush-assets")]
+        Intent::BrushTip => "Adobe Photoshop brush sampled tip (*.abr)\0*.abr\0".to_owned(),
         Intent::NewPsd => PSD_FILTER.to_owned(),
         Intent::SaveAsPsd => format!("{PSD_FILTER}{NATIVE_CANVAS_FILTER}"),
         Intent::SaveAsNative => NATIVE_CANVAS_FILTER.to_owned(),
@@ -267,12 +271,21 @@ pub(super) fn pick_runtime_save(hwnd: HWND, allow_psd: bool) -> Result<Option<Pa
     )
 }
 
+#[cfg(feature = "gpu-brush-assets")]
+pub(super) fn pick_runtime_brush_tip(hwnd: HWND) -> Result<Option<PathBuf>> {
+    pick_with_owner(Intent::BrushTip, hwnd)
+}
+
 fn pick_with_owner(intent: Intent, owner: HWND) -> Result<Option<PathBuf>> {
     let open = intent == Intent::Open;
+    #[cfg(feature = "gpu-brush-assets")]
+    let open = open || intent == Intent::BrushTip;
     let filter = file_filter(intent);
     let mut file = vec![0u16; 32768];
     let title = match intent {
         Intent::Open => w!("Open a supported document (source retained)"),
+        #[cfg(feature = "gpu-brush-assets")]
+        Intent::BrushTip => w!("Choose an ABR static brush tip (source retained)"),
         Intent::NewPsd => w!("Choose a new PSD target; no file is saved yet"),
         Intent::SaveAsPsd => w!("Save to a NEW PSD or Sutu native canvas (.sutr); no overwrite"),
         Intent::SaveAsNative => {
@@ -289,6 +302,8 @@ fn pick_with_owner(intent: Intent, owner: HWND) -> Result<Option<PathBuf>> {
         lpstrTitle: title,
         lpstrDefExt: match intent {
             Intent::Open | Intent::SaveAsPsd => PCWSTR::null(),
+            #[cfg(feature = "gpu-brush-assets")]
+            Intent::BrushTip => w!("abr"),
             Intent::NewPsd => w!("psd"),
             Intent::SaveAsNative => w!("sutr"),
         },

@@ -57,7 +57,14 @@ pub(super) fn panel_brush_ready(state: &sutu_native_protocol::HostState) -> bool
 pub(super) fn panel_brush_ready_mode(state: &sutu_native_protocol::HostState, erase: bool) -> bool {
     state.brush_size == 100
         && state.round_brush.is_none_or(|s| {
-            state.config_revision == (if s.static_tip { 15 } else { 16 }) + u64::from(erase)
+            state.config_revision
+                == (if s.static_tip { 15 } else { 16 })
+                    + u64::from(erase)
+                    + if std::env::var_os("SUTU_NATIVE_STATIC_TIP_PROBE_ABR").is_some() {
+                        2
+                    } else {
+                        0
+                    }
                 && s.flow_percent == 80
                 && s.opacity_percent == 60
                 && s.hardness_percent == if s.static_tip { 100 } else { 70 }

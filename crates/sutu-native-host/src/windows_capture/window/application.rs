@@ -33,9 +33,12 @@ mod ora_import;
 use import::OpenedMeta;
 mod dense_recovery_open_probe;
 mod panel_bridge;
+mod panel_owner;
 mod recovery_open_probe;
 mod startup;
 use startup::RecoveryOrigin;
+#[cfg(all(feature = "gpu-psd-copy", feature = "gpu-brush-assets"))]
+mod brush_picker;
 mod probe;
 mod probe_input;
 #[cfg(feature = "gpu-psd-copy")]
@@ -60,6 +63,10 @@ struct Application {
     frozen: Option<String>,
     frozen_close: bool,
     panel: Option<PanelBridge>,
+    #[cfg(all(feature = "gpu-psd-copy", feature = "gpu-brush-assets"))]
+    brush_picker: Option<brush_picker::BrushPicker>,
+    #[cfg(all(feature = "gpu-psd-copy", feature = "gpu-brush-assets"))]
+    panel_path: Option<PathBuf>,
     #[cfg(feature = "gpu-psd-copy")]
     copy: Option<crate::LivePsdCopy>,
     #[cfg(feature = "gpu-psd-copy")]
@@ -172,6 +179,10 @@ impl Application {
             frozen: None,
             frozen_close: false,
             panel: None,
+            #[cfg(all(feature = "gpu-psd-copy", feature = "gpu-brush-assets"))]
+            brush_picker: None,
+            #[cfg(all(feature = "gpu-psd-copy", feature = "gpu-brush-assets"))]
+            panel_path: launch.as_ref().map(|l| l.path.clone()),
             #[cfg(feature = "gpu-psd-copy")]
             copy: None,
             #[cfg(feature = "gpu-psd-copy")]
@@ -363,7 +374,7 @@ impl Application {
         }
         #[cfg(feature = "gpu-psd-copy")]
         if self.file_picker_pending() {
-            next.push_str(" | Choosing a new save target (input paused)");
+            next.push_str(" | File or brush chooser (input paused)");
         }
         if self.last_title != next {
             title(hwnd, &next)?;
@@ -374,6 +385,10 @@ impl Application {
     fn file_picker_pending(&self) -> bool {
         #[cfg(feature = "gpu-psd-copy")]
         {
+            #[cfg(feature = "gpu-brush-assets")]
+            if self.brush_picker.is_some() {
+                return true;
+            }
             self.save_picker.is_some()
         }
         #[cfg(not(feature = "gpu-psd-copy"))]
@@ -386,35 +401,6 @@ impl Application {
             && self.frozen.is_none()
             && self.close.admits_input()
             && !self.file_picker_pending()
-    }
-    fn publish_panel(&mut self) {
-        let admits = self.admits_edit();
-        if let Some(panel) = self.panel.as_mut() {
-            panel.publish(self.live.state(), admits);
-        }
-    }
-    fn panel_wake(&mut self, gpu: &GpuWorker) -> Result<()> {
-        let admits = self.admits_edit();
-        let Some(panel) = self.panel.as_mut() else {
-            return Ok(());
-        };
-        for _ in 0..8 {
-            let Some(request) = panel.poll() else {
-                break;
-            };
-            let id = request.request_id;
-            let reply = if admits {
-                self.live.panel(gpu, request)?
-            } else {
-                self.live.reject_panel_while_closed(request)
-            };
-            panel.reply(id, reply);
-        }
-        if panel.is_disconnected() && !panel.succeeded() {
-            self.capture_warning =
-                Some("Independent panel disconnected; canvas remains live".into());
-        }
-        Ok(())
     }
     #[cfg(feature = "gpu-psd-copy")]
     fn request_copy(&mut self, gpu: &GpuWorker) -> Result<()> {
@@ -469,11 +455,13 @@ impl Application {
     fn event(&mut self, event: Event, hwnd: HWND, ctx: &Context, gpu: &GpuWorker) -> Result<bool> {
         if self.frozen.is_some() {
             match event {
-                Event::PanelWake => self.panel_wake(gpu)?,
+                Event::PanelWake => self.panel_wake(hwnd, ctx, gpu)?,
                 Event::Close => self.frozen_close = true,
                 #[cfg(feature = "gpu-psd-copy")]
                 Event::Wake if self.file_picker_pending() => {
-                    self.finish_runtime_picker(hwnd, ctx, gpu)?
+                    self.finish_runtime_picker(hwnd, ctx, gpu)?;
+                    #[cfg(feature = "gpu-brush-assets")]
+                    self.finish_brush_picker(hwnd, ctx, gpu)?;
                 }
                 Event::Confirm if self.frozen_close && !self.file_picker_pending() => {
                     return Ok(true)
@@ -486,7 +474,7 @@ impl Application {
             return Ok(false);
         }
         match event {
-            Event::PanelWake => self.panel_wake(gpu)?,
+            Event::PanelWake => self.panel_wake(hwnd, ctx, gpu)?,
             Event::WinTabWake => self.wintab_wake(hwnd, ctx, gpu)?,
             #[cfg(feature = "gpu-psd-copy")]
             Event::ExportCopy => self.request_copy(gpu)?,
@@ -526,6 +514,8 @@ impl Application {
                 self.finish_save_as()?;
                 #[cfg(feature = "gpu-psd-copy")]
                 self.finish_runtime_picker(hwnd, ctx, gpu)?;
+                #[cfg(all(feature = "gpu-psd-copy", feature = "gpu-brush-assets"))]
+                self.finish_brush_picker(hwnd, ctx, gpu)?;
                 self.recovery.poll(&mut self.live, gpu)?;
                 if !self.started && self.restored.is_some() && self.recovery.warning().is_some() {
                     return Err(format!(
@@ -624,7 +614,13 @@ impl Application {
                 self.live.geometry_changed(gpu, epoch, geom)?;
             }
             Event::Redraw => self.live.redraw(gpu)?,
-            Event::Fault(error) => self.capture_warning = Some(error),
+            Event::Fault(error) => {
+                #[cfg(all(feature = "gpu-psd-copy", feature = "gpu-brush-assets"))]
+                if let Some(picker) = self.brush_picker.as_mut() {
+                    picker.ticket = None;
+                }
+                self.capture_warning = Some(error);
+            }
             Event::Close => {
                 if self.close.request() {
                     self.live.fence(gpu, ctx.bump())?;
