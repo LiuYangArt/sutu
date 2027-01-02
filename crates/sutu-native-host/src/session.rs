@@ -6,7 +6,7 @@ use std::{collections::BTreeMap, sync::Arc};
 use sutu_input::types::{InputSourceV3, NativeTabletEventV3};
 use sutu_native_engine::{
     rasterize_cpu, Candidate, Complete, CpuTile, Engine, EngineError, Job, LayerEdit, LayerId,
-    PixelSelection, RequestId, Snapshot, Source, Ticket, TileData,
+    PixelSelection, RequestId, Snapshot, Ticket, TileData,
 };
 use sutu_native_protocol::{
     CanvasTool, PanelLayer, PanelLayerEdit, LAYER_DISPLAY_NAME_BYTES, LAYER_PAGE_SIZE,
@@ -420,7 +420,7 @@ impl<T: TileData> HostSession<T> {
             .checked_add(1)
             .ok_or(HostError::Engine(EngineError::IdentityExhausted))?;
         self.engine
-            .submit(id, snap.revision(), Source::Human, stroke.stroke)
+            .submit_local(id, snap.revision(), stroke.stroke)
             .map_err(HostError::Engine)?;
         Ok(Some(id))
     }

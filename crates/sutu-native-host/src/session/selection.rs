@@ -98,7 +98,7 @@ impl<T: TileData> HostSession<T> {
             .checked_add(1)
             .ok_or(HostError::Engine(EngineError::IdentityExhausted))?;
         self.engine
-            .submit(id, expected_revision, Source::Human, edit)
+            .submit_local(id, expected_revision, edit)
             .map_err(HostError::Engine)?;
         self.next_edit = next;
         Ok(id)

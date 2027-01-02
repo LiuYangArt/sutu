@@ -1609,3 +1609,32 @@ fn explicit_dont_save_waits_for_admitted_edit_but_does_not_require_file_or_recov
     assert_eq!(d.status().saved, None);
     assert_eq!(d.status().recoverable, None);
 }
+
+#[test]
+fn owner_can_continue_painting_past_the_request_receipt_budget() {
+    let mut h = HostSession::new(
+        Engine::new(
+            7,
+            CanvasSize::new(520, 260).unwrap(),
+            Limits {
+                max_requests: 4,
+                ..Default::default()
+            },
+        ),
+        Backend::WinTab,
+    );
+    for i in 0..16u64 {
+        let x = 20. + 25. * i as f32;
+        let mut down = event(2 * i + 1, Phase::Down, x, 50.);
+        down.stroke_id = i + 1;
+        let mut up = event(2 * i + 2, Phase::Up, x, 50.);
+        up.stroke_id = i + 1;
+        h.input(0, down, viewport()).unwrap();
+        assert_eq!(
+            h.input(0, up, viewport()).unwrap(),
+            Some(Complete::Published(i + 1))
+        );
+    }
+    assert_eq!(h.snapshot().revision(), 16);
+    assert_eq!(h.state().undo, 16);
+}

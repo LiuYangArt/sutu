@@ -112,6 +112,7 @@ pub struct Engine<T: TileData = CpuTile> {
     limits: Limits,
     queue: VecDeque<Entry>,
     requests: BTreeMap<RequestId, Request>,
+    retired_request_through: Option<RequestId>,
     saves: BTreeMap<RequestId, SaveResult<T>>,
     undo: VecDeque<HistoryRoot<T>>,
     redo: Vec<HistoryRoot<T>>,
@@ -292,6 +293,7 @@ impl<T: TileData> Engine<T> {
             limits,
             queue: VecDeque::new(),
             requests: BTreeMap::new(),
+            retired_request_through: None,
             saves: BTreeMap::new(),
             undo: VecDeque::new(),
             redo: Vec::new(),
@@ -459,6 +461,34 @@ impl<T: TileData> Engine<T> {
         self.requests.get(&id).map(|r| r.state)
     }
 
+    /// The native owner allocates monotonically increasing local request IDs.
+    /// A consumed terminal receipt is not undo/history; retain pending and
+    /// external requests, then fence retired IDs against replay. Generic
+    /// submit callers keep their existing explicit receipt budget contract.
+    pub fn submit_local(
+        &mut self,
+        id: RequestId,
+        expected: u64,
+        edit: impl Into<RasterEdit>,
+    ) -> Result<RequestState, EngineError> {
+        self.ensure_live()?;
+        if !self.requests.contains_key(&id)
+            && self.requests.len() >= self.limits.max_requests.min(128)
+        {
+            let retired = &mut self.retired_request_through;
+            self.requests.retain(|&old, request| {
+                let remove = old < id
+                    && request.source == Source::Human
+                    && request.state != RequestState::Pending;
+                if remove {
+                    *retired = (*retired).max(Some(old));
+                }
+                !remove
+            });
+        }
+        self.submit(id, expected, Source::Human, edit)
+    }
+
     pub fn submit(
         &mut self,
         id: RequestId,
@@ -478,6 +508,12 @@ impl<T: TileData> Engine<T> {
             } else {
                 Err(EngineError::IdReused)
             };
+        }
+        if self
+            .retired_request_through
+            .is_some_and(|retired| id <= retired)
+        {
+            return Err(EngineError::IdReused);
         }
         if expected != self.current.revision {
             return Err(EngineError::RevisionConflict);

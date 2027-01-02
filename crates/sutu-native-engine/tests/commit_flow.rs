@@ -191,3 +191,50 @@ fn zero_coverage_does_not_publish_or_destroy_redo() {
     e.redo().unwrap();
     assert_eq!(e.snapshot().pixel(12, 12).unwrap(), [10, 20, 30, 255]);
 }
+
+#[test]
+fn local_owner_retires_terminal_receipts_without_replay_or_lost_pending_and_external() {
+    let mut e = Engine::new(
+        42,
+        CanvasSize::new(520, 260).unwrap(),
+        Limits {
+            max_requests: 3,
+            ..Default::default()
+        },
+    );
+    let stroke = brush([255, 0, 0, 255], &[(20, 20)]);
+    e.submit(1, 0, Source::External, stroke.clone()).unwrap();
+    assert_eq!(publish(&mut e, 1), Complete::Published(1));
+    e.submit_local(2, 1, brush([0, 255, 0, 255], &[(40, 20)]))
+        .unwrap();
+    assert_eq!(publish(&mut e, 2), Complete::Published(2));
+    e.submit_local(3, 2, brush([0, 0, 255, 255], &[(60, 20)]))
+        .unwrap();
+    let pending = e.job(3).unwrap();
+    e.submit_local(4, 2, brush([0, 0, 255, 255], &[(80, 20)]))
+        .unwrap();
+    assert_eq!(e.request_state(2), None);
+    assert_eq!(e.request_state(3), Some(RequestState::Pending));
+    assert_eq!(
+        e.submit(1, 0, Source::External, stroke.clone()),
+        Ok(RequestState::Published(1))
+    );
+    assert_eq!(
+        e.submit_local(2, 2, stroke.clone()),
+        Err(EngineError::IdReused)
+    );
+    assert_eq!(
+        e.submit(2, 2, Source::External, stroke),
+        Err(EngineError::IdReused)
+    );
+    assert_eq!(
+        e.complete(pending.ticket(), rasterize_cpu(&pending)),
+        Complete::Published(3)
+    );
+    assert_eq!(publish(&mut e, 4), Complete::Published(4));
+    let final_pixels = e.snapshot().rgba8(520 * 260 * 4).unwrap();
+    assert_eq!(e.history_depth().0, 4);
+    e.undo().unwrap();
+    e.redo().unwrap();
+    assert_eq!(e.snapshot().rgba8(520 * 260 * 4).unwrap(), final_pixels);
+}
