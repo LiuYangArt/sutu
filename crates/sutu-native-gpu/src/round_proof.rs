@@ -395,3 +395,83 @@ fn round_batch_150_matches_sequential_and_measures_fence_cost() {
     }
     println!("PASS round 150px, {} dabs, {} tiles, exact F16 bits; sequential {}us, one-fence {}us (GPU completion, not physical Present)", dabs.len(), actual.len(), serial_us, batch_us);
 }
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires an actual DX12 GPU"]
+fn continuous_large_round_history_exposes_small_residency_ceiling() {
+    use crate::document::{execute, GpuTile};
+    use sutu_native_engine::{
+        brush::{BrushPhase, BrushSample, RoundStroke},
+        Complete, Engine, EngineError, Source,
+    };
+    let size = CanvasSize::new(1024, 768).unwrap();
+    let recipe = BrushRecipe::round_v1(
+        RoundBrushSettings {
+            size_px: 300.,
+            hardness: 0.6,
+            ..Default::default()
+        },
+        PressureLut::linear(),
+    )
+    .unwrap();
+    let samples = (0..81)
+        .map(|i| BrushSample {
+            position: [100. + f64::from(i) * 10., 380.],
+            pressure: if i == 80 { 0. } else { 0.8 },
+            tilt_deg: [0.; 2],
+            rotation_deg: 0.,
+            time_us: (i as u64 + 1) * 1000,
+            phase: if i == 0 {
+                BrushPhase::Down
+            } else if i == 80 {
+                BrushPhase::Up
+            } else {
+                BrushPhase::Move
+            },
+        })
+        .collect();
+    let stroke = RoundStroke::new(recipe, samples);
+    for capacity in [128, 1024] {
+        let gpu = if capacity == 128 {
+            Executor::with_budget(capacity).unwrap()
+        } else {
+            Executor::with_residency(
+                crate::residency::ResidentBudget::for_worker((128, true)).unwrap(),
+            )
+            .unwrap()
+        };
+        let mut engine = Engine::<GpuTile>::new_with_tiles(1, size, Limits::default());
+        let mut published = 0;
+        for id in 1..=40 {
+            engine
+                .submit(
+                    id,
+                    engine.snapshot().revision(),
+                    Source::Human,
+                    stroke.clone(),
+                )
+                .unwrap();
+            let job = engine.next_job().unwrap().unwrap();
+            let outcome = execute(&gpu, &job);
+            let status = engine.complete(job.ticket(), outcome);
+            match status {
+                Complete::Published(_) => published += 1,
+                Complete::Failed(EngineError::BudgetExceeded) if capacity == 128 => {
+                    println!("Small residency reproduces write rejection: after {published} strokes, available={} tiles, undo={}", gpu.available_tiles(), engine.history_depth().0);
+                    break;
+                }
+                _ => panic!("unexpected result at capacity {capacity}: {status:?}"),
+            }
+        }
+        if capacity == 128 {
+            assert!(published > 0 && published < 40);
+        } else {
+            assert_eq!(published, 40);
+            assert_eq!(engine.history_depth(), (32, 0));
+            println!("Monitored interactive history budget: all {published} strokes committed, undo=32, available={}",gpu.available_tiles());
+            engine.undo().unwrap();
+            engine.redo().unwrap();
+        }
+    }
+}

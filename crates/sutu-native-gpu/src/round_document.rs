@@ -2,12 +2,12 @@
 use super::{GpuTile, Snapshot};
 use crate::{
     executor::{Executor, EDGE},
-    round::{RoundBatch, RoundPipeline, RoundTileWork},
+    round::{RoundBatch, RoundFence, RoundPipeline, RoundTileWork},
 };
 use std::{collections::BTreeMap, sync::Arc};
 use sutu_native_engine::{brush::RoundTileBins, PixelRect, TileCoord};
 
-pub(super) fn paint_unmasked(
+pub(super) fn submit_unmasked(
     gpu: &Executor,
     snapshot: &Snapshot<GpuTile>,
     prior: &BTreeMap<TileCoord, GpuTile>,
@@ -15,9 +15,9 @@ pub(super) fn paint_unmasked(
     pipeline: &RoundPipeline,
     batch: &RoundBatch,
     clip: PixelRect,
-) -> Result<BTreeMap<TileCoord, GpuTile>, Box<dyn std::error::Error>> {
+) -> Result<(BTreeMap<TileCoord, GpuTile>, RoundFence), Box<dyn std::error::Error>> {
     let size = [snapshot.size().width(), snapshot.size().height()];
-    let tiles = pipeline.paint_tiles_clipped(
+    let (tiles, fence) = pipeline.submit_tiles_clipped(
         gpu,
         batch,
         size,
@@ -31,13 +31,16 @@ pub(super) fn paint_unmasked(
             bins,
         }),
     )?;
-    Ok(tiles
-        .into_iter()
-        .map(|tile| {
-            (
-                TileCoord::at(tile.origin()[0], tile.origin()[1]),
-                GpuTile(Arc::new(tile)),
-            )
-        })
-        .collect())
+    Ok((
+        tiles
+            .into_iter()
+            .map(|tile| {
+                (
+                    TileCoord::at(tile.origin()[0], tile.origin()[1]),
+                    GpuTile(Arc::new(tile)),
+                )
+            })
+            .collect(),
+        fence,
+    ))
 }

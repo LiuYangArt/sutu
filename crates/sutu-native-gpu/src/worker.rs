@@ -7,7 +7,7 @@ use crate::{
     document::{cold_layer_rgba8, cold_rgba8, execute, GpuTile},
     executor::Executor,
     pick::{PickCompletion, PickPipeline, PickRequest, PickTask},
-    preview::{execute_preview, PreviewFrame},
+    preview::PreviewFrame,
     residency::{ResidencyStats, ResidentBudget, DEFAULT_RESIDENT_TILES},
     surface::SurfaceOutput,
     worker_frame::{FrameRequest, GpuFrameCompletion},
@@ -28,22 +28,9 @@ use sutu_native_engine::{Candidate, EngineError, Job, PreviewKey, PreviewWork, S
 const TIMEOUT: Duration = Duration::from_secs(30);
 type Result<T> = std::result::Result<T, EngineError>;
 
-enum StartupContent {
-    Blank,
-    #[cfg(feature = "recovery-runtime")]
-    Restore {
-        image: sutu_native_storage::recovery::RecoveryImage,
-        new_document: u64,
-        budget: sutu_native_storage::recovery::RecoveryBudget,
-        seed_baseline: bool,
-    },
-}
-struct StartupReady {
-    root: Option<Snapshot<GpuTile>>,
-    #[cfg(feature = "recovery-runtime")]
-    seed: Option<crate::RestoredRecoverySeed>,
-}
-type StartupResult = std::result::Result<StartupReady, String>;
+#[path = "worker_support.rs"]
+mod support;
+use support::{settle_preview, StartupContent, StartupReady, StartupResult};
 enum Command {
     Render(Job<GpuTile>),
     Preview(PreviewWork<GpuTile>),
@@ -106,7 +93,12 @@ impl GpuWorker {
     pub fn start_with_wakeup(
         wakeup: impl Fn() -> bool + Send + 'static,
     ) -> std::result::Result<Self, Box<dyn std::error::Error>> {
-        let worker = Self::spawn(None, StartupContent::Blank, DEFAULT_RESIDENT_TILES, wakeup)?;
+        let worker = Self::spawn(
+            None,
+            StartupContent::Blank,
+            (DEFAULT_RESIDENT_TILES, false),
+            wakeup,
+        )?;
         Self::wait_started(worker)
     }
 
@@ -126,7 +118,7 @@ impl GpuWorker {
                 budget,
                 seed_baseline: false,
             },
-            capacity.resident_tiles(),
+            (capacity.resident_tiles(), false),
             || true,
         )?;
         Self::wait_started(worker)
@@ -150,12 +142,13 @@ impl GpuWorker {
     pub unsafe fn start_surface_async(
         hwnd: NonZeroIsize,
         extent: [u32; 2],
+        interactive: bool,
         wakeup: impl Fn() -> bool + Send + 'static,
     ) -> std::result::Result<Self, Box<dyn std::error::Error>> {
         Self::spawn(
             Some((hwnd, extent)),
             StartupContent::Blank,
-            DEFAULT_RESIDENT_TILES,
+            (DEFAULT_RESIDENT_TILES, interactive),
             wakeup,
         )
     }
@@ -168,13 +161,14 @@ impl GpuWorker {
     pub unsafe fn start_surface_blank_with_capacity_async(
         hwnd: NonZeroIsize,
         extent: [u32; 2],
+        interactive: bool,
         capacity: crate::RecoveryGpuCapacity,
         wakeup: impl Fn() -> bool + Send + 'static,
     ) -> std::result::Result<Self, Box<dyn std::error::Error>> {
         Self::spawn(
             Some((hwnd, extent)),
             StartupContent::Blank,
-            capacity.resident_tiles(),
+            (capacity.resident_tiles(), interactive),
             wakeup,
         )
     }
@@ -187,6 +181,7 @@ impl GpuWorker {
     pub unsafe fn start_surface_restore_async(
         hwnd: NonZeroIsize,
         extent: [u32; 2],
+        interactive: bool,
         image: sutu_native_storage::recovery::RecoveryImage,
         new_document: u64,
         budget: sutu_native_storage::recovery::RecoveryBudget,
@@ -200,7 +195,7 @@ impl GpuWorker {
                 budget,
                 seed_baseline: false,
             },
-            DEFAULT_RESIDENT_TILES,
+            (DEFAULT_RESIDENT_TILES, interactive),
             wakeup,
         )
     }
@@ -212,6 +207,7 @@ impl GpuWorker {
     pub unsafe fn start_surface_restore_with_capacity_async(
         hwnd: NonZeroIsize,
         extent: [u32; 2],
+        interactive: bool,
         image: sutu_native_storage::recovery::RecoveryImage,
         new_document: u64,
         capacity: crate::RecoveryGpuCapacity,
@@ -225,14 +221,14 @@ impl GpuWorker {
                 budget: capacity.recovery_budget(),
                 seed_baseline: true,
             },
-            capacity.resident_tiles(),
+            (capacity.resident_tiles(), interactive),
             wakeup,
         )
     }
     fn spawn(
         surface_window: Option<(NonZeroIsize, [u32; 2])>,
         startup: StartupContent,
-        resident_tiles: usize,
+        resident_profile: (usize, bool),
         wakeup: impl Fn() -> bool + Send + 'static,
     ) -> std::result::Result<Self, Box<dyn std::error::Error>> {
         // Reserve one queued edit, preview, display and explicit pick; none consumes another slot.
@@ -250,7 +246,8 @@ impl GpuWorker {
         let (preview_results, preview_rx) = mpsc::sync_channel(1);
         let (results, rx) = mpsc::sync_channel(1);
         let (init, ready) = mpsc::sync_channel(1);
-        let residency = ResidentBudget::new(resident_tiles).ok_or("invalid residency budget")?;
+        let residency =
+            ResidentBudget::for_worker(resident_profile).ok_or("invalid residency budget")?;
         let worker_residency = residency.clone();
         let handle = thread::Builder::new()
             .name("sutu-gpu-worker".into())
@@ -307,6 +304,7 @@ impl GpuWorker {
                 let mut capture: Option<CaptureTask> = None;
                 let mut pick: Option<(u64, PickTask)> = None;
                 let mut pick_pipeline: Option<PickPipeline> = None;
+                let mut preview_fence = None;
                 loop {
                     if let Some((id, task)) = pick.as_mut() {
                         let completed = match task.poll(&gpu) {
@@ -363,6 +361,11 @@ impl GpuWorker {
                             Err(_) => break,
                         }
                     };
+                    if !matches!(command, Command::Frame(_))
+                        && !settle_preview(&gpu, &mut preview_fence)
+                    {
+                        break;
+                    }
                     match command {
                         Command::Render(job) => {
                             let ticket = job.ticket();
@@ -377,10 +380,12 @@ impl GpuWorker {
                         }
                         Command::Preview(work) => {
                             let key = work.key();
-                            let result = crate::runtime_timing::timed("preview", || {
-                                execute_preview(&gpu, &work)
-                            })
-                            .map(Arc::new);
+                            let result = support::submit_preview(
+                                &gpu,
+                                &work,
+                                surface.is_some(),
+                                &mut preview_fence,
+                            );
                             if preview_results
                                 .try_send(GpuPreviewCompletion { key, result })
                                 .is_err()
@@ -468,6 +473,7 @@ impl GpuWorker {
                         }
                     }
                 }
+                let _ = settle_preview(&gpu, &mut preview_fence);
             })?;
 
         Ok(Self {

@@ -153,10 +153,10 @@ fn verify_mode(gpu: &Executor, tip: Option<StaticTip>, erase: bool) -> Result<()
         pending: None,
         ..initial
     };
-    let rebased_frame = execute_preview(
-        gpu,
-        &engine.preview_paint(rebased, Some(PaintStroke::Round(b_prefix)))?,
-    )?;
+    let work = engine.preview_paint(rebased, Some(PaintStroke::Round(b_prefix)))?;
+    let began = std::time::Instant::now();
+    let rebased_frame = execute_preview(gpu, &work)?;
+    let fenced_us = began.elapsed().as_micros();
     renderer.expect(FrameIdentity::new(&root, 1));
     let (after, _) = renderer.capture_preview_for_validation(
         gpu,
@@ -165,6 +165,24 @@ fn verify_mode(gpu: &Executor, tip: Option<StaticTip>, erase: bool) -> Result<()
         view,
         wgpu::Color::WHITE,
     )?;
+    let began = std::time::Instant::now();
+    let (early_frame, fence) = crate::preview::execute_live_preview(gpu, &work)?;
+    let submitted_us = began.elapsed().as_micros();
+    // Render the unsynchronized preview in the same ordered GPU queue first.
+    let (early, _) = renderer.capture_preview_for_validation(
+        gpu,
+        &early_frame,
+        rebased,
+        view,
+        wgpu::Color::WHITE,
+    )?;
+    fence
+        .ok_or("active round prefix missing deferred fence")?
+        .wait(gpu)?;
+    if early != after || engine.snapshot().revision() != root.revision() {
+        return Err("deferred preview changed pixels or committed root".into());
+    }
+    println!("PASS {label} preview submitted before fence, exact {} bytes; fenced {fenced_us}us, submitted {submitted_us}us (not physical Present)", early.len());
     if before != after {
         return Err("round order changed pixel at predecessor publication".into());
     }

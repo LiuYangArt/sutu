@@ -396,7 +396,7 @@ pub(crate) fn paint_tiles(
     stroke: &PaintStroke,
     limits: Limits,
 ) -> Result<BTreeMap<TileCoord, GpuTile>, EngineError> {
-    paint_tiles_over(gpu, snapshot, &BTreeMap::new(), stroke, limits)
+    paint_tiles_over(gpu, snapshot, &BTreeMap::new(), stroke, limits, None)
 }
 
 pub(crate) fn paint_tiles_over(
@@ -405,6 +405,7 @@ pub(crate) fn paint_tiles_over(
     prior: &BTreeMap<TileCoord, GpuTile>,
     stroke: &PaintStroke,
     limits: Limits,
+    defer: Option<&mut Option<crate::round::RoundFence>>,
 ) -> Result<BTreeMap<TileCoord, GpuTile>, EngineError> {
     if gpu.is_lost() {
         return Err(EngineError::DeviceLost);
@@ -496,7 +497,7 @@ pub(crate) fn paint_tiles_over(
             })
             .map_err(fail)?;
             if mask.is_none() {
-                return round_document::paint_unmasked(
+                let (tiles, fence) = round_document::submit_unmasked(
                     gpu,
                     snapshot,
                     prior,
@@ -505,9 +506,14 @@ pub(crate) fn paint_tiles_over(
                     &batch,
                     clip,
                 )
-                .map_err(fail);
+                .map_err(fail)?;
+                if let Some(slot) = defer {
+                    *slot = Some(fence);
+                } else {
+                    fence.wait(gpu).map_err(fail)?;
+                }
+                return Ok(tiles);
             }
-            // Preserve the existing soft-mask path and its allocation bound.
             execute_tiles(gpu, snapshot, prior, plan.tiles, |base, bins| {
                 apply_mask(
                     base,

@@ -205,16 +205,17 @@ fn finish_loaded(
 pub(super) unsafe fn start_blank_surface(
     hwnd: std::num::NonZeroIsize,
     extent: [u32; 2],
+    interactive: bool,
     capacity: Option<RecoveryGpuCapacity>,
     wakeup: impl Fn() -> bool + Send + 'static,
 ) -> Result<sutu_native_gpu::GpuWorker> {
     use sutu_native_gpu::GpuWorker;
     if let Some(capacity) = capacity {
         unsafe {
-            GpuWorker::start_surface_blank_with_capacity_async(hwnd, extent, capacity, wakeup)
+            GpuWorker::start_surface_blank_with_capacity_async(hwnd, extent, interactive, capacity, wakeup)
         }
     } else {
-        unsafe { GpuWorker::start_surface_async(hwnd, extent, wakeup) }
+        unsafe { GpuWorker::start_surface_async(hwnd, extent, interactive, wakeup) }
     }
 }
 
@@ -224,6 +225,7 @@ pub(super) unsafe fn start_restored_surface(
     loaded: LoadedRecovery,
     hwnd: std::num::NonZeroIsize,
     extent: [u32; 2],
+    interactive: bool,
     wakeup: impl Fn() -> bool + Send + 'static,
 ) -> Result<(sutu_native_gpu::GpuWorker, RecoveryOrigin)> {
     use sutu_native_gpu::GpuWorker;
@@ -233,6 +235,7 @@ pub(super) unsafe fn start_restored_surface(
             GpuWorker::start_surface_restore_with_capacity_async(
                 hwnd,
                 extent,
+                interactive,
                 loaded.image,
                 doc,
                 capacity,
@@ -244,6 +247,7 @@ pub(super) unsafe fn start_restored_surface(
             GpuWorker::start_surface_restore_async(
                 hwnd,
                 extent,
+                interactive,
                 loaded.image,
                 doc,
                 RecoveryBudget::default(),

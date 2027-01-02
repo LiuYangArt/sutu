@@ -39,7 +39,8 @@ pub(crate) struct LiveDisplay {
     base_dirty: bool,
     cursor: Option<ScreenRing>,
     cursor_dirty: bool,
-    frame_pending: Option<(u64, SubmittedFrame)>,
+    frame_pending: Option<(u64, SubmittedFrame, Option<u64>)>,
+    last_timed_preview: Option<PreviewKey>,
     pub(crate) submitted: Option<SubmittedFrame>,
     pub(crate) warning: Option<String>,
 }
@@ -111,7 +112,7 @@ impl LiveDisplay {
         &mut self,
         completion: GpuFrameCompletion,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let Some((epoch, mut frame)) = self.frame_pending.take() else {
+        let Some((epoch, mut frame, sample_us)) = self.frame_pending.take() else {
             return Err("unexpected display completion".into());
         };
         if epoch != completion.epoch {
@@ -127,6 +128,12 @@ impl LiveDisplay {
                 frame.draws = draws;
                 frame.cursor_overlay_active = cursor_overlay_active;
                 frame.cursor_cache_hit = cursor_cache_hit;
+                if frame.preview != self.last_timed_preview {
+                    if let (Some(key), Some(sample_us)) = (frame.preview, sample_us) {
+                        crate::input_diagnostics::preview_submitted(key.sequence, sample_us);
+                    }
+                    self.last_timed_preview = frame.preview;
+                }
                 self.submitted = Some(frame);
             }
             FrameOutcome::Stale
@@ -165,7 +172,7 @@ impl LiveDisplay {
         self.align(host, geometry, worker)?;
         self.send_ready(host, geometry, worker)?;
         if let Some(key) = host.preview_key() {
-            if !self.preview_pending && self.requested != Some(key) {
+            if !self.preview_pending && self.ready.is_none() && self.requested != Some(key) {
                 match host.preview_work() {
                     Ok(Some(work)) => {
                         worker.dispatch_preview(work)?;
@@ -250,6 +257,10 @@ impl LiveDisplay {
         } else {
             return Ok(());
         };
+        let sample_us = match &content {
+            FrameContent::Preview { frame, .. } => frame.sample_us(),
+            FrameContent::Committed(_) => None,
+        };
         let epoch = worker.reserve_frame_epoch()?;
         let (extent, document_origin, zoom) = geometry.render_parameters();
         worker.dispatch_frame(FrameRequest {
@@ -294,6 +305,7 @@ impl LiveDisplay {
                 cursor_overlay_active: false,
                 cursor_cache_hit: false,
             },
+            sample_us,
         ));
         Ok(())
     }

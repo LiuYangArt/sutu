@@ -29,6 +29,25 @@ pub(crate) struct RoundTileWork<'a> {
     pub bins: &'a RoundTileBins,
 }
 
+// A submitted display-only round batch may be sampled by the same ordered
+// queue before its fence. Keep the transient blank permit alive until then.
+pub(crate) struct RoundFence {
+    submission: Option<wgpu::SubmissionIndex>,
+    _blank: Option<Tile>,
+}
+
+impl RoundFence {
+    pub(crate) fn wait(self, gpu: &Executor) -> Result<()> {
+        if let Some(submission) = self.submission {
+            crate::runtime_timing::timed("round fence", || gpu.wait(submission))?;
+        }
+        if gpu.is_lost() {
+            return Err("GPU lost while retiring round work".into());
+        }
+        Ok(())
+    }
+}
+
 impl RoundPipeline {
     pub(crate) fn new(gpu: &Executor) -> Result<Self> {
         Ok(Self {
@@ -211,9 +230,25 @@ impl RoundPipeline {
         clip: sutu_native_engine::PixelRect,
         tiles: impl IntoIterator<Item = RoundTileWork<'a>>,
     ) -> Result<Vec<Tile>> {
+        let (candidates, fence) = self.submit_tiles_clipped(gpu, batch, size, clip, tiles)?;
+        fence.wait(gpu)?;
+        for tile in &candidates {
+            gpu.owns(tile)?;
+        }
+        Ok(candidates)
+    }
+
+    pub(crate) fn submit_tiles_clipped<'a>(
+        &self,
+        gpu: &Executor,
+        batch: &RoundBatch,
+        size: [u32; 2],
+        clip: sutu_native_engine::PixelRect,
+        tiles: impl IntoIterator<Item = RoundTileWork<'a>>,
+    ) -> Result<(Vec<Tile>, RoundFence)> {
         clip.validate(sutu_native_engine::CanvasSize::new(size[0], size[1])?)?;
         let scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let result = (|| {
+        let result: Result<(Vec<Tile>, RoundFence)> = (|| {
             let mut encoder = gpu.device.create_command_encoder(&Default::default());
             let mut blank = None;
             let mut candidates = Vec::new();
@@ -243,18 +278,26 @@ impl RoundPipeline {
                 }
                 Ok(())
             })?;
-            if !candidates.is_empty() {
-                crate::runtime_timing::timed("round fence", || {
-                    gpu.wait(gpu.queue.submit([encoder.finish()]))
-                })?;
-            }
-            for tile in &candidates {
-                gpu.owns(tile)?;
-            }
-            Ok(candidates)
+            let submission = (!candidates.is_empty()).then(|| {
+                crate::runtime_timing::timed("round submit", || {
+                    gpu.queue.submit([encoder.finish()])
+                })
+            });
+            Ok((
+                candidates,
+                RoundFence {
+                    submission,
+                    _blank: blank,
+                },
+            ))
         })();
         let validation = await_native(scope.pop());
         if let Some(error) = validation {
+            // Even invalid work must not release submitted resources early.
+            if let Ok((candidates, fence)) = result {
+                let _ = fence.wait(gpu);
+                drop(candidates);
+            }
             return Err(error.into());
         }
         result

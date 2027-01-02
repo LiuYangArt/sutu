@@ -70,3 +70,29 @@ pub(crate) fn commit(ticket: sutu_native_engine::Ticket, revision: u64) {
         );
     }
 }
+
+#[cfg(all(windows, feature = "gpu-runtime"))]
+pub(crate) fn edit_outcome(ticket: sutu_native_engine::Ticket, result: &str) {
+    if reserve() {
+        eprintln!("Native edit outcome: ticket={:?} result={result}", ticket);
+    }
+}
+
+#[cfg(all(windows, feature = "gpu-runtime"))]
+pub(crate) fn preview_submitted(sequence: u64, sample_us: u64) {
+    static COUNT: AtomicUsize = AtomicUsize::new(0);
+    static PRINTED: AtomicUsize = AtomicUsize::new(0);
+    if !*ENABLED.get_or_init(|| std::env::var_os("SUTU_NATIVE_INPUT_DIAGNOSTICS").is_some()) {
+        return;
+    }
+    let count = COUNT.fetch_add(1, Ordering::Relaxed);
+    let age_us = monotonic_us().saturating_sub(sample_us);
+    // Opt-in bounded proxy, not physical screen presentation.
+    if (count < 16 || count.is_multiple_of(16) || age_us >= 20_000)
+        && PRINTED.fetch_add(1, Ordering::Relaxed) < 128
+    {
+        eprintln!(
+            "Native preview submitted: sequence={sequence} sample_to_present_return_us={age_us}"
+        );
+    }
+}

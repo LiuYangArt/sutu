@@ -156,6 +156,7 @@ pub(in crate::windows_capture::window::application) fn run(
                     GpuWorker::start_surface_restore_async(
                         raw,
                         placement(hwnd)?.physical_extent,
+                        !hidden,
                         loaded.image,
                         7,
                         sutu_native_storage::recovery::RecoveryBudget::default(),
@@ -170,6 +171,7 @@ pub(in crate::windows_capture::window::application) fn run(
                     GpuWorker::start_surface_restore_async(
                         raw,
                         placement(hwnd)?.physical_extent,
+                        !hidden,
                         loaded.image,
                         doc,
                         sutu_native_storage::recovery::RecoveryBudget::default(),
@@ -184,6 +186,7 @@ pub(in crate::windows_capture::window::application) fn run(
                     GpuWorker::start_surface_restore_async(
                         raw,
                         placement(hwnd)?.physical_extent,
+                        !hidden,
                         loaded.image,
                         doc,
                         sutu_native_storage::recovery::RecoveryBudget::default(),
@@ -197,6 +200,7 @@ pub(in crate::windows_capture::window::application) fn run(
                         loaded,
                         raw,
                         placement(hwnd)?.physical_extent,
+                        !hidden,
                         move || PostMessageW(HWND(hwnd_value), WAKE, WPARAM(0), LPARAM(0)).is_ok(),
                     )?;
                     restored = Some(origin);
@@ -208,6 +212,7 @@ pub(in crate::windows_capture::window::application) fn run(
                         loaded,
                         raw,
                         placement(hwnd)?.physical_extent,
+                        !hidden,
                         move || PostMessageW(HWND(hwnd_value), WAKE, WPARAM(0), LPARAM(0)).is_ok(),
                     )?;
                     restored = Some(origin);
@@ -218,6 +223,7 @@ pub(in crate::windows_capture::window::application) fn run(
                     startup::start_blank_surface(
                         raw,
                         placement(hwnd)?.physical_extent,
+                        !hidden,
                         new_capacity,
                         move || PostMessageW(HWND(hwnd_value), WAKE, WPARAM(0), LPARAM(0)).is_ok(),
                     )?
@@ -225,6 +231,7 @@ pub(in crate::windows_capture::window::application) fn run(
                 None => GpuWorker::start_surface_async(
                     raw,
                     placement(hwnd)?.physical_extent,
+                    !hidden,
                     move || PostMessageW(HWND(hwnd_value), WAKE, WPARAM(0), LPARAM(0)).is_ok(),
                 )?,
             };

@@ -75,7 +75,8 @@ impl DriverAdmission {
 }
 
 pub(crate) struct ResidentBudget {
-    capacity: usize,
+    capacity: AtomicUsize,
+    interactive_minimum: Option<usize>,
     live: AtomicUsize,
     peak: AtomicUsize,
     denied: AtomicUsize,
@@ -84,19 +85,63 @@ pub(crate) struct ResidentBudget {
 }
 impl ResidentBudget {
     pub fn new(capacity: usize) -> Option<Arc<Self>> {
+        Self::build(capacity, None)
+    }
+    #[cfg(all(windows, feature = "runtime"))]
+    pub(crate) fn interactive(minimum: usize, desired: usize) -> Option<Arc<Self>> {
+        (minimum != 0 && desired >= minimum)
+            .then(|| Self::build(desired, Some(minimum)))
+            .flatten()
+    }
+    #[cfg(all(windows, feature = "runtime"))]
+    pub(crate) fn for_worker((minimum, interactive): (usize, bool)) -> Option<Arc<Self>> {
+        if !interactive {
+            return Self::new(minimum);
+        }
+        // History holds immutable versions. Reserve the existing history
+        // length, edit and preview outputs in addition to the current root.
+        let limits = sutu_native_engine::Limits::default();
+        let desired = minimum.max(limits.max_tiles)
+            + (limits.max_history + 2) * limits.max_changed_tiles
+            + PROTECTED_TILES;
+        Self::interactive(minimum, desired)
+    }
+    fn build(capacity: usize, interactive_minimum: Option<usize>) -> Option<Arc<Self>> {
         (capacity != 0).then(|| {
             Arc::new(Self {
-                capacity,
+                capacity: AtomicUsize::new(capacity),
+                interactive_minimum,
                 live: AtomicUsize::new(0),
                 peak: AtomicUsize::new(0),
                 denied: AtomicUsize::new(0),
                 denied_work: AtomicUsize::new(0),
-                driver: (capacity > DEFAULT_RESIDENT_TILES).then(DriverAdmission::new),
+                driver: (capacity > DEFAULT_RESIDENT_TILES || interactive_minimum.is_some())
+                    .then(DriverAdmission::new),
             })
         })
     }
+    #[cfg(all(windows, feature = "runtime"))]
+    pub(crate) fn driver_monitored(&self) -> bool {
+        self.driver.is_some()
+    }
+    /// Cold admission against the exact adapter's currently available tiles.
+    /// Fixed diagnostic profiles remain exact; interactive history capacity may
+    /// shrink before any tile allocation, never during a live document.
+    pub(crate) fn admit_capacity(&self, available: usize) -> bool {
+        let current = self.capacity.load(Ordering::Acquire);
+        if let Some(minimum) = self.interactive_minimum {
+            if available < minimum || self.live.load(Ordering::Acquire) != 0 {
+                return false;
+            }
+            self.capacity.fetch_min(available, Ordering::AcqRel);
+            true
+        } else {
+            available >= current
+        }
+    }
     pub fn available(&self) -> usize {
         self.capacity
+            .load(Ordering::Acquire)
             .saturating_sub(self.live.load(Ordering::Acquire))
     }
     pub(crate) fn allocation_serial(&self) -> usize {
@@ -147,7 +192,7 @@ impl ResidentBudget {
     pub fn reserve(self: &Arc<Self>) -> Option<ResidentPermit> {
         let mut current = self.live.load(Ordering::Acquire);
         loop {
-            if current >= self.capacity {
+            if current >= self.capacity.load(Ordering::Acquire) {
                 self.denied.fetch_add(1, Ordering::Relaxed);
                 return None;
             }
@@ -171,7 +216,7 @@ impl ResidentBudget {
     pub fn stats(&self) -> ResidencyStats {
         let live = self.live.load(Ordering::Acquire);
         ResidencyStats {
-            capacity_tiles: self.capacity,
+            capacity_tiles: self.capacity.load(Ordering::Acquire),
             live_tiles: live,
             peak_tiles: self.peak.load(Ordering::Acquire).max(live),
             denied_allocations: self.denied.load(Ordering::Relaxed),
@@ -206,6 +251,22 @@ impl Drop for ResidentPermit {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn interactive_admission_scales_before_allocation_and_keeps_fixed_profiles() {
+        let interactive = ResidentBudget::build(2436, Some(128)).unwrap();
+        assert!(!interactive.admit_capacity(127));
+        assert!(interactive.admit_capacity(1024));
+        assert_eq!(interactive.stats().capacity_tiles, 1024);
+        assert!(interactive.admit_capacity(4096));
+        assert_eq!(interactive.stats().capacity_tiles, 1024);
+        let live = interactive.reserve().unwrap();
+        assert!(!interactive.admit_capacity(512));
+        drop(live);
+        let fixed = ResidentBudget::new(128).unwrap();
+        assert!(!fixed.admit_capacity(127));
+        assert!(fixed.admit_capacity(4096));
+        assert_eq!(fixed.stats().capacity_tiles, 128);
+    }
     #[test]
     fn pressure_never_credits_dropped_textures_until_fresh_sample() {
         let budget = ResidentBudget::new(256).unwrap();

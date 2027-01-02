@@ -33,6 +33,7 @@ impl LocalMemoryBudget {
             .saturating_sub(DRIVER_HEADROOM);
         (bytes / crate::residency::RAW_TILE_BYTES as u64).min(usize::MAX as u64) as usize
     }
+    #[cfg(test)]
     pub(crate) fn admits_capacity(self, resident_tiles: usize) -> bool {
         let Some(bytes) = (resident_tiles as u64)
             .checked_mul(crate::residency::RAW_TILE_BYTES as u64)

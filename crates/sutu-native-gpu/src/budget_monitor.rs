@@ -14,7 +14,7 @@ pub(crate) struct BudgetMonitor {
 impl BudgetMonitor {
     pub(crate) fn start(adapter: &wgpu::Adapter, residency: Arc<ResidentBudget>) -> Result<Self> {
         let first = LocalMemoryBudget::read(adapter)?;
-        if !first.admits_capacity(residency.stats().capacity_tiles) {
+        if !residency.admit_capacity(first.additional_tiles()) {
             return Err("DXGI budget cannot admit capacity after pipeline initialization".into());
         }
         residency.note_driver_sample(

@@ -108,6 +108,7 @@ pub(super) fn run_hidden_with_pump(
             let mut worker = PumpedWorker(GpuWorker::start_surface_async(
                 raw,
                 [520, 260],
+                false,
                 move || {
                     PostMessageW(HWND(hwnd_value), GPU_WAKE_MESSAGE, WPARAM(0), LPARAM(0)).is_ok()
                 },

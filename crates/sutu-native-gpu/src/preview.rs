@@ -12,10 +12,14 @@ pub struct PreviewFrame {
     base: Snapshot<GpuTile>,
     tiles: BTreeMap<TileCoord, GpuTile>,
     removed: BTreeSet<TileCoord>,
+    sample_us: Option<u64>,
 }
 impl PreviewFrame {
     pub fn key(&self) -> PreviewKey {
         self.key
+    }
+    pub fn sample_us(&self) -> Option<u64> {
+        self.sample_us
     }
     pub(crate) fn base(&self) -> &Snapshot<GpuTile> {
         &self.base
@@ -51,6 +55,34 @@ pub(crate) fn execute_preview(
     gpu: &Executor,
     work: &PreviewWork<GpuTile>,
 ) -> Result<PreviewFrame, EngineError> {
+    execute_preview_inner(gpu, work, None)
+}
+
+/// Only one ordinary active Round prefix can be submitted asynchronously.
+/// Pending predecessors and all other operations preserve the fenced path.
+pub(crate) fn execute_live_preview(
+    gpu: &Executor,
+    work: &PreviewWork<GpuTile>,
+) -> Result<(PreviewFrame, Option<crate::round::RoundFence>), EngineError> {
+    let mut fence = None;
+    let key = work.key();
+    let defer = key.active && key.pending.is_none() && work.strokes().len() == 1;
+    match execute_preview_inner(gpu, work, defer.then_some(&mut fence)) {
+        Ok(frame) => Ok((frame, fence)),
+        Err(error) => {
+            if let Some(fence) = fence {
+                let _ = fence.wait(gpu);
+            }
+            Err(error)
+        }
+    }
+}
+
+fn execute_preview_inner(
+    gpu: &Executor,
+    work: &PreviewWork<GpuTile>,
+    mut defer: Option<&mut Option<crate::round::RoundFence>>,
+) -> Result<PreviewFrame, EngineError> {
     if let Some(curves) = work.curves() {
         let tiles = curves_tiles(gpu, work.snapshot(), curves, work.limits())?;
         return Ok(PreviewFrame {
@@ -58,6 +90,7 @@ pub(crate) fn execute_preview(
             base: work.snapshot().clone(),
             tiles,
             removed: BTreeSet::new(),
+            sample_us: None,
         });
     }
     if let Some(fill) = work.gradient() {
@@ -67,6 +100,7 @@ pub(crate) fn execute_preview(
             base: work.snapshot().clone(),
             tiles,
             removed: BTreeSet::new(),
+            sample_us: None,
         });
     }
     if let Some(edit) = work.transform() {
@@ -76,11 +110,19 @@ pub(crate) fn execute_preview(
             base: work.snapshot().clone(),
             tiles: output.changed,
             removed: output.removed,
+            sample_us: None,
         });
     }
     let mut tiles = BTreeMap::new();
     for stroke in work.strokes() {
-        let changed = paint_tiles_over(gpu, work.snapshot(), &tiles, stroke, work.limits())?;
+        let changed = paint_tiles_over(
+            gpu,
+            work.snapshot(),
+            &tiles,
+            stroke,
+            work.limits(),
+            defer.take(),
+        )?;
         if tiles.len()
             + changed
                 .keys()
@@ -97,5 +139,16 @@ pub(crate) fn execute_preview(
         base: work.snapshot().clone(),
         tiles,
         removed: BTreeSet::new(),
+        sample_us: work
+            .key()
+            .active
+            .then(|| work.strokes().last())
+            .flatten()
+            .and_then(|stroke| match stroke {
+                sutu_native_engine::brush::PaintStroke::Round(round) => {
+                    round.samples().last().map(|sample| sample.time_us)
+                }
+                _ => None,
+            }),
     })
 }

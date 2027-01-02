@@ -412,11 +412,16 @@ impl LiveCanvas {
                     self.durability.committed(revision)?;
                     crate::input_diagnostics::commit(edit.ticket, revision);
                 }
-                Complete::NoChange(_) | Complete::Stale | Complete::Recompute => {}
+                Complete::NoChange(_) | Complete::Stale | Complete::Recompute => {
+                    crate::input_diagnostics::edit_outcome(edit.ticket, "no publication");
+                }
                 Complete::Failed(EngineError::DeviceLost) => {
                     return Err(EngineError::DeviceLost.into())
                 }
                 Complete::Failed(error) => {
+                    let stats = worker.residency_stats();
+                    eprintln!("Native edit rejected: ticket={:?} error={error:?} resident={}/{} driver_available={:?}",
+                        edit.ticket, stats.live_tiles, stats.capacity_tiles, stats.driver_remaining_tiles);
                     self.edit_failure = Some(format!("Raster edit did not publish: {error:?}"))
                 }
             }

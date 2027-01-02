@@ -212,9 +212,9 @@ impl Executor {
         if info.device_type == wgpu::DeviceType::Cpu || info.backend != wgpu::Backend::Dx12 {
             return Err("physical DX12 adapter required for hardware evidence".into());
         }
-        let capacity = residency.stats().capacity_tiles;
-        if capacity > DEFAULT_RESIDENT_TILES
-            && !crate::LocalMemoryBudget::read(adapter)?.admits_capacity(capacity)
+        let monitored = residency.driver_monitored();
+        if monitored
+            && !residency.admit_capacity(crate::LocalMemoryBudget::read(adapter)?.additional_tiles())
         {
             return Err("DXGI budget cannot admit requested GPU capacity".into());
         }
@@ -222,8 +222,8 @@ impl Executor {
             label: Some("Sutu native GPU"),
             ..Default::default()
         }))?;
-        if capacity > DEFAULT_RESIDENT_TILES
-            && !crate::LocalMemoryBudget::read(adapter)?.admits_capacity(capacity)
+        if monitored
+            && !residency.admit_capacity(crate::LocalMemoryBudget::read(adapter)?.additional_tiles())
         {
             return Err(
                 "DXGI budget cannot admit requested GPU capacity after device creation".into(),
@@ -250,7 +250,7 @@ impl Executor {
         if let Some(error) = await_native(scope.pop()) {
             return Err(error.into());
         }
-        let pressure_monitor = if capacity > DEFAULT_RESIDENT_TILES {
+        let pressure_monitor = if monitored {
             Some(crate::budget_monitor::BudgetMonitor::start(
                 adapter,
                 residency.clone(),
