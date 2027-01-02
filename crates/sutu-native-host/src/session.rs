@@ -1,6 +1,6 @@
 use crate::{
-    Brush, CaptureTool, HostState, Ingress, IngressError, PanelAction, PanelError, PanelReply,
-    PanelRequest, Route, Viewport,
+    Brush, HostState, Ingress, IngressError, PanelAction, PanelError, PanelReply, PanelRequest,
+    Viewport,
 };
 use std::{collections::BTreeMap, sync::Arc};
 use sutu_input::types::{InputSourceV3, NativeTabletEventV3};
@@ -16,6 +16,8 @@ use sutu_native_protocol::{
 mod curves;
 #[path = "session/gradient_tool.rs"]
 mod gradient_tool;
+#[path = "session/input.rs"]
+mod input;
 #[path = "session/selection.rs"]
 mod selection;
 #[path = "session/tools.rs"]
@@ -311,118 +313,9 @@ impl<T: TileData> HostSession<T> {
         self.ingress.fence().map_err(HostError::Input)
     }
 
-    /// Only admission and document sequencing happen on the owner. This never waits
-    /// for an executor, and the OS message callback does not enter this method.
-    pub fn admit_input(
-        &mut self,
-        generation: u64,
-        event: NativeTabletEventV3,
-        viewport: Viewport,
-    ) -> Result<Option<RequestId>, HostError> {
-        self.admit_input_scoped(generation, event, viewport, true)
-    }
-
-    pub(crate) fn admit_input_scoped(
-        &mut self,
-        generation: u64,
-        event: NativeTabletEventV3,
-        viewport: Viewport,
-        allow_new_contact: bool,
-    ) -> Result<Option<RequestId>, HostError> {
-        if self.engine.requires_recovery() {
-            return Err(HostError::Engine(EngineError::DeviceLost));
-        }
-        let snap = self.engine.snapshot();
-        let rectangle = self.tool == CanvasTool::RectangleSelect;
-        let lasso = self.tool == CanvasTool::LassoSelect;
-        let gradient = self.tool == CanvasTool::Gradient;
-        let pick = self.tool == CanvasTool::Eyedropper || self.pick_modifier();
-        let down = event.phase == sutu_input::types::InputPhaseV3::Down;
-        let capture_ids = (event.stroke_id, event.seq);
-        let screen = [event.x_px, event.y_px];
-        let recipe = if gradient && down && !self.pan_modifier && !pick {
-            Some(self.gradient_recipe()?)
-        } else {
-            None
-        };
-        let tool = if self.pan_modifier {
-            CaptureTool::Pan
-        } else if pick {
-            CaptureTool::Pick
-        } else if lasso {
-            CaptureTool::Lasso
-        } else if gradient {
-            CaptureTool::Gradient(recipe.as_ref(), self.gradient.snap)
-        } else if rectangle {
-            CaptureTool::Rectangle
-        } else {
-            CaptureTool::Paint(self.brush.active())
-        };
-        let editable = if self.pan_modifier || rectangle || lasso || pick || gradient {
-            self.engine.queue_len() == 0
-                && (!gradient || self.pan_modifier || pick || self.layer_editable)
-        } else {
-            self.layer_editable && !self.engine.has_pending_discrete()
-        };
-        let inside_round_down = !down
-            || !matches!(tool, CaptureTool::Paint(Brush::Round(_)))
-            || viewport.contains_document(&event, snap.size());
-        let editable = self.curves.is_none() && editable && allow_new_contact && inside_round_down;
-        let trace =
-            crate::input_diagnostics::Edge::begin(&event, self.engine.queue_len(), editable);
-        let routed = self
-            .ingress
-            .route(generation, event, viewport, snap.size(), tool, editable);
-        if let Some(trace) = trace {
-            trace.end(&routed);
-        }
-        let route = match routed {
-            Ok(route) => route,
-            Err(error) => {
-                self.pick.clear();
-                self.cursor_screen = None;
-                return Err(HostError::Input(error));
-            }
-        };
-        if !matches!(route, Route::Ignored) {
-            self.cursor_screen = screen.into_iter().all(f32::is_finite).then_some(screen);
-        }
-        if down && matches!(route, Route::Buffered) {
-            self.pick.clear();
-        }
-        let stroke = match route {
-            Route::Finished(stroke) => stroke,
-            Route::GradientFinished(fill) => return self.finish_gradient(fill),
-            Route::PickPoint(point) => {
-                self.record_pick(generation, viewport.revision, capture_ids, point);
-                return Ok(None);
-            }
-            Route::PanMoved(delta) => {
-                for (i, d) in delta.into_iter().enumerate() {
-                    self.pan_delta[i] += d;
-                }
-                return Ok(None);
-            }
-            Route::LassoFinished(points) => {
-                let shape = sutu_native_engine::polygon_selection(snap.size(), &points)
-                    .map_err(HostError::Engine)?;
-                self.set_pixel_selection(snap.revision(), shape)?;
-                return Ok(None);
-            }
-            Route::SelectionFinished(shape) => {
-                self.set_pixel_selection(snap.revision(), shape)?;
-                return Ok(None);
-            }
-            _ => return Ok(None),
-        };
-        let id = self.next_edit;
-        self.next_edit = id
-            .checked_add(1)
-            .ok_or(HostError::Engine(EngineError::IdentityExhausted))?;
-        self.engine
-            .submit_local(id, snap.revision(), stroke.stroke)
-            .map_err(HostError::Engine)?;
-        Ok(Some(id))
+    #[cfg(all(windows, feature = "gpu-runtime"))]
+    pub(crate) fn edit_in_flight(&self) -> bool {
+        self.in_flight.is_some()
     }
 
     /// At most one in-flight job, without blocking the owner or the input pump.

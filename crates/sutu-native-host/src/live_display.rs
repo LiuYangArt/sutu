@@ -2,7 +2,7 @@
 //! for a preview or frame and coalesces requests to the newest eligible prefix.
 use crate::{CanvasGeometry, HostSession, LivePreviewGate};
 use std::sync::Arc;
-use sutu_native_engine::{EngineError, PixelRect, PreviewKey};
+use sutu_native_engine::{EngineError, PixelRect, PreviewDomain, PreviewKey};
 use sutu_native_gpu::{
     FrameContent, FrameOutcome, FrameRequest, GpuFrameCompletion, GpuPreviewCompletion, GpuTile,
     GpuWorker, PreviewFrame, RenderView,
@@ -170,7 +170,23 @@ impl LiveDisplay {
         self.align(host, geometry, worker)?;
         self.send_ready(host, geometry, worker)?;
         if let Some(key) = host.preview_key() {
-            if !self.preview_pending && self.ready.is_none() && self.requested != Some(key) {
+            // LiveCanvas dispatches the real edit before refreshing display.
+            // The one finished paint stroke would otherwise be rasterized a
+            // second time behind that very edit in the same GPU FIFO. Keep
+            // the last submitted frame until the committed root is ready.
+            // Active next strokes and multi-stroke pending previews still use
+            // the existing path; they may contain content beyond this edit.
+            // The dispatched edit is the engine queue head. If there is only
+            // one pending paint and no active contact, it is that exact edit.
+            let finishing = key.domain == PreviewDomain::Paint
+                && !key.active
+                && key.pending.is_some_and(|p| p.count == 1)
+                && host.edit_in_flight();
+            if !finishing
+                && !self.preview_pending
+                && self.ready.is_none()
+                && self.requested != Some(key)
+            {
                 match host.preview_work() {
                     Ok(Some(work)) => {
                         worker.dispatch_preview(work)?;
@@ -303,6 +319,109 @@ mod tests {
             debug_coords: None,
         }
     }
+    #[test]
+    #[ignore = "actual GPU worker and the live display scheduler"]
+    fn finishing_one_paint_edit_does_not_queue_a_duplicate_preview_behind_it() {
+        use sutu_native_engine::brush::{BrushRecipe, PressureLut, RoundBrushSettings};
+        let gpu = GpuWorker::start().unwrap();
+        let mut session = HostSession::new_round(
+            Engine::<GpuTile>::new_with_tiles(
+                7,
+                CanvasSize::new(520, 260).unwrap(),
+                Limits::default(),
+            ),
+            Backend::WinTab,
+            BrushRecipe::round_v1(
+                RoundBrushSettings {
+                    size_px: 1024.,
+                    ..Default::default()
+                },
+                PressureLut::linear(),
+            )
+            .unwrap(),
+        );
+        let geometry = CanvasGeometry::new(
+            1,
+            crate::CanvasPlacement {
+                screen_origin: [0., 0.],
+                physical_extent: [520, 260],
+                document_origin: [0., 0.],
+                logical_zoom: 1.,
+                dpi_scale: 1.,
+            },
+        )
+        .unwrap();
+        let view = geometry.input_viewport();
+        for i in 1..=20 {
+            let phase = if i == 1 {
+                Phase::Down
+            } else if i == 20 {
+                Phase::Up
+            } else {
+                Phase::Move
+            };
+            session.admit_input(0, event(i, phase), view).unwrap();
+        }
+        let job = session.dispatch_next().unwrap().unwrap();
+        gpu.dispatch(job).unwrap();
+        let key = session.preview_key().unwrap();
+        assert!(!key.active && key.pending.unwrap().count == 1);
+        let mut display = LiveDisplay::default();
+        display.refresh(&session, geometry, &gpu).unwrap();
+        assert!(
+            !display.preview_pending,
+            "finished-only preview would execute after the edit and duplicate the raster work"
+        );
+        // A new held contact while the first edit is still in flight is NOT
+        // redundant. Its preview must include the pending edit and new prefix.
+        let mut next = event(21, Phase::Down);
+        next.stroke_id = 2;
+        session.admit_input(0, next, view).unwrap();
+        assert!(session.preview_key().unwrap().active);
+        display.refresh(&session, geometry, &gpu).unwrap();
+        assert!(display.preview_pending);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(done) = gpu.poll().unwrap() {
+                assert_eq!(
+                    session.complete_job(done.ticket, done.result).unwrap(),
+                    sutu_native_engine::Complete::Published(1)
+                );
+                break;
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(session.state().undo, 1);
+        assert!(session.snapshot().tile_count() > 0);
+        display.align(&session, geometry, &gpu).unwrap();
+        loop {
+            if let Some(done) = gpu.poll_preview().unwrap() {
+                display.preview_done(&session, done).unwrap();
+                break;
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        // The old-root active preview must be retired, and the next refresh
+        // must be allowed to request a rebased prefix on the new revision.
+        assert!(display.ready.is_none());
+        display.refresh(&session, geometry, &gpu).unwrap();
+        assert!(display.preview_pending);
+        loop {
+            if let Some(done) = gpu.poll_preview().unwrap() {
+                assert_eq!(done.key.revision, 1);
+                assert!(done.result.is_ok());
+                display.preview_done(&session, done).unwrap();
+                break;
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(display.ready.is_some());
+        println!("PASS edit publication without duplicate finished-only preview; active next stroke rebases without losing its prefix");
+    }
+
     #[test]
     #[ignore = "actual GPU preview; injected transient failure tests the owner scheduler"]
     fn preview_budget_failure_retains_previous_visible_prefix() {

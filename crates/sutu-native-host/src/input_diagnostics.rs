@@ -1,5 +1,5 @@
 //! Opt-in and bounded terminal-edge diagnostics, never sample coordinates.
-use crate::{IngressError, Route};
+use crate::{ingress::ContactBlock, IngressError, Route};
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
     OnceLock,
@@ -26,13 +26,13 @@ pub(crate) struct Edge {
     sample_us: u64,
     owner_us: u64,
     queued: usize,
-    editable: bool,
+    block: Option<ContactBlock>,
 }
 impl Edge {
     pub(crate) fn begin(
         event: &NativeTabletEventV3,
         queued: usize,
-        editable: bool,
+        block: Option<ContactBlock>,
     ) -> Option<Self> {
         if !matches!(event.phase, InputPhaseV3::Down | InputPhaseV3::Up) || !reserve() {
             return None;
@@ -45,7 +45,7 @@ impl Edge {
             sample_us: event.host_time_us,
             owner_us: monotonic_us(),
             queued,
-            editable,
+            block,
         })
     }
     pub(crate) fn end(self, result: &Result<Route, IngressError>) {
@@ -56,8 +56,8 @@ impl Edge {
             Ok(_) => "other",
             Err(_) => "error",
         };
-        eprintln!("Native edge: source={:?} phase={:?} seq={} stroke={} sample_us={} owner_us={} route_us={} queued={} editable={} route={}",
-            self.source,self.phase,self.seq,self.stroke,self.sample_us,self.owner_us,monotonic_us().saturating_sub(self.owner_us),self.queued,self.editable,route);
+        eprintln!("Native edge: source={:?} phase={:?} seq={} stroke={} sample_us={} owner_us={} route_us={} queued={} editable={} route={} new_contact_block={:?}",
+            self.source,self.phase,self.seq,self.stroke,self.sample_us,self.owner_us,monotonic_us().saturating_sub(self.owner_us),self.queued,self.block.is_none(),route,self.block);
     }
 }
 

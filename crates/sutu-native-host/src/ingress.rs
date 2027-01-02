@@ -132,6 +132,18 @@ impl Brush {
     }
 }
 
+/// A reason that prevents a *new* contact. Existing captured contacts can
+/// continue/finish despite a blocked new contact; diagnostics report the gate
+/// separately from the actual route.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ContactBlock {
+    CurvesModal,
+    OutsideClient,
+    OutsideDocument,
+    LayerNotEditable,
+    EditQueueBusy,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Viewport {
     pub revision: u64,
