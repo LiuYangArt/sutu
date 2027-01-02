@@ -15,8 +15,8 @@ use std::{
     num::NonZeroIsize,
     path::PathBuf,
     sync::{
-        atomic::{AtomicBool, Ordering},
-        mpsc::{self, SyncSender},
+        atomic::{AtomicBool, AtomicU8, Ordering},
+        mpsc::{self, Receiver, SyncSender},
         Arc,
     },
     time::Duration,
@@ -49,6 +49,7 @@ use windows::{
 pub(super) const WAKE: u32 = WM_APP + 20;
 pub(super) const PANEL_WAKE: u32 = WM_APP + 21;
 pub(super) const WINTAB_WAKE: u32 = WM_APP + 22;
+const OWNER_KICK: u32 = WM_APP + 24;
 pub(super) const CONFIRM: usize = 13;
 pub(super) const CANCEL: usize = 27;
 #[cfg(feature = "gpu-psd-copy")]
@@ -92,13 +93,34 @@ pub(super) enum Event {
     Fault(String),
     Timeout,
 }
+impl Event {
+    pub(super) fn kind(&self) -> &'static str {
+        match self {
+            Self::Wake => "GPU/recovery wake",
+            Self::WinTabWake => "WinTab wake",
+            Self::PanelWake => "panel wake",
+            Self::Redraw => "redraw",
+            Self::Pen(..) => "pointer batch",
+            Self::Fence(..) => "capture fence",
+            Self::Geometry(..) => "geometry",
+            _ => "ordered command",
+        }
+    }
+}
+#[path = "event_queue.rs"]
+mod event_queue;
+use event_queue::{EventQueue, Overflow};
 pub(super) struct Context {
     capture: PointerHistory,
     pub(super) backend: NativeInputBackend,
     pub(super) brush: NativeBrushMode,
     pub(super) wintab: OnceCell<Arc<PacketStream>>,
     pub(super) hidden: bool,
-    tx: SyncSender<Event>,
+    events: EventQueue,
+    hwnd: Cell<HWND>,
+    waiting_message: Cell<bool>,
+    kick_pending: Cell<bool>,
+    wintab_posted: Arc<AtomicBool>,
     pub(super) epoch: Cell<u64>,
     pub(super) placement: Cell<Option<CanvasPlacement>>,
     pub(super) input: Cell<bool>,
@@ -107,9 +129,37 @@ pub(super) struct Context {
     hide_cursor: Cell<bool>,
     tracking_mouse: Cell<bool>,
     stopping: Cell<bool>,
-    pub(super) overflow: Arc<AtomicBool>,
+    pub(super) overflow: Arc<AtomicU8>,
 }
 impl Context {
+    fn new(
+        backend: NativeInputBackend,
+        brush: NativeBrushMode,
+        hidden: bool,
+        tx: SyncSender<Event>,
+    ) -> Self {
+        Self {
+            capture: PointerHistory::on_window_thread(),
+            backend,
+            brush,
+            wintab: OnceCell::new(),
+            hidden,
+            events: EventQueue::new(tx),
+            hwnd: Cell::new(HWND(0)),
+            waiting_message: Cell::new(false),
+            kick_pending: Cell::new(false),
+            wintab_posted: Arc::new(AtomicBool::new(false)),
+            epoch: Cell::new(0),
+            placement: Cell::new(None),
+            input: Cell::new(false),
+            hardware_cursor: Default::default(),
+            cursor_handle: Cell::new(HCURSOR::default()),
+            hide_cursor: Cell::new(false),
+            tracking_mouse: Cell::new(false),
+            stopping: Cell::new(false),
+            overflow: Arc::new(AtomicU8::new(0)),
+        }
+    }
     pub(super) fn set_input(&self, enabled: bool) {
         self.input.set(enabled);
         if let Some(stream) = self.wintab.get() {
@@ -123,7 +173,7 @@ impl Context {
         if let Some(next) = self.epoch.get().checked_add(1) {
             self.epoch.set(next);
         } else {
-            self.overflow.store(true, Ordering::Release);
+            self.record_overflow(Overflow::Epoch);
         }
         self.epoch.get()
     }
@@ -134,11 +184,44 @@ impl Context {
             }
         }
     }
+    fn record_overflow(&self, source: Overflow) {
+        // Retain the first failed event rather than replacing the cause.
+        let _ =
+            self.overflow
+                .compare_exchange(0, source as u8, Ordering::AcqRel, Ordering::Acquire);
+        self.set_input(false);
+        self.wintab_posted.store(false, Ordering::Release);
+    }
     fn deliver(&self, event: Event) {
-        if !self.stopping.get() && self.tx.try_send(event).is_err() {
-            self.overflow.store(true, Ordering::Release);
-            self.set_input(false);
+        if self.stopping.get() {
+            return;
         }
+        if let Err(source) = self.events.send(event) {
+            self.record_overflow(source);
+        }
+        // GetMessage dispatches *sent* window messages internally, and can
+        // otherwise stay blocked after WndProc has queued owner work. Post a
+        // single edge, even for a fence/close delivered by SendMessage.
+        if self.waiting_message.get()
+            && !self.kick_pending.replace(true)
+            && unsafe { PostMessageW(self.hwnd.get(), OWNER_KICK, WPARAM(0), LPARAM(0)) }.is_err()
+        {
+            self.kick_pending.set(false);
+            self.record_overflow(Overflow::OwnerPost);
+        }
+    }
+    pub(super) fn recv(&self, rx: &Receiver<Event>) -> Option<Event> {
+        let event = self.events.recv(rx)?;
+        if matches!(event, Event::WinTabWake) {
+            self.wintab_posted.store(false, Ordering::Release);
+        }
+        Some(event)
+    }
+    pub(super) fn set_waiting_message(&self, waiting: bool) {
+        self.waiting_message.set(waiting);
+    }
+    pub(super) fn take_overflow(&self) -> Option<&'static str> {
+        Overflow::label(self.overflow.swap(0, Ordering::AcqRel))
     }
 }
 
@@ -203,7 +286,14 @@ unsafe extern "system" fn procedure(
     }
     let ptr = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *const Context;
     if let Some(ctx) = unsafe { ptr.as_ref() } {
+        if message == WM_NCCREATE {
+            ctx.hwnd.set(hwnd);
+        }
         match message {
+            OWNER_KICK => {
+                ctx.kick_pending.set(false);
+                return LRESULT(0);
+            }
             WM_SETCURSOR if (lparam.0 & 0xffff) == HTCLIENT as isize && ctx.set_client_cursor() => {
                 return LRESULT(1)
             }
@@ -482,317 +572,9 @@ pub(super) fn post(hwnd: HWND, message: u32, key: usize) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn run(
-    path: PathBuf,
-    hidden: bool,
-    launch: Option<PanelLaunch>,
-    export: Option<PathBuf>,
-    source: Option<StartupSource>,
-    save_as_target: Option<PathBuf>,
-    mode: NativePaintMode,
-) -> Result<()> {
-    #[cfg(feature = "gpu-psd-copy")]
-    let new_spec = match &source {
-        Some(StartupSource::NewPsd(spec)) => {
-            spec.validate()?;
-            super::launch::validate_new_psd(
-                save_as_target
-                    .as_ref()
-                    .ok_or("new PSD requires an explicit new target")?,
-            )?;
-            Some(*spec)
-        }
-        _ => None,
-    };
-    #[cfg(not(feature = "gpu-psd-copy"))]
-    let new_spec = None;
-    #[cfg(feature = "gpu-psd-copy")]
-    let new_native = match &source {
-        Some(StartupSource::NewNative(spec)) => {
-            spec.validate()?;
-            if let Some(target) = save_as_target.as_ref() {
-                super::launch::validate_new_save_target(target, false)?;
-            }
-            Some(*spec)
-        }
-        _ => None,
-    };
-    #[cfg(not(feature = "gpu-psd-copy"))]
-    let new_native = None;
-    #[cfg(feature = "gpu-psd-copy")]
-    let new_capacity = if let Some(spec) = new_native {
-        super::native_capacity::admit(
-            sutu_native_engine::CanvasSize::new(spec.width, spec.height)?,
-            0,
-        )?
-    } else {
-        None
-    };
-    #[cfg(not(feature = "gpu-psd-copy"))]
-    let new_capacity = None;
-    let explicit_capacity = matches!(&source, Some(StartupSource::Recovery(_, Some(_))));
-    #[cfg(feature = "gpu-psd-copy")]
-    let auto_open = matches!(&source, Some(StartupSource::RecoveryAuto(_)));
-    #[cfg(not(feature = "gpu-psd-copy"))]
-    let auto_open = false;
-    if explicit_capacity && (!hidden || export.is_some() || save_as_target.is_some()) {
-        return Err(
-            "explicit larger recovery capacity is restricted to the isolated hidden probe".into(),
-        );
-    }
-    let backend = mode.input;
-    sutu_native_storage::recovery::RecoveryWriter::validate_new_path(&path).map_err(|e| {
-        format!("Recovery destination or its SQLite sidecar is not a new path: {e}")
-    })?;
-    let (tx, rx) = mpsc::sync_channel(256);
-    let mut ctx = Context {
-        capture: PointerHistory::on_window_thread(),
-        backend,
-        brush: mode.brush.clone(),
-        wintab: OnceCell::new(),
-        hidden,
-        tx,
-        epoch: Cell::new(0),
-        placement: Cell::new(None),
-        input: Cell::new(false),
-        hardware_cursor: Default::default(),
-        cursor_handle: Cell::new(HCURSOR::default()),
-        hide_cursor: Cell::new(false),
-        tracking_mouse: Cell::new(false),
-        stopping: Cell::new(false),
-        overflow: Arc::new(AtomicBool::new(false)),
-    };
-    ensure_per_monitor_dpi()?;
-    unsafe {
-        if backend == NativeInputBackend::Pointer {
-            EnableMouseInPointer(true)?;
-        }
-        let instance = GetModuleHandleW(None)?;
-        let class = w!("SutuNativeCanvasPrototype");
-        let wc = WNDCLASSW {
-            lpfnWndProc: Some(procedure),
-            hInstance: instance.into(),
-            lpszClassName: class,
-            hCursor: LoadCursorW(None, IDC_CROSS)?,
-            ..Default::default()
-        };
-        if RegisterClassW(&wc) == 0 {
-            return Err("native HWND class registration failed".into());
-        }
-        let hwnd = CreateWindowExW(
-            WINDOW_EX_STYLE(0),
-            class,
-            w!("Sutu Native Canvas startup"),
-            WS_OVERLAPPEDWINDOW,
-            CW_USEDEFAULT,
-            CW_USEDEFAULT,
-            900,
-            700,
-            None,
-            None,
-            instance,
-            Some((&mut ctx as *mut Context).cast()),
-        );
-        let Some(raw) = NonZeroIsize::new(hwnd.0) else {
-            let _ = UnregisterClassW(class, instance);
-            return Err("native HWND creation failed".into());
-        };
-        let result = (|| {
-            if hidden
-                && SetTimer(
-                    hwnd,
-                    1,
-                    if explicit_capacity || auto_open || new_capacity.is_some() {
-                        120_000
-                    } else {
-                        45_000
-                    },
-                    None,
-                ) == 0
-            {
-                return Err("hidden watchdog failed".into());
-            }
-            let hwnd_value = hwnd.0;
-            let mut wintab_backend = None;
-            if backend == NativeInputBackend::WinTab {
-                let overflow = ctx.overflow.clone();
-                let stream = Arc::new(PacketStream::new_fenced(move || {
-                    if PostMessageW(HWND(hwnd_value), WINTAB_WAKE, WPARAM(0), LPARAM(0)).is_err() {
-                        overflow.store(true, Ordering::Release);
-                    }
-                }));
-                ctx.wintab
-                    .set(stream.clone())
-                    .map_err(|_| "duplicate WinTab stream")?;
-                // A hidden probe injects V3 fixtures into this exact stream.
-                // It never loads WinTab or acquires a real tablet context.
-                if !hidden {
-                    let mut tablet = WinTabBackend::new();
-                    tablet.bind_native_stream(hwnd_value, stream)?;
-                    tablet.init(&TabletConfig::default())?;
-                    tablet.start()?;
-                    wintab_backend = Some(tablet);
-                }
-            }
-            #[cfg(feature = "gpu-psd-copy")]
-            let mut opened = None;
-            let mut restored = None;
-            let mut gpu = match source {
-                #[cfg(feature = "gpu-psd-copy")]
-                Some(StartupSource::Psd(source)) => {
-                    let loaded = super::import::prepare(source, &ctx, &rx)?;
-                    opened = Some(loaded.meta);
-                    GpuWorker::start_surface_restore_async(
-                        raw,
-                        placement(hwnd)?.physical_extent,
-                        loaded.image,
-                        7,
-                        sutu_native_storage::recovery::RecoveryBudget::default(),
-                        move || PostMessageW(HWND(hwnd_value), WAKE, WPARAM(0), LPARAM(0)).is_ok(),
-                    )?
-                }
-                #[cfg(feature = "gpu-legacy-sutu")]
-                Some(StartupSource::LegacySutu { path: source, item }) => {
-                    let loaded = super::legacy_import::prepare(source, item, &ctx, &rx)?;
-                    let doc = loaded.origin.document;
-                    restored = Some(loaded.origin);
-                    GpuWorker::start_surface_restore_async(
-                        raw,
-                        placement(hwnd)?.physical_extent,
-                        loaded.image,
-                        doc,
-                        sutu_native_storage::recovery::RecoveryBudget::default(),
-                        move || PostMessageW(HWND(hwnd_value), WAKE, WPARAM(0), LPARAM(0)).is_ok(),
-                    )?
-                }
-                #[cfg(feature = "gpu-ora-import")]
-                Some(StartupSource::Ora(source)) => {
-                    let loaded = super::ora_import::prepare(source, &ctx, &rx)?;
-                    let doc = loaded.origin.document;
-                    restored = Some(loaded.origin);
-                    GpuWorker::start_surface_restore_async(
-                        raw,
-                        placement(hwnd)?.physical_extent,
-                        loaded.image,
-                        doc,
-                        sutu_native_storage::recovery::RecoveryBudget::default(),
-                        move || PostMessageW(HWND(hwnd_value), WAKE, WPARAM(0), LPARAM(0)).is_ok(),
-                    )?
-                }
-                #[cfg(feature = "gpu-psd-copy")]
-                Some(StartupSource::RecoveryAuto(source)) => {
-                    let loaded = startup::prepare_auto(source, &ctx, &rx)?;
-                    let (worker, origin) = startup::start_restored_surface(
-                        loaded,
-                        raw,
-                        placement(hwnd)?.physical_extent,
-                        move || PostMessageW(HWND(hwnd_value), WAKE, WPARAM(0), LPARAM(0)).is_ok(),
-                    )?;
-                    restored = Some(origin);
-                    worker
-                }
-                Some(StartupSource::Recovery(source, capacity)) => {
-                    let loaded = startup::prepare(source, capacity, &ctx, &rx)?;
-                    let (worker, origin) = startup::start_restored_surface(
-                        loaded,
-                        raw,
-                        placement(hwnd)?.physical_extent,
-                        move || PostMessageW(HWND(hwnd_value), WAKE, WPARAM(0), LPARAM(0)).is_ok(),
-                    )?;
-                    restored = Some(origin);
-                    worker
-                }
-                #[cfg(feature = "gpu-psd-copy")]
-                Some(StartupSource::NewPsd(_) | StartupSource::NewNative(_)) => {
-                    startup::start_blank_surface(
-                        raw,
-                        placement(hwnd)?.physical_extent,
-                        new_capacity,
-                        move || PostMessageW(HWND(hwnd_value), WAKE, WPARAM(0), LPARAM(0)).is_ok(),
-                    )?
-                }
-                None => GpuWorker::start_surface_async(
-                    raw,
-                    placement(hwnd)?.physical_extent,
-                    move || PostMessageW(HWND(hwnd_value), WAKE, WPARAM(0), LPARAM(0)).is_ok(),
-                )?,
-            };
-            let mut app = None;
-            let result = run_loop(
-                hwnd,
-                &ctx,
-                &rx,
-                &mut gpu,
-                &mut app,
-                RunOptions {
-                    path,
-                    hidden,
-                    launch: launch.clone(),
-                    export,
-                    save_as_target,
-                    restored,
-                    new_spec,
-                    new_native,
-                    new_capacity,
-                    #[cfg(feature = "gpu-psd-copy")]
-                    opened,
-                },
-            );
-            ctx.set_input(false);
-            drop(wintab_backend);
-            pump_shutdown(&ctx, &mut gpu, app.as_mut());
-            if result.is_ok()
-                && hidden
-                && launch.is_some()
-                && !app
-                    .as_ref()
-                    .and_then(|a| a.panel.as_ref())
-                    .is_some_and(|p| p.succeeded())
-            {
-                return Err("hidden live panel did not complete".into());
-            }
-            let monitored_auto = auto_open
-                && hidden
-                && app
-                    .as_ref()
-                    .and_then(|a| a.restored.as_ref())
-                    .is_some_and(|origin| origin.capacity.is_some());
-            if explicit_capacity || monitored_auto || (hidden && new_capacity.is_some()) {
-                let required_samples = if explicit_capacity
-                    || app
-                        .as_ref()
-                        .and_then(|a| a.restored.as_ref())
-                        .is_some_and(|origin| origin.source_tiles > 128)
-                {
-                    2
-                } else {
-                    1
-                };
-                drop(app);
-                let stats = gpu.residency_stats();
-                if result.is_ok()
-                    && (stats.live_tiles != 0
-                        || stats.driver_samples < required_samples
-                        || stats.driver_sample_failures != 0
-                        || stats.driver_denied_work_plans != 0)
-                {
-                    return Err(format!(
-                        "dense hidden app shutdown or driver monitor evidence mismatch: {stats:?}"
-                    )
-                    .into());
-                }
-                println!("Dense hidden app shutdown permits: {stats:?}");
-            }
-            result
-        })();
-        if hidden {
-            let _ = KillTimer(hwnd, 1);
-        }
-        let _ = DestroyWindow(hwnd);
-        let _ = UnregisterClassW(class, instance);
-        result
-    }
-}
+#[path = "lifetime_run.rs"]
+mod native_run;
+pub(super) use native_run::run;
 
 #[cfg(test)]
 #[path = "lifetime_tests.rs"]

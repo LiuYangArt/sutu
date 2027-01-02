@@ -287,6 +287,11 @@ impl TabletBackend for WinTabBackend {
             // Configure context for our needs
             // Keep system-context semantics explicit and request the full packet payload.
             log_context.lcOptions |= CXO::SYSTEM;
+            if native_screen {
+                // Polling owns packet delivery. Do not also ask the system
+                // context to flood its HWND with redundant WT_PACKET messages.
+                log_context.lcOptions.remove(CXO::MESSAGES | CXO::CSRMESSAGES);
+            }
             // CRITICAL: lcPktData MUST be WTPKT::all() to match Packet struct layout
             log_context.lcPktData = WTPKT::all();
             log_context.lcPktMode = WTPKT::empty(); // All fields in absolute mode

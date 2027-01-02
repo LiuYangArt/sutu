@@ -42,6 +42,11 @@ impl Application {
             match stream.read() {
                 Ok(Some(points)) if points.is_empty() => return Ok(()),
                 Ok(Some(points)) => {
+                    let received = std::time::Instant::now();
+                    let oldest_us = points.first().map_or(0, |p| {
+                        sutu_input::clock::monotonic_us().saturating_sub(p.host_time_us)
+                    });
+                    let count = points.len();
                     if let Err(error) = self.live.accept_wintab(gpu, ctx.epoch.get(), points) {
                         match error.downcast_ref::<PointerOwnerError>() {
                             Some(
@@ -56,6 +61,13 @@ impl Application {
                             }
                             _ => return Err(error),
                         }
+                    }
+                    if !ctx.hidden && (oldest_us >= 100_000 || received.elapsed().as_millis() >= 40)
+                    {
+                        eprintln!(
+                            "Native WinTab slow batch: count={count} oldest_us={oldest_us} admit_us={}",
+                            received.elapsed().as_micros()
+                        );
                     }
                 }
                 Ok(None) => {

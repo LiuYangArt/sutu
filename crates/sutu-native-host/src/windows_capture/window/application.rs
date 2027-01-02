@@ -4,10 +4,7 @@ use crate::{
     windows_capture::{NativeBrushMode, NativeInputBackend, NativePaintMode},
     CanvasGeometry, CloseGuard, CloseState, LiveCanvas, LiveRecovery,
 };
-use std::{
-    path::PathBuf,
-    sync::{atomic::Ordering, mpsc::Receiver},
-};
+use std::path::PathBuf;
 use sutu_native_engine::{Engine, Limits};
 use sutu_native_gpu::{GpuTile, GpuWorker};
 use sutu_native_storage::recovery::RecoveryBudget;
@@ -669,126 +666,7 @@ struct RunOptions {
     #[cfg(feature = "gpu-psd-copy")]
     opened: Option<OpenedMeta>,
 }
-fn run_loop(
-    hwnd: HWND,
-    ctx: &Context,
-    rx: &Receiver<Event>,
-    gpu: &mut GpuWorker,
-    app: &mut Option<Application>,
-    options: RunOptions,
-) -> Result<()> {
-    let RunOptions {
-        path,
-        hidden,
-        launch,
-        export,
-        save_as_target,
-        restored,
-        new_spec,
-        new_native,
-        new_capacity,
-        #[cfg(feature = "gpu-psd-copy")]
-        opened,
-    } = options;
-    let mut probe = HiddenProbe::default();
-    probe.layer_probe = launch.as_ref().is_some_and(|v| v.layer_probe);
-    let mut msg = MSG::default();
-    loop {
-        let status = unsafe { GetMessageW(&mut msg, None, 0, 0) }.0;
-        if status <= 0 {
-            return Err("native application message loop stopped".into());
-        }
-        unsafe {
-            let _ = TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
-        if ctx.overflow.swap(false, Ordering::AcqRel) {
-            if let Some(owner) = app.as_mut() {
-                if owner.frozen.is_none() {
-                    if let Err(error) = owner.live.fence(gpu, ctx.bump()) {
-                        if hidden {
-                            return Err(error);
-                        }
-                        owner.frozen = Some(error.to_string());
-                    }
-                }
-                owner.capture_warning = Some("Input queue overflow; stream fenced".into());
-                ctx.set_input(
-                    owner.started && owner.frozen.is_none() && owner.close.admits_input(),
-                );
-            } else {
-                return Err("startup event overflow".into());
-            }
-        }
-        while let Ok(event) = rx.try_recv() {
-            if let Some(owner) = app.as_mut() {
-                let close = match owner.event(event, hwnd, ctx, gpu) {
-                    Ok(close) => close,
-                    Err(error) if hidden => return Err(error),
-                    Err(error) => {
-                        ctx.set_input(false);
-                        owner.frozen = Some(error.to_string());
-                        owner.frozen_close = false;
-                        owner.update_title(hwnd)?;
-                        owner.publish_panel();
-                        false
-                    }
-                };
-                ctx.refresh_hardware_cursor(hwnd, owner);
-                if close {
-                    if hidden {
-                        probe.verify(owner, hwnd, launch.is_some(), export.is_some())?;
-                    }
-                    return Ok(());
-                }
-                if hidden {
-                    probe.advance(owner, hwnd, ctx, gpu, launch.is_some(), export.is_some())?;
-                }
-            } else {
-                match event {
-                    Event::Wake => {
-                        if gpu.poll_ready()?.is_some() {
-                            let root = gpu.take_startup_root();
-                            let seed = gpu.take_startup_seed();
-                            let mut owner = Application::create(
-                                hwnd,
-                                gpu,
-                                path.clone(),
-                                launch.clone(),
-                                (export.clone(), save_as_target.clone()),
-                                StartupRoot {
-                                    root,
-                                    mode: NativePaintMode {
-                                        input: ctx.backend,
-                                        brush: ctx.brush.clone(),
-                                    },
-                                    restored: restored.clone(),
-                                    seed,
-                                    new_spec,
-                                    new_native,
-                                    new_capacity,
-                                },
-                                #[cfg(feature = "gpu-psd-copy")]
-                                opened.clone(),
-                            )?;
-                            owner.live.fence(gpu, ctx.epoch.get())?;
-                            ctx.placement.set(Some(owner.live.geometry().placement()));
-                            if !hidden {
-                                unsafe {
-                                    let _ = ShowWindow(hwnd, SW_SHOW);
-                                }
-                            }
-                            ctx.refresh_hardware_cursor(hwnd, &owner);
-                            *app = Some(owner);
-                        }
-                    }
-                    Event::Close if !hidden => return Ok(()),
-                    Event::Timeout => return Err("GPU startup watchdog".into()),
-                    _ => {}
-                }
-            }
-        }
-    }
-}
+mod owner_loop;
+use owner_loop::run_loop;
 mod entry;
 pub use entry::*;

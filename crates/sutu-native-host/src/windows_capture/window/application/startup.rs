@@ -296,10 +296,10 @@ pub(super) fn read_on_worker<T: Send + 'static>(
                 DispatchMessageW(&msg);
             }
         }
-        if ctx.overflow.load(Ordering::Acquire) {
+        if ctx.overflow.load(Ordering::Acquire) != 0 {
             return Err(format!("{label} startup event overflow").into());
         }
-        while let Ok(event) = events.try_recv() {
+        while let Some(event) = ctx.recv(events) {
             match event {
                 Event::Close => {
                     return Err(format!("{label} startup cancelled; source retained").into())
