@@ -58,6 +58,8 @@ impl Application {
             .map_err(|e| format!("brush picker ticket: {e:?}"))?;
         let hwnd_value = hwnd.0;
         let hidden = ctx.hidden;
+        let probe_cancel =
+            hidden && std::env::var_os("SUTU_NATIVE_STATIC_TIP_PROBE_CANCEL").is_some();
         match BrushPicker::start(
             Some(ticket),
             move || {
@@ -70,7 +72,10 @@ impl Application {
                         Some(path) => {
                             let catalog = StaticTipCatalog::read(&path)?;
                             let mode: &[&str] = if hidden {
-                                &["--brush-tip-picker-probe", "second"]
+                                &[
+                                    "--brush-tip-picker-probe",
+                                    if probe_cancel { "cancel" } else { "second" },
+                                ]
                             } else {
                                 &["--brush-tip-picker"]
                             };

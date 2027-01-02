@@ -60,7 +60,9 @@ pub(super) fn panel_brush_ready_mode(state: &sutu_native_protocol::HostState, er
             state.config_revision
                 == (if s.static_tip { 15 } else { 16 })
                     + u64::from(erase)
-                    + if std::env::var_os("SUTU_NATIVE_STATIC_TIP_PROBE_ABR").is_some() {
+                    + if std::env::var_os("SUTU_NATIVE_STATIC_TIP_PROBE_ABR").is_some()
+                        && std::env::var_os("SUTU_NATIVE_STATIC_TIP_PROBE_CANCEL").is_none()
+                    {
                         2
                     } else {
                         0

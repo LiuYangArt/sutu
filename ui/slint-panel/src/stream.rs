@@ -151,8 +151,12 @@ fn setup(panel: &Panel, model: Arc<Mutex<Client>>, tx: SyncSender<PanelRequest>)
                     sutu_native_protocol::CanvasTool::Brush
                 },
             },
-            "request-tip" if panel.get_static_tip_controls() => PanelAction::RequestBrushTip { expected_config_revision:state.config_revision },
-            "reset-tip" if panel.get_static_tip_controls() => PanelAction::ResetBrushTip { expected_config_revision:state.config_revision },
+            "request-tip" if panel.get_static_tip_controls() => PanelAction::RequestBrushTip {
+                expected_config_revision: state.config_revision,
+            },
+            "reset-tip" if panel.get_static_tip_controls() => PanelAction::ResetBrushTip {
+                expected_config_revision: state.config_revision,
+            },
             "rectangle" => PanelAction::SetTool {
                 expected_config_revision: state.config_revision,
                 tool: if state.tool == sutu_native_protocol::CanvasTool::RectangleSelect {
@@ -582,6 +586,8 @@ fn round_probe_step(panel: &Panel, step: i32) -> bool {
 pub fn run_stream_probe(layer_probe: bool) -> Result<()> {
     let panel = Panel::new()?;
     let tip_probe = std::env::var_os("SUTU_NATIVE_STATIC_TIP_PROBE_ABR").is_some();
+    let tip_cancel = tip_probe && std::env::var_os("SUTU_NATIVE_STATIC_TIP_PROBE_CANCEL").is_some();
+    let mut tip_origin = None;
     panel.set_static_tip_controls(tip_probe);
     let mut tip_stage = if tip_probe { 0 } else { 2 };
     panel.window().set_size(slint::PhysicalSize::new(
@@ -603,23 +609,53 @@ pub fn run_stream_probe(layer_probe: bool) -> Result<()> {
             .lock()
             .map_err(|_| "panel model poisoned")?
             .apply(&panel, update)?;
-        let ready = {
+        let (ready, identity) = {
             let m = model.lock().map_err(|_| "panel model poisoned")?;
-            m.accepting && m.pending.is_none()
+            (
+                m.accepting && m.pending.is_none(),
+                m.state
+                    .as_ref()
+                    .map(|s| (s.panel_lease, s.doc_revision, s.config_revision)),
+            )
         };
         if tip_stage < 2 {
             if ready && panel.get_has_round() {
                 if tip_stage == 0 && !panel.get_round_brush().static_tip {
+                    tip_origin = identity;
                     super::tap(panel.window(), 55., 222.);
                     tip_stage = 1;
+                } else if tip_stage == 1 && tip_cancel {
+                    if let (
+                        Some((before_lease, doc, config)),
+                        Some((lease, after_doc, after_config)),
+                    ) = (tip_origin, identity)
+                    {
+                        // Owner renews admission both entering and leaving the modal.
+                        // An old accepted request reply is not cancellation proof.
+                        if lease.saturating_sub(before_lease) >= 2 {
+                            if (doc, config) != (after_doc, after_config)
+                                || panel.get_round_brush().static_tip
+                            {
+                                return Err(
+                                    "cancelled brush picker changed authoritative state".into()
+                                );
+                            }
+                            tip_stage = 2;
+                            eprintln!("PASS actual Slint Brush ABR cancellation; renewed lease, unchanged document/config/Round");
+                        }
+                    }
                 } else if tip_stage == 1 && panel.get_round_brush().static_tip {
                     super::tap(panel.window(), 151., 222.);
                     tip_stage = 2;
                     eprintln!("PASS actual Slint Brush ABR request and selected static tip; Round reset requested");
                 }
             }
-            while let Ok(request) = rx.try_recv() { write_frame(&mut output, &request)?; }
-            continue;
+            if tip_stage < 2 || !tip_cancel {
+                while let Ok(request) = rx.try_recv() {
+                    write_frame(&mut output, &request)?;
+                }
+                continue;
+            }
         }
         if ready && layer_probe && stage == 0 && panel.get_layer_count() == 1 {
             super::tap(panel.window(), 265., 286.);

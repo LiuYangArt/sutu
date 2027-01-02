@@ -205,7 +205,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     #[cfg(feature = "native-window")]
     if mode == "--live" {
-        return stream::run_live(std::env::args().any(|arg| arg == "--dev-mode"), std::env::args().any(|arg| arg == "--static-tip-controls"));
+        return stream::run_live(
+            std::env::args().any(|arg| arg == "--dev-mode"),
+            std::env::args().any(|arg| arg == "--static-tip-controls"),
+        );
     }
     if mode == "--stream-probe" || mode == "--stream-layer-probe" {
         slint::platform::set_platform(Box::new(Offscreen))?;
