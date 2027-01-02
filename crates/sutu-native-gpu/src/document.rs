@@ -146,6 +146,9 @@ pub(crate) fn execute(
         RasterEdit::Curves(luts) => {
             Ok(job.candidate(curves_tiles(gpu, job.snapshot(), luts, job.limits())?))
         }
+        RasterEdit::Gradient(fill) => {
+            Ok(job.candidate(gradient_tiles(gpu, job.snapshot(), fill, job.limits())?))
+        }
     }
 }
 
@@ -280,6 +283,56 @@ pub(crate) fn curves_tiles(
         };
         let result = pipeline
             .apply(gpu, base.tile(), &lut, clip, mask)
+            .map_err(fail)?;
+        changed.insert(coord, GpuTile(Arc::new(result)));
+    }
+    Ok(changed)
+}
+
+pub(crate) fn gradient_tiles(
+    gpu: &Executor,
+    snapshot: &Snapshot<GpuTile>,
+    fill: &sutu_native_engine::gradient::GradientFill,
+    limits: Limits,
+) -> Result<BTreeMap<TileCoord, GpuTile>, EngineError> {
+    let plan = sutu_native_engine::gradient::plan_gradient(snapshot, fill, limits)?;
+    let selection = snapshot.pixel_selection().shape;
+    let Some(clip) = selection.bounds(snapshot.size()) else {
+        return Ok(BTreeMap::new());
+    };
+    if plan.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    if !gpu.can_admit_work(plan.len() + 1) {
+        return Err(EngineError::BudgetExceeded);
+    }
+    let fail = |_: Box<dyn std::error::Error>| {
+        if gpu.is_lost() {
+            EngineError::DeviceLost
+        } else {
+            EngineError::InvalidCandidate
+        }
+    };
+    let pipeline = gpu.gradient_pipeline().map_err(fail)?;
+    let ramp = pipeline.prepare(gpu, fill);
+    let mut changed = BTreeMap::new();
+    for coord in plan {
+        let blank;
+        let base = if let Some(tile) = snapshot.tile(coord) {
+            tile.tile()
+        } else {
+            blank = gpu.blank([coord.0 * EDGE, coord.1 * EDGE]).map_err(fail)?;
+            &blank
+        };
+        let mask = match &selection {
+            PixelSelection::Mask(mask) => match mask.tile(coord) {
+                Some(MaskTile::Alpha(alpha)) => Some(alpha.as_ref()),
+                _ => None,
+            },
+            _ => None,
+        };
+        let result = pipeline
+            .apply(gpu, base, &ramp, fill, clip, mask)
             .map_err(fail)?;
         changed.insert(coord, GpuTile(Arc::new(result)));
     }

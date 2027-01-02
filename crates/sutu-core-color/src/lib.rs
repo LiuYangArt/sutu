@@ -1,5 +1,6 @@
 //! Shared color math and stable layer compositing semantics.
 pub mod curves;
+pub mod gradient;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u8)]
 pub enum LayerBlend {

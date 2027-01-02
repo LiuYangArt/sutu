@@ -47,6 +47,7 @@ pub fn rasterize_cpu(job: &Job) -> Result<Candidate, EngineError> {
         RasterEdit::ClearRect(rect) => return clear_rect_cpu(job, *rect),
         RasterEdit::ClearMask(mask) => return clear_mask_cpu(job, mask),
         RasterEdit::Curves(luts) => return curves_cpu(job, luts),
+        RasterEdit::Gradient(fill) => return gradient_cpu(job, fill),
         RasterEdit::Paint(stroke) => match stroke.as_ref() {
             PaintStroke::Reference(stroke) => stroke,
             PaintStroke::Round(stroke) => return round_cpu::rasterize_round(job, stroke),
@@ -231,6 +232,35 @@ fn curves_cpu(job: &Job, luts: &crate::CurvesLuts) -> Result<Candidate, EngineEr
             *pixel = crate::adjustment::curve_pixel(*pixel, luts, selection.coverage([x, y], size));
         }
         if pixels.as_slice() != old.as_ref() {
+            changed.insert(coord, Arc::from(pixels));
+        }
+    }
+    Ok(job.candidate(changed))
+}
+
+fn gradient_cpu(job: &Job, fill: &crate::gradient::GradientFill) -> Result<Candidate, EngineError> {
+    let root = job.snapshot();
+    let size = root.size();
+    let selection = root.pixel_selection().shape;
+    let mut changed = BTreeMap::new();
+    for coord in crate::gradient::plan_gradient(root, fill, job.limits())? {
+        let old = root.tile(coord);
+        let mut pixels = old.map_or_else(|| vec![0; TILE_BYTES], |v| v.to_vec());
+        for (i, pixel) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let x = coord.0 * crate::TILE_EDGE + i as u32 % crate::TILE_EDGE;
+            let y = coord.1 * crate::TILE_EDGE + i as u32 / crate::TILE_EDGE;
+            *pixel = crate::gradient::pixel(
+                *pixel,
+                fill,
+                [x, y],
+                selection.coverage([x, y], size),
+                size,
+            );
+        }
+        if old.map_or_else(
+            || pixels.iter().any(|&v| v != 0),
+            |old| pixels.as_slice() != old.as_ref(),
+        ) {
             changed.insert(coord, Arc::from(pixels));
         }
     }

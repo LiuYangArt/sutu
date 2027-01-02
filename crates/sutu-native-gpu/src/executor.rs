@@ -133,6 +133,7 @@ pub(crate) struct Executor {
     clear_pipeline: OnceCell<crate::clear_rect::ClearPipeline>,
     mask_pipeline: OnceCell<crate::selection_mask::SelectionMaskPipeline>,
     curves_pipeline: OnceCell<crate::curves::CurvesPipeline>,
+    gradient_pipeline: OnceCell<crate::gradient::GradientPipeline>,
     identity: Arc<()>,
     lost: Arc<AtomicBool>,
     residency: Arc<ResidentBudget>,
@@ -229,6 +230,7 @@ impl Executor {
             clear_pipeline: OnceCell::new(),
             mask_pipeline: OnceCell::new(),
             curves_pipeline: OnceCell::new(),
+            gradient_pipeline: OnceCell::new(),
             identity: Arc::new(()),
             lost,
             residency,
@@ -281,6 +283,17 @@ impl Executor {
             .curves_pipeline
             .get()
             .expect("installed curves pipeline"))
+    }
+    pub(crate) fn gradient_pipeline(&self) -> Result<&crate::gradient::GradientPipeline> {
+        if self.gradient_pipeline.get().is_none() {
+            self.gradient_pipeline
+                .set(crate::gradient::GradientPipeline::new(self)?)
+                .map_err(|_| "gradient pipeline already installed")?;
+        }
+        Ok(self
+            .gradient_pipeline
+            .get()
+            .expect("installed gradient pipeline"))
     }
     pub fn available_tiles(&self) -> usize {
         self.residency.available()

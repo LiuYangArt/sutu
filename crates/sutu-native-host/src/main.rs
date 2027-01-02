@@ -503,6 +503,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return gpu_host_probe::run();
     }
     #[cfg(all(windows, feature = "gpu-runtime"))]
+    if std::env::args().nth(1).as_deref() == Some("--gpu-gradient-probe") {
+        return sutu_native_gpu::run_gpu_gradient_probe();
+    }
+    #[cfg(all(windows, feature = "gpu-runtime"))]
     if std::env::args().nth(1).as_deref() == Some("--gpu-curves-probe") {
         return sutu_native_gpu::run_gpu_curves_probe();
     }

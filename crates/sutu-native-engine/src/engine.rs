@@ -400,8 +400,7 @@ impl<T: TileData> Engine<T> {
         Ok(crate::PreviewWork {
             key,
             snapshot: self.snapshot(),
-            strokes,
-            curves: None,
+            content: crate::preview::PreviewContent::Paint(strokes),
             limits,
         })
     }
@@ -431,8 +430,36 @@ impl<T: TileData> Engine<T> {
         Ok(crate::PreviewWork {
             key,
             snapshot: self.snapshot(),
-            strokes: Vec::new(),
-            curves: Some(luts),
+            content: crate::preview::PreviewContent::Curves(luts),
+            limits: self.limits,
+        })
+    }
+    pub fn preview_gradient(
+        &self,
+        key: crate::PreviewKey,
+        fill: Arc<crate::gradient::GradientFill>,
+    ) -> Result<crate::PreviewWork<T>, EngineError> {
+        self.ensure_live()?;
+        if key.domain != crate::PreviewDomain::Gradient
+            || key.document != self.current.document()
+            || key.revision != self.current.revision()
+            || key.layer != self.current.layer_id()
+            || key.pending.is_some()
+            || !key.active
+        {
+            return Err(EngineError::RevisionConflict);
+        }
+        if !self.queue.is_empty() {
+            return Err(EngineError::Busy);
+        }
+        if !self.current.target_editable() {
+            return Err(EngineError::LayerNotEditable);
+        }
+        crate::gradient::plan_gradient(&self.current, &fill, self.limits)?;
+        Ok(crate::PreviewWork {
+            key,
+            snapshot: self.snapshot(),
+            content: crate::preview::PreviewContent::Gradient(fill),
             limits: self.limits,
         })
     }

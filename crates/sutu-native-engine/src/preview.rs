@@ -13,6 +13,7 @@ pub struct PendingPreviewKey {
 pub enum PreviewDomain {
     Paint,
     Curves,
+    Gradient,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PreviewKey {
@@ -39,11 +40,16 @@ impl PreviewKey {
     }
 }
 #[derive(Clone, Debug)]
+pub(crate) enum PreviewContent {
+    Paint(Vec<Arc<PaintStroke>>),
+    Curves(Arc<crate::CurvesLuts>),
+    Gradient(Arc<crate::gradient::GradientFill>),
+}
+#[derive(Clone, Debug)]
 pub struct PreviewWork<T: TileData> {
     pub(crate) key: PreviewKey,
     pub(crate) snapshot: Snapshot<T>,
-    pub(crate) strokes: Vec<Arc<PaintStroke>>,
-    pub(crate) curves: Option<Arc<crate::CurvesLuts>>,
+    pub(crate) content: PreviewContent,
     pub(crate) limits: Limits,
 }
 impl<T: TileData> PreviewWork<T> {
@@ -54,13 +60,30 @@ impl<T: TileData> PreviewWork<T> {
         &self.snapshot
     }
     pub fn stroke(&self) -> &PaintStroke {
-        self.strokes.last().expect("validated preview is nonempty")
+        self.strokes()
+            .last()
+            .expect("validated paint preview is nonempty")
     }
     pub fn strokes(&self) -> impl ExactSizeIterator<Item = &PaintStroke> {
-        self.strokes.iter().map(Arc::as_ref)
+        let strokes = match &self.content {
+            PreviewContent::Paint(strokes) => strokes.as_slice(),
+            _ => &[],
+        };
+        strokes.iter().map(Arc::as_ref)
     }
     pub fn curves(&self) -> Option<&crate::CurvesLuts> {
-        self.curves.as_deref()
+        if let PreviewContent::Curves(curves) = &self.content {
+            Some(curves.as_ref())
+        } else {
+            None
+        }
+    }
+    pub fn gradient(&self) -> Option<&crate::gradient::GradientFill> {
+        if let PreviewContent::Gradient(fill) = &self.content {
+            Some(fill.as_ref())
+        } else {
+            None
+        }
     }
     pub fn limits(&self) -> Limits {
         self.limits
