@@ -507,3 +507,34 @@ fn recovery_path_skips_existing_file_and_sidecar_without_writing_target() {
     assert_eq!(std::fs::read(&first).unwrap(), b"original");
     assert_eq!(std::fs::read(&sidecar).unwrap(), b"sidecar");
 }
+
+#[test]
+fn native_canvas_filter_matches_open_and_save_and_separates_recovery() {
+    fn pairs(intent: Intent) -> Vec<(String, String)> {
+        let text = String::from_utf16(&file_filter(intent)).unwrap();
+        assert!(text.ends_with("\0\0"));
+        let entries: Vec<_> = text.trim_end_matches('\0').split('\0').collect();
+        assert_eq!(entries.len() % 2, 0);
+        entries
+            .chunks(2)
+            .map(|row| (row[0].to_owned(), row[1].to_owned()))
+            .collect()
+    }
+    let open = pairs(Intent::Open);
+    let native = pairs(Intent::SaveAsNative);
+    assert_eq!(native.len(), 1);
+    assert_eq!(native[0].1, "*.sutr");
+    assert!(native[0].0.contains("Sutu native canvas") && native[0].0.contains("速涂原生画布"));
+    assert!(open.contains(&native[0]));
+    assert!(pairs(Intent::SaveAsPsd).contains(&native[0]));
+    assert!(open
+        .iter()
+        .any(|(label, pattern)| pattern == "*.sqlite" && label.contains("crash recovery")));
+    assert!(open[0].1.contains("*.sutr") && open[0].1.contains("*.sqlite"));
+    assert!(open
+        .iter()
+        .all(|(label, pattern)| pattern != "*.sutu" || label.contains("canvas copy")));
+    assert!(pairs(Intent::NewPsd)
+        .iter()
+        .all(|(_, pattern)| pattern == "*.psd"));
+}

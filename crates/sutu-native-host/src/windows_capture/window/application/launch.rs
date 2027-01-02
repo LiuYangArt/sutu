@@ -188,22 +188,37 @@ fn choose_plan_with_legacy(
 #[path = "legacy_picker.rs"]
 mod legacy_picker;
 
+const NATIVE_CANVAS_FILTER: &str = "Sutu native canvas / 速涂原生画布 (*.sutr)\0*.sutr\0";
+const PSD_FILTER: &str = "Photoshop 8-bit document (*.psd)\0*.psd\0";
+
 fn open_filter() -> Vec<u16> {
     let mut patterns = String::from("*.psd;*.sqlite;*.sutr");
-    let mut entries = String::from(
-        "PSD (*.psd)\0*.psd\0Sutu native recovery (*.sqlite;*.sutr)\0*.sqlite;*.sutr\0",
-    );
+    let mut entries = format!("{PSD_FILTER}{NATIVE_CANVAS_FILTER}Sutu crash recovery / 速涂恢复文件 (*.sqlite)\0*.sqlite\0");
     if cfg!(feature = "gpu-ora-import") {
         patterns.push_str(";*.ora");
         entries.push_str("OpenRaster (*.ora)\0*.ora\0");
     }
     if cfg!(feature = "gpu-legacy-sutu") {
         patterns.push_str(";*.sutu");
-        entries.push_str("Legacy Sutu canvas copy (*.sutu)\0*.sutu\0");
+        entries.push_str(
+            "Legacy workspace (open canvas copy) / 旧版工作区（提取画布副本） (*.sutu)\0*.sutu\0",
+        );
     }
     format!("Supported documents ({patterns})\0{patterns}\0{entries}\0")
         .encode_utf16()
         .collect()
+}
+fn file_filter(intent: Intent) -> Vec<u16> {
+    if intent == Intent::Open {
+        return open_filter();
+    }
+    let entries = match intent {
+        Intent::NewPsd => PSD_FILTER.to_owned(),
+        Intent::SaveAsPsd => format!("{PSD_FILTER}{NATIVE_CANVAS_FILTER}"),
+        Intent::SaveAsNative => NATIVE_CANVAS_FILTER.to_owned(),
+        Intent::Open => unreachable!(),
+    };
+    format!("{entries}\0").encode_utf16().collect()
 }
 
 fn decode_dialog(accepted: bool, extended_error: u32, buffer: &[u16]) -> Result<Option<PathBuf>> {
@@ -254,27 +269,14 @@ pub(super) fn pick_runtime_save(hwnd: HWND, allow_psd: bool) -> Result<Option<Pa
 
 fn pick_with_owner(intent: Intent, owner: HWND) -> Result<Option<PathBuf>> {
     let open = intent == Intent::Open;
-    let filter = match intent {
-        Intent::Open => open_filter(),
-        Intent::NewPsd => "Photoshop 8-bit document (*.psd)\0*.psd\0\0"
-            .encode_utf16()
-            .collect(),
-        Intent::SaveAsPsd => {
-            "Photoshop 8-bit document (*.psd)\0*.psd\0Exact native snapshot (*.sutr)\0*.sutr\0\0"
-                .encode_utf16()
-                .collect()
-        }
-        Intent::SaveAsNative => "Exact native snapshot (*.sutr)\0*.sutr\0\0"
-            .encode_utf16()
-            .collect(),
-    };
+    let filter = file_filter(intent);
     let mut file = vec![0u16; 32768];
     let title = match intent {
         Intent::Open => w!("Open a supported document (source retained)"),
         Intent::NewPsd => w!("Choose a new PSD target; no file is saved yet"),
-        Intent::SaveAsPsd => w!("Choose a new PSD or SUTR snapshot; originals are protected"),
+        Intent::SaveAsPsd => w!("Save to a NEW PSD or Sutu native canvas (.sutr); no overwrite"),
         Intent::SaveAsNative => {
-            w!("Choose a new exact native SUTR snapshot; originals are protected")
+            w!("Save to a NEW Sutu native canvas (.sutr); no overwrite")
         }
     };
     let mut info = OPENFILENAMEW {

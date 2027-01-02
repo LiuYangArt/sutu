@@ -110,7 +110,7 @@ impl Application {
                     self.native_saved_target = Some(file.target.clone());
                     self.opened = None;
                     self.copy_status = Some(format!(
-                        "Exact native snapshot rev{} saved; originals retained",
+                        "Native canvas rev{} saved; next dirty Ctrl+S chooses a new file",
                         native.head.revision
                     ));
                     return Ok(());

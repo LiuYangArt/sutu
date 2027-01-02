@@ -47,7 +47,7 @@ export component StartupDialog inherits Window {
             color:root.validation-message==""?SutuTheme.secondary:SutuTheme.danger;
             text:root.validation-message!=""?root.validation-message:root.format-index==0?
                 "8-bit PSD · Existing source files are kept intact. Current PSD raster budget applies.":
-                "Native F16 · Sparse canvas; current GPU tile budget applies. Save an exact SUTR snapshot later.";
+                "Native F16 · Sparse canvas; current GPU tile budget applies. Save later as Sutu native canvas (.sutr).";
             font-size:SutuTheme.font;wrap:word-wrap;}
         SutuButton {x:16px;y:parent.height - 54px;width:90px;height:34px;
             label:"Cancel";variant:ButtonVariant.secondary;activated=>{root.cancel-requested();}}
