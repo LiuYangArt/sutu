@@ -48,3 +48,6 @@ pub use live_psd_copy::{CopyReceipt, CopyToken, LivePsdCopy};
 
 #[cfg(feature = "gpu-brush-assets")]
 pub mod static_tip_catalog;
+
+#[cfg(feature = "gpu-brush-assets")]
+pub use session::BrushTipTicket;

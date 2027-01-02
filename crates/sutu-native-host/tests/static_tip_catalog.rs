@@ -116,8 +116,7 @@ fn selected_catalog_tip_rasters_on_actual_gpu() {
         },
         PressureLut::linear(),
     )
-    .unwrap()
-    .with_static_tip(Some(tip));
+    .unwrap();
     let size = CanvasSize::new(256, 256).unwrap();
     let limits = Limits::default();
     let mut gpu = HostSession::<GpuTile>::new_round(
@@ -126,6 +125,13 @@ fn selected_catalog_tip_rasters_on_actual_gpu() {
         recipe.clone(),
     );
     let mut cpu = HostSession::new_round(Engine::new(7, size, limits), Backend::WinTab, recipe);
+    let gpu_ticket = gpu.begin_brush_tip_change(0).unwrap();
+    let cpu_ticket = cpu.begin_brush_tip_change(0).unwrap();
+    gpu.apply_brush_tip_change(gpu_ticket, Some(tip.clone()))
+        .unwrap();
+    cpu.apply_brush_tip_change(cpu_ticket, Some(tip)).unwrap();
+    assert_eq!(gpu.state().config_revision, 1);
+    assert_eq!(gpu.state().doc_revision, 0);
     let viewport = Viewport {
         revision: 1,
         physical_origin_x: 0.,
@@ -194,4 +200,177 @@ fn selected_catalog_tip_rasters_on_actual_gpu() {
     }
     assert!(changed > 0 && alpha_diff <= 2 && visible_rgb_diff <= 3);
     println!("PASS selected ABR sample actual GPU vs CPU: {changed} visible pixels; alpha max {alpha_diff}; visible RGB max {visible_rgb_diff}; diagnostic readback, not physical Present");
+}
+
+#[test]
+fn brush_tip_transaction_is_owner_bound_and_preserves_independent_eraser() {
+    use sutu_input::types::InputSourceV3 as Backend;
+    use sutu_native_engine::{
+        brush::{BrushRecipe, PressureLut, RoundBrushSettings},
+        CanvasSize, Engine, Limits,
+    };
+    use sutu_native_host::{HostSession, PanelAction, PanelError, PanelReply, PanelRequest};
+    use sutu_native_protocol::CanvasTool;
+    let new_host = |document| {
+        HostSession::new_round(
+            Engine::new(
+                document,
+                CanvasSize::new(256, 256).unwrap(),
+                Limits::default(),
+            ),
+            Backend::WinTab,
+            BrushRecipe::round_v1(
+                RoundBrushSettings {
+                    size_px: 79.,
+                    flow: 0.71,
+                    opacity: 0.42,
+                    color: [71, 35, 19],
+                    ..Default::default()
+                },
+                PressureLut::linear(),
+            )
+            .unwrap(),
+        )
+    };
+    let tip = || {
+        Some(
+            StaticTipCatalog::from_bytes(&fixture())
+                .unwrap()
+                .choose(2)
+                .unwrap(),
+        )
+    };
+    let mut host = new_host(7);
+    let initial = host.attach_panel().unwrap();
+    let stale_lease = host.begin_brush_tip_change(0).unwrap();
+    let other_doc = new_host(8).begin_brush_tip_change(0).unwrap();
+    let lease = host.attach_panel().unwrap().panel_lease;
+    assert_eq!(
+        host.apply_brush_tip_change(stale_lease, tip()),
+        Err(PanelError::RevisionConflict)
+    );
+    assert_eq!(
+        host.apply_brush_tip_change(other_doc, tip()),
+        Err(PanelError::RevisionConflict)
+    );
+    let stale_generation = host.begin_brush_tip_change(0).unwrap();
+    host.fence().unwrap();
+    assert_eq!(
+        host.apply_brush_tip_change(stale_generation, tip()),
+        Err(PanelError::RevisionConflict)
+    );
+    assert!(!host.state().round_brush.unwrap().static_tip);
+    let ticket = host.begin_brush_tip_change(0).unwrap();
+    host.apply_brush_tip_change(ticket, tip()).unwrap();
+    let changed = host.state();
+    assert_eq!(changed.config_revision, 1);
+    assert_eq!(changed.doc_revision, initial.doc_revision);
+    assert_eq!(changed.undo, initial.undo);
+    assert_eq!(changed.brush_size, 79);
+    let mut old = initial.round_brush.unwrap();
+    old.static_tip = true;
+    assert_eq!(changed.round_brush.unwrap(), old);
+    assert!(host.begin_brush_tip_change(0).is_err());
+    let same = host.begin_brush_tip_change(1).unwrap();
+    host.apply_brush_tip_change(same, tip()).unwrap();
+    assert_eq!(host.state().config_revision, 1);
+    let switch = |request_id, config, tool| PanelRequest {
+        panel_lease: lease,
+        document: 7,
+        request_id,
+        action: PanelAction::SetTool {
+            expected_config_revision: config,
+            tool,
+        },
+    };
+    let stale_config = host.begin_brush_tip_change(1).unwrap();
+    assert!(matches!(
+        host.panel(switch(1, 1, CanvasTool::Eraser)),
+        PanelReply::Accepted { .. }
+    ));
+    assert!(host.begin_brush_tip_change(2).is_err());
+    assert!(host.apply_brush_tip_change(stale_config, None).is_err());
+    assert!(!host.state().round_brush.unwrap().static_tip);
+    assert!(host.state().round_brush.unwrap().transparent_erase);
+    assert!(matches!(
+        host.panel(switch(2, 2, CanvasTool::Brush)),
+        PanelReply::Accepted { .. }
+    ));
+    assert!(host.state().round_brush.unwrap().static_tip);
+    let round = host.begin_brush_tip_change(3).unwrap();
+    host.apply_brush_tip_change(round, None).unwrap();
+    let restored = host.state();
+    assert_eq!(restored.config_revision, 4);
+    assert_eq!(restored.round_brush, initial.round_brush);
+    assert_eq!(restored.doc_revision, initial.doc_revision);
+    assert_eq!(restored.undo, initial.undo);
+}
+
+#[test]
+fn held_contact_and_new_document_revision_reject_stale_tip() {
+    use sutu_input::types::{InputPhaseV3 as Phase, InputSourceV3 as Backend, NativeTabletEventV3};
+    use sutu_native_engine::{
+        brush::{BrushRecipe, PressureLut, RoundBrushSettings},
+        CanvasSize, Engine, Limits,
+    };
+    use sutu_native_host::{HostSession, PanelError, Viewport};
+    let mut host = HostSession::new_round(
+        Engine::new(7, CanvasSize::new(256, 256).unwrap(), Limits::default()),
+        Backend::WinTab,
+        BrushRecipe::round_v1(RoundBrushSettings::default(), PressureLut::linear()).unwrap(),
+    );
+    let tip = || {
+        Some(
+            StaticTipCatalog::from_bytes(&fixture())
+                .unwrap()
+                .choose(2)
+                .unwrap(),
+        )
+    };
+    let prior = host.begin_brush_tip_change(0).unwrap();
+    let stale = host.begin_brush_tip_change(0).unwrap();
+    let viewport = Viewport {
+        revision: 1,
+        physical_origin_x: 0.,
+        physical_origin_y: 0.,
+        physical_per_document_pixel: 1.,
+    };
+    let event = |seq, phase| NativeTabletEventV3 {
+        seq,
+        stroke_id: 1,
+        pointer_id: 3,
+        device_id: "static-tip-ticket".into(),
+        source: Backend::WinTab,
+        phase,
+        x_px: 128.,
+        y_px: 128.,
+        pressure_0_1: if phase == Phase::Up { 0. } else { 1. },
+        raw_pressure: None,
+        raw_pressure_max: None,
+        tilt_x_deg: 0.,
+        tilt_y_deg: 0.,
+        rotation_deg: 0.,
+        host_time_us: seq * 1000,
+        device_time_us: None,
+        driver_time_us: None,
+        debug_coords: None,
+    };
+    host.input(0, event(1, Phase::Down), viewport).unwrap();
+    assert_eq!(host.begin_brush_tip_change(0), Err(PanelError::Busy));
+    assert_eq!(
+        host.apply_brush_tip_change(prior, tip()),
+        Err(PanelError::Busy)
+    );
+    host.input(0, event(2, Phase::Up), viewport).unwrap();
+    assert_eq!(host.state().doc_revision, 1);
+    assert_eq!(
+        host.apply_brush_tip_change(stale, tip()),
+        Err(PanelError::RevisionConflict)
+    );
+    let original = host.snapshot().rgba8(256 * 256 * 4).unwrap();
+    let fresh = host.begin_brush_tip_change(0).unwrap();
+    host.apply_brush_tip_change(fresh, tip()).unwrap();
+    assert_eq!(host.snapshot().rgba8(256 * 256 * 4).unwrap(), original);
+    assert_eq!(host.state().doc_revision, 1);
+    assert_eq!(host.state().undo, 1);
 }

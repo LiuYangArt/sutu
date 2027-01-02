@@ -14,6 +14,8 @@ use sutu_native_protocol::{
 
 #[path = "session/tools.rs"]
 mod tools;
+#[cfg(feature = "gpu-brush-assets")]
+pub use tools::BrushTipTicket;
 pub use tools::PickIntent;
 
 const PANEL_REQUEST_LIMIT: usize = 1024;

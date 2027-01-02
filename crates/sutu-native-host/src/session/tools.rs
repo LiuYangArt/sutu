@@ -48,6 +48,18 @@ impl PickInbox {
     }
 }
 
+/// Owner-local authorization for one read-only picker result. No path or
+/// decoded mask crosses the panel protocol.
+#[cfg(feature = "gpu-brush-assets")]
+#[derive(Debug, Eq, PartialEq)]
+pub struct BrushTipTicket {
+    document: u64,
+    revision: u64,
+    config: u64,
+    generation: u64,
+    lease: u64,
+}
+
 impl<T: TileData> HostSession<T> {
     fn config_next(&self, expected: u64) -> Result<u64, PanelError> {
         if expected != self.config_revision {
@@ -149,6 +161,54 @@ impl<T: TileData> HostSession<T> {
         }
         Ok(())
     }
+    #[cfg(feature = "gpu-brush-assets")]
+    pub fn begin_brush_tip_change(
+        &self,
+        expected_config: u64,
+    ) -> Result<BrushTipTicket, PanelError> {
+        if expected_config != self.config_revision {
+            return Err(PanelError::RevisionConflict);
+        }
+        if self.tool != CanvasTool::Brush
+            || self.temporary_eyedropper()
+            || self.pan_modifier()
+            || !matches!(self.brush.active(), Brush::Round(_))
+        {
+            return Err(PanelError::Rejected);
+        }
+        self.check_tool_idle()?;
+        let root = self.engine.snapshot();
+        Ok(BrushTipTicket {
+            document: root.document(),
+            revision: root.revision(),
+            config: self.config_revision,
+            generation: self.ingress.generation(),
+            lease: self.panel_lease,
+        })
+    }
+
+    #[cfg(feature = "gpu-brush-assets")]
+    pub fn apply_brush_tip_change(
+        &mut self,
+        ticket: BrushTipTicket,
+        tip: Option<sutu_native_engine::brush::StaticTip>,
+    ) -> Result<(), PanelError> {
+        if ticket != self.begin_brush_tip_change(ticket.config)? {
+            return Err(PanelError::RevisionConflict);
+        }
+        let Brush::Round(recipe) = self.brush.active() else {
+            return Err(PanelError::Rejected);
+        };
+        if recipe.static_tip() == tip.as_ref() {
+            return Ok(());
+        }
+        let next_revision = self.config_next(ticket.config)?;
+        *self.brush.active_mut() = Brush::Round(recipe.clone().with_static_tip(tip));
+        self.config_revision = next_revision;
+        self.pick.clear();
+        Ok(())
+    }
+
     pub fn supports_temporary_pick(&self) -> bool {
         matches!(self.tool, CanvasTool::Brush | CanvasTool::Eraser)
             && matches!(self.brush.active(), Brush::Round(_))

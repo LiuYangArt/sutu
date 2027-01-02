@@ -343,6 +343,24 @@ mod shared_rows {
     }
 }
 
+pub const MAX_BRUSH_TIP_ROWS: usize = 256;
+pub const BRUSH_TIP_PREVIEW_EDGE: usize = 32;
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BrushTipPickerRow {
+    pub ordinal: u32,
+    pub label: String,
+    pub width: u32,
+    pub height: u32,
+    pub preview_gray: Vec<u8>,
+}
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum BrushTipPickerDecision {
+    Select { ordinal: u32 },
+    Cancel {},
+}
+
 #[cfg(test)]
 mod blend_tests {
     use super::*;
@@ -395,22 +413,4 @@ mod blend_tests {
         .unwrap();
         assert_eq!(row.blend, PanelBlendMode::Normal);
     }
-}
-
-pub const MAX_BRUSH_TIP_ROWS: usize = 256;
-pub const BRUSH_TIP_PREVIEW_EDGE: usize = 32;
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct BrushTipPickerRow {
-    pub ordinal: u32,
-    pub label: String,
-    pub width: u32,
-    pub height: u32,
-    pub preview_gray: Vec<u8>,
-}
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum BrushTipPickerDecision {
-    Select { ordinal: u32 },
-    Cancel {},
 }

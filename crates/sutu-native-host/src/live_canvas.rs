@@ -210,6 +210,26 @@ impl LiveCanvas {
         self.refresh(worker)?;
         Ok(reply)
     }
+    #[cfg(feature = "gpu-brush-assets")]
+    pub fn begin_brush_tip_change(
+        &self,
+        expected_config: u64,
+    ) -> std::result::Result<crate::BrushTipTicket, crate::PanelError> {
+        self.session.begin_brush_tip_change(expected_config)
+    }
+
+    #[cfg(feature = "gpu-brush-assets")]
+    pub fn apply_brush_tip_change(
+        &mut self,
+        worker: &GpuWorker,
+        ticket: crate::BrushTipTicket,
+        tip: Option<sutu_native_engine::brush::StaticTip>,
+    ) -> Result<Option<crate::PanelError>> {
+        let rejected = self.session.apply_brush_tip_change(ticket, tip).err();
+        self.refresh(worker)?;
+        Ok(rejected)
+    }
+
     pub fn set_pixel_selection(
         &mut self,
         worker: &GpuWorker,
