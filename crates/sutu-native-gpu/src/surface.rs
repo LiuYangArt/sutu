@@ -52,10 +52,34 @@ impl<'w> SurfaceOutput<'w> {
         extent: [u32; 2],
         residency: Arc<crate::residency::ResidentBudget>,
     ) -> Result<(Executor, Self)> {
+        // A newer input/document epoch can retire a frame after acquisition.
+        // DXGI's waitable-object token isn't returned by wgpu-hal's discard;
+        // its next acquisition can block for the 1s wgpu timeout. Keep FIFO
+        // Present and the configured frame latency, but do not pre-wait on
+        // a token that an intentionally discarded frame may have consumed.
+        unsafe {
+            Self::connect_with_latency(
+                hwnd,
+                extent,
+                residency,
+                wgpu::Dx12UseFrameLatencyWaitableObject::DontWait,
+            )
+        }
+    }
+
+    pub(crate) unsafe fn connect_with_latency(
+        hwnd: NonZeroIsize,
+        extent: [u32; 2],
+        residency: Arc<crate::residency::ResidentBudget>,
+        latency: wgpu::Dx12UseFrameLatencyWaitableObject,
+    ) -> Result<(Executor, Self)> {
         if extent.contains(&0) {
             return Err("initial surface extent is empty".into());
         }
-        let instance = Executor::dx12_instance();
+        let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
+        desc.backends = wgpu::Backends::DX12;
+        desc.backend_options.dx12.latency_waitable_object = latency;
+        let instance = wgpu::Instance::new(desc);
         let handle = RawWindowHandle::Win32(Win32WindowHandle::new(hwnd));
         // SAFETY: the caller keeps the owning window alive through output teardown.
         let surface = unsafe {
@@ -187,7 +211,9 @@ impl<'w> SurfaceOutput<'w> {
             self.resize(gpu, extent)?;
         }
         use wgpu::CurrentSurfaceTexture as Acquire;
-        let (frame, suboptimal) = match self.surface.get_current_texture() {
+        let acquired =
+            crate::runtime_timing::timed("surface acquire", || self.surface.get_current_texture());
+        let (frame, suboptimal) = match acquired {
             Acquire::Success(f) => (f, false),
             Acquire::Suboptimal(f) => (f, true),
             Acquire::Occluded => return Ok(FrameOutcome::Occluded),
@@ -238,7 +264,9 @@ impl<'w> SurfaceOutput<'w> {
                             .as_mut()
                             .expect("cache initialized")
                             .submitted(cached, gpu);
-                        gpu.queue.present(frame);
+                        crate::runtime_timing::timed("surface present", || {
+                            gpu.queue.present(frame)
+                        });
                         self.reconfigure = suboptimal;
                         return Ok(FrameOutcome::Submitted {
                             draws,
@@ -279,7 +307,7 @@ impl<'w> SurfaceOutput<'w> {
             return Ok(FrameOutcome::Stale);
         }
         gpu.queue.submit(std::iter::once(commands).chain(outline));
-        gpu.queue.present(frame);
+        crate::runtime_timing::timed("surface present", || gpu.queue.present(frame));
         self.reconfigure = suboptimal;
         Ok(FrameOutcome::Submitted {
             draws,

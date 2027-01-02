@@ -14,6 +14,10 @@ pub unsafe fn run_hidden_surface_probe(
     hwnd: NonZeroIsize,
     mut resize: impl FnMut([u32; 2]) -> Result<()>,
 ) -> Result<()> {
+    if std::env::var_os("SUTU_DX12_LATENCY_COMPARE").is_some() {
+        unsafe { discarded_frame_latency(hwnd, wgpu::Dx12UseFrameLatencyWaitableObject::Wait)? };
+    }
+    unsafe { discarded_frame_latency(hwnd, wgpu::Dx12UseFrameLatencyWaitableObject::DontWait)? };
     let size = CanvasSize::new(520, 260)?;
     // SAFETY: checked by the caller; output drops before returning to the caller.
     let budget = crate::residency::ResidentBudget::new(crate::residency::DEFAULT_RESIDENT_TILES)
@@ -153,5 +157,62 @@ pub unsafe fn run_hidden_surface_probe(
         return Err("surface operations changed immutable pixels".into());
     }
     println!("PASS hidden drawable DX12 surface adapter={:?} format={:?} first={first:?} resized={second:?} zero_extent_suspended=true stale_revision_rejected=true stale_geometry_rejected=true immutable_exact_bytes={} physical_pen=false visible_present=false",gpu.info.name,output.format(),before.len());
+    Ok(())
+}
+
+/// Deliberately retire a request after swapchain acquisition, just as a
+/// newer document epoch can arrive during live input. Measure the next
+/// acquisition/draw on the same physical adapter, not physical display time.
+unsafe fn discarded_frame_latency(
+    hwnd: NonZeroIsize,
+    mode: wgpu::Dx12UseFrameLatencyWaitableObject,
+) -> Result<()> {
+    use std::{cell::Cell, time::Instant};
+    let label = format!("{mode:?}");
+    let production = matches!(mode, wgpu::Dx12UseFrameLatencyWaitableObject::DontWait);
+    let budget = crate::residency::ResidentBudget::new(crate::residency::DEFAULT_RESIDENT_TILES)
+        .ok_or("invalid GPU budget")?;
+    let (gpu, mut output) = if production {
+        unsafe { SurfaceOutput::connect(hwnd, [520, 260], budget)? }
+    } else {
+        unsafe { SurfaceOutput::connect_with_latency(hwnd, [520, 260], budget, mode)? }
+    };
+    let root = Engine::<GpuTile>::new_with_tiles(1, CanvasSize::new(520, 260)?, Limits::default())
+        .snapshot();
+    output.expect(&root, 1);
+    let view = crate::RenderView {
+        geometry_revision: 1,
+        extent: [520, 260],
+        document_origin: [0.; 2],
+        zoom: 1.,
+    };
+    let _ = output.draw(&gpu, &root, 1, [0.; 2], 1.)?;
+    let mut elapsed = Vec::new();
+    for _ in 0..5 {
+        let checks = Cell::new(0);
+        let began = Instant::now();
+        let result = output.draw_frame(&gpu, &root, None, view, Default::default(), || {
+            checks.set(checks.get() + 1);
+            checks.get() == 1
+        })?;
+        if result != FrameOutcome::Stale || checks.get() < 2 {
+            return Err(format!("expected post-acquire stale frame: {result:?}").into());
+        }
+        elapsed.push(began.elapsed().as_micros());
+    }
+    let began = Instant::now();
+    let final_frame = output.draw(&gpu, &root, 1, [0.; 2], 1.)?;
+    let subsequent_us = began.elapsed().as_micros();
+    if production
+        && (elapsed.iter().any(|t| *t >= 500_000)
+            || subsequent_us >= 500_000
+            || !matches!(final_frame, FrameOutcome::Submitted { .. }))
+    {
+        return Err(format!(
+            "discarded-frame wait regression: {elapsed:?}, {subsequent_us}, {final_frame:?}"
+        )
+        .into());
+    }
+    println!("DX12 frame latency contrast mode={label} discard_us={elapsed:?} subsequent_us={subsequent_us} result={final_frame:?}");
     Ok(())
 }

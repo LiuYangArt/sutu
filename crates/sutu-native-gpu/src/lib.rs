@@ -69,6 +69,8 @@ mod document;
 #[cfg(all(windows, feature = "runtime"))]
 pub use document::{run_gpu_document_probe, GpuTile};
 #[cfg(all(windows, feature = "runtime"))]
+mod runtime_timing;
+#[cfg(all(windows, feature = "runtime"))]
 mod worker;
 #[cfg(all(windows, feature = "runtime"))]
 pub use worker::{GpuCompletion, GpuPreviewCompletion, GpuWorker};

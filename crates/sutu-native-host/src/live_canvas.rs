@@ -402,7 +402,10 @@ impl LiveCanvas {
                 .complete_job(edit.ticket, edit.result)
                 .map_err(|e| format!("{e:?}"))?
             {
-                Complete::Published(revision) => self.durability.committed(revision)?,
+                Complete::Published(revision) => {
+                    self.durability.committed(revision)?;
+                    crate::input_diagnostics::commit(edit.ticket, revision);
+                }
                 Complete::NoChange(_) | Complete::Stale | Complete::Recompute => {}
                 Complete::Failed(EngineError::DeviceLost) => {
                     return Err(EngineError::DeviceLost.into())

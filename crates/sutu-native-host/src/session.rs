@@ -348,14 +348,16 @@ impl<T: TileData> HostSession<T> {
         } else {
             self.layer_editable && !self.engine.has_pending_discrete()
         };
-        let route = match self.ingress.route(
-            generation,
-            event,
-            viewport,
-            snap.size(),
-            tool,
-            self.curves.is_none() && editable && allow_new_contact,
-        ) {
+        let editable = self.curves.is_none() && editable && allow_new_contact;
+        let trace =
+            crate::input_diagnostics::Edge::begin(&event, self.engine.queue_len(), editable);
+        let routed = self
+            .ingress
+            .route(generation, event, viewport, snap.size(), tool, editable);
+        if let Some(trace) = trace {
+            trace.end(&routed);
+        }
+        let route = match routed {
             Ok(route) => route,
             Err(error) => {
                 self.pick.clear();

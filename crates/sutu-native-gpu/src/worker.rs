@@ -366,7 +366,8 @@ impl GpuWorker {
                     match command {
                         Command::Render(job) => {
                             let ticket = job.ticket();
-                            let result = execute(&gpu, &job);
+                            let result =
+                                crate::runtime_timing::timed("edit", || execute(&gpu, &job));
                             // A dead or stalled consumer must not silently lose a completion.
                             if results.try_send(GpuCompletion { ticket, result }).is_err()
                                 || !wakeup()
@@ -376,7 +377,10 @@ impl GpuWorker {
                         }
                         Command::Preview(work) => {
                             let key = work.key();
-                            let result = execute_preview(&gpu, &work).map(Arc::new);
+                            let result = crate::runtime_timing::timed("preview", || {
+                                execute_preview(&gpu, &work)
+                            })
+                            .map(Arc::new);
                             if preview_results
                                 .try_send(GpuPreviewCompletion { key, result })
                                 .is_err()
@@ -387,7 +391,9 @@ impl GpuWorker {
                         }
                         Command::Frame(request) => {
                             let epoch = request.epoch;
-                            let result = request.execute(&gpu, surface.as_mut(), &latest);
+                            let result = crate::runtime_timing::timed("frame", || {
+                                request.execute(&gpu, surface.as_mut(), &latest)
+                            });
                             if frame_results
                                 .try_send(GpuFrameCompletion { epoch, result })
                                 .is_err()

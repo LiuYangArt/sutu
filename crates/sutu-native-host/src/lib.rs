@@ -3,6 +3,7 @@ mod canvas_command;
 pub use canvas_command::{CanvasCommand, CanvasKey, KeyModifiers};
 mod geometry;
 mod ingress;
+mod input_diagnostics;
 pub use geometry::{CanvasGeometry, CanvasPlacement, GeometryError};
 mod paint_profiles;
 mod panel;
