@@ -3,7 +3,7 @@ use super::{enter_value, tap, StartupDialog};
 use slint::{platform::WindowEvent, ComponentHandle};
 use std::{cell::RefCell, io, rc::Rc};
 use sutu_native_protocol::{
-    write_frame, NewPsdSpec, StartupDecision, NEW_PSD_MAX_AXIS, NEW_PSD_MAX_DPI,
+    write_frame, NewNativeSpec, NewPsdSpec, StartupDecision, NEW_PSD_MAX_AXIS, NEW_PSD_MAX_DPI,
 };
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 type Decision = Rc<RefCell<Option<StartupDecision>>>;
@@ -15,12 +15,23 @@ fn spec(dialog: &StartupDialog) -> NewPsdSpec {
         dpi: u32::try_from(dialog.get_dpi()).unwrap_or(0),
     }
 }
-fn validate(dialog: &StartupDialog) -> Option<NewPsdSpec> {
-    let spec = spec(dialog);
-    match spec.validate() {
-        Ok(()) => {
+fn validate(dialog: &StartupDialog) -> Option<StartupDecision> {
+    let values = spec(dialog);
+    let checked = match dialog.get_format_index() {
+        0 => values
+            .validate()
+            .map(|()| StartupDecision::New { spec: values }),
+        1 => {
+            let spec = NewNativeSpec::from(values);
+            spec.validate()
+                .map(|()| StartupDecision::NewNative { spec })
+        }
+        _ => Err("Unknown document format"),
+    };
+    match checked {
+        Ok(choice) => {
             dialog.set_validation_message("".into());
-            Some(spec)
+            Some(choice)
         }
         Err(error) => {
             dialog.set_validation_message(error.into());
@@ -54,8 +65,8 @@ fn configure(dialog: &StartupDialog, finish: Rc<dyn Fn()>) -> Decision {
     let done = finish.clone();
     dialog.on_create_requested(move || {
         if let Some(dialog) = weak.upgrade() {
-            if let Some(spec) = validate(&dialog) {
-                decide(&result, StartupDecision::New { spec }, done.as_ref());
+            if let Some(choice) = validate(&dialog) {
+                decide(&result, choice, done.as_ref());
             }
         }
     });
@@ -138,6 +149,32 @@ pub fn probe(mode: &str) -> Result<()> {
             tap(w, 352., 253.);
             StartupDecision::New {
                 spec: expected_spec,
+            }
+        }
+        "new-native" => {
+            enter_value(w, 200., 79., "8192");
+            enter_value(w, 200., 117., "8192");
+            enter_value(w, 200., 155., "300");
+            if dialog.get_validation_message().is_empty() {
+                return Err("PSD budget not rejected before format change".into());
+            }
+            tap(w, 330., 38.);
+            tap(w, 320., 88.);
+            if dialog.get_format_index() != 1 || !dialog.get_validation_message().is_empty() {
+                return Err(format!(
+                    "native format choice failed, index={} error={}",
+                    dialog.get_format_index(),
+                    dialog.get_validation_message()
+                )
+                .into());
+            }
+            tap(w, 352., 253.);
+            StartupDecision::NewNative {
+                spec: NewNativeSpec {
+                    width: 8192,
+                    height: 8192,
+                    dpi: 300,
+                },
             }
         }
         "open" => {

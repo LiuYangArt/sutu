@@ -19,6 +19,8 @@ pub(super) enum StartupSource {
     #[cfg(feature = "gpu-psd-copy")]
     NewPsd(sutu_native_protocol::NewPsdSpec),
     #[cfg(feature = "gpu-psd-copy")]
+    NewNative(sutu_native_protocol::NewNativeSpec),
+    #[cfg(feature = "gpu-psd-copy")]
     Psd(PathBuf),
     Recovery(PathBuf, Option<RecoveryGpuCapacity>),
     #[cfg(feature = "gpu-ora-import")]
@@ -91,6 +93,35 @@ impl RecoveryOrigin {
         Ok(())
     }
 }
+/// Create an empty sparse root without forcing allocation of the raster.
+/// Format and capacity are independent of the validated canvas extent.
+pub(super) fn blank_engine(
+    psd: Option<sutu_native_protocol::NewPsdSpec>,
+    native: Option<sutu_native_protocol::NewNativeSpec>,
+    legacy_psd_target: bool,
+    limits: sutu_native_engine::Limits,
+) -> Result<sutu_native_engine::Engine<GpuTile>> {
+    use sutu_native_engine::{CanvasSize, DocumentFormat, DocumentProfile, Engine};
+    let (size, profile) = if let Some(spec) = psd {
+        spec.validate()?;
+        (
+            CanvasSize::new(spec.width, spec.height)?,
+            DocumentProfile::psd8(spec.dpi)?,
+        )
+    } else if let Some(spec) = native {
+        spec.validate()?;
+        (
+            CanvasSize::new(spec.width, spec.height)?,
+            DocumentProfile::new(DocumentFormat::NativeWorking, spec.dpi)?,
+        )
+    } else if legacy_psd_target {
+        (CanvasSize::new(1024, 768)?, DocumentProfile::psd8(72)?)
+    } else {
+        (CanvasSize::new(1024, 768)?, DocumentProfile::native())
+    };
+    Ok(Engine::new_with_profile(7, size, limits, profile))
+}
+
 pub(super) struct LoadedRecovery {
     pub origin: RecoveryOrigin,
     pub image: RecoveryImage,

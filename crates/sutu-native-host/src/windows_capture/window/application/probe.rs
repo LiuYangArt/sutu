@@ -143,17 +143,18 @@ impl HiddenProbe {
             }
             if owner.live.durability().saved.is_some()
                 || owner.live.state().undo != 0
-                || gpu
-                    .readback_for_validation(owner.live.snapshot())?
-                    .iter()
-                    .any(|&v| v != 0)
+                || owner.live.snapshot().total_tile_count() != 0
+                || (owner.live.snapshot().profile().format()
+                    == sutu_native_engine::DocumentFormat::Psd8
+                    && gpu
+                        .readback_for_validation(owner.live.snapshot())?
+                        .iter()
+                        .any(|&v| v != 0))
             {
-                return Err("new declared PSD incorrectly saved or nonblank".into());
+                return Err("new declared document incorrectly saved or nonblank".into());
             }
             self.new_verified = true;
-            println!(
-                "PASS new declared PSD8: empty editable root rev0, no saved target or history"
-            );
+            println!("PASS new declared {:?}: empty sparse editable root rev0, no saved target or history",owner.live.snapshot().profile().format());
         }
         #[cfg(feature = "gpu-psd-copy")]
         let has_save = owner.save_as.is_some();

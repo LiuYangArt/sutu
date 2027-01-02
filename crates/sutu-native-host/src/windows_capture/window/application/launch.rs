@@ -11,7 +11,7 @@ use std::{
     process::{Command, Stdio},
     time::{SystemTime, UNIX_EPOCH},
 };
-use sutu_native_protocol::{read_frame, NewPsdSpec, StartupDecision};
+use sutu_native_protocol::{read_frame, NewNativeSpec, NewPsdSpec, StartupDecision};
 use windows::{
     core::{w, PCWSTR, PWSTR},
     Win32::{
@@ -30,6 +30,7 @@ enum Intent {
 
 enum Choice {
     New(NewPsdSpec),
+    NewNative(NewNativeSpec),
     Open,
 }
 fn choice_from_decision(decision: StartupDecision) -> Result<Option<Choice>> {
@@ -37,6 +38,10 @@ fn choice_from_decision(decision: StartupDecision) -> Result<Option<Choice>> {
         StartupDecision::New { spec } => {
             spec.validate()?;
             Some(Choice::New(spec))
+        }
+        StartupDecision::NewNative { spec } => {
+            spec.validate()?;
+            Some(Choice::NewNative(spec))
         }
         StartupDecision::Open {} => Some(Choice::Open),
         StartupDecision::Cancel {} => None,
@@ -132,6 +137,13 @@ fn choose_plan_with_legacy(
             return Ok(Some(Plan {
                 source: Some(StartupSource::NewPsd(spec)),
                 target: Some(target),
+            }));
+        }
+        Choice::NewNative(spec) => {
+            spec.validate()?;
+            return Ok(Some(Plan {
+                source: Some(StartupSource::NewNative(spec)),
+                target: None,
             }));
         }
         Choice::Open => {

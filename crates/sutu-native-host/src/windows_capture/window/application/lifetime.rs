@@ -499,6 +499,19 @@ pub(super) fn run(
     };
     #[cfg(not(feature = "gpu-psd-copy"))]
     let new_spec = None;
+    #[cfg(feature = "gpu-psd-copy")]
+    let new_native = match &source {
+        Some(StartupSource::NewNative(spec)) => {
+            spec.validate()?;
+            if let Some(target) = save_as_target.as_ref() {
+                super::launch::validate_new_save_target(target, false)?;
+            }
+            Some(*spec)
+        }
+        _ => None,
+    };
+    #[cfg(not(feature = "gpu-psd-copy"))]
+    let new_native = None;
     let explicit_capacity = matches!(&source, Some(StartupSource::Recovery(_, Some(_))));
     if explicit_capacity && (!hidden || export.is_some() || save_as_target.is_some()) {
         return Err(
@@ -664,11 +677,13 @@ pub(super) fn run(
                     }
                 }
                 #[cfg(feature = "gpu-psd-copy")]
-                Some(StartupSource::NewPsd(_)) => GpuWorker::start_surface_async(
-                    raw,
-                    placement(hwnd)?.physical_extent,
-                    move || PostMessageW(HWND(hwnd_value), WAKE, WPARAM(0), LPARAM(0)).is_ok(),
-                )?,
+                Some(StartupSource::NewPsd(_) | StartupSource::NewNative(_)) => {
+                    GpuWorker::start_surface_async(
+                        raw,
+                        placement(hwnd)?.physical_extent,
+                        move || PostMessageW(HWND(hwnd_value), WAKE, WPARAM(0), LPARAM(0)).is_ok(),
+                    )?
+                }
                 None => GpuWorker::start_surface_async(
                     raw,
                     placement(hwnd)?.physical_extent,
@@ -690,6 +705,7 @@ pub(super) fn run(
                     save_as_target,
                     restored,
                     new_spec,
+                    new_native,
                     #[cfg(feature = "gpu-psd-copy")]
                     opened,
                 },

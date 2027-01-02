@@ -25,16 +25,7 @@ impl Default for NewPsdSpec {
 }
 impl NewPsdSpec {
     pub fn validate(self) -> Result<(), &'static str> {
-        if self.width == 0
-            || self.height == 0
-            || self.width > NEW_PSD_MAX_AXIS
-            || self.height > NEW_PSD_MAX_AXIS
-        {
-            return Err("Canvas axes must be between 1 and 15000 px");
-        }
-        if self.dpi == 0 || self.dpi > NEW_PSD_MAX_DPI {
-            return Err("DPI must be between 1 and 65535");
-        }
+        validate_extent(self.width, self.height, self.dpi)?;
         // One initial 8-bit RGBA layer plus the composite must fit. More
         // layers and actual encoded bytes are still checked on Save As.
         if u64::from(self.width) * u64::from(self.height) * 8 > PSD8_RASTER_BUDGET_BYTES as u64 {
@@ -43,10 +34,44 @@ impl NewPsdSpec {
         Ok(())
     }
 }
+fn validate_extent(width: u32, height: u32, dpi: u32) -> Result<(), &'static str> {
+    if width == 0 || height == 0 || width > NEW_PSD_MAX_AXIS || height > NEW_PSD_MAX_AXIS {
+        return Err("Canvas axes must be between 1 and 15000 px");
+    }
+    if dpi == 0 || dpi > NEW_PSD_MAX_DPI {
+        return Err("DPI must be between 1 and 65535");
+    }
+    Ok(())
+}
+
+/// A blank sparse native F16 document is not an aggregate PSD raster.
+/// Runtime tile/residency admission is independent of canvas dimensions.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewNativeSpec {
+    pub width: u32,
+    pub height: u32,
+    pub dpi: u32,
+}
+impl From<NewPsdSpec> for NewNativeSpec {
+    fn from(spec: NewPsdSpec) -> Self {
+        Self {
+            width: spec.width,
+            height: spec.height,
+            dpi: spec.dpi,
+        }
+    }
+}
+impl NewNativeSpec {
+    pub fn validate(self) -> Result<(), &'static str> {
+        validate_extent(self.width, self.height, self.dpi)
+    }
+}
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum StartupDecision {
     New { spec: NewPsdSpec },
+    NewNative { spec: NewNativeSpec },
     Open {},
     Cancel {},
 }
@@ -54,6 +79,30 @@ pub enum StartupDecision {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn native_sparse_extent_is_independent_of_psd_raster_budget() {
+        let native = NewNativeSpec {
+            width: 8192,
+            height: 8192,
+            dpi: 300,
+        };
+        assert!(native.validate().is_ok());
+        assert!(NewPsdSpec {
+            width: native.width,
+            height: native.height,
+            dpi: native.dpi
+        }
+        .validate()
+        .is_err());
+        assert!(NewNativeSpec {
+            width: 15001,
+            ..native
+        }
+        .validate()
+        .is_err());
+        assert!(NewNativeSpec { dpi: 0, ..native }.validate().is_err());
+        assert!(serde_json::from_str::<StartupDecision>(r#"{"action":"new_native","spec":{"width":1,"height":1,"dpi":72,"path":"not permitted"}}"#).is_err());
+    }
     #[test]
     fn validated_defaults_custom_boundary_and_strict_wire_format() {
         assert!(NewPsdSpec::default().validate().is_ok());
@@ -65,6 +114,9 @@ mod tests {
         assert!(custom.validate().is_ok());
         for decision in [
             StartupDecision::New { spec: custom },
+            StartupDecision::NewNative {
+                spec: NewNativeSpec::from(custom),
+            },
             StartupDecision::Open {},
             StartupDecision::Cancel {},
         ] {

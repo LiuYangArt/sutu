@@ -1,11 +1,12 @@
-
 use super::*;
 
+static NEXT_SCRATCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 struct Scratch(PathBuf);
 impl Scratch {
     fn new() -> Self {
+        let id = NEXT_SCRATCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!(
-            "sutu-launch-plan-{}-{}",
+            "sutu-launch-plan-{}-{id}-{}",
             std::process::id(),
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -274,6 +275,106 @@ fn gpu_legacy_second_canvas_from_picker_plan() {
         assert!(!Path::new(&side).exists());
     }
     println!("PASS normal Open selected second duplicate-name embedded canvas by stable ID; Cancel no target, exact original and independent hidden GPU document");
+}
+
+#[test]
+fn validated_native_new_does_not_open_a_file_picker() {
+    let spec = NewNativeSpec {
+        width: 8192,
+        height: 8192,
+        dpi: 300,
+    };
+    let plan = choose_plan(Choice::NewNative(spec), |_| {
+        panic!("native new must start untitled")
+    })
+    .unwrap()
+    .unwrap();
+    assert!(matches!(plan.source,Some(StartupSource::NewNative(received)) if received==spec));
+    assert!(plan.target.is_none());
+    assert!(choose_plan(
+        Choice::NewNative(NewNativeSpec { width: 0, ..spec }),
+        |_| panic!("invalid native new must not pick a path")
+    )
+    .is_err());
+}
+
+#[test]
+#[ignore = "requires the actual Slint startup peer and hidden GPU window"]
+fn gpu_new_native_sparse_8k_from_startup_plan() {
+    use sutu_native_engine::DocumentFormat;
+    use sutu_native_storage::recovery::{read_recovery, RecoveryBudget};
+    let panel = PathBuf::from(std::env::var_os("SUTU_NATIVE_STARTUP_PROBE_PANEL").unwrap());
+    let scratch = Scratch::new();
+    let choice = startup_choice(&panel, &["--startup-dialog-probe", "new-native"])
+        .unwrap()
+        .unwrap();
+    let plan = choose_plan(choice, |_| panic!("native creation must not pick a target"))
+        .unwrap()
+        .unwrap();
+    assert!(plan.target.is_none());
+    let Some(StartupSource::NewNative(spec)) = plan.source else {
+        panic!("expected NativeWorking");
+    };
+    assert_eq!((spec.width, spec.height, spec.dpi), (8192, 8192, 300));
+    // Only the hidden save probe gets a generated, pre-authorized fresh target.
+    // Production New remains untitled until the user triggers Save.
+    let copy = scratch.0.join("first.sutr");
+    let recovery = scratch.0.join("current.sqlite");
+    run(
+        recovery.clone(),
+        true,
+        None,
+        None,
+        Some(StartupSource::NewNative(spec)),
+        Some(copy.clone()),
+        NativePaintMode {
+            input: NativeInputBackend::Pointer,
+            brush: NativeBrushMode::Round,
+        },
+    )
+    .unwrap();
+    let budget = RecoveryBudget::default();
+    let saved = read_recovery(&copy, budget).unwrap().unwrap();
+    let latest = read_recovery(&recovery, budget).unwrap().unwrap();
+    assert_eq!(
+        (
+            saved.head.size.width(),
+            saved.head.size.height(),
+            saved.head.profile.dpi()
+        ),
+        (8192, 8192, 300)
+    );
+    assert_eq!(saved.head.profile.format(), DocumentFormat::NativeWorking);
+    assert_eq!((saved.head.revision, latest.head.revision), (1, 2));
+    assert_eq!(saved.head.document, latest.head.document);
+    assert_eq!(saved.head.profile, latest.head.profile);
+    assert!(!saved.tiles.is_empty() && saved.tiles.len() < 128);
+    assert_ne!(saved.tiles, latest.tiles);
+    let bytes = std::fs::read(&copy).unwrap();
+    let restored = choose_plan(Choice::Open, |_| Ok(Some(copy.clone())))
+        .unwrap()
+        .unwrap();
+    let reopened = scratch.0.join("reopen.sqlite");
+    run(
+        reopened.clone(),
+        true,
+        None,
+        None,
+        restored.source,
+        None,
+        NativePaintMode {
+            input: NativeInputBackend::Pointer,
+            brush: NativeBrushMode::Round,
+        },
+    )
+    .unwrap();
+    let next = read_recovery(&reopened, budget).unwrap().unwrap();
+    assert_eq!(next.head.revision, 3);
+    assert_eq!(next.head.size, saved.head.size);
+    assert_eq!(next.head.profile, saved.head.profile);
+    assert_ne!(next.head.document, saved.head.document);
+    assert_eq!(std::fs::read(&copy).unwrap(), bytes);
+    println!("PASS actual NativeWorking New 8192x8192 @300dpi, default sparse capacity only; exact rev1 snapshot and newer rev2, source retained after fresh GPU Open rev3");
 }
 
 #[test]
