@@ -16,6 +16,7 @@ pub enum CanvasCommand {
     Gradient,
     Curves,
     Transform,
+    Move,
     Brush,
     Eraser,
     Eyedropper,
@@ -32,6 +33,7 @@ pub enum CanvasKey {
     M,
     S,
     T,
+    V,
     Y,
     Z,
     Delete,
@@ -60,6 +62,7 @@ impl CanvasCommand {
             (CanvasKey::M, false, false) => Some(Self::Rectangle),
             (CanvasKey::M, true, false) => Some(Self::Curves),
             (CanvasKey::T, true, false) => Some(Self::Transform),
+            (CanvasKey::V, false, false) => Some(Self::Move),
             (CanvasKey::S, false, false) => Some(Self::Lasso),
             (CanvasKey::G, false, false) => Some(Self::Gradient),
             (CanvasKey::B, false, false) => Some(Self::Brush),
@@ -100,12 +103,21 @@ impl CanvasCommand {
                 expected_config_revision: s.config_revision,
                 tool: CanvasTool::RectangleSelect,
             },
-            Self::Transform if s.transform.is_none() && s.can_transform => {
+            Self::Transform
+                if (s.transform.is_none()
+                    || s.transform
+                        .is_some_and(|t| t.move_only && !t.dragging && !t.bounds_pending))
+                    && s.can_transform =>
+            {
                 PanelAction::BeginTransform {
                     expected_doc_revision: s.doc_revision,
                     layer: s.active_layer,
                 }
             }
+            Self::Move if s.tool != CanvasTool::Move => PanelAction::SetTool {
+                expected_config_revision: s.config_revision,
+                tool: CanvasTool::Move,
+            },
             Self::Curves if s.curves.is_none() && s.layer_editable => PanelAction::BeginCurves {
                 expected_doc_revision: s.doc_revision,
                 layer: s.active_layer,

@@ -176,6 +176,7 @@ pub enum CanvasTool {
     RectangleSelect,
     LassoSelect,
     Gradient,
+    Move,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -392,6 +393,8 @@ pub struct TransformState {
     pub bounds_pending: bool,
     #[serde(default)]
     pub exact_layer_bounds: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub move_only: bool,
 }
 
 pub const MAX_CURVE_POINTS: usize = 32;

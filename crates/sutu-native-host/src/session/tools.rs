@@ -98,6 +98,7 @@ impl<T: TileData> HostSession<T> {
                 .map_err(layer_error)?;
             self.config_revision = rev;
             self.tool = tool;
+            self.move_tool.clear();
             self.pick_modifier = false;
             self.pick.clear();
         }

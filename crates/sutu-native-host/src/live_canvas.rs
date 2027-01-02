@@ -207,6 +207,7 @@ impl LiveCanvas {
             .as_deref()
             .or(self.display.warning.as_deref())
             .or(self.pick.warning.as_deref())
+            .or(self.session.move_warning())
     }
     pub fn attach_panel(&mut self) -> Result<HostState> {
         self.session
@@ -358,6 +359,21 @@ impl LiveCanvas {
             self.refresh(worker)?;
         }
         Ok(cancelled)
+    }
+    pub(crate) fn settle_modal_tools_for_close(&mut self, worker: &GpuWorker) -> Result<()> {
+        if self.session.released_layer_move() {
+            return self.refresh(worker);
+        }
+        if self.session.idle_floating_move() {
+            if let Err(error) = self.session.apply_current_transform() {
+                self.edit_failure = Some(format!("Floating Move did not publish: {error:?}"));
+                self.session
+                    .cancel_transform()
+                    .map_err(|e| format!("{e:?}"))?;
+            }
+            return self.refresh(worker);
+        }
+        self.cancel_modal_tools(worker).map(|_| ())
     }
     pub fn apply_transform(&mut self, worker: &GpuWorker) -> Result<Option<crate::PanelError>> {
         let result = self.session.apply_current_transform();

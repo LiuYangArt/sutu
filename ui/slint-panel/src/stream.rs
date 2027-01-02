@@ -190,6 +190,10 @@ fn setup(panel: &Panel, model: Arc<Mutex<Client>>, tx: SyncSender<PanelRequest>)
             "reset-tip" if panel.get_static_tip_controls() => PanelAction::ResetBrushTip {
                 expected_config_revision: state.config_revision,
             },
+            "move" => PanelAction::SetTool {
+                expected_config_revision: state.config_revision,
+                tool: sutu_native_protocol::CanvasTool::Move,
+            },
             "gradient" => PanelAction::SetTool {
                 expected_config_revision: state.config_revision,
                 tool: sutu_native_protocol::CanvasTool::Gradient,

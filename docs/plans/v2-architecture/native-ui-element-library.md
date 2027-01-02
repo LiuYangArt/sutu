@@ -214,3 +214,5 @@
 - **R137** Rect/Lasso 共用 Selection modifier：Shift 加选、Ctrl 减选、Shift+Ctrl 交集，Down 冻结、Up 仅一次提交。拖动显示原轮廓及草稿，GPU 像素验证，无 Move 重算覆盖；工具页增加快捷键提示。其他旧编辑模式另迁。
 
 - **R138** Selection Feather radius 0–1000 共用 SliderField、确认/取消、不在数值拖动时重建遮罩；独立可取消 CPU 冷任务，pending 禁用冲突操作，完成一次选择历史。实际 Slint 与隐藏 HWND/GPU recovery 验证通过；大 radius 预算限制有提示。
+
+- **R140** 原生 Move (V) 独立工具按钮，系统移动光标、整层 Up commit、带选择的浮动偏移/Apply/Cancel，Ctrl+T 交接共用 TransformEditor；切换画笔单次锚定。未迁 Ctrl 点击选层与其他外部操作自动锚定，GPU/Slint 已验证核心路径。

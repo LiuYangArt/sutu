@@ -5,19 +5,21 @@ use crate::{
 use std::{collections::BTreeMap, sync::Arc};
 use sutu_input::types::{InputSourceV3, NativeTabletEventV3};
 use sutu_native_engine::{
-    rasterize_cpu, Candidate, Complete, CpuTile, Engine, EngineError, Job, LayerEdit, LayerId,
-    PixelSelection, RequestId, Snapshot, Ticket, TileData,
+    rasterize_cpu, Candidate, Complete, CpuTile, Engine, EngineError, Job, LayerId, PixelSelection,
+    RequestId, Snapshot, Ticket, TileData,
 };
-use sutu_native_protocol::{
-    CanvasTool, PanelLayer, PanelLayerEdit, LAYER_DISPLAY_NAME_BYTES, LAYER_PAGE_SIZE,
-};
+use sutu_native_protocol::{CanvasTool, PanelLayer, LAYER_DISPLAY_NAME_BYTES, LAYER_PAGE_SIZE};
 
+#[path = "session/actions.rs"]
+mod actions;
 #[path = "session/curves.rs"]
 mod curves;
 #[path = "session/gradient_tool.rs"]
 mod gradient_tool;
 #[path = "session/input.rs"]
 mod input;
+#[path = "session/move_tool.rs"]
+mod move_tool;
 #[path = "session/selection.rs"]
 mod selection;
 #[path = "session/selection_feather.rs"]
@@ -76,6 +78,7 @@ pub struct HostSession<T: TileData = CpuTile> {
     curves: Option<curves::CurvesSession>,
     transform: Option<transform::TransformSession>,
     transform_serial: u64,
+    move_tool: move_tool::MoveTool,
     exact_transform_bounds: bool,
     gradient: gradient_tool::GradientTool,
     selection_modes: selection::SelectionModes,
@@ -141,6 +144,7 @@ impl<T: TileData> HostSession<T> {
             curves: None,
             transform: None,
             transform_serial: 0,
+            move_tool: Default::default(),
             exact_transform_bounds: false,
             gradient: Default::default(),
             selection_modes: Default::default(),
@@ -182,7 +186,10 @@ impl<T: TileData> HostSession<T> {
             self.requested_tip = None;
         }
         self.curves = None;
-        self.transform = None;
+        if !self.renew_released_move_lease() {
+            self.transform = None;
+            self.move_tool.clear();
+        }
         self.replies.clear();
         self.last_panel_request = 0;
         Ok(self.state())
@@ -202,7 +209,11 @@ impl<T: TileData> HostSession<T> {
             temporary_eyedropper: self.temporary_eyedropper(),
             tool: self.tool,
             curves: self.curves.as_ref().map(|s| s.state()),
-            transform: self.transform.as_ref().map(|s| s.state()),
+            transform: self.transform.as_ref().map(|s| {
+                let mut state = s.state();
+                state.dragging |= self.move_tool.held();
+                state
+            }),
             gradient: self.gradient_state(),
             pixel_selection_revision: snapshot.pixel_selection().revision,
             has_pixel_selection: snapshot.pixel_selection().shape != PixelSelection::Unrestricted,
@@ -371,6 +382,7 @@ impl<T: TileData> HostSession<T> {
     pub fn device_lost(&mut self) -> Result<(), HostError> {
         self.curves = None;
         self.transform = None;
+        self.move_tool.clear();
         self.selection_modes = Default::default();
         self.feather.abandon();
         self.in_flight = None;
@@ -451,280 +463,6 @@ impl<T: TileData> HostSession<T> {
             self.apply(action)
         } else {
             Ok(())
-        }
-    }
-
-    fn apply(&mut self, action: PanelAction) -> Result<(), PanelError> {
-        if self.feather.running()
-            && !matches!(
-                &action,
-                PanelAction::Inspect | PanelAction::CancelSelectionFeather { .. }
-            )
-        {
-            return Err(PanelError::Busy);
-        }
-        if self.curves.is_some()
-            && !matches!(
-                &action,
-                PanelAction::Inspect
-                    | PanelAction::UpdateCurves { .. }
-                    | PanelAction::FinishCurves { .. }
-            )
-        {
-            return Err(PanelError::Busy);
-        }
-        if self.transform.is_some()
-            && !matches!(
-                &action,
-                PanelAction::Inspect
-                    | PanelAction::UpdateTransform { .. }
-                    | PanelAction::FinishTransform { .. }
-            )
-        {
-            return Err(PanelError::Busy);
-        }
-        let is_undo = matches!(action, PanelAction::Undo { .. });
-        match action {
-            PanelAction::Inspect => Ok(()),
-            PanelAction::BeginTransform {
-                expected_doc_revision,
-                layer,
-            } => self.begin_transform(expected_doc_revision, layer),
-            PanelAction::UpdateTransform {
-                session,
-                expected_sequence,
-                settings,
-            } => {
-                if self.transform_drag_active() {
-                    Err(PanelError::Busy)
-                } else {
-                    self.update_transform(session, expected_sequence, settings)
-                }
-            }
-            PanelAction::FinishTransform {
-                session,
-                expected_sequence,
-                apply,
-            } => self.finish_transform(session, expected_sequence, apply),
-            PanelAction::BeginCurves {
-                expected_doc_revision,
-                layer,
-            } => self.begin_curves(expected_doc_revision, layer),
-            PanelAction::UpdateCurves {
-                session,
-                expected_sequence,
-                points,
-                preview,
-            } => self.update_curves(session, expected_sequence, points, preview),
-            PanelAction::FinishCurves {
-                session,
-                expected_sequence,
-                apply,
-            } => self.finish_curves(session, expected_sequence, apply),
-            PanelAction::SetGradient {
-                expected_config_revision,
-                settings,
-            } => self.set_gradient(expected_config_revision, settings),
-            PanelAction::SetTool {
-                expected_config_revision,
-                tool,
-            } => self.set_tool(expected_config_revision, tool),
-            PanelAction::SetEyedropperSize {
-                expected_config_revision,
-                sample_size,
-            } => self.set_pick_size(expected_config_revision, sample_size),
-            PanelAction::FeatherSelection {
-                expected_doc_revision,
-                expected_selection_revision,
-                radius,
-            } => self.begin_selection_feather(
-                expected_doc_revision,
-                expected_selection_revision,
-                radius,
-            ),
-            PanelAction::CancelSelectionFeather {
-                expected_config_revision,
-            } => self.cancel_selection_feather_request(expected_config_revision),
-            PanelAction::SelectAll {
-                expected_doc_revision,
-                expected_selection_revision,
-            } => {
-                self.select_all_or_invert(expected_doc_revision, expected_selection_revision, false)
-            }
-            PanelAction::InvertSelection {
-                expected_doc_revision,
-                expected_selection_revision,
-            } => {
-                self.select_all_or_invert(expected_doc_revision, expected_selection_revision, true)
-            }
-            PanelAction::Deselect {
-                expected_doc_revision,
-                expected_selection_revision,
-            } => {
-                if self.snapshot().pixel_selection().revision != expected_selection_revision {
-                    return Err(PanelError::RevisionConflict);
-                }
-                self.set_pixel_selection(expected_doc_revision, PixelSelection::Unrestricted)
-                    .map_err(host_panel_error)?;
-                Ok(())
-            }
-            PanelAction::DeleteSelection {
-                expected_doc_revision,
-                expected_selection_revision,
-                layer,
-            } => {
-                let layer = LayerId::from_raw(layer).map_err(layer_error)?;
-                self.admit_delete_selection(
-                    expected_doc_revision,
-                    layer,
-                    expected_selection_revision,
-                )
-                .map_err(host_panel_error)?;
-                Ok(())
-            }
-            PanelAction::SetBrushSize {
-                expected_config_revision,
-                diameter,
-            } => self.set_brush_size(expected_config_revision, diameter),
-            PanelAction::RequestBrushTip {
-                expected_config_revision,
-            } => self.request_brush_tip(expected_config_revision),
-            PanelAction::ResetBrushTip {
-                expected_config_revision,
-            } => self.reset_brush_tip(expected_config_revision),
-            PanelAction::EditRoundBrush {
-                expected_config_revision,
-                edit,
-            } => self.edit_round_brush(expected_config_revision, edit),
-            PanelAction::Undo {
-                expected_doc_revision,
-            }
-            | PanelAction::Redo {
-                expected_doc_revision,
-            } => {
-                if expected_doc_revision != self.engine.snapshot().revision() {
-                    return Err(PanelError::RevisionConflict);
-                }
-                if self.ingress.held() || self.engine.queue_len() != 0 {
-                    return Err(PanelError::Busy);
-                }
-                let active_before = (self.engine.snapshot().layer_id(), self.active_page());
-                let result = if is_undo {
-                    self.engine.undo()
-                } else {
-                    self.engine.redo()
-                };
-                result.map_err(|_| PanelError::Rejected)?;
-                let page = self.active_page();
-                if active_before != (self.engine.snapshot().layer_id(), page) {
-                    self.layer_page_start = page;
-                }
-                self.refresh_layer_page();
-                Ok(())
-            }
-            PanelAction::LayerPage {
-                expected_doc_revision,
-                expected_layer_view_revision,
-                start,
-            } => {
-                self.check_layer_request(
-                    expected_doc_revision,
-                    expected_layer_view_revision,
-                    false,
-                )?;
-                if start >= self.engine.snapshot().layer_count() || start % LAYER_PAGE_SIZE != 0 {
-                    return Err(PanelError::Rejected);
-                }
-                if start != self.layer_page_start {
-                    self.layer_view_revision = self.bump_layer_view()?;
-                    self.layer_page_start = start;
-                    self.refresh_layer_page();
-                }
-                Ok(())
-            }
-            PanelAction::LayerAdd {
-                expected_doc_revision,
-                expected_layer_view_revision,
-                name,
-            } => {
-                self.check_layer_request(
-                    expected_doc_revision,
-                    expected_layer_view_revision,
-                    true,
-                )?;
-                let next = self.bump_layer_view()?;
-                self.engine.add_raster_layer(name).map_err(layer_error)?;
-                self.layer_view_revision = next;
-                self.layer_page_start = self.active_page();
-                self.refresh_layer_page();
-                Ok(())
-            }
-            PanelAction::LayerSelect {
-                expected_doc_revision,
-                expected_layer_view_revision,
-                layer,
-            } => {
-                self.check_layer_request(
-                    expected_doc_revision,
-                    expected_layer_view_revision,
-                    true,
-                )?;
-                let layer = LayerId::from_raw(layer).map_err(layer_error)?;
-                if self.engine.snapshot().layer_id() != layer
-                    || self.layer_page_start != self.active_page()
-                {
-                    let next = self.bump_layer_view()?;
-                    self.engine.select_layer(layer).map_err(layer_error)?;
-                    self.layer_view_revision = next;
-                    let page = self.active_page();
-                    if page != self.layer_page_start {
-                        self.layer_page_start = page;
-                        self.refresh_layer_page();
-                    } else {
-                        self.layer_editable = self.engine.snapshot().target_editable();
-                    }
-                }
-                Ok(())
-            }
-            PanelAction::LayerEdit {
-                expected_doc_revision,
-                expected_layer_view_revision,
-                layer,
-                edit,
-            } => {
-                self.check_layer_request(
-                    expected_doc_revision,
-                    expected_layer_view_revision,
-                    true,
-                )?;
-                let layer = LayerId::from_raw(layer).map_err(layer_error)?;
-                let next = self.bump_layer_view()?;
-                let active_before = (self.engine.snapshot().layer_id(), self.active_page());
-                let edit = match edit {
-                    PanelLayerEdit::Rename { name } => LayerEdit::Rename(name),
-                    PanelLayerEdit::Opacity { value } => LayerEdit::Opacity(value),
-                    PanelLayerEdit::Blend { value } => {
-                        LayerEdit::Blend(crate::panel::engine_blend(value))
-                    }
-                    PanelLayerEdit::Visible { value } => LayerEdit::Visible(value),
-                    PanelLayerEdit::Locked { value } => LayerEdit::Locked(value),
-                    PanelLayerEdit::MoveTo { index } => LayerEdit::MoveTo(index),
-                    PanelLayerEdit::Delete => LayerEdit::Delete,
-                };
-                if self
-                    .engine
-                    .edit_layer(expected_doc_revision, layer, edit)
-                    .map_err(layer_error)?
-                {
-                    self.layer_view_revision = next;
-                    let page = self.active_page();
-                    if active_before != (self.engine.snapshot().layer_id(), page) {
-                        self.layer_page_start = page;
-                    }
-                    self.refresh_layer_page();
-                }
-                Ok(())
-            }
         }
     }
 

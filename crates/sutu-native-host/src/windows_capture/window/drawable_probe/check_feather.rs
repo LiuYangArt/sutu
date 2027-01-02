@@ -72,7 +72,7 @@ pub(super) fn run(
                 );
             }
             println!("PASS hidden LiveCanvas feather CPU worker WM wake, single selected-mask commit rev {revision}, unchanged {} raster bytes, submitted hidden frame",before.len());
-            return Ok(());
+            return super::check_move::run(hwnd, ctx, rx, owner, worker, before);
         }
         let mut msg = MSG::default();
         if unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 <= 0 {

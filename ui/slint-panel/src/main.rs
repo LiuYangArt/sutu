@@ -82,6 +82,7 @@ fn show_state(panel: &Panel, state: &HostState) {
             selected_region: state.has_pixel_selection,
             bounds_pending: t.bounds_pending,
             exact_layer_bounds: t.exact_layer_bounds,
+            move_only: t.move_only,
             dragging: t.dragging,
             rejected: t.drag_rejected,
         });
@@ -90,6 +91,7 @@ fn show_state(panel: &Panel, state: &HostState) {
     panel.set_drawing(state.drawing);
     panel.set_rectangle_tool(state.tool == sutu_native_protocol::CanvasTool::RectangleSelect);
     panel.set_lasso_tool(state.tool == sutu_native_protocol::CanvasTool::LassoSelect);
+    panel.set_move_tool(state.tool == sutu_native_protocol::CanvasTool::Move);
     panel.set_gradient_tool(state.tool == sutu_native_protocol::CanvasTool::Gradient);
     panel.set_gradient_has_round(state.gradient.as_ref().is_some_and(|g| g.round_available));
     panel.set_eraser_tool(

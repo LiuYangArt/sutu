@@ -17,7 +17,7 @@ struct Scene {
     overlay: Option<PixelRect>,
     lasso_draft: Option<(u64, u64, u64)>,
     retain_selection: bool,
-    transform_session: Option<(u64, sutu_native_protocol::TransformMode)>,
+    transform_session: Option<(u64, sutu_native_protocol::TransformMode, bool)>,
     awaiting_edit: bool,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

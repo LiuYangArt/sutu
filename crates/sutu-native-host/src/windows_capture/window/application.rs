@@ -715,8 +715,8 @@ impl Application {
                 }
                 if self.close.request() {
                     ctx.set_input(false);
-                    self.live.cancel_modal_tools(gpu)?;
                     self.live.fence(gpu, ctx.bump())?;
+                    self.live.settle_modal_tools_for_close(gpu)?;
                 }
             }
             Event::Confirm if ctx.hidden => {

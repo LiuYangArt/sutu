@@ -7,7 +7,15 @@ use sutu_native_engine::{
 };
 use sutu_native_protocol::{TransformMode, TransformSettings, TransformState};
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum Purpose {
+    #[default]
+    Free,
+    MoveLayer,
+    MoveFloating,
+}
 pub(super) struct TransformSession {
+    purpose: Purpose,
     id: u64,
     sequence: u64,
     document: u64,
@@ -37,6 +45,7 @@ impl TransformSession {
             drag_rejected: self.drag_rejected,
             bounds_pending: self.bounds_pending,
             exact_layer_bounds: self.exact_layer_bounds,
+            move_only: self.purpose != Purpose::Free,
         }
     }
     fn key(&self, generation: u64) -> PreviewKey {
@@ -57,6 +66,8 @@ impl TransformSession {
 #[path = "transform_geometry.rs"]
 mod geometry;
 use geometry::*;
+#[path = "transform_move.rs"]
+mod move_impl;
 
 impl<T: TileData> HostSession<T> {
     #[cfg(all(windows, feature = "gpu-runtime"))]
@@ -110,6 +121,17 @@ impl<T: TileData> HostSession<T> {
         }
     }
     pub(super) fn cancel_transform_drag(&mut self) -> Result<(), IngressError> {
+        // Up is accepted, its frozen document coordinates do not change
+        // when a subsequent viewport/focus fence arrives before cold bounds.
+        if self.released_layer_move() {
+            return Ok(());
+        }
+        let fresh = self.move_tool.gesture.take().is_some_and(|g| g.fresh);
+        if fresh && self.moving_transform() {
+            self.cancel_transform()
+                .map_err(|_| IngressError::ResetRequired)?;
+            return Ok(());
+        }
         if let Some(s) = self.transform.as_mut() {
             if let Some(g) = s.drag.take() {
                 if s.settings != g.original || s.soft != g.original_soft {
@@ -131,20 +153,23 @@ impl<T: TileData> HostSession<T> {
         Ok(())
     }
     pub(super) fn transform_drag_active(&self) -> bool {
-        self.transform.as_ref().is_some_and(|s| s.drag.is_some())
+        self.move_tool.pending() || self.transform.as_ref().is_some_and(|s| s.drag.is_some())
     }
     #[cfg(all(windows, feature = "gpu-runtime"))]
-    pub(crate) fn transform_session_id(&self) -> Option<(u64, TransformMode)> {
+    pub(crate) fn transform_session_id(&self) -> Option<(u64, TransformMode, bool)> {
         self.transform
             .as_ref()
             .filter(|s| !s.bounds_pending)
-            .map(|s| (s.id, s.settings.mode))
+            .map(|s| (s.id, s.settings.mode, s.purpose != Purpose::Free))
     }
     #[cfg(all(windows, feature = "gpu-runtime"))]
     pub(crate) fn transform_guide(&self) -> Option<Arc<[[f32; 4]]>> {
         let s = self.transform.as_ref()?;
-        if s.bounds_pending {
+        if s.bounds_pending || s.purpose == Purpose::MoveLayer {
             return None;
+        }
+        if s.purpose == Purpose::MoveFloating {
+            return self.move_guide(s);
         }
         let q = s.edit.destination();
         let mut lines = Vec::with_capacity(41);
@@ -220,8 +245,10 @@ impl<T: TileData> HostSession<T> {
         Ok(true)
     }
     pub fn cancel_transform(&mut self) -> Result<bool, PanelError> {
+        let cancelled_move = self.move_tool.pending();
+        self.move_tool.clear();
         if self.transform.is_none() {
-            return Ok(false);
+            return Ok(cancelled_move);
         }
         self.config_revision = self
             .config_revision
@@ -279,28 +306,48 @@ impl<T: TileData> HostSession<T> {
                 s.exact_layer_bounds = true;
                 s.sequence = 1;
                 self.config_revision = config;
+                if self.moving_transform() {
+                    self.resume_move_after_bounds();
+                }
                 Ok(true)
             }
             Err(error) => {
+                let moving = self.moving_transform();
                 self.cancel_transform()?;
-                Err(error)
+                if moving {
+                    self.move_tool.warning = Some(error);
+                    Ok(true)
+                } else {
+                    Err(error)
+                }
             }
         }
     }
     pub(super) fn begin_transform(&mut self, expected: u64, layer: u64) -> Result<(), PanelError> {
+        if self.idle_floating_move() {
+            return self.handoff_floating_move(expected, layer);
+        }
+        self.begin_transform_session(expected, layer, Purpose::Free)
+    }
+    fn begin_transform_session(
+        &mut self,
+        expected: u64,
+        layer: u64,
+        purpose: Purpose,
+    ) -> Result<(), PanelError> {
         let root = self.snapshot();
         if root.revision() != expected || root.layer_id().get() != layer {
             return Err(PanelError::RevisionConflict);
         }
         if self.transform.is_some()
             || self.curves.is_some()
-            || self.ingress.held()
+            || (purpose == Purpose::Free && self.ingress.held())
             || self.engine.queue_len() != 0
             || self.in_flight.is_some()
         {
             return Err(PanelError::Busy);
         }
-        if !root.target_editable() || self.panel_lease == 0 {
+        if !root.target_editable() || (purpose == Purpose::Free && self.panel_lease == 0) {
             return Err(PanelError::Rejected);
         }
         let bounds_pending = self.exact_transform_bounds
@@ -357,6 +404,7 @@ impl<T: TileData> HostSession<T> {
         self.pick_modifier = false;
         self.cursor_screen = None;
         self.transform = Some(TransformSession {
+            purpose,
             id,
             sequence: 0,
             document: root.document(),
@@ -418,7 +466,11 @@ impl<T: TileData> HostSession<T> {
         sequence: u64,
         settings: TransformSettings,
     ) -> Result<(), PanelError> {
-        let soft = self.validate_transform(id, sequence)?.soft.clone();
+        let old = self.validate_transform(id, sequence)?;
+        if old.purpose != Purpose::Free {
+            return Err(PanelError::Rejected);
+        }
+        let soft = old.soft.clone();
         self.update_transform_draft(id, sequence, settings, soft)
     }
     fn update_transform_draft(
@@ -463,22 +515,37 @@ impl<T: TileData> HostSession<T> {
         sequence: u64,
         apply: bool,
     ) -> Result<(), PanelError> {
+        self.finish_transform_inner(id, sequence, apply).map(|_| ())
+    }
+    fn finish_transform_inner(
+        &mut self,
+        id: u64,
+        sequence: u64,
+        apply: bool,
+    ) -> Result<Option<RequestId>, PanelError> {
         let old = self.validate_transform(id, sequence)?;
-        if apply && old.bounds_pending {
+        if apply
+            && (old.bounds_pending || (old.purpose != Purpose::Free && self.move_tool.pending()))
+        {
             return Err(PanelError::Busy);
         }
         let config = self
             .config_revision
             .checked_add(1)
             .ok_or(PanelError::Budget)?;
-        if apply && !old.edit.identity() {
+        let request = if apply && !old.edit.identity() {
             let (revision, layer, edit) = (old.revision, old.layer, old.edit.clone());
-            self.admit_discrete(revision, layer, RasterEdit::Transform(edit))
-                .map_err(host_panel_error)?;
-        }
+            Some(
+                self.admit_discrete(revision, layer, RasterEdit::Transform(edit))
+                    .map_err(host_panel_error)?,
+            )
+        } else {
+            None
+        };
         self.transform = None;
+        self.move_tool.clear();
         self.config_revision = config;
-        Ok(())
+        Ok(request)
     }
 }
 

@@ -1,7 +1,6 @@
 //! Local Win32 brush cursor: actual HCURSOR resource, independently
 //! rendered by the OS. Extreme zoom/texture tips use the system fallback.
 use crate::{CanvasGeometry, HostState};
-#[cfg(test)]
 use sutu_native_protocol::CanvasTool;
 use windows::Win32::{
     Foundation::{BOOL, HANDLE},
@@ -11,7 +10,7 @@ use windows::Win32::{
     },
     UI::WindowsAndMessaging::{
         CreateIconIndirect, DestroyCursor, GetCursor, LoadCursorW, SetCursor, HCURSOR, ICONINFO,
-        IDC_ARROW, IDC_CROSS,
+        IDC_ARROW, IDC_CROSS, IDC_SIZEALL,
     },
 };
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -241,6 +240,7 @@ impl OwnedCursor {
 pub(super) struct HardwareCursor {
     spec: Option<Spec>,
     owned: Option<OwnedCursor>,
+    move_handle: Option<HCURSOR>,
 }
 impl HardwareCursor {
     /// Called on owner events; no allocation on unchanged size/zoom/DPI.
@@ -278,6 +278,11 @@ impl HardwareCursor {
             }
             self.owned = next;
             self.spec = spec;
+        }
+        if !pan && state.tool == CanvasTool::Move && state.transform.is_none_or(|t| t.move_only) {
+            return *self.move_handle.get_or_insert_with(|| {
+                unsafe { LoadCursorW(None, IDC_SIZEALL) }.unwrap_or_default()
+            });
         }
         self.owned.as_ref().map_or(HCURSOR::default(), |v| v.0)
     }
@@ -357,6 +362,11 @@ mod tests {
         state.round_brush.as_mut().unwrap().static_tip = true;
         assert!(cursor.update(&state, base, false, true).is_invalid());
         state.round_brush.as_mut().unwrap().static_tip = false;
+        state.tool = CanvasTool::Move;
+        let move_cursor = cursor.update(&state, base, false, true);
+        assert!(!move_cursor.is_invalid());
+        assert_eq!(cursor.update(&state, base, false, true), move_cursor);
+        assert!(cursor.update(&state, base, true, true).is_invalid());
         state.tool = CanvasTool::Eyedropper;
         assert!(cursor.update(&state, base, false, true).is_invalid());
         state.tool = CanvasTool::Eraser;

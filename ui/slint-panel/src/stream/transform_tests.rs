@@ -54,6 +54,7 @@ fn actual_slint_transform_panel_edits_authoritative_settings_and_applies() {
         dragging: false,
         drag_rejected: false,
         bounds_pending: true,
+        move_only: false,
         exact_layer_bounds: false,
     });
     s.drawing = true;
@@ -202,4 +203,113 @@ fn actual_slint_transform_panel_edits_authoritative_settings_and_applies() {
         }
     );
     assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn actual_move_tool_switch_and_floating_handoff_use_versioned_owner() {
+    use sutu_native_protocol::{CanvasTool, TransformSettings, TransformState};
+    slint::platform::set_platform(Box::new(crate::Offscreen)).unwrap();
+    let panel = crate::Panel::new().unwrap();
+    panel.window().set_size(slint::PhysicalSize::new(300, 650));
+    panel.show().unwrap();
+    let model = Arc::new(Mutex::new(Client::default()));
+    let (tx, rx) = mpsc::sync_channel(1);
+    setup(&panel, model.clone(), tx);
+    let mut s = super::tests::state(7);
+    let update = |s: HostState| {
+        model
+            .lock()
+            .unwrap()
+            .apply(
+                &panel,
+                PanelUpdate::State {
+                    state: s,
+                    accepting_commands: true,
+                },
+            )
+            .unwrap();
+    };
+    let reply = |id, s: HostState| {
+        model
+            .lock()
+            .unwrap()
+            .apply(
+                &panel,
+                PanelUpdate::Reply {
+                    request_id: id,
+                    reply: PanelReply::Accepted { state: s },
+                },
+            )
+            .unwrap();
+    };
+    update(s.clone());
+    crate::tap(panel.window(), 57., 96.);
+    let request = rx.try_recv().unwrap();
+    assert_eq!(
+        request.action,
+        PanelAction::SetTool {
+            expected_config_revision: 0,
+            tool: CanvasTool::Move
+        }
+    );
+    s.tool = CanvasTool::Move;
+    s.config_revision = 1;
+    reply(request.request_id, s.clone());
+    assert!(panel.get_move_tool());
+    s.has_pixel_selection = true;
+    s.transform = Some(TransformState {
+        session: 4,
+        sequence: 2,
+        source: [30, 40, 80, 90],
+        settings: TransformSettings {
+            dx: 12,
+            dy: 7,
+            ..Default::default()
+        },
+        dragging: false,
+        drag_rejected: false,
+        bounds_pending: false,
+        exact_layer_bounds: false,
+        move_only: true,
+    });
+    s.drawing = true;
+    s.config_revision = 3;
+    update(s.clone());
+    assert!(panel.get_transform_view().move_only);
+    crate::tap(panel.window(), 168., 22.);
+    let request = rx.try_recv().unwrap();
+    assert_eq!(
+        request.action,
+        PanelAction::BeginTransform {
+            expected_doc_revision: 7,
+            layer: 1
+        }
+    );
+    s.transform.as_mut().unwrap().move_only = false;
+    s.transform.as_mut().unwrap().sequence = 3;
+    s.config_revision = 4;
+    reply(request.request_id, s.clone());
+    assert!(!panel.get_transform_view().move_only);
+    // Simulate a fresh owner floating draft, then switch tool through actual UI.
+    s.transform.as_mut().unwrap().move_only = true;
+    s.transform.as_mut().unwrap().sequence = 4;
+    s.config_revision = 5;
+    update(s.clone());
+    crate::tap(panel.window(), 132., 96.);
+    let request = rx.try_recv().unwrap();
+    assert_eq!(
+        request.action,
+        PanelAction::SetTool {
+            expected_config_revision: 5,
+            tool: CanvasTool::Brush
+        }
+    );
+    s.transform = None;
+    s.tool = CanvasTool::Brush;
+    s.config_revision = 7;
+    s.drawing = true;
+    reply(request.request_id, s);
+    assert!(!panel.get_move_tool());
+    assert!(rx.try_recv().is_err());
+    panel.hide().unwrap();
 }

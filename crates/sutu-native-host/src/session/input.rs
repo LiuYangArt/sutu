@@ -33,12 +33,18 @@ impl<T: TileData> HostSession<T> {
         let capture_ids = (event.stroke_id, event.seq);
         let screen = [event.x_px, event.y_px];
         let transforming = self.transform.is_some();
+        let moving = self.tool == CanvasTool::Move && (!transforming || self.moving_transform());
+        let move_start = if moving && !self.pan_modifier && down && self.accepts_move_down() {
+            viewport.unbounded_document_point(&event).ok()
+        } else {
+            None
+        };
         let recipe = if !transforming && gradient && down && !self.pan_modifier && !pick {
             Some(self.gradient_recipe()?)
         } else {
             None
         };
-        let transform_start = if transforming && !self.pan_modifier && down {
+        let transform_start = if transforming && !moving && !self.pan_modifier && down {
             viewport
                 .unbounded_document_point(&event)
                 .ok()
@@ -48,7 +54,7 @@ impl<T: TileData> HostSession<T> {
         };
         let tool = if self.pan_modifier {
             CaptureTool::Pan
-        } else if transforming {
+        } else if transforming || moving {
             CaptureTool::Transform
         } else if pick {
             CaptureTool::Pick
@@ -62,7 +68,7 @@ impl<T: TileData> HostSession<T> {
             CaptureTool::Paint(self.brush.active())
         };
         let scoped_tool =
-            transforming || self.pan_modifier || rectangle || lasso || pick || gradient;
+            transforming || moving || self.pan_modifier || rectangle || lasso || pick || gradient;
         let inside_round_down = !down
             || !matches!(tool, CaptureTool::Paint(Brush::Round(_)))
             || viewport.contains_document(&event, snap.size());
@@ -72,12 +78,16 @@ impl<T: TileData> HostSession<T> {
             Some(ContactBlock::CurvesModal)
         } else if !allow_new_contact {
             Some(ContactBlock::OutsideClient)
-        } else if transforming && !self.pan_modifier && down && transform_start.is_none() {
+        } else if !self.pan_modifier
+            && down
+            && ((moving && move_start.is_none())
+                || (transforming && !moving && transform_start.is_none()))
+        {
             Some(ContactBlock::TransformModal)
         } else if !inside_round_down {
             Some(ContactBlock::OutsideDocument)
         } else if !self.layer_editable
-            && (transforming || !scoped_tool || (gradient && !self.pan_modifier && !pick))
+            && (transforming || moving || !scoped_tool || (gradient && !self.pan_modifier && !pick))
         {
             Some(ContactBlock::LayerNotEditable)
         } else if (scoped_tool && self.engine.queue_len() != 0)
@@ -116,6 +126,9 @@ impl<T: TileData> HostSession<T> {
             if matches!(tool, CaptureTool::Rectangle | CaptureTool::Lasso) {
                 self.selection_modes.begin();
             }
+            if let Some(p) = move_start {
+                self.begin_move_capture(p);
+            }
             if let Some((handle, p)) = transform_start {
                 self.begin_transform_drag(handle, p);
             }
@@ -129,6 +142,9 @@ impl<T: TileData> HostSession<T> {
                 return Ok(None);
             }
             Route::TransformMoved { position, finished } => {
+                if moving || self.move_tool.pending() {
+                    return Ok(self.advance_move_capture(position, finished));
+                }
                 self.advance_transform_drag(position, finished);
                 return Ok(None);
             }

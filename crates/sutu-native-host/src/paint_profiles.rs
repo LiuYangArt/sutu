@@ -7,6 +7,7 @@ use sutu_native_engine::{
 };
 use sutu_native_protocol::{CanvasTool, RoundBrushEdit};
 
+#[derive(Clone)]
 pub(crate) struct PaintProfiles {
     active: Brush,
     alternate: Option<Brush>,
@@ -54,7 +55,10 @@ impl PaintProfiles {
         &mut self.active
     }
     pub fn select(&mut self, tool: CanvasTool, scale: f64) -> Result<(), EngineError> {
-        if matches!(tool, CanvasTool::RectangleSelect | CanvasTool::LassoSelect) {
+        if matches!(
+            tool,
+            CanvasTool::RectangleSelect | CanvasTool::LassoSelect | CanvasTool::Move
+        ) {
             return Ok(());
         }
         if tool == CanvasTool::Eyedropper && self.alternate.is_none() {

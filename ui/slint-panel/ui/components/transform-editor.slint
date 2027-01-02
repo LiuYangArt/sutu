@@ -1,7 +1,7 @@
 import { SutuTheme } from "theme.slint";
 import { SutuButton, ButtonVariant } from "button.slint";
 import { SliderField } from "slider-field.slint";
-export struct TransformView { token:string, source:string, dx:int, dy:int, sx:int, sy:int, angle:int, linked:bool, flip-x:bool, flip-y:bool, mode:int, selected-region:bool, bounds-pending:bool, exact-layer-bounds:bool, dragging:bool, rejected:bool }
+export struct TransformView { token:string, source:string, dx:int, dy:int, sx:int, sy:int, angle:int, linked:bool, flip-x:bool, flip-y:bool, mode:int, selected-region:bool, bounds-pending:bool, exact-layer-bounds:bool, move-only:bool, dragging:bool, rejected:bool }
 component TransformRow inherits Rectangle {
     in property <string> label; in property <int> value; in property <int> minimum; in property <int> maximum; in property <string> unit; in property <string> token; in property <bool> enabled;
     callback committed(int);
