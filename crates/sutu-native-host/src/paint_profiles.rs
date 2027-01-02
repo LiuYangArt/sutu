@@ -54,7 +54,7 @@ impl PaintProfiles {
         &mut self.active
     }
     pub fn select(&mut self, tool: CanvasTool, scale: f64) -> Result<(), EngineError> {
-        if tool == CanvasTool::RectangleSelect {
+        if matches!(tool, CanvasTool::RectangleSelect | CanvasTool::LassoSelect) {
             return Ok(());
         }
         if tool == CanvasTool::Eyedropper && self.alternate.is_none() {

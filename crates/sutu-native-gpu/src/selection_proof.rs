@@ -259,6 +259,129 @@ pub fn run_gpu_selection_probe() -> Result<()> {
         }
         println!("PASS exact GPU recovery restores selected document rectangle under fresh document and device identity");
     }
+    prove_lasso(&gpu)?;
     println!("PASS GPU hard rectangle selection: adapter={:?} channels={channels} exact F16 bits inside/outside; round/static tip/erase/reference, preview==final, frozen version, empty mask; physical_pen=false present=false",gpu.info.name);
+    Ok(())
+}
+
+fn prove_lasso(gpu: &Executor) -> Result<()> {
+    use half::f16;
+    let size = CanvasSize::new(520, 260)?;
+    let shape = polygon_selection(
+        size,
+        &[
+            [238.5, 235.],
+            [276.25, 237.5],
+            [270.75, 259.5],
+            [246.25, 259.],
+        ],
+    )?;
+    let PixelSelection::Mask(mask) = shape.clone() else {
+        return Err("expected polygon coverage".into());
+    };
+    let mut a = Engine::<GpuTile>::new_with_tiles(401, size, Limits::default());
+    let mut b = Engine::<GpuTile>::new_with_tiles(402, size, Limits::default());
+    a.set_pixel_selection(0, shape.clone())?;
+    let paint = RoundStroke::new(recipe(None, StrokeComposite::Paint), samples(false));
+    apply(gpu, &mut a, 1, paint.clone())?;
+    apply(gpu, &mut b, 1, paint)?;
+    let drawn = a.snapshot();
+    let full = bits(gpu, &b.snapshot())?;
+    let clipped = bits(gpu, &drawn)?;
+    let mut fractional = 0usize;
+    let mut nonzero = 0;
+    for (&coord, values) in &full {
+        for y in 0..EDGE {
+            for x in 0..EDGE {
+                let p = [coord.0 * EDGE + x, coord.1 * EDGE + y];
+                let w = shape.coverage(p, size);
+                let i = ((y * EDGE + x) * 4) as usize;
+                for c in 0..4 {
+                    let got = clipped.get(&coord).map_or(0, |v| v[i + c]);
+                    let orig = values[i + c];
+                    if orig != 0 {
+                        if w > 0 {
+                            nonzero += 1;
+                        }
+                        if w > 0 && w < 255 {
+                            fractional += 1;
+                        }
+                    }
+                    if w == 0 && got != 0 || w == 255 && got != orig {
+                        return Err(format!("lasso hard coverage differs at {p:?}").into());
+                    }
+                    let expected =
+                        f16::from_f32(f16::from_bits(orig).to_f32() * f32::from(w) / 255.).to_f32();
+                    if (f16::from_bits(got).to_f32() - expected).abs() > 0.0005 {
+                        return Err(format!("lasso fractional paint differs at {p:?}").into());
+                    }
+                }
+            }
+        }
+    }
+    if fractional == 0 || nonzero == 0 {
+        return Err("lasso lacked fractional paint".into());
+    }
+    let renderer = &mut DisplayRenderer::new(gpu, wgpu::TextureFormat::Rgba8Unorm)?;
+    let view = RenderView {
+        geometry_revision: 1,
+        extent: [520, 260],
+        document_origin: [0., 0.],
+        zoom: 1.,
+    };
+    renderer.expect(FrameIdentity::new(&drawn, 1));
+    let (plain, _) = renderer.capture_for_validation(gpu, &drawn, view, wgpu::Color::WHITE)?;
+    let (overlay, _) =
+        renderer.capture_lasso_for_validation(gpu, &drawn, view, wgpu::Color::WHITE)?;
+    let changed = plain
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(overlay.as_chunks::<4>().0.iter())
+        .filter(|(a, b)| a != b)
+        .count();
+    if changed == 0 {
+        return Err("lasso display outline absent".into());
+    }
+    if clipped != bits(gpu, &drawn)? {
+        return Err("lasso overlay touched authoritative pixels".into());
+    }
+    apply(gpu, &mut a, 2, RasterEdit::ClearMask(mask))?;
+    let deleted = bits(gpu, &a.snapshot())?;
+    for (&coord, values) in &clipped {
+        for y in 0..EDGE {
+            for x in 0..EDGE {
+                let p = [coord.0 * EDGE + x, coord.1 * EDGE + y];
+                let w = shape.coverage(p, size);
+                let i = ((y * EDGE + x) * 4) as usize;
+                for c in 0..4 {
+                    let got = deleted.get(&coord).map_or(0, |v| v[i + c]);
+                    let expected = f16::from_f32(
+                        f16::from_bits(values[i + c]).to_f32() * (1. - f32::from(w) / 255.),
+                    )
+                    .to_f32();
+                    if (f16::from_bits(got).to_f32() - expected).abs() > 0.0005 {
+                        return Err(format!("lasso clear differs at {p:?}").into());
+                    }
+                }
+            }
+        }
+    }
+    a.undo()?;
+    if bits(gpu, &a.snapshot())? != clipped {
+        return Err("lasso undo differs".into());
+    }
+    #[cfg(feature = "recovery-runtime")]
+    {
+        let budget = sutu_native_storage::recovery::RecoveryBudget::default();
+        let image = crate::recovery::capture(gpu, &a.snapshot(), budget)?;
+        let restored = crate::recovery::restore(gpu, &image, 403, budget)?;
+        if restored.pixel_selection() != a.snapshot().pixel_selection()
+            || bits(gpu, &restored)? != clipped
+        {
+            return Err("lasso recovery differs".into());
+        }
+    }
+    println!("PASS GPU lasso: fractional channels={fractional}, covered channels={nonzero}, display-only changed pixels={changed}, delete/undo exact within F16 tolerance");
     Ok(())
 }

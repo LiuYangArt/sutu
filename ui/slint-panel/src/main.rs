@@ -58,6 +58,7 @@ fn show_state(panel: &Panel, state: &HostState) {
     panel.set_revision(state.doc_revision.to_string().into());
     panel.set_drawing(state.drawing);
     panel.set_rectangle_tool(state.tool == sutu_native_protocol::CanvasTool::RectangleSelect);
+    panel.set_lasso_tool(state.tool == sutu_native_protocol::CanvasTool::LassoSelect);
     panel.set_eraser_tool(
         state.tool == sutu_native_protocol::CanvasTool::Eraser && !state.temporary_eyedropper,
     );

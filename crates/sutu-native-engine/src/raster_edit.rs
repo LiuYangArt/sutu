@@ -3,7 +3,8 @@
 //! not a persistent selection or a synthetic stroke.
 use crate::{
     brush::{PaintStroke, RoundStroke},
-    CanvasSize, EngineError, Limits, Snapshot, Stroke, TileCoord, TileData, TILE_EDGE,
+    CanvasSize, EngineError, Limits, MaskTile, SelectionMask, Snapshot, Stroke, TileCoord,
+    TileData, TILE_EDGE,
 };
 use std::sync::Arc;
 
@@ -39,6 +40,7 @@ impl PixelRect {
 pub enum RasterEdit {
     Paint(Arc<PaintStroke>),
     ClearRect(PixelRect),
+    ClearMask(Arc<SelectionMask>),
 }
 impl From<Stroke> for RasterEdit {
     fn from(s: Stroke) -> Self {
@@ -72,6 +74,8 @@ impl RasterEdit {
         match self {
             Self::Paint(s) => s.validate(size, limits, true),
             Self::ClearRect(r) => r.validate(size),
+            Self::ClearMask(mask) if mask.size() == size => Ok(()),
+            Self::ClearMask(_) => Err(EngineError::OutOfBounds),
         }
     }
 }
@@ -118,6 +122,33 @@ pub fn plan_clear_rect<T: TileData>(
             clipped: PixelRect { min, max },
             fully_covered: full,
         });
+    }
+    Ok(plan)
+}
+
+/// A mask clear visits only resident layer tiles that intersect nonzero coverage.
+pub fn plan_clear_mask<T: TileData>(
+    snapshot: &Snapshot<T>,
+    mask: &SelectionMask,
+    limits: Limits,
+) -> Result<Vec<TileCoord>, EngineError> {
+    if mask.size() != snapshot.size() {
+        return Err(EngineError::OutOfBounds);
+    }
+    let mut plan = Vec::new();
+    let mut work = 0u64;
+    for (coord, _) in snapshot.tiles() {
+        if let Some(tile) = mask.tile(coord) {
+            if matches!(tile, MaskTile::Alpha(_)) {
+                work = work
+                    .checked_add(u64::from(TILE_EDGE) * u64::from(TILE_EDGE))
+                    .ok_or(EngineError::BudgetExceeded)?;
+            }
+            if plan.len() >= limits.max_changed_tiles || work > limits.max_raster_work {
+                return Err(EngineError::BudgetExceeded);
+            }
+            plan.push(coord);
+        }
     }
     Ok(plan)
 }

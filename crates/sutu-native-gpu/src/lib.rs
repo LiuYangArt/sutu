@@ -45,6 +45,8 @@ mod clear_rect;
 #[cfg(all(windows, feature = "runtime"))]
 mod clear_rect_proof;
 #[cfg(all(windows, feature = "runtime"))]
+mod selection_mask;
+#[cfg(all(windows, feature = "runtime"))]
 pub use clear_rect_proof::run_gpu_clear_rect_probe;
 #[cfg(all(windows, feature = "runtime"))]
 mod selection_proof;
@@ -83,6 +85,8 @@ mod cursor_ring;
 pub use cursor_ring::ScreenRing;
 #[cfg(all(windows, feature = "runtime"))]
 mod selection_outline;
+#[cfg(all(windows, feature = "runtime"))]
+mod selection_path;
 
 #[cfg(all(windows, feature = "runtime"))]
 mod surface;

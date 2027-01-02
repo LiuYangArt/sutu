@@ -422,7 +422,7 @@ impl<T: TileData> Engine<T> {
         self.queue.len()
     }
     pub fn has_pending_discrete(&self) -> bool {
-        self.queue.iter().any(|e| matches!(e, Entry::Edit(id) if self.requests.get(id).is_some_and(|r| matches!(r.edit.as_ref(), RasterEdit::ClearRect(_)))))
+        self.queue.iter().any(|e| matches!(e, Entry::Edit(id) if self.requests.get(id).is_some_and(|r| r.edit.paint().is_none())))
     }
 
     pub fn request_state(&self, id: RequestId) -> Option<RequestState> {
@@ -454,8 +454,7 @@ impl<T: TileData> Engine<T> {
         }
         // Discrete edits must settle before accepting strokes or previews.
         // This keeps the initial selection/delete slice version-bound.
-        if ((source == Source::External || matches!(edit, RasterEdit::ClearRect(_)))
-            && !self.queue.is_empty())
+        if ((source == Source::External || edit.paint().is_none()) && !self.queue.is_empty())
             || self.has_pending_discrete()
         {
             return Err(EngineError::Busy);

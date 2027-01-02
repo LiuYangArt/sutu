@@ -15,6 +15,7 @@ struct Scene {
     geometry: u64,
     context: Option<PreviewKey>,
     overlay: Option<PixelRect>,
+    lasso_draft: Option<(u64, u64, u64)>,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SubmittedFrame {
@@ -50,6 +51,7 @@ impl LiveDisplay {
             revision: root.revision(),
             geometry: geometry.revision(),
             overlay: host.selection_overlay(),
+            lasso_draft: host.lasso_draft_identity(),
             context: host
                 .preview_key()
                 .map(|key| PreviewKey { sequence: 0, ..key }),
@@ -260,6 +262,20 @@ impl LiveDisplay {
             },
             content,
             selection_overlay: host.selection_overlay(),
+            lasso_draft: host.lasso_draft().map(|points| {
+                points
+                    .windows(2)
+                    .map(|pair| {
+                        [
+                            pair[0][0] as f32,
+                            pair[0][1] as f32,
+                            pair[1][0] as f32,
+                            pair[1][1] as f32,
+                        ]
+                    })
+                    .collect::<Vec<_>>()
+                    .into()
+            }),
             cursor_ring: self.cursor,
         })?;
         self.cursor_dirty = false;

@@ -219,9 +219,7 @@ impl CursorCache {
                 renderer.encode(gpu, root, view, &source, wgpu::Color::WHITE)?
             };
             commands.push(render);
-            if let Some(rect) = selection {
-                commands.push(renderer.encode_outline(gpu, &source, view, rect));
-            }
+            commands.extend(renderer.encode_selection(gpu, &source, view, root, selection, None)?);
             draws
         };
         let mut encoder = gpu.device.create_command_encoder(&Default::default());

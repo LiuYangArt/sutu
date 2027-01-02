@@ -40,8 +40,9 @@ pub(crate) struct SurfaceOutput<'w> {
     reconfigure: bool,
 }
 #[derive(Clone, Copy, Default)]
-pub(crate) struct DrawDecorations {
+pub(crate) struct DrawDecorations<'a> {
     pub selection: Option<PixelRect>,
+    pub lasso_draft: Option<&'a [[f32; 4]]>,
     pub cursor: Option<ScreenRing>,
 }
 impl<'w> SurfaceOutput<'w> {
@@ -166,7 +167,7 @@ impl<'w> SurfaceOutput<'w> {
         root: &Snapshot<GpuTile>,
         preview: Option<(&PreviewFrame, PreviewKey)>,
         view: RenderView,
-        decorations: DrawDecorations,
+        decorations: DrawDecorations<'_>,
         is_current: impl Fn() -> bool,
     ) -> Result<FrameOutcome> {
         if gpu.is_lost() {
@@ -201,9 +202,10 @@ impl<'w> SurfaceOutput<'w> {
         let target = frame.texture.create_view(&Default::default());
         let DrawDecorations {
             selection: overlay,
+            lasso_draft,
             cursor,
         } = decorations;
-        if let Some(ring) = cursor {
+        if let Some(ring) = cursor.filter(|_| lasso_draft.is_none()) {
             if CursorCache::admits(extent) && self.cursor_blocked != Some(extent) {
                 let encoded = (|| {
                     if self.cursor_cache.is_none() {
@@ -270,7 +272,9 @@ impl<'w> SurfaceOutput<'w> {
         if !is_current() {
             return Ok(FrameOutcome::Stale);
         }
-        let outline = overlay.map(|r| self.renderer.encode_outline(gpu, &target, view, r));
+        let outline =
+            self.renderer
+                .encode_selection(gpu, &target, view, root, overlay, lasso_draft)?;
         if !is_current() {
             return Ok(FrameOutcome::Stale);
         }

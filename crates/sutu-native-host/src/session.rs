@@ -6,12 +6,14 @@ use std::{collections::BTreeMap, sync::Arc};
 use sutu_input::types::{InputSourceV3, NativeTabletEventV3};
 use sutu_native_engine::{
     rasterize_cpu, Candidate, Complete, CpuTile, Engine, EngineError, Job, LayerEdit, LayerId,
-    PixelRect, PixelSelection, RequestId, Snapshot, Source, Ticket, TileData,
+    PixelSelection, RequestId, Snapshot, Source, Ticket, TileData,
 };
 use sutu_native_protocol::{
     CanvasTool, PanelLayer, PanelLayerEdit, LAYER_DISPLAY_NAME_BYTES, LAYER_PAGE_SIZE,
 };
 
+#[path = "session/selection.rs"]
+mod selection;
 #[path = "session/tools.rs"]
 mod tools;
 #[cfg(feature = "gpu-brush-assets")]
@@ -173,7 +175,7 @@ impl<T: TileData> HostSession<T> {
             has_pixel_selection: snapshot.pixel_selection().shape != PixelSelection::Unrestricted,
             can_delete_selection: matches!(
                 snapshot.pixel_selection().shape,
-                PixelSelection::Rect(_)
+                PixelSelection::Rect(_) | PixelSelection::Mask(_)
             ) && self.layer_editable,
             round_brush: (if self.temporary_eyedropper() {
                 self.brush.foreground()
@@ -208,19 +210,6 @@ impl<T: TileData> HostSession<T> {
         self.engine.snapshot()
     }
 
-    pub fn selection_overlay(&self) -> Option<PixelRect> {
-        match self
-            .ingress
-            .selection_draft()
-            .unwrap_or(self.snapshot().pixel_selection().shape)
-        {
-            PixelSelection::Rect(rect) => Some(rect),
-            _ => None,
-        }
-    }
-    pub fn selection_drag_active(&self) -> bool {
-        self.ingress.selection_draft().is_some()
-    }
     /// Called by the owner only when a preview slot is available. No raster work
     /// occurs here. The prefix uses the same frozen brush as the final stroke.
     pub fn preview_key(&self) -> Option<sutu_native_engine::PreviewKey> {
@@ -319,6 +308,7 @@ impl<T: TileData> HostSession<T> {
         }
         let snap = self.engine.snapshot();
         let rectangle = self.tool == CanvasTool::RectangleSelect;
+        let lasso = self.tool == CanvasTool::LassoSelect;
         let pick = self.tool == CanvasTool::Eyedropper || self.pick_modifier();
         let down = event.phase == sutu_input::types::InputPhaseV3::Down;
         let capture_ids = (event.stroke_id, event.seq);
@@ -327,12 +317,14 @@ impl<T: TileData> HostSession<T> {
             CaptureTool::Pan
         } else if pick {
             CaptureTool::Pick
+        } else if lasso {
+            CaptureTool::Lasso
         } else if rectangle {
             CaptureTool::Rectangle
         } else {
             CaptureTool::Paint(self.brush.active())
         };
-        let editable = if self.pan_modifier || rectangle || pick {
+        let editable = if self.pan_modifier || rectangle || lasso || pick {
             self.engine.queue_len() == 0
         } else {
             self.layer_editable && !self.engine.has_pending_discrete()
@@ -370,6 +362,12 @@ impl<T: TileData> HostSession<T> {
                 }
                 return Ok(None);
             }
+            Route::LassoFinished(points) => {
+                let shape = sutu_native_engine::polygon_selection(snap.size(), &points)
+                    .map_err(HostError::Engine)?;
+                self.set_pixel_selection(snap.revision(), shape)?;
+                return Ok(None);
+            }
             Route::SelectionFinished(shape) => {
                 self.set_pixel_selection(snap.revision(), shape)?;
                 return Ok(None);
@@ -384,70 +382,6 @@ impl<T: TileData> HostSession<T> {
             .submit(id, snap.revision(), Source::Human, stroke.stroke)
             .map_err(HostError::Engine)?;
         Ok(Some(id))
-    }
-
-    /// Commit a pixel selection only while capture is idle; the document
-    /// owns selection history independently from the active layer.
-    pub fn set_pixel_selection(
-        &mut self,
-        expected_revision: u64,
-        shape: PixelSelection,
-    ) -> Result<bool, HostError> {
-        if self.ingress.held() || self.engine.queue_len() != 0 || self.in_flight.is_some() {
-            return Err(HostError::Engine(EngineError::Busy));
-        }
-        self.engine
-            .set_pixel_selection(expected_revision, shape)
-            .map_err(HostError::Engine)
-    }
-    /// Delete only an explicitly selected rectangle. Unrestricted and empty
-    /// are not permission to clear the whole layer: the separate legacy layer
-    /// deletion command is intentionally not part of this primitive.
-    pub fn admit_delete_selection(
-        &mut self,
-        expected_revision: u64,
-        expected_layer: LayerId,
-        expected_selection_revision: u64,
-    ) -> Result<Option<RequestId>, HostError> {
-        let root = self.engine.snapshot();
-        if root.revision() != expected_revision
-            || root.layer_id() != expected_layer
-            || root.pixel_selection().revision != expected_selection_revision
-        {
-            return Err(HostError::Engine(EngineError::RevisionConflict));
-        }
-        match root.pixel_selection().shape {
-            PixelSelection::Rect(rect) => self
-                .admit_clear_rect(expected_revision, expected_layer, rect)
-                .map(Some),
-            _ => Ok(None),
-        }
-    }
-
-    /// Complete-only rectangle deletion from the owner. A held stroke or
-    /// unsettled transaction cannot be redirected to a different target.
-    pub fn admit_clear_rect(
-        &mut self,
-        expected_revision: u64,
-        expected_layer: LayerId,
-        rect: PixelRect,
-    ) -> Result<RequestId, HostError> {
-        let root = self.engine.snapshot();
-        if root.revision() != expected_revision || root.layer_id() != expected_layer {
-            return Err(HostError::Engine(EngineError::RevisionConflict));
-        }
-        if self.ingress.active() || self.engine.queue_len() != 0 || self.in_flight.is_some() {
-            return Err(HostError::Engine(EngineError::Busy));
-        }
-        let id = self.next_edit;
-        let next = id
-            .checked_add(1)
-            .ok_or(HostError::Engine(EngineError::IdentityExhausted))?;
-        self.engine
-            .submit(id, expected_revision, Source::Human, rect)
-            .map_err(HostError::Engine)?;
-        self.next_edit = next;
-        Ok(id)
     }
 
     /// At most one in-flight job, without blocking the owner or the input pump.

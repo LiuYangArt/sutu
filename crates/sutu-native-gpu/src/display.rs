@@ -73,9 +73,15 @@ impl FrameGate {
     }
 }
 
+enum CaptureOverlay {
+    None,
+    Rect(PixelRect),
+    Mask,
+}
 pub(crate) struct DisplayRenderer {
     pipeline: wgpu::RenderPipeline,
     outline: crate::selection_outline::SelectionOutline,
+    path_outline: OnceCell<crate::selection_path::PathOutline>,
     format: wgpu::TextureFormat,
     gate: FrameGate,
     blend_scratch: OnceCell<BlendScratch>,
@@ -128,6 +134,7 @@ impl DisplayRenderer {
         Ok(Self {
             pipeline,
             outline,
+            path_outline: OnceCell::new(),
             format,
             gate: FrameGate::default(),
             blend_scratch: OnceCell::new(),
@@ -410,6 +417,39 @@ impl DisplayRenderer {
         }
         Ok((encoder.finish(), draws))
     }
+    pub(crate) fn encode_selection(
+        &self,
+        gpu: &Executor,
+        target: &wgpu::TextureView,
+        view: RenderView,
+        root: &Snapshot<GpuTile>,
+        rect: Option<PixelRect>,
+        draft: Option<&[[f32; 4]]>,
+    ) -> Result<Option<wgpu::CommandBuffer>> {
+        let selection = root.pixel_selection().shape;
+        let segments = if let Some(draft) = draft {
+            Some(draft)
+        } else if let Some(rect) = rect {
+            return Ok(Some(self.encode_outline(gpu, target, view, rect)));
+        } else if let sutu_native_engine::PixelSelection::Mask(mask) = &selection {
+            mask.outline()
+        } else {
+            None
+        };
+        let Some(segments) = segments.filter(|s| !s.is_empty()) else {
+            return Ok(None);
+        };
+        if self.path_outline.get().is_none() {
+            self.path_outline
+                .set(crate::selection_path::PathOutline::new(gpu, self.format)?)
+                .map_err(|_| "selection path already installed")?;
+        }
+        Ok(self
+            .path_outline
+            .get()
+            .unwrap()
+            .encode(gpu, target, view, segments))
+    }
     pub(crate) fn encode_outline(
         &self,
         gpu: &Executor,
@@ -429,7 +469,7 @@ impl DisplayRenderer {
         clear: wgpu::Color,
         rect: PixelRect,
     ) -> Result<(Vec<u8>, usize)> {
-        self.capture(gpu, snapshot, None, view, clear, Some(rect))
+        self.capture(gpu, snapshot, None, view, clear, CaptureOverlay::Rect(rect))
     }
 
     /// A bounded offscreen cold capture for an independent pixel oracle.
@@ -440,7 +480,7 @@ impl DisplayRenderer {
         view: RenderView,
         clear: wgpu::Color,
     ) -> Result<(Vec<u8>, usize)> {
-        self.capture(gpu, snapshot, None, view, clear, None)
+        self.capture(gpu, snapshot, None, view, clear, CaptureOverlay::None)
     }
 
     pub(crate) fn capture_preview_for_validation(
@@ -457,8 +497,17 @@ impl DisplayRenderer {
             Some((preview, expected)),
             view,
             clear,
-            None,
+            CaptureOverlay::None,
         )
+    }
+    pub(crate) fn capture_lasso_for_validation(
+        &self,
+        gpu: &Executor,
+        snapshot: &Snapshot<GpuTile>,
+        view: RenderView,
+        clear: wgpu::Color,
+    ) -> Result<(Vec<u8>, usize)> {
+        self.capture(gpu, snapshot, None, view, clear, CaptureOverlay::Mask)
     }
 
     fn capture(
@@ -468,7 +517,7 @@ impl DisplayRenderer {
         preview: Option<(&PreviewFrame, PreviewKey)>,
         view: RenderView,
         clear: wgpu::Color,
-        overlay: Option<PixelRect>,
+        overlay: CaptureOverlay,
     ) -> Result<(Vec<u8>, usize)> {
         if self.format != wgpu::TextureFormat::Rgba8Unorm {
             return Err("unexpected validation format".into());
@@ -533,7 +582,13 @@ impl DisplayRenderer {
             },
             extent,
         );
-        let outline = overlay.map(|r| self.encode_outline(gpu, &target_view, view, r));
+        let outline = match overlay {
+            CaptureOverlay::None => None,
+            CaptureOverlay::Rect(rect) => Some(self.encode_outline(gpu, &target_view, view, rect)),
+            CaptureOverlay::Mask => {
+                self.encode_selection(gpu, &target_view, view, snapshot, None, None)?
+            }
+        };
         let submission = gpu.queue.submit(
             std::iter::once(render)
                 .chain(outline)

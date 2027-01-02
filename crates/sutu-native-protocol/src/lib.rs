@@ -159,6 +159,7 @@ pub enum CanvasTool {
     Eraser,
     Eyedropper,
     RectangleSelect,
+    LassoSelect,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

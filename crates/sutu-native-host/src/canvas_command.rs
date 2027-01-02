@@ -10,6 +10,7 @@ pub enum CanvasCommand {
     Deselect,
     ClearSelection,
     Rectangle,
+    Lasso,
     Brush,
     Eraser,
     Eyedropper,
@@ -22,6 +23,7 @@ pub enum CanvasKey {
     E,
     I,
     M,
+    S,
     Y,
     Z,
     Delete,
@@ -46,6 +48,7 @@ impl CanvasCommand {
             (CanvasKey::D, true, false) => Some(Self::Deselect),
             (CanvasKey::Delete, false, false) => Some(Self::ClearSelection),
             (CanvasKey::M, false, false) => Some(Self::Rectangle),
+            (CanvasKey::S, false, false) => Some(Self::Lasso),
             (CanvasKey::B, false, false) => Some(Self::Brush),
             (CanvasKey::E, false, false) => Some(Self::Eraser),
             (CanvasKey::I, false, false) => Some(Self::Eyedropper),
@@ -75,6 +78,10 @@ impl CanvasCommand {
             Self::Rectangle if s.tool != CanvasTool::RectangleSelect => PanelAction::SetTool {
                 expected_config_revision: s.config_revision,
                 tool: CanvasTool::RectangleSelect,
+            },
+            Self::Lasso if s.tool != CanvasTool::LassoSelect => PanelAction::SetTool {
+                expected_config_revision: s.config_revision,
+                tool: CanvasTool::LassoSelect,
             },
             // Return to the independent brush profile, including its erase flag.
             Self::Brush if s.tool != CanvasTool::Brush => PanelAction::SetTool {

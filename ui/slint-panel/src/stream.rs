@@ -157,6 +157,14 @@ fn setup(panel: &Panel, model: Arc<Mutex<Client>>, tx: SyncSender<PanelRequest>)
             "reset-tip" if panel.get_static_tip_controls() => PanelAction::ResetBrushTip {
                 expected_config_revision: state.config_revision,
             },
+            "lasso" => PanelAction::SetTool {
+                expected_config_revision: state.config_revision,
+                tool: if state.tool == sutu_native_protocol::CanvasTool::LassoSelect {
+                    sutu_native_protocol::CanvasTool::Brush
+                } else {
+                    sutu_native_protocol::CanvasTool::LassoSelect
+                },
+            },
             "rectangle" => PanelAction::SetTool {
                 expected_config_revision: state.config_revision,
                 tool: if state.tool == sutu_native_protocol::CanvasTool::RectangleSelect {

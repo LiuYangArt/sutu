@@ -144,7 +144,7 @@ impl<T: TileData> Snapshot<T> {
             layers: self.layer_info().cloned().collect(),
             active: self.layer,
             next_layer: self.next_layer,
-            pixel_selection: self.pixel_selection,
+            pixel_selection: self.pixel_selection.clone(),
         }
     }
     pub fn layer_tile(&self, key: LayerTileKey) -> Option<&T> {
@@ -180,12 +180,12 @@ impl<T: TileData> Snapshot<T> {
     }
 
     pub fn pixel_selection(&self) -> PixelSelectionState {
-        self.pixel_selection
+        self.pixel_selection.clone()
     }
     pub(crate) fn history_root(&self) -> HistoryRoot<T> {
         HistoryRoot {
             layers: self.layers.clone(),
-            pixel_selection: self.pixel_selection.shape,
+            pixel_selection: self.pixel_selection.shape.clone(),
         }
     }
     pub(crate) fn install_history(&mut self, root: HistoryRoot<T>, revision: u64) {

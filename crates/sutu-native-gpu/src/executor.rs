@@ -131,6 +131,7 @@ pub(crate) struct Executor {
     pipeline: wgpu::ComputePipeline,
     round_pipeline: OnceCell<crate::round::RoundPipeline>,
     clear_pipeline: OnceCell<crate::clear_rect::ClearPipeline>,
+    mask_pipeline: OnceCell<crate::selection_mask::SelectionMaskPipeline>,
     identity: Arc<()>,
     lost: Arc<AtomicBool>,
     residency: Arc<ResidentBudget>,
@@ -225,6 +226,7 @@ impl Executor {
             pipeline,
             round_pipeline: OnceCell::new(),
             clear_pipeline: OnceCell::new(),
+            mask_pipeline: OnceCell::new(),
             identity: Arc::new(()),
             lost,
             residency,
@@ -258,6 +260,14 @@ impl Executor {
         self.clear_pipeline
             .get()
             .ok_or_else(|| "clear pipeline missing".into())
+    }
+    pub(crate) fn mask_pipeline(&self) -> Result<&crate::selection_mask::SelectionMaskPipeline> {
+        if self.mask_pipeline.get().is_none() {
+            self.mask_pipeline
+                .set(crate::selection_mask::SelectionMaskPipeline::new(self)?)
+                .map_err(|_| "mask pipeline already installed")?;
+        }
+        Ok(self.mask_pipeline.get().expect("installed mask pipeline"))
     }
     pub fn available_tiles(&self) -> usize {
         self.residency.available()

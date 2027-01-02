@@ -1,6 +1,9 @@
 use crate::brush::PaintStroke;
 use crate::tile::{offset, ChangedTiles, CpuTile, TileCoord, TileData, TILE_BYTES};
-use crate::{plan_clear_rect, EngineError, Job, PixelRect, RasterEdit, Ticket};
+use crate::{
+    plan_clear_mask, plan_clear_rect, EngineError, Job, MaskTile, PixelRect, PixelSelection,
+    RasterEdit, SelectionMask, Ticket,
+};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -42,13 +45,15 @@ pub fn rasterize_cpu(job: &Job) -> Result<Candidate, EngineError> {
     let mut work = 0u64;
     let stroke = match job.edit() {
         RasterEdit::ClearRect(rect) => return clear_rect_cpu(job, *rect),
+        RasterEdit::ClearMask(mask) => return clear_mask_cpu(job, mask),
         RasterEdit::Paint(stroke) => match stroke.as_ref() {
             PaintStroke::Reference(stroke) => stroke,
             PaintStroke::Round(stroke) => return round_cpu::rasterize_round(job, stroke),
         },
     };
     let size = job.snapshot().size();
-    let Some(clip) = job.snapshot().pixel_selection().shape.bounds(size) else {
+    let selection = job.snapshot().pixel_selection().shape;
+    let Some(clip) = selection.bounds(size) else {
         return Ok(job.candidate(BTreeMap::new()));
     };
     let limits = job.limits();
@@ -82,6 +87,9 @@ pub fn rasterize_cpu(job: &Job) -> Result<Candidate, EngineError> {
                 }
                 let x = px as u32;
                 let y = py as u32;
+                if matches!(&selection, PixelSelection::Mask(mask) if mask.coverage([x, y]) == 0) {
+                    continue;
+                }
                 let coord = TileCoord::at(x, y);
                 if !changed.contains_key(&coord) {
                     if changed.len() >= limits.max_changed_tiles {
@@ -104,6 +112,23 @@ pub fn rasterize_cpu(job: &Job) -> Result<Candidate, EngineError> {
         Ok(())
     };
     for_each_stamp(job, stamp)?;
+    if let PixelSelection::Mask(mask) = selection {
+        for (&coord, pixels) in &mut changed {
+            if let Some(MaskTile::Alpha(alpha)) = mask.tile(coord) {
+                let base = job.snapshot().tile(coord);
+                for (i, pixel) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                    let coverage = alpha[i];
+                    if coverage == 255 {
+                        continue;
+                    }
+                    let old =
+                        base.map_or([0; 4], |tile| tile[i * 4..i * 4 + 4].try_into().unwrap());
+                    let painted = *pixel;
+                    pixel.copy_from_slice(&mask_straight(old, painted, coverage));
+                }
+            }
+        }
+    }
     Ok(Candidate {
         ticket: job.ticket(),
         removed: BTreeSet::new(),
@@ -136,6 +161,56 @@ fn clear_rect_cpu(job: &Job, rect: PixelRect) -> Result<Candidate, EngineError> 
         }
         if pixels.as_slice() != old.as_ref() {
             changed.insert(region.coord, Arc::from(pixels));
+        }
+    }
+    Ok(job.candidate_with_removals(changed, removed))
+}
+
+/// Interpolate in premultiplied space, then convert once to straight RGBA8.
+fn mask_straight(base: [u8; 4], edited: [u8; 4], coverage: u8) -> [u8; 4] {
+    if coverage == 0 {
+        return base;
+    }
+    if coverage == 255 {
+        return edited;
+    }
+    let w = u32::from(coverage);
+    let da = u32::from(base[3]) * (255 - w);
+    let sa = u32::from(edited[3]) * w;
+    let n = da + sa;
+    let alpha = ((n + 127) / 255) as u8;
+    if alpha == 0 {
+        return [0; 4];
+    }
+    let mut out = [0; 4];
+    for k in 0..3 {
+        out[k] = ((u32::from(base[k]) * da + u32::from(edited[k]) * sa + n / 2) / n) as u8;
+    }
+    out[3] = alpha;
+    out
+}
+fn clear_mask_cpu(job: &Job, mask: &SelectionMask) -> Result<Candidate, EngineError> {
+    let mut changed = BTreeMap::new();
+    let mut removed = BTreeSet::new();
+    for coord in plan_clear_mask(job.snapshot(), mask, job.limits())? {
+        let old = job
+            .snapshot()
+            .tile(coord)
+            .ok_or(EngineError::InvalidCandidate)?;
+        match mask.tile(coord).ok_or(EngineError::InvalidCandidate)? {
+            MaskTile::Full => {
+                removed.insert(coord);
+            }
+            MaskTile::Alpha(alpha) => {
+                let mut pixels = old.to_vec();
+                for (i, pixel) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                    let base = *pixel;
+                    pixel.copy_from_slice(&mask_straight(base, [0; 4], alpha[i]));
+                }
+                if pixels.as_slice() != old.as_ref() {
+                    changed.insert(coord, Arc::from(pixels));
+                }
+            }
         }
     }
     Ok(job.candidate_with_removals(changed, removed))

@@ -13,7 +13,8 @@ use std::{collections::BTreeMap, sync::Arc};
 pub(super) fn rasterize_round(job: &Job, stroke: &RoundStroke) -> Result<Candidate, EngineError> {
     let limits = job.limits();
     let size = job.snapshot().size();
-    let Some(clip) = job.snapshot().pixel_selection().shape.bounds(size) else {
+    let selection = job.snapshot().pixel_selection().shape;
+    let Some(clip) = selection.bounds(size) else {
         return Ok(job.candidate(BTreeMap::new()));
     };
     let dabs = stroke.dabs(limits)?;
@@ -36,6 +37,13 @@ pub(super) fn rasterize_round(job: &Job, stroke: &RoundStroke) -> Result<Candida
                 if !clip.contains(global) {
                     continue;
                 }
+                let coverage = match &selection {
+                    crate::PixelSelection::Mask(mask) => mask.coverage(global),
+                    _ => 255,
+                };
+                if coverage == 0 {
+                    continue;
+                }
                 let bin = (y / ROUND_BIN_EDGE * ROUND_BINS_PER_AXIS + x / ROUND_BIN_EDGE) as usize;
                 let [start, count] = bins.ranges[bin];
                 if count == 0 {
@@ -50,7 +58,7 @@ pub(super) fn rasterize_round(job: &Job, stroke: &RoundStroke) -> Result<Candida
                     f32::from(old[2]) / 255. * a,
                     a,
                 ];
-                let result = round_pixel(
+                let mut result = round_pixel(
                     stroke.recipe(),
                     bins.indices[start as usize..(start + count) as usize]
                         .iter()
@@ -58,6 +66,12 @@ pub(super) fn rasterize_round(job: &Job, stroke: &RoundStroke) -> Result<Candida
                     global,
                     premul,
                 );
+                if coverage != 255 {
+                    let w = f32::from(coverage) / 255.;
+                    for k in 0..4 {
+                        result[k] = premul[k] + (result[k] - premul[k]) * w;
+                    }
+                }
                 if result == premul {
                     continue;
                 }

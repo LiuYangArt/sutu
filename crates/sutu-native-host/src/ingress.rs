@@ -249,6 +249,7 @@ pub enum Route {
     Buffered,
     Finished(CapturedStroke),
     SelectionFinished(PixelSelection),
+    LassoFinished(Vec<[f64; 2]>),
     PanMoved([f64; 2]),
     PickPoint(Option<[u32; 2]>),
 }
@@ -257,6 +258,7 @@ pub enum Route {
 pub enum CaptureTool<'a> {
     Paint(&'a Brush),
     Rectangle,
+    Lasso,
     Pick,
     Pan,
 }
@@ -297,6 +299,7 @@ impl PanDrag {
 enum ActiveCapture {
     Paint(Brush),
     Rectangle(RectDrag),
+    Lasso(Vec<[f64; 2]>),
     Pan(PanDrag),
     Pick(Option<[u32; 2]>),
 }
@@ -325,6 +328,16 @@ impl Active {
                 .push(self.viewport.brush_sample(&event, size)?),
             ActiveCapture::Rectangle(drag) => {
                 drag.current = self.viewport.selection_point(&event, size)?;
+                return Ok(());
+            }
+            ActiveCapture::Lasso(points) => {
+                let p = self.viewport.selection_point(&event, size)?;
+                if points.last() != Some(&p) {
+                    if points.len() >= sutu_native_engine::MAX_POLYGON_POINTS {
+                        return Err(IngressError::PointBudget);
+                    }
+                    points.push(p);
+                }
                 return Ok(());
             }
             ActiveCapture::Pan(drag) => {
@@ -363,6 +376,7 @@ impl Active {
         let brush = match self.capture {
             ActiveCapture::Paint(brush) => brush,
             ActiveCapture::Rectangle(drag) => return Route::SelectionFinished(drag.selection()),
+            ActiveCapture::Lasso(points) => return Route::LassoFinished(points),
             ActiveCapture::Pan(drag) => return Route::PanMoved(drag.delta),
             ActiveCapture::Pick(point) => return Route::PickPoint(point),
         };
@@ -438,6 +452,18 @@ impl Ingress {
             ActiveCapture::Rectangle(drag) => Some(drag.selection()),
             _ => None,
         }
+    }
+    pub(crate) fn lasso_draft(&self) -> Option<&[[f64; 2]]> {
+        match &self.active.as_ref()?.capture {
+            ActiveCapture::Lasso(points) => Some(points),
+            _ => None,
+        }
+    }
+    #[cfg(all(windows, feature = "gpu-runtime"))]
+    pub(crate) fn lasso_draft_identity(&self) -> Option<(u64, u64, u64)> {
+        let active = self.active.as_ref()?;
+        self.lasso_draft()?;
+        Some((self.generation, active.stroke, self.last_seq?))
     }
     pub(crate) fn pick_active(&self) -> bool {
         self.active
@@ -533,6 +559,7 @@ impl Ingress {
                             last: PanDrag::position(&event)?,
                             delta: [0.; 2],
                         }),
+                        CaptureTool::Lasso => ActiveCapture::Lasso(Vec::new()),
                         CaptureTool::Rectangle => {
                             let anchor = viewport.selection_point(&event, size)?;
                             ActiveCapture::Rectangle(RectDrag {

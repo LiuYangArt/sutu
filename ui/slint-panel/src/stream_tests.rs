@@ -78,6 +78,20 @@ fn actual_selection_controls_emit_versioned_commands_and_gate_unselected_delete(
     s.tool = CanvasTool::RectangleSelect;
     reply(request.request_id, s.clone());
     assert!(panel.get_rectangle_tool());
+    crate::tap(panel.window(), 115., 692.);
+    let request = rx.try_recv().unwrap();
+    assert_eq!(
+        request.action,
+        PanelAction::SetTool {
+            expected_config_revision: 1,
+            tool: CanvasTool::LassoSelect
+        }
+    );
+    s.config_revision = 2;
+    s.tool = CanvasTool::LassoSelect;
+    reply(request.request_id, s.clone());
+    assert!(panel.get_lasso_tool());
+    assert!(!panel.get_rectangle_tool());
     s.doc_revision = 2;
     s.pixel_selection_revision = 2;
     s.has_pixel_selection = true;

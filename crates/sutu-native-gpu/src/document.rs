@@ -7,9 +7,9 @@ use std::{
 };
 use sutu_native_engine::{
     brush::{plan_brush_tiles_clipped, PaintStroke},
-    for_each_stroke_stamp, plan_clear_rect, rasterize_cpu, Candidate, CanvasSize, Complete, Engine,
-    EngineError, Job, Limits, PixelRect, Point, RasterEdit, SaveResult, Snapshot, Source, Stroke,
-    TileCoord, TileData,
+    for_each_stroke_stamp, plan_clear_mask, plan_clear_rect, rasterize_cpu, Candidate, CanvasSize,
+    Complete, Engine, EngineError, Job, Limits, MaskTile, PixelRect, PixelSelection, Point,
+    RasterEdit, SaveResult, SelectionMask, Snapshot, Source, Stroke, TileCoord, TileData,
 };
 
 /// Immutable GPU tile reference. Equality is handle identity, not a pixel readback.
@@ -142,6 +142,7 @@ pub(crate) fn execute(
             Ok(job.candidate(changed))
         }
         RasterEdit::ClearRect(rect) => clear_rect(gpu, job, *rect),
+        RasterEdit::ClearMask(mask) => clear_mask(gpu, job, mask),
     }
 }
 
@@ -191,6 +192,53 @@ fn clear_rect(
     Ok(job.candidate_with_removals(changed, removed))
 }
 
+fn clear_mask(
+    gpu: &Executor,
+    job: &Job<GpuTile>,
+    mask: &SelectionMask,
+) -> Result<Candidate<GpuTile>, EngineError> {
+    if gpu.is_lost() {
+        return Err(EngineError::DeviceLost);
+    }
+    let plan = plan_clear_mask(job.snapshot(), mask, job.limits())?;
+    let partial = plan
+        .iter()
+        .filter(|&&coord| matches!(mask.tile(coord), Some(MaskTile::Alpha(_))))
+        .count();
+    if !gpu.can_admit_work(partial) {
+        return Err(EngineError::BudgetExceeded);
+    }
+    let fail = |_: Box<dyn std::error::Error>| {
+        if gpu.is_lost() {
+            EngineError::DeviceLost
+        } else {
+            EngineError::InvalidCandidate
+        }
+    };
+    let mut changed = BTreeMap::new();
+    let mut removed = BTreeSet::new();
+    for coord in plan {
+        let base = job
+            .snapshot()
+            .tile(coord)
+            .ok_or(EngineError::InvalidCandidate)?;
+        match mask.tile(coord).ok_or(EngineError::InvalidCandidate)? {
+            MaskTile::Full => {
+                removed.insert(coord);
+            }
+            MaskTile::Alpha(alpha) => {
+                let tile = gpu
+                    .mask_pipeline()
+                    .map_err(fail)?
+                    .apply(gpu, base.tile(), None, alpha)
+                    .map_err(fail)?;
+                changed.insert(coord, GpuTile(Arc::new(tile)));
+            }
+        }
+    }
+    Ok(job.candidate_with_removals(changed, removed))
+}
+
 pub(crate) fn paint_tiles(
     gpu: &Executor,
     snapshot: &Snapshot<GpuTile>,
@@ -211,7 +259,8 @@ pub(crate) fn paint_tiles_over(
         return Err(EngineError::DeviceLost);
     }
     let size = [snapshot.size().width(), snapshot.size().height()];
-    let Some(clip) = snapshot.pixel_selection().shape.bounds(snapshot.size()) else {
+    let selection = snapshot.pixel_selection().shape;
+    let Some(clip) = selection.bounds(snapshot.size()) else {
         return Ok(BTreeMap::new());
     };
     let fail = |_: Box<dyn std::error::Error>| {
@@ -221,13 +270,32 @@ pub(crate) fn paint_tiles_over(
             EngineError::InvalidCandidate
         }
     };
+    let mask = if let PixelSelection::Mask(mask) = &selection {
+        Some(mask.as_ref())
+    } else {
+        None
+    };
+    let apply_mask = |base: &Tile, edited: Tile| -> Result<Tile, EngineError> {
+        let coord = TileCoord::at(base.origin()[0], base.origin()[1]);
+        if let Some(MaskTile::Alpha(alpha)) = mask.and_then(|m| m.tile(coord)) {
+            gpu.mask_pipeline()
+                .map_err(fail)?
+                .apply(gpu, base, Some(&edited), alpha)
+                .map_err(fail)
+        } else {
+            Ok(edited)
+        }
+    };
     match stroke {
         PaintStroke::Reference(stroke) => {
-            let plan = plan(stroke, clip, limits)?;
+            let mut plan = plan(stroke, clip, limits)?;
+            if let Some(mask) = mask {
+                plan.retain(|&coord, _| mask.tile(coord).is_some());
+            }
             check_tile_budget(gpu, snapshot, prior, &plan, limits)?;
             execute_tiles(gpu, snapshot, prior, plan, |base, stamps| {
                 let pending = gpu.paint_clipped(base, &stamps, size, clip).map_err(fail)?;
-                gpu.finish(pending).map_err(fail)
+                apply_mask(base, gpu.finish(pending).map_err(fail)?)
             })
         }
         PaintStroke::Round(stroke) => {
@@ -261,6 +329,9 @@ pub(crate) fn paint_tiles_over(
                     snapshot.tile(*coord).is_some() || prior.contains_key(coord)
                 });
             }
+            if let Some(mask) = mask {
+                plan.tiles.retain(|&coord, _| mask.tile(coord).is_some());
+            }
             check_tile_budget(gpu, snapshot, prior, &plan.tiles, limits)?;
             if plan.tiles.is_empty() {
                 return Ok(BTreeMap::new());
@@ -270,9 +341,12 @@ pub(crate) fn paint_tiles_over(
                 .prepare(gpu, stroke.recipe(), &dabs)
                 .map_err(fail)?;
             execute_tiles(gpu, snapshot, prior, plan.tiles, |base, bins| {
-                pipeline
-                    .paint_tile_clipped(gpu, base, &batch, &bins, size, clip)
-                    .map_err(fail)
+                apply_mask(
+                    base,
+                    pipeline
+                        .paint_tile_clipped(gpu, base, &batch, &bins, size, clip)
+                        .map_err(fail)?,
+                )
             })
         }
     }
@@ -298,7 +372,13 @@ fn check_tile_budget<P>(
         .saturating_add(extra)
         .saturating_add(missing)
         > limits.max_tiles
-        || !gpu.can_admit_work(plan.len())
+        || !gpu.can_admit_work(
+            plan.len()
+                + usize::from(
+                    matches!(snapshot.pixel_selection().shape, PixelSelection::Mask(_))
+                        && !plan.is_empty(),
+                ),
+        )
     {
         return Err(EngineError::BudgetExceeded);
     }

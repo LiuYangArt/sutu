@@ -339,3 +339,53 @@ fn local_commands_share_document_gate_and_do_not_require_panel_lease() {
     assert_eq!(h.state().doc_revision, s.doc_revision);
     assert_eq!(h.snapshot().layer_count(), 1);
 }
+
+#[test]
+fn lasso_capture_is_one_selection_transaction_and_keeps_paint_off() {
+    use sutu_native_protocol::{CanvasTool, PanelAction, PanelReply, PanelRequest};
+    use Phase::*;
+    let mut h = HostSession::new(
+        Engine::new(9, CanvasSize::new(520, 260).unwrap(), Limits::default()),
+        Backend::WinTab,
+    );
+    let lease = h.attach_panel().unwrap().panel_lease;
+    let v = Viewport {
+        revision: 1,
+        physical_origin_x: 0.,
+        physical_origin_y: 0.,
+        physical_per_document_pixel: 1.,
+    };
+    assert!(matches!(
+        h.panel(PanelRequest {
+            document: 9,
+            panel_lease: lease,
+            request_id: 1,
+            action: PanelAction::SetTool {
+                expected_config_revision: 0,
+                tool: CanvasTool::LassoSelect
+            }
+        }),
+        PanelReply::Accepted { .. }
+    ));
+    for (seq, phase, x, y) in [
+        (1, Down, 250.5, 120.),
+        (2, Move, 264.5, 120.),
+        (3, Move, 264.5, 130.),
+    ] {
+        h.input(0, pt(seq, 1, phase, x, y), v).unwrap();
+        assert!(h.selection_drag_active());
+        assert_eq!(h.state().doc_revision, 0);
+        assert!(h.preview_work().unwrap().is_none());
+    }
+    h.input(0, pt(4, 1, Up, 250.5, 130.), v).unwrap();
+    let shape = h.snapshot().pixel_selection().shape;
+    assert_eq!(shape.coverage([250, 125], h.snapshot().size()), 128);
+    assert_eq!(shape.coverage([256, 125], h.snapshot().size()), 255);
+    assert_eq!(h.state().doc_revision, 1);
+    assert_eq!(h.state().undo, 1);
+    assert_eq!(h.snapshot().tile_count(), 0);
+    assert!(h.state().can_delete_selection);
+    h.input(0, pt(5, 2, Down, 10., 10.), v).unwrap();
+    h.fence().unwrap();
+    assert_eq!(h.snapshot().pixel_selection().shape, shape);
+}

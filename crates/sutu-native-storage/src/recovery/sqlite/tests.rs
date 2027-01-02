@@ -591,7 +591,7 @@ fn v3_manifest_without_pixel_selection_is_read_only_compatible() {
     let original = image(7, 0x38, TileEncoding::GpuRgba16fPremultiplied);
     // Reproduce the previous exact v3 schema and digest independently of the
     // v4 writer. The source is opened read-only, not migrated in place.
-    let old_schema=SCHEMA.replace("PRAGMA user_version=6;","PRAGMA user_version=3;").replace(", blend INTEGER NOT NULL CHECK(blend BETWEEN 0 AND 255)","").replace(" selection_kind INTEGER NOT NULL, selection_revision INTEGER NOT NULL,\n x0 INTEGER NOT NULL, y0 INTEGER NOT NULL, x1 INTEGER NOT NULL, y1 INTEGER NOT NULL,\n","");
+    let old_schema=SCHEMA.replace("PRAGMA user_version=7;","PRAGMA user_version=3;").replace(", blend INTEGER NOT NULL CHECK(blend BETWEEN 0 AND 255)","").replace(" selection_kind INTEGER NOT NULL, selection_revision INTEGER NOT NULL,\n x0 INTEGER NOT NULL, y0 INTEGER NOT NULL, x1 INTEGER NOT NULL, y1 INTEGER NOT NULL,\n","");
     let c = Connection::open(&path).unwrap();
     c.execute_batch(&old_schema).unwrap();
     c.execute(
@@ -662,7 +662,7 @@ fn v4_selection_manifest_is_read_only_compatible_and_defaults_normal() {
         revision: 7,
     };
     let old_schema = SCHEMA
-        .replace("PRAGMA user_version=6;", "PRAGMA user_version=4;")
+        .replace("PRAGMA user_version=7;", "PRAGMA user_version=4;")
         .replace(
             ", blend INTEGER NOT NULL CHECK(blend BETWEEN 0 AND 255)",
             "",
@@ -708,7 +708,7 @@ fn v5_blend_manifest_is_read_only_compatible_and_v6_rejects_unknown_modes() {
     let mut original = image(7, 0x38, TileEncoding::GpuRgba16fPremultiplied);
     original.manifest.layers[0].blend = LayerBlend::Screen;
     let old_schema = SCHEMA
-        .replace("PRAGMA user_version=6;", "PRAGMA user_version=5;")
+        .replace("PRAGMA user_version=7;", "PRAGMA user_version=5;")
         .replace(
             "CHECK(blend BETWEEN 0 AND 255)",
             "CHECK(blend BETWEEN 0 AND 3)",
