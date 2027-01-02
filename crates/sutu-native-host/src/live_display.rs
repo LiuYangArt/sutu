@@ -5,7 +5,7 @@ use std::sync::Arc;
 use sutu_native_engine::{EngineError, PixelRect, PreviewKey};
 use sutu_native_gpu::{
     FrameContent, FrameOutcome, FrameRequest, GpuFrameCompletion, GpuPreviewCompletion, GpuTile,
-    GpuWorker, PreviewFrame, RenderView, ScreenRing,
+    GpuWorker, PreviewFrame, RenderView,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -25,8 +25,6 @@ pub struct SubmittedFrame {
     pub preview: Option<PreviewKey>,
     pub selection_overlay: Option<PixelRect>,
     pub draws: usize,
-    pub cursor_overlay_active: bool,
-    pub cursor_cache_hit: bool,
 }
 #[derive(Default)]
 pub(crate) struct LiveDisplay {
@@ -37,8 +35,6 @@ pub(crate) struct LiveDisplay {
     ready: Option<Arc<PreviewFrame>>,
     last_preview: Option<Arc<PreviewFrame>>,
     base_dirty: bool,
-    cursor: Option<ScreenRing>,
-    cursor_dirty: bool,
     frame_pending: Option<(u64, SubmittedFrame, Option<u64>)>,
     last_timed_preview: Option<PreviewKey>,
     pub(crate) submitted: Option<SubmittedFrame>,
@@ -119,15 +115,8 @@ impl LiveDisplay {
             return Err("wrong display epoch".into());
         }
         match completion.result? {
-            FrameOutcome::Submitted {
-                draws,
-                cursor_overlay_active,
-                cursor_cache_hit,
-                ..
-            } => {
+            FrameOutcome::Submitted { draws, .. } => {
                 frame.draws = draws;
-                frame.cursor_overlay_active = cursor_overlay_active;
-                frame.cursor_cache_hit = cursor_cache_hit;
                 if frame.preview != self.last_timed_preview {
                     if let (Some(key), Some(sample_us)) = (frame.preview, sample_us) {
                         crate::input_diagnostics::preview_submitted(key.sequence, sample_us);
@@ -195,24 +184,11 @@ impl LiveDisplay {
         self.send_ready(host, geometry, worker)
     }
 
-    pub(crate) fn set_cursor(&mut self, cursor: Option<ScreenRing>) {
-        if self.cursor != cursor {
-            self.cursor = cursor;
-            self.cursor_dirty = true;
-        }
-    }
-    pub(crate) fn overlay_cursor_active(&self) -> bool {
-        self.cursor.is_some()
-            && self
-                .submitted
-                .is_some_and(|frame| frame.cursor_overlay_active)
-    }
     pub(crate) fn idle(&self) -> bool {
         !self.preview_pending
             && self.frame_pending.is_none()
             && self.ready.is_none()
             && !self.base_dirty
-            && !self.cursor_dirty
     }
     fn send_ready(
         &mut self,
@@ -236,24 +212,6 @@ impl LiveDisplay {
         } else if self.base_dirty {
             self.base_dirty = false;
             (FrameContent::Committed(root.clone()), None)
-        } else if self.cursor_dirty {
-            // Cursor moves do not advance document/preview identity. Reuse the
-            // last eligible preview or the committed root via the GPU cache.
-            if let Some(frame) = self.last_preview.as_ref().filter(|frame| {
-                host.preview_key().is_some_and(|current| {
-                    frame.key().same_context(current) && frame.key().sequence <= current.sequence
-                })
-            }) {
-                (
-                    FrameContent::Preview {
-                        frame: frame.clone(),
-                        expected: frame.key(),
-                    },
-                    Some(frame.key()),
-                )
-            } else {
-                (FrameContent::Committed(root.clone()), None)
-            }
         } else {
             return Ok(());
         };
@@ -290,9 +248,8 @@ impl LiveDisplay {
                         .into()
                 })
                 .or_else(|| host.gradient_guide()),
-            cursor_ring: self.cursor,
+            cursor_ring: None,
         })?;
-        self.cursor_dirty = false;
         self.frame_pending = Some((
             epoch,
             SubmittedFrame {
@@ -302,8 +259,6 @@ impl LiveDisplay {
                 preview,
                 selection_overlay: host.selection_overlay(),
                 draws: 0,
-                cursor_overlay_active: false,
-                cursor_cache_hit: false,
             },
             sample_us,
         ));

@@ -121,6 +121,10 @@ impl ResidentBudget {
         })
     }
     #[cfg(all(windows, feature = "runtime"))]
+    pub(crate) fn interactive_session(&self) -> bool {
+        self.interactive_minimum.is_some()
+    }
+    #[cfg(all(windows, feature = "runtime"))]
     pub(crate) fn driver_monitored(&self) -> bool {
         self.driver.is_some()
     }

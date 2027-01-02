@@ -55,15 +55,15 @@ impl<'w> SurfaceOutput<'w> {
     ) -> Result<(Executor, Self)> {
         // A newer input/document epoch can retire a frame after acquisition.
         // DXGI's waitable-object token isn't returned by wgpu-hal's discard;
-        // its next acquisition can block for the 1s wgpu timeout. Keep FIFO
-        // Present and the configured frame latency, but do not pre-wait on
+        // its next acquisition can block for the 1s wgpu timeout. Do not pre-wait on
         // a token that an intentionally discarded frame may have consumed.
         unsafe {
             Self::connect_with_latency(
                 hwnd,
                 extent,
-                residency,
+                residency.clone(),
                 wgpu::Dx12UseFrameLatencyWaitableObject::DontWait,
+                residency.interactive_session(),
             )
         }
     }
@@ -73,6 +73,7 @@ impl<'w> SurfaceOutput<'w> {
         extent: [u32; 2],
         residency: Arc<crate::residency::ResidentBudget>,
         latency: wgpu::Dx12UseFrameLatencyWaitableObject,
+        low_latency: bool,
     ) -> Result<(Executor, Self)> {
         if extent.contains(&0) {
             return Err("initial surface extent is empty".into());
@@ -113,7 +114,18 @@ impl<'w> SurfaceOutput<'w> {
         if !caps.alpha_modes.contains(&wgpu::CompositeAlphaMode::Opaque) {
             return Err("opaque surface unsupported".into());
         }
-        config.present_mode = wgpu::PresentMode::Fifo;
+        // Mailbox replaces an older queued frame with the newest without
+        // tearing. Keep FIFO for unsupported adapters and fixed diagnostics.
+        config.present_mode =
+            if low_latency && caps.present_modes.contains(&wgpu::PresentMode::Mailbox) {
+                wgpu::PresentMode::Mailbox
+            } else {
+                wgpu::PresentMode::Fifo
+            };
+        eprintln!(
+            "Native presentation mode: {:?}; max frame latency={}",
+            config.present_mode, config.desired_maximum_frame_latency
+        );
         config.alpha_mode = wgpu::CompositeAlphaMode::Opaque;
         let renderer = DisplayRenderer::new(&gpu, config.format)?;
         let exterior = crate::canvas_exterior::CanvasExterior::new(&gpu, config.format)?;
@@ -341,6 +353,9 @@ impl<'w> SurfaceOutput<'w> {
         })
     }
 
+    pub(crate) fn present_mode(&self) -> wgpu::PresentMode {
+        self.config.present_mode
+    }
     pub(crate) fn format(&self) -> wgpu::TextureFormat {
         self.config.format
     }

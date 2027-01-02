@@ -18,6 +18,11 @@ pub unsafe fn run_hidden_surface_probe(
         unsafe { discarded_frame_latency(hwnd, wgpu::Dx12UseFrameLatencyWaitableObject::Wait)? };
     }
     unsafe { discarded_frame_latency(hwnd, wgpu::Dx12UseFrameLatencyWaitableObject::DontWait)? };
+    if std::env::var_os("SUTU_DX12_PRESENT_COMPARE").is_some() {
+        unsafe {
+            compare_present_modes(hwnd)?;
+        }
+    }
     let size = CanvasSize::new(520, 260)?;
     // SAFETY: checked by the caller; output drops before returning to the caller.
     let budget = crate::residency::ResidentBudget::new(crate::residency::DEFAULT_RESIDENT_TILES)
@@ -207,7 +212,7 @@ unsafe fn discarded_frame_latency(
     let (gpu, mut output) = if production {
         unsafe { SurfaceOutput::connect(hwnd, [520, 260], budget)? }
     } else {
-        unsafe { SurfaceOutput::connect_with_latency(hwnd, [520, 260], budget, mode)? }
+        unsafe { SurfaceOutput::connect_with_latency(hwnd, [520, 260], budget, mode, false)? }
     };
     let root = Engine::<GpuTile>::new_with_tiles(1, CanvasSize::new(520, 260)?, Limits::default())
         .snapshot();
@@ -246,5 +251,143 @@ unsafe fn discarded_frame_latency(
         .into());
     }
     println!("DX12 frame latency contrast mode={label} discard_us={elapsed:?} subsequent_us={subsequent_us} result={final_frame:?}");
+    Ok(())
+}
+
+/// Same hidden drawable and workload, no manipulation of the actual desktop.
+/// Hidden wall times are not physical scan-out times.
+unsafe fn compare_present_modes(hwnd: NonZeroIsize) -> Result<()> {
+    use std::time::Instant;
+    use sutu_native_engine::{
+        brush::{
+            BrushPhase, BrushRecipe, BrushSample, PaintStroke, PressureLut, RoundBrushSettings,
+            RoundStroke,
+        },
+        PreviewDomain, PreviewKey,
+    };
+    let mut reference = None;
+    for low_latency in [false, true] {
+        let budget =
+            crate::residency::ResidentBudget::new(crate::residency::DEFAULT_RESIDENT_TILES)
+                .ok_or("invalid GPU budget")?;
+        let (gpu, mut output) = unsafe {
+            SurfaceOutput::connect_with_latency(
+                hwnd,
+                [520, 260],
+                budget,
+                wgpu::Dx12UseFrameLatencyWaitableObject::DontWait,
+                low_latency,
+            )?
+        };
+        let size = CanvasSize::new(1024, 768)?;
+        let mut engine = Engine::<GpuTile>::new_with_tiles(1, size, Limits::default());
+        let root = engine.snapshot();
+        output.expect(&root, 1);
+        let view = crate::RenderView {
+            geometry_revision: 1,
+            extent: [520, 260],
+            document_origin: [0.; 2],
+            zoom: 0.5,
+        };
+        let recipe = BrushRecipe::round_v1(
+            RoundBrushSettings {
+                size_px: 20.,
+                ..Default::default()
+            },
+            PressureLut::linear(),
+        )?;
+        let sample = |i: u32, phase, position| BrushSample {
+            position,
+            pressure: if phase == BrushPhase::Up { 0. } else { 0.8 },
+            time_us: u64::from(i + 1) * 5000,
+            tilt_deg: [0.; 2],
+            rotation_deg: 0.,
+            phase,
+        };
+        let mut samples = vec![sample(0, BrushPhase::Down, [30., 100.])];
+        let mut times = Vec::new();
+        for i in 1..=64 {
+            samples.push(sample(
+                i,
+                BrushPhase::Move,
+                [30. + f64::from(i) * 10., 110. + f64::from(i % 5)],
+            ));
+            let key = PreviewKey {
+                domain: PreviewDomain::Paint,
+                document: root.document(),
+                revision: root.revision(),
+                layer: root.layer_id(),
+                generation: 0,
+                pending: None,
+                active: true,
+                stroke: 1,
+                stroke_start: 1,
+                sequence: u64::from(i + 1),
+            };
+            let work = engine.preview_paint(
+                key,
+                Some(PaintStroke::Round(RoundStroke::new(
+                    recipe.clone(),
+                    samples.clone(),
+                ))),
+            )?;
+            let began = Instant::now();
+            let (frame, fence) = crate::preview::execute_live_preview(&gpu, &work)?;
+            let result = output.draw_frame(
+                &gpu,
+                &root,
+                Some((&frame, key)),
+                view,
+                Default::default(),
+                || true,
+            )?;
+            if !matches!(
+                result,
+                FrameOutcome::Submitted { .. } | FrameOutcome::Occluded
+            ) {
+                return Err(format!("present cadence failed: {result:?}").into());
+            }
+            times.push(began.elapsed().as_micros());
+            if let Some(fence) = fence {
+                fence.wait(&gpu)?;
+            }
+        }
+        times.sort_unstable();
+        // Stress the largest ordinary brush immediately after the display queue;
+        // exact terminal contents must not depend on the present mode.
+        let big = BrushRecipe::round_v1(
+            RoundBrushSettings {
+                size_px: 1024.,
+                ..Default::default()
+            },
+            PressureLut::linear(),
+        )?;
+        let stroke = RoundStroke::new(
+            big,
+            vec![
+                sample(0, BrushPhase::Down, [300., 380.]),
+                sample(1, BrushPhase::Move, [650., 380.]),
+                sample(2, BrushPhase::Up, [900., 400.]),
+            ],
+        );
+        engine.submit(1, 0, Source::Human, stroke)?;
+        let job = engine.next_job()?.ok_or("missing 1024px job")?;
+        let began = Instant::now();
+        let result = execute(&gpu, &job);
+        let edit_us = began.elapsed().as_micros();
+        if engine.complete(job.ticket(), result) != Complete::Published(1) {
+            return Err("1024px terminal stroke failed".into());
+        }
+        let pixels = cold_rgba8(&gpu, &engine.snapshot())?;
+        if let Some(previous) = reference.as_ref() {
+            if previous != &pixels {
+                return Err("present mode altered final pixels".into());
+            }
+        } else {
+            reference = Some(pixels);
+        }
+        println!("PASS actual hidden {:?}: 64 small brush preview/present requests p50={}us p95={}us max={}us; 1024px terminal edit={}us; exact final pixels, physical Present unverified",
+            output.present_mode(), times[32], times[60], times[63], edit_us);
+    }
     Ok(())
 }

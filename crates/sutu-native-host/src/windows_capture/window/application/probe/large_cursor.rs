@@ -1,12 +1,11 @@
-//! Actual hidden canvas owner proof of oversized brush cursor-only frames.
+//! Actual hidden canvas owner proof of independent large brush hover.
 use super::*;
 use crate::{PanelAction, PanelReply, PanelRequest};
 use windows::Win32::UI::Input::Pointer::POINTER_FLAG_UPDATE;
 
 #[derive(Default)]
 pub(super) struct LargeCursorProof {
-    stage: u8,
-    old_size: u16,
+    done: bool,
 }
 fn size(owner: &mut Application, gpu: &GpuWorker, diameter: u16) -> Result<()> {
     let state = owner.live.state();
@@ -84,90 +83,33 @@ impl LargeCursorProof {
     pub(super) fn advance(
         &mut self,
         owner: &mut Application,
-        hwnd: HWND,
+        _hwnd: HWND,
         ctx: &Context,
         gpu: &GpuWorker,
     ) -> Result<bool> {
+        if self.done {
+            return Ok(true);
+        }
         let state = owner.live.state();
         if state.doc_revision != 1 || state.undo != 1 || state.drawing {
             return Err("cursor mutated committed history".into());
         }
-        match self.stage {
-            0 => {
-                if !owner.live.display_idle() {
-                    return Ok(false);
-                }
-                self.old_size = state.brush_size;
-                size(owner, gpu, 150)?;
-                hover(owner, gpu, ctx, 9, [100, 120])?;
-                if owner.live.overlay_cursor_active() || !owner.live.display_idle() {
-                    return Err("150px cursor unexpectedly scheduled GPU display work".into());
-                }
-                println!("PASS 150px cursor hover does not schedule a GPU frame");
-                size(owner, gpu, 768)?;
-                hover(owner, gpu, ctx, 10, [100, 120])?;
-                self.stage = 1;
-                Ok(false)
-            }
-            1 => {
-                if !owner.live.overlay_cursor_active() || !owner.live.display_idle() {
-                    return Ok(false);
-                }
-                hover(owner, gpu, ctx, 11, [120, 110])?;
-                self.stage = 2;
-                Ok(false)
-            }
-            2 => {
-                if !owner.live.display_idle() {
-                    return Ok(false);
-                }
-                let submitted = owner.live.submitted().ok_or("cursor hover not submitted")?;
-                if !submitted.cursor_overlay_active || !submitted.cursor_cache_hit {
-                    return Err("cursor-only hover recomposed or missed cache".into());
-                }
-                // Actual local mouse leave event, not global input injection.
-                post(hwnd, 0x02a3, 0)?;
-                self.stage = 3;
-                Ok(false)
-            }
-            3 => {
-                if !owner.live.display_idle()
-                    || owner
-                        .live
-                        .submitted()
-                        .is_none_or(|f| f.cursor_overlay_active)
-                {
-                    return Ok(false);
-                }
-                hover(owner, gpu, ctx, 12, [180, 100])?;
-                self.stage = 4;
-                Ok(false)
-            }
-            4 => {
-                if !owner.live.overlay_cursor_active() || !owner.live.display_idle() {
-                    return Ok(false);
-                }
-                if owner.live.submitted().is_none_or(|f| f.cursor_cache_hit) {
-                    return Err("cursor leave retained cache".into());
-                }
-                size(owner, gpu, self.old_size)?;
-                self.stage = 5;
-                Ok(false)
-            }
-            5 => {
-                if !owner.live.display_idle()
-                    || owner
-                        .live
-                        .submitted()
-                        .is_none_or(|f| f.cursor_overlay_active)
-                {
-                    return Ok(false);
-                }
-                println!("PASS actual hidden {:?} hover large cursor: 768px owner size, cursor-only cache hit, actual leave hides and frees, new hover fresh cache, small size normal; doc rev1/undo1 unchanged, no physical cursor installed",ctx.backend);
-                self.stage = 6;
-                Ok(true)
-            }
-            _ => Ok(true),
+        if !owner.live.display_idle() {
+            return Ok(false);
         }
+        let baseline = owner.live.submitted();
+        for (frame, diameter) in [(9, 150), (10, 1024), (11, 1024)] {
+            if owner.live.state().brush_size != diameter {
+                size(owner, gpu, diameter)?;
+            }
+            hover(owner, gpu, ctx, frame, [100 + frame as i32, 120])?;
+            if !owner.live.display_idle() || owner.live.submitted() != baseline {
+                return Err("cursor hover scheduled GPU drawing work".into());
+            }
+        }
+        size(owner, gpu, state.brush_size)?;
+        self.done = true;
+        println!("PASS actual hidden {:?} 150px and 1024px hover issue no GPU frames, unchanged committed history; no physical cursor installed", ctx.backend);
+        Ok(true)
     }
 }

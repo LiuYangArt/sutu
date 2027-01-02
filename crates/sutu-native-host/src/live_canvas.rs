@@ -79,9 +79,6 @@ impl LiveCanvas {
     pub fn preview_key(&self) -> Option<sutu_native_engine::PreviewKey> {
         self.session.preview_key()
     }
-    pub fn overlay_cursor_active(&self) -> bool {
-        self.display.overlay_cursor_active()
-    }
     pub fn cursor_leave(&mut self, worker: &GpuWorker) -> Result<()> {
         self.session.clear_cursor();
         self.refresh(worker)
@@ -374,27 +371,6 @@ impl LiveCanvas {
                 return Err(error.into());
             }
         }
-        let ring = self
-            .session
-            .cursor_screen()
-            .filter(|p| self.geometry.contains_screen(*p))
-            .and_then(|point| {
-                let metrics = crate::cursor_policy::round_cursor_metrics(
-                    &self.session.state(),
-                    self.geometry,
-                    self.session.pan_modifier() || self.session.pan_active(),
-                )?;
-                if metrics.hardware {
-                    return None;
-                }
-                let origin = self.geometry.placement().screen_origin;
-                Some(sutu_native_gpu::ScreenRing {
-                    center: [point[0] - origin[0], point[1] - origin[1]],
-                    radius: metrics.diameter * 0.5,
-                    dpi: metrics.dpi,
-                })
-            });
-        self.display.set_cursor(ring);
         self.display.refresh(&self.session, self.geometry, worker)?;
         self.pick
             .refresh(&mut self.session, self.geometry.revision(), worker)

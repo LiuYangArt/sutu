@@ -1,5 +1,5 @@
 //! Local Win32 brush cursor: actual HCURSOR resource, independently
-//! rendered by the OS. Larger/texture tips require the separate overlay path.
+//! rendered by the OS. Extreme zoom/texture tips use the system fallback.
 use crate::{CanvasGeometry, HostState};
 #[cfg(test)]
 use sutu_native_protocol::CanvasTool;
@@ -37,19 +37,31 @@ impl Spec {
         let margin = dpi * 0.75 + 1.5;
         let half = (radius + margin).ceil() as u32;
         let side = half * 2 + 1;
-        let mut pixels = Vec::with_capacity((side * side * 4) as usize);
+        let mut pixels = vec![0u8; (side * side * 4) as usize];
         let stride = side.div_ceil(16) * 2;
-        let mut mask = vec![0u8; (stride * side) as usize];
+        let mut mask = vec![0xffu8; (stride * side) as usize];
+        // Touch only the annular row spans, not the entire transparent disk.
+        let inner = (radius - margin).max(0.);
+        let outer = radius + margin;
         for y in 0..side {
-            for x in 0..side {
-                let d = ((x as f32 - half as f32).hypot(y as f32 - half as f32) - radius).abs();
+            let dy = (y as f32 - half as f32).abs();
+            if dy > outer {
+                continue;
+            }
+            let high = (outer * outer - dy * dy).max(0.).sqrt().ceil() as u32;
+            let low = (inner * inner - dy * dy).max(0.).sqrt().floor() as u32;
+            for x in (half.saturating_sub(high)..=half.saturating_sub(low))
+                .chain(half.saturating_add(low)..=half.saturating_add(high).min(side - 1))
+            {
+                let d = ((x as f32 - half as f32).hypot(dy) - radius).abs();
                 let white = 0.9 * (dpi * 0.75 + 0.5 - d).clamp(0., 1.);
                 let black = 0.8 * (dpi * 0.5 + 0.5 - d).clamp(0., 1.);
                 let a = ((black + white * (1. - black)) * 255.).round() as u8;
                 let rgb = (white * (1. - black) * 255.).round() as u8;
-                pixels.extend([rgb, rgb, rgb, a]);
-                if a == 0 {
-                    mask[(y * stride + x / 8) as usize] |= 0x80 >> (x % 8);
+                let i = ((y * side + x) * 4) as usize;
+                pixels[i..i + 4].copy_from_slice(&[rgb, rgb, rgb, a]);
+                if a != 0 {
+                    mask[(y * stride + x / 8) as usize] &= !(0x80 >> (x % 8));
                 }
             }
         }
@@ -238,8 +250,13 @@ mod tests {
         let medium = cursor.update(&state, base, false, true);
         assert!(!medium.is_invalid());
         assert_eq!(cursor.update(&state, base, false, true), medium);
-        // 150 document pixels at 200% DPI and 1x zoom = 300 physical px.
-        // At 2x zoom it exceeds the bounded independent cursor resource.
+        assert!(!cursor.update(&state, zoom, false, true).is_invalid());
+        state.brush_size = 1024;
+        let maximum = cursor.update(&state, base, false, true);
+        assert!(!maximum.is_invalid());
+        assert_eq!(cursor.update(&state, base, false, true), maximum);
+        // Beyond the bounded 2048 physical px system resource, never
+        // switch back to a GPU cursor.
         assert!(cursor.update(&state, zoom, false, true).is_invalid());
         state.brush_size = initial_size;
         state.round_brush.as_mut().unwrap().static_tip = true;
@@ -252,8 +269,34 @@ mod tests {
         assert!(cursor.update(&state, base, true, true).is_invalid());
     }
     #[test]
+    fn sparse_ring_raster_matches_original_pixel_equation() {
+        for (diameter, dpi) in [(64, 4), (150, 6), (1024, 4)] {
+            let spec = Spec {
+                diameter_q4: diameter * 4,
+                dpi_q4: dpi,
+            };
+            let b = spec.bitmap();
+            let radius = f32::from(spec.diameter_q4) / 8.;
+            let dpi = f32::from(spec.dpi_q4) / 4.;
+            for y in 0..b.side {
+                for x in 0..b.side {
+                    let d = ((x as f32 - b.hotspot as f32).hypot(y as f32 - b.hotspot as f32)
+                        - radius)
+                        .abs();
+                    let white = 0.9 * (dpi * 0.75 + 0.5 - d).clamp(0., 1.);
+                    let black = 0.8 * (dpi * 0.5 + 0.5 - d).clamp(0., 1.);
+                    let a = ((black + white * (1. - black)) * 255.).round() as u8;
+                    let rgb = (white * (1. - black) * 255.).round() as u8;
+                    let i = ((y * b.side + x) * 4) as usize;
+                    assert_eq!(&b.pixels[i..i + 4], &[rgb, rgb, rgb, a]);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn actual_ring_cursor_resource_has_exact_hotspot_and_transparent_center() {
-        for diameter in [64, 150, 300, 512] {
+        for diameter in [64, 150, 300, 512, 1024, 2048] {
             verify_resource(Spec {
                 diameter_q4: diameter * 4,
                 dpi_q4: 4,

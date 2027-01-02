@@ -13,10 +13,8 @@ impl Context {
             owner.live.pan_modifier() || owner.live.pan_active() || !self.input.get(),
             self.hidden,
         );
-        self.cursor_handle.set(handle);
-        let hide = self.input.get() && owner.live.overlay_cursor_active();
-        let old = self.hide_cursor.replace(hide);
-        if !self.hidden && old != hide && unsafe { GetForegroundWindow() } == hwnd {
+        let old = self.cursor_handle.replace(handle);
+        if !self.hidden && old != handle && unsafe { GetForegroundWindow() } == hwnd {
             let mut pt = POINT::default();
             if unsafe { GetCursorPos(&mut pt) }.is_ok()
                 && owner
@@ -24,8 +22,7 @@ impl Context {
                     .geometry()
                     .contains_screen([pt.x as f32, pt.y as f32])
             {
-                // Only our foreground client can change its cursor when the
-                // valid GPU overlay becomes active or is retired.
+                // Only our foreground client can change its system cursor.
                 if !self.set_client_cursor() {
                     if let Ok(cursor) = unsafe { LoadCursorW(None, IDC_CROSS) } {
                         unsafe {
@@ -39,12 +36,6 @@ impl Context {
     pub(super) fn set_client_cursor(&self) -> bool {
         if self.hidden || !self.input.get() {
             return false;
-        }
-        if self.hide_cursor.get() {
-            unsafe {
-                SetCursor(HCURSOR::default());
-            }
-            return true;
         }
         let handle = self.cursor_handle.get();
         if handle.is_invalid() {
