@@ -974,3 +974,7 @@ macOS hosted 53148110040 旧 .sutu fixture 并行创建时同一时钟粒度/同
 ### R141 — Move 的 Ctrl+click 实际像素选层
 - Ctrl+click 在 Down 冻结文档坐标，复用已有异步 Pick owner/worker 查询而非增加新的输入或 GPU 队列。每个可见且 opacity>0、当前坐标有 Mip0 tile 的候选只拷贝 1 个 RGBA16F texel（8 bytes），有界 256 层/2048 bytes、一次提交及异步 map，自顶向下选 alpha>0 的层；隐藏/零不透明/该像素透明跳过，锁定层可选但不可绘制。未读整层/整 tile，不进笔触热路径，不修改光栅、历史或文档 revision。选择层通过同一个 LayerSelect owner 更新活动层/页码，按文档、视图、配置、viewport、generation 校验旧结果；无命中或错误退役，pending 普通 Move drag 不会误移动旧层。浮动选区需要先 Apply 才 Ctrl 选层，其他操作自动锚定待迁。
 - CPU Move 4 tests（点击冻结、锁定选层、陈旧/空命中、pending 不误移动）、GPU 单像素解释测试及 RTX5090 实际5坐标共80B staging，CPU topmost oracle与所有层前后像素一致；现有RGB采样27混合模式/7采样范围最大误差1。真实hidden LiveCanvas从羽化/Move变换到新增空层，再通过合成Ctrl click选中原下层，文档/撤销不变、图层view+1、540800 RGBA bytes exact、上层仍空。Slint 15 tests、默认/组合 host strict、GPU all-target strict、Slint native-window strict、结构审计通过；无新依赖或测试包，不是物理Wacom/可见Present。
+
+### R142 — 独立面板退出与复连不丢画布 Move
+- 原生 panel detach/show 以前通过通用 cancel_modal_tools 清空所有模态会话，包含已完成的浮动 Move 或等待 cold bounds 的已接受 Up。现区分 Canvas Move owner 与真正面板 modal：面板退出/复开只退役面板所有的 Curves/Free Transform/Feather，画布 Move 的等待门槛、拖动及浮动源继续持有；重建 panel lease 仅更新画布 Move 所需 lease，旧 panel reply 仍拒绝。焦点 fence 仍按原规则退役未完成拖动而保留此前浮动偏移，用户明确 Esc/Close 保持原行为。
+- CPU 5 Move tests 含 threshold 前/held/idle reconnect、陈旧 lease cancel 拒绝、最终一次 commit，host 83 默认 tests、default/combined strict、结构 audit 通过。实际 RTX5090 hidden LiveCanvas 两次羽化 Move→模拟 panel owner disconnect/reconnect→Ctrl+T→单次提交，alpha/premul误差0、选择覆盖完全一致；整层 Up 等 cold bounds、后续 Ctrl 选层回归也通过。不是物理Wacom、可见Present 或真实进程断开验收。无需新增包/依赖。

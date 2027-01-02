@@ -199,6 +199,15 @@ pub(super) fn run(
             format!("floating Move offset/history mismatch {t:?} expected {delta:?}").into(),
         );
     }
+    let previous = owner.state();
+    owner.retire_panel_tools(worker)?;
+    let renewed = owner.attach_panel()?;
+    if renewed.transform != previous.transform
+        || renewed.panel_lease == previous.panel_lease
+        || renewed.doc_revision != previous.doc_revision
+    {
+        return Err("panel disconnect/reconnect dropped canvas Move".into());
+    }
     let preview = owner.preview_key().ok_or("floating Move preview absent")?;
     wait_frame(ctx, rx, owner, worker, |o| {
         o.submitted()
@@ -229,7 +238,7 @@ pub(super) fn run(
     {
         return Err("Move handoff selection/history mismatch".into());
     }
-    println!("PASS hidden floating feather selection two Move drags + Ctrl+T one commit: alpha delta {alpha} premul {pm}, exact coverage, unchanged preview root");
+    println!("PASS hidden floating feather selection two Move drags + panel reconnect + Ctrl+T one commit: alpha delta {alpha} premul {pm}, exact coverage, unchanged preview root");
     command(owner, worker, CanvasCommand::Deselect)?;
     let base = owner.state();
     let layer_delta = move_drag(

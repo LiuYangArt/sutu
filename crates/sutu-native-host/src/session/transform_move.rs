@@ -21,11 +21,16 @@ impl<T: TileData> HostSession<T> {
             .is_some_and(|s| s.purpose == Purpose::MoveLayer && s.bounds_pending)
             && self.move_tool.gesture.is_some_and(|g| g.released)
     }
-    pub(in crate::session) fn renew_released_move_lease(&mut self) -> bool {
-        if !self.released_layer_move() {
+    pub(crate) fn canvas_move_owned(&self) -> bool {
+        self.move_tool.pending() || self.moving_transform()
+    }
+    pub(in crate::session) fn renew_canvas_move_lease(&mut self) -> bool {
+        if !self.canvas_move_owned() {
             return false;
         }
-        self.transform.as_mut().unwrap().lease = self.panel_lease;
+        if let Some(s) = self.transform.as_mut() {
+            s.lease = self.panel_lease;
+        }
         true
     }
     pub(in crate::session) fn accepts_move_down(&self) -> bool {

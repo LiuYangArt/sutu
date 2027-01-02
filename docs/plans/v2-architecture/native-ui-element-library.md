@@ -218,3 +218,5 @@
 - **R140** 原生 Move (V) 独立工具按钮，系统移动光标、整层 Up commit、带选择的浮动偏移/Apply/Cancel，Ctrl+T 交接共用 TransformEditor；切换画笔单次锚定。未迁 Ctrl 点击选层与其他外部操作自动锚定，GPU/Slint 已验证核心路径。
 
 - **R141** Move Ctrl+click 通过现有 Pick owner 冻结 Down 坐标，异步取每个候选层单像素 alpha，从顶层找可见非透明命中（允许锁定层）；同一图层选择入口，无 raster/history mutation。Tool页提示先 Apply 浮动选区再 Ctrl 选层；真实GPU与隐藏窗口合成输入验证通过。
+
+- **R142** 控制面板退出/复连与 Canvas Move 所有者解耦：不取消已接受的拖动或浮动选区，重连只更新 lease，旧面板请求拒绝。Free Transform/Curves/Feather 面板模态退役语义不变；CPU 和 RTX5090 hidden owner 验证通过。

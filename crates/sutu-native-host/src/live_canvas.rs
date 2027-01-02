@@ -366,6 +366,14 @@ impl LiveCanvas {
         }
         Ok(cancelled)
     }
+    // A detached controls window is not the canvas gesture owner. Only
+    // retire panel-owned modals; a Move may finish before or after reconnect.
+    pub(crate) fn retire_panel_tools(&mut self, worker: &GpuWorker) -> Result<()> {
+        if self.session.canvas_move_owned() {
+            return self.refresh(worker);
+        }
+        self.cancel_modal_tools(worker).map(|_| ())
+    }
     pub(crate) fn settle_modal_tools_for_close(&mut self, worker: &GpuWorker) -> Result<()> {
         if self.session.released_layer_move() {
             return self.refresh(worker);

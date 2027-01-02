@@ -223,10 +223,28 @@ fn switch_tool_anchors_floating_selection_once_and_blocks_contact_tails() {
     let original = h.snapshot();
     h.local_command(Cmd::Move).unwrap();
     assert!(drag(&mut h, 1, 1, [100., 100.], [112., 104.]).is_none());
-    let state = h.attach_panel().unwrap(); // modal lease replacement discards draft
-    assert!(state.transform.is_none());
+    let previous = h.state();
+    let state = h.attach_panel().unwrap();
+    assert_eq!(state.transform, previous.transform);
     assert_eq!(state.doc_revision, 1);
-    assert!(drag(&mut h, 4, 2, [100., 100.], [112., 104.]).is_none());
+    assert_ne!(state.panel_lease, previous.panel_lease);
+    let old = PanelRequest {
+        document: state.document,
+        panel_lease: previous.panel_lease,
+        request_id: 1,
+        action: PanelAction::FinishTransform {
+            session: state.transform.unwrap().session,
+            expected_sequence: state.transform.unwrap().sequence,
+            apply: false,
+        },
+    };
+    assert!(matches!(
+        h.panel(old),
+        PanelReply::Rejected {
+            error: PanelError::StalePanel,
+            ..
+        }
+    ));
     let t = h.state();
     let stale = PanelRequest {
         document: t.document,
@@ -249,9 +267,9 @@ fn switch_tool_anchors_floating_selection_once_and_blocks_contact_tails() {
     assert_eq!(h.state().tool, CanvasTool::Brush);
     assert!(h.state().transform.is_none());
     assert_eq!(h.state().doc_revision, 1);
-    assert!(admit(&mut h, 7, 3, Phase::Down, [330., 150.]).is_none());
+    assert!(admit(&mut h, 4, 2, Phase::Down, [330., 150.]).is_none());
     assert_eq!(commit(&mut h), Complete::Published(2));
-    assert!(admit(&mut h, 8, 3, Phase::Up, [350., 150.]).is_none());
+    assert!(admit(&mut h, 5, 2, Phase::Up, [350., 150.]).is_none());
     assert_eq!(h.state().doc_revision, 2);
     let expected = direct_translation(original, 12, 4);
     assert_eq!(
@@ -336,4 +354,32 @@ fn ctrl_layer_hit_freezes_click_rejects_stale_and_never_moves_wrong_layer() {
     assert_eq!(h.state().active_layer, top.get());
     assert_eq!(h.state().doc_revision, before.doc_revision);
     assert_eq!(h.state().undo, before.undo);
+}
+
+#[test]
+fn panel_attach_during_canvas_move_keeps_held_gesture_and_single_commit() {
+    let mut h = host();
+    select_mask(&mut h);
+    let original = h.snapshot();
+    h.local_command(Cmd::Move).unwrap();
+    assert!(admit(&mut h, 1, 1, Phase::Down, [100., 100.]).is_none());
+    h.attach_panel().unwrap(); // before threshold, no TransformSession yet
+    assert!(admit(&mut h, 2, 1, Phase::Move, [105., 102.]).is_none());
+    let before = h.state().transform.unwrap();
+    assert!(before.dragging);
+    assert_eq!(h.attach_panel().unwrap().transform, Some(before));
+    assert!(admit(&mut h, 3, 1, Phase::Up, [112., 104.]).is_none());
+    assert_eq!(h.state().doc_revision, 1);
+    h.local_command(Cmd::Brush).unwrap();
+    assert_eq!(commit(&mut h), Complete::Published(2));
+    let expected = direct_translation(original, 12, 4);
+    assert_eq!(
+        h.snapshot().rgba8(540800).unwrap(),
+        expected.rgba8(540800).unwrap()
+    );
+    assert_eq!(
+        h.snapshot().pixel_selection().shape,
+        expected.pixel_selection().shape
+    );
+    assert_eq!(h.state().undo, 2);
 }

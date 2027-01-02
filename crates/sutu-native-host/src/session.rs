@@ -186,7 +186,7 @@ impl<T: TileData> HostSession<T> {
             self.requested_tip = None;
         }
         self.curves = None;
-        if !self.renew_released_move_lease() {
+        if !self.renew_canvas_move_lease() {
             self.transform = None;
             self.move_tool.clear();
         }
