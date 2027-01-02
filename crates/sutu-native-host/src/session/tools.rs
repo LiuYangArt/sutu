@@ -271,6 +271,7 @@ impl<T: TileData> HostSession<T> {
 
     pub fn supports_temporary_pick(&self) -> bool {
         self.transform.is_none()
+            && self.pressure_session.is_none()
             && matches!(self.tool, CanvasTool::Brush | CanvasTool::Eraser)
             && matches!(self.brush.active(), Brush::Round(_))
     }

@@ -353,6 +353,11 @@ impl LiveCanvas {
             .map_err(|e| format!("curves cancellation: {e:?}"))?;
         let cancelled = self
             .session
+            .cancel_pressure()
+            .map_err(|e| format!("pressure curve cancellation: {e:?}"))?
+            || cancelled;
+        let cancelled = self
+            .session
             .cancel_transform()
             .map_err(|e| format!("transform cancellation: {e:?}"))?
             || cancelled;

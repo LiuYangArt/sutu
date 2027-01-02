@@ -20,6 +20,14 @@ impl<T: TileData> HostSession<T> {
         {
             return Err(PanelError::Busy);
         }
+        if self.pressure_session.is_some()
+            && !matches!(
+                &action,
+                PanelAction::Inspect | PanelAction::FinishPressureCurve { .. }
+            )
+        {
+            return Err(PanelError::Busy);
+        }
         if self.curves.is_some()
             && !matches!(
                 &action,
@@ -76,6 +84,14 @@ impl<T: TileData> HostSession<T> {
                 expected_sequence,
                 apply,
             } => self.finish_transform(session, expected_sequence, apply),
+            PanelAction::BeginPressureCurve {
+                expected_config_revision,
+            } => self.begin_pressure(expected_config_revision),
+            PanelAction::FinishPressureCurve {
+                session,
+                expected_config_revision,
+                points,
+            } => self.finish_pressure(session, expected_config_revision, points),
             PanelAction::BeginCurves {
                 expected_doc_revision,
                 layer,

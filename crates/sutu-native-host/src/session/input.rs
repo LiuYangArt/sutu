@@ -84,7 +84,7 @@ impl<T: TileData> HostSession<T> {
             || viewport.contains_document(&event, snap.size());
         let block = if self.feather.running() {
             Some(ContactBlock::SelectionFeather)
-        } else if self.curves.is_some() {
+        } else if self.curves.is_some() || self.pressure_session.is_some() {
             Some(ContactBlock::CurvesModal)
         } else if !allow_new_contact {
             Some(ContactBlock::OutsideClient)

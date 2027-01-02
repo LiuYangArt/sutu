@@ -5,13 +5,14 @@ use crate::CurveAnchor;
 use slint::{ModelRc, VecModel};
 use std::{fmt::Write, rc::Rc};
 use sutu_core_color::curves::{CurveEndpoints, NaturalCurve};
-use sutu_native_protocol::{CurvePoints, CurvesState, MAX_CURVE_POINTS};
+use sutu_native_protocol::{CurvePoints, CurvesState, PressureCurveState, MAX_CURVE_POINTS};
 
 fn defaults() -> CurvePoints {
     std::array::from_fn(|_| vec![[0, 0], [255, 255]])
 }
 pub(super) struct Draft {
     session: Option<u64>,
+    pressure: bool,
     points: CurvePoints,
     channel: usize,
     selected: Option<usize>,
@@ -29,6 +30,7 @@ impl Default for Draft {
     fn default() -> Self {
         Self {
             session: None,
+            pressure: false,
             points: defaults(),
             channel: 0,
             selected: None,
@@ -47,11 +49,30 @@ impl Default for Draft {
 impl Draft {
     pub(super) fn sync(&mut self, state: Option<CurvesState>) {
         let id = state.map(|s| s.session);
-        if self.session != id {
+        if self.session != id || self.pressure {
             *self = Self::default();
             self.session = id;
             self.rebuild();
         }
+    }
+    pub(super) fn sync_pressure(&mut self, state: &PressureCurveState) {
+        if !self.pressure || self.session != Some(state.session) {
+            *self = Self::default();
+            self.pressure = true;
+            self.session = Some(state.session);
+            self.points[0] = state.points.clone();
+            self.rebuild();
+        }
+    }
+    fn pressure_preset(index: usize) -> Option<Vec<[u8; 2]>> {
+        // Exact byte-normalized old settings presets.
+        Some(match index {
+            0 => vec![[0, 0], [255, 255]],
+            1 => vec![[0, 0], [128, 184], [255, 255]],
+            2 => vec![[0, 0], [128, 71], [255, 255]],
+            3 => vec![[0, 0], [64, 41], [191, 214], [255, 255]],
+            _ => return None,
+        })
     }
     pub(super) fn ack(&mut self, id: u64, accepted: bool) {
         if self.sent == Some(id) {
@@ -62,8 +83,9 @@ impl Draft {
     fn rebuild(&mut self) {
         let curve = NaturalCurve::new(&self.points[self.channel], CurveEndpoints::ControlPoints);
         let mut path = String::with_capacity(35000);
-        for i in 0..2048 {
-            let x = 255. * f64::from(i) / 2047.;
+        let count = if self.pressure { 128 } else { 2048 };
+        for i in 0..count {
+            let x = 255. * f64::from(i) / f64::from(count - 1);
             let y = 255. - curve.evaluate(x).clamp(0., 255.);
             let _ = write!(
                 path,
@@ -111,7 +133,7 @@ impl Draft {
                 )
             })
             .min_by(|a, b| a.1.total_cmp(&b.1))
-            .filter(|p| p.1 <= 64.)
+            .filter(|p| p.1 <= if self.pressure { 144. } else { 64. })
             .map(|p| p.0);
         if let Some(i) = hit {
             self.selected = Some(i);
@@ -200,7 +222,17 @@ impl Draft {
                     }
                 }
             }
-            "channel" => {
+            "preset" if self.pressure => {
+                if let Some(points) = Self::pressure_preset(x as usize) {
+                    let before = self.points.clone();
+                    self.points[0] = points;
+                    self.selected = None;
+                    self.dragging = false;
+                    self.changed();
+                    self.commit_history(before);
+                }
+            }
+            "channel" if !self.pressure => {
                 self.channel = (x as usize).min(3);
                 self.selected = None;
                 self.dragging = false;
@@ -214,7 +246,12 @@ impl Draft {
                 if let Some(i) = self.selected {
                     let before = self.points.clone();
                     let mut p = self.points[self.channel][i];
-                    p[usize::from(kind == "output")] = x.round().clamp(0., 255.) as u8;
+                    let input = if self.pressure {
+                        x.clamp(0., 100.) * 255. / 100.
+                    } else {
+                        x
+                    };
+                    p[usize::from(kind == "output")] = input.round().clamp(0., 255.) as u8;
                     self.adjust(p);
                     self.commit_history(before);
                 }
@@ -250,6 +287,7 @@ impl Draft {
     }
     pub(super) fn show(&self, panel: &Panel) {
         panel.set_curves_active(self.session.is_some());
+        panel.set_curve_pressure_mode(self.pressure);
         if self.session.is_none() {
             return;
         }
@@ -273,23 +311,42 @@ impl Draft {
             })
             .collect::<Vec<_>>();
         panel.set_curve_anchors(ModelRc::from(Rc::new(VecModel::from(nodes))));
-        panel.set_curve_channel(self.channel as i32);
+        panel.set_curve_channel(if self.pressure {
+            (0..4)
+                .find(|&i| Self::pressure_preset(i).is_some_and(|p| p == self.points[0]))
+                .unwrap_or(4) as i32
+        } else {
+            self.channel as i32
+        });
         panel.set_curve_preview(self.preview);
         panel.set_curve_selected(self.selected.is_some());
         panel.set_curve_can_delete(self.can_delete());
         let [x, y] = self
             .selected
             .map_or([0, 0], |i| self.points[self.channel][i]);
-        panel.set_curve_input(i32::from(x));
-        panel.set_curve_output(i32::from(y));
+        let display = |v: u8| {
+            if self.pressure {
+                (i32::from(v) * 100 + 127) / 255
+            } else {
+                i32::from(v)
+            }
+        };
+        panel.set_curve_input(display(x));
+        panel.set_curve_output(display(y));
         panel.set_curve_can_undo(!self.undo.is_empty());
         panel.set_curve_can_redo(!self.redo.is_empty());
-        panel.set_curve_can_apply(!self.invalid && !self.dirty && self.sent.is_none());
+        panel.set_curve_can_apply(
+            !self.invalid && (self.pressure || !self.dirty) && self.sent.is_none(),
+        );
     }
 }
 impl Client {
     pub(super) fn flush_curve(&mut self, panel: &Panel) {
-        if !self.curve_draft.dirty || self.pending.is_some() || !self.accepting {
+        if self.curve_draft.pressure
+            || !self.curve_draft.dirty
+            || self.pending.is_some()
+            || !self.accepting
+        {
             return;
         }
         let Some(s) = self.state.as_ref().and_then(|s| s.curves) else {
@@ -326,6 +383,24 @@ pub(super) fn wire(panel: &Panel, model: Arc<Mutex<Client>>, tx: SyncSender<Pane
         let Ok(mut m) = model.lock() else {
             return;
         };
+        if let Some(state) = m.state.as_ref().filter(|s| s.pressure_curve.is_some()) {
+            let session = state.pressure_curve.as_ref().unwrap().session;
+            if !m.curve_draft.pressure || m.curve_draft.session != Some(session) {
+                return;
+            }
+            if matches!(kind.as_str(), "apply" | "cancel-session") {
+                let action = PanelAction::FinishPressureCurve {
+                    session,
+                    expected_config_revision: state.config_revision,
+                    points: (kind.as_str() == "apply").then(|| m.curve_draft.points[0].clone()),
+                };
+                m.submit(&panel, &tx, action);
+            } else {
+                m.curve_draft.gesture(kind.as_str(), x, y);
+                m.display(&panel);
+            }
+            return;
+        }
         let Some(state) = m.state.as_ref().and_then(|s| s.curves) else {
             return;
         };

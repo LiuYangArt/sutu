@@ -197,6 +197,14 @@ pub enum PanelAction {
         expected_sequence: u64,
         apply: bool,
     },
+    BeginPressureCurve {
+        expected_config_revision: u64,
+    },
+    FinishPressureCurve {
+        session: u64,
+        expected_config_revision: u64,
+        points: Option<Vec<[u8; 2]>>,
+    },
     BeginCurves {
         expected_doc_revision: u64,
         layer: u64,
@@ -406,6 +414,12 @@ pub struct CurvesState {
     pub preview: bool,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct PressureCurveState {
+    pub session: u64,
+    pub points: Vec<[u8; 2]>,
+}
+
 pub const EYEDROPPER_SAMPLE_SIZES: [u16; 7] = [1, 3, 5, 11, 31, 51, 101];
 
 fn default_pick_size() -> u16 {
@@ -437,6 +451,8 @@ pub struct HostState {
     pub tool: CanvasTool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub curves: Option<CurvesState>,
+    #[serde(default, rename = "pc", skip_serializing_if = "Option::is_none")]
+    pub pressure_curve: Option<PressureCurveState>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transform: Option<TransformState>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

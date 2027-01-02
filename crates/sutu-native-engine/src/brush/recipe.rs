@@ -21,6 +21,23 @@ impl PressureLut {
     }
     /// Preserve the Float32 samples of the existing Sutu pressure curve;
     /// do not replace a user curve by a preset or re-fit another spline.
+    pub fn from_curve_points(points: &[[u8; 2]]) -> Result<Self, EngineError> {
+        // Legacy pressureCurve.ts normalizes points to byte coordinates in
+        // buildCurveEvaluator, then samples natural/control_points at 1025
+        // positions as Float32; don't reuse the quantized image LUT.
+        if !(2..=32).contains(&points.len()) || points.windows(2).any(|v| v[0][0] >= v[1][0]) {
+            return Err(EngineError::InvalidStroke);
+        }
+        let curve = sutu_core_color::curves::NaturalCurve::new(
+            points,
+            sutu_core_color::curves::CurveEndpoints::ControlPoints,
+        );
+        Self::from_samples(
+            (0..=1024)
+                .map(|i| (curve.evaluate(f64::from(i) / 1024. * 255.) / 255.).clamp(0., 1.) as f32)
+                .collect(),
+        )
+    }
     pub fn from_samples(samples: Vec<f32>) -> Result<Self, EngineError> {
         if !(2..=2048).contains(&samples.len())
             || samples
@@ -236,6 +253,10 @@ impl BrushRecipe {
     }
     pub fn settings(&self) -> RoundBrushSettings {
         self.settings
+    }
+    pub fn with_pressure_lut(mut self, pressure: PressureLut) -> Self {
+        self.pressure = pressure;
+        self
     }
     pub fn pressure_lut(&self) -> &PressureLut {
         &self.pressure

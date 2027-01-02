@@ -82,6 +82,7 @@ export component Panel inherits Window {
     in property <TransformView> transform-view;
     callback transform-edit(string,int);
     in property <bool> curves-active;
+    in property <bool> curve-pressure-mode;
     in property <string> curves-token;
     in property <string> curve-path;
     in property <[CurveAnchor]> curve-anchors;
@@ -151,7 +152,7 @@ export component Panel inherits Window {
     }
     if !root.layers-tab&&!root.move-tool&&!root.selecting&&root.has-round&&!root.eyedropper-tool&&!root.gradient-tool : RoundBrushControls {
         x:14px;y:282px;width:272px;height:336px;
-        state:root.round-brush;identity:root.brush-state-token;enabled:!root.command-pending&&!root.rectangle-tool;eraser-tool:root.eraser-tool;
+        state:root.round-brush;identity:root.brush-state-token;enabled:!root.command-pending&&!root.rectangle-tool;eraser-tool:root.eraser-tool;pressure-editor-enabled:!root.command-pending&&!root.drawing;
         edit(kind,value)=>{root.round-edit(kind,value);}
     }
     if !root.layers-tab&&root.gradient-tool : GradientEditor {x:14px;y:212px;view:root.gradient-view;status-text:root.status-text;enabled:!root.command-pending&&!root.drawing;event(k,x,y)=>{root.gradient-event(k,x,y);}}
@@ -167,7 +168,7 @@ export component Panel inherits Window {
     if root.transform-active&&!root.transform-view.move-only : TransformEditor {width:root.width;height:root.height;view:root.transform-view;pending:root.command-pending;status-text:root.status-text;edit(k,v)=>{root.transform-edit(k,v);}}
     if root.curves-active : CurvesEditor {
         width:root.width;height:root.height;
-        token:root.curves-token;path-data:root.curve-path;anchors:root.curve-anchors;channel:root.curve-channel;preview:root.curve-preview;selected:root.curve-selected;can-delete:root.curve-can-delete;input-value:root.curve-input;output-value:root.curve-output;can-undo:root.curve-can-undo;can-redo:root.curve-can-redo;can-apply:root.curve-can-apply;pending:root.command-pending;status-text:root.status-text;
+        pressure-mode:root.curve-pressure-mode;token:root.curves-token;path-data:root.curve-path;anchors:root.curve-anchors;channel:root.curve-channel;preview:root.curve-preview;selected:root.curve-selected;can-delete:root.curve-can-delete;input-value:root.curve-input;output-value:root.curve-output;can-undo:root.curve-can-undo;can-redo:root.curve-can-redo;can-apply:root.curve-can-apply;pending:root.command-pending;status-text:root.status-text;
         event(kind,x,y)=>{root.curve-event(kind,x,y);}
     }
 }

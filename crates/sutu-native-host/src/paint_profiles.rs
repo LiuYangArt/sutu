@@ -2,7 +2,7 @@
 //! profile, and ingress freezes the recipe of every admitted stroke.
 use crate::Brush;
 use sutu_native_engine::{
-    brush::{BrushRecipe, RoundBrushSettings, StrokeComposite},
+    brush::{BrushRecipe, PressureLut, RoundBrushSettings, StrokeComposite},
     EngineError,
 };
 use sutu_native_protocol::{CanvasTool, RoundBrushEdit};
@@ -12,6 +12,7 @@ pub(crate) struct PaintProfiles {
     active: Brush,
     alternate: Option<Brush>,
     eraser: bool,
+    pressure_points: Option<Vec<[u8; 2]>>,
 }
 impl PaintProfiles {
     pub fn new(active: Brush) -> Self {
@@ -24,10 +25,17 @@ impl PaintProfiles {
             )),
             Brush::Reference { .. } => None,
         };
+        let pressure_points = match &active {
+            Brush::Round(recipe) if recipe.pressure_lut() == &PressureLut::linear() => {
+                Some(vec![[0, 0], [255, 255]])
+            }
+            _ => None,
+        };
         Self {
             active,
             alternate,
             eraser: false,
+            pressure_points,
         }
     }
     pub fn active(&self) -> &Brush {
@@ -71,6 +79,20 @@ impl PaintProfiles {
             self.alternate = Some(std::mem::replace(&mut self.active, next));
             self.eraser = eraser;
         }
+        Ok(())
+    }
+    pub fn pressure_points(&self) -> Option<&[[u8; 2]]> {
+        self.pressure_points.as_deref()
+    }
+    pub fn set_pressure_points(&mut self, points: Vec<[u8; 2]>) -> Result<(), EngineError> {
+        let lut = PressureLut::from_curve_points(&points)?;
+        let (Brush::Round(a), Some(Brush::Round(b))) = (&mut self.active, &mut self.alternate)
+        else {
+            return Err(EngineError::InvalidStroke);
+        };
+        *a = a.clone().with_pressure_lut(lut.clone());
+        *b = b.clone().with_pressure_lut(lut);
+        self.pressure_points = Some(points);
         Ok(())
     }
     pub fn validate_edit(&self, edit: &RoundBrushEdit) -> Result<(), EngineError> {

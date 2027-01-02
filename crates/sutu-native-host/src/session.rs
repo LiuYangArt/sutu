@@ -20,6 +20,8 @@ mod gradient_tool;
 mod input;
 #[path = "session/move_tool.rs"]
 mod move_tool;
+#[path = "session/pressure_curve.rs"]
+mod pressure_curve;
 #[path = "session/selection.rs"]
 mod selection;
 #[path = "session/selection_feather.rs"]
@@ -76,6 +78,7 @@ pub struct HostSession<T: TileData = CpuTile> {
     brush: crate::paint_profiles::PaintProfiles,
     tool: CanvasTool,
     curves: Option<curves::CurvesSession>,
+    pressure_session: Option<u64>,
     transform: Option<transform::TransformSession>,
     transform_serial: u64,
     move_tool: move_tool::MoveTool,
@@ -143,6 +146,7 @@ impl<T: TileData> HostSession<T> {
             brush: crate::paint_profiles::PaintProfiles::new(brush),
             tool: CanvasTool::Brush,
             curves: None,
+            pressure_session: None,
             transform: None,
             transform_serial: 0,
             move_tool: Default::default(),
@@ -188,6 +192,7 @@ impl<T: TileData> HostSession<T> {
             self.requested_tip = None;
         }
         self.curves = None;
+        self.pressure_session = None;
         if !self.renew_canvas_move_lease() {
             self.transform = None;
             self.move_tool.clear();
@@ -211,6 +216,7 @@ impl<T: TileData> HostSession<T> {
             temporary_eyedropper: self.temporary_eyedropper(),
             tool: self.tool,
             curves: self.curves.as_ref().map(|s| s.state()),
+            pressure_curve: self.pressure_state(),
             transform: self.transform.as_ref().map(|s| {
                 let mut state = s.state();
                 state.dragging |= self.move_tool.held();
@@ -237,6 +243,7 @@ impl<T: TileData> HostSession<T> {
             redo,
             drawing: self.feather.running()
                 || self.curves.is_some()
+                || self.pressure_session.is_some()
                 || self.transform.is_some()
                 || self.ingress.held()
                 || self.engine.queue_len() != 0,
@@ -384,6 +391,7 @@ impl<T: TileData> HostSession<T> {
     /// The owner receives a device-loss/disconnect event even without a job ticket.
     pub fn device_lost(&mut self) -> Result<(), HostError> {
         self.curves = None;
+        self.pressure_session = None;
         self.transform = None;
         self.move_tool.clear();
         self.move_follow_up = None;

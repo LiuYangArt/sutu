@@ -116,8 +116,12 @@ impl Client {
                 panel.set_status_text(status.into());
             }
         }
-        self.curve_draft
-            .sync(self.state.as_ref().and_then(|s| s.curves));
+        if let Some(pressure) = self.state.as_ref().and_then(|s| s.pressure_curve.as_ref()) {
+            self.curve_draft.sync_pressure(pressure);
+        } else {
+            self.curve_draft
+                .sync(self.state.as_ref().and_then(|s| s.curves));
+        }
         self.gradient_draft
             .sync(self.state.as_ref(), self.pending.is_some());
         self.flush_curve(panel);
@@ -332,6 +336,11 @@ pub(crate) fn round_action(state: &HostState, kind: &str, value: i32) -> Option<
         });
     }
     let current = state.round_brush?;
+    if kind == "pressure-curve" {
+        return Some(PanelAction::BeginPressureCurve {
+            expected_config_revision: state.config_revision,
+        });
+    }
     let edit = match kind {
         "spacing" if (1..=1000).contains(&value) => RoundBrushEdit::Spacing {
             percent: value as u16,

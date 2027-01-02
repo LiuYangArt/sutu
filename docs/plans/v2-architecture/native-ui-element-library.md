@@ -226,3 +226,5 @@
 - **R144** Move idle floating 阶段按 Ctrl+D / Ctrl+A / Ctrl+Shift+I 锚定同一个冻结源，最终选区一次发布，Undo 一次恢复原像素及原覆盖；工具栏 Deselect 同一交互，不在 held/pending 可用。实际 Slint 点击及隐藏 GPU 三种选区命令验证通过。
 
 - **R145** 浮动 Move 直接切到 Layers 面板另一行时先提交旧图层，再选新层；其他 layer mutations 仍在 pending 禁用。Ctrl+Z 只撤销当前浮动 Move，保留 redo；Ctrl+Y 在浮动时先锚定，旧 redo 清除。实际 Slint row/Undo/Redo 点击、CPU/隐藏 GPU 和 panel reconnect 验证通过。
+
+- **R146** 原生全局 Pressure Curve 使用同一 CurveGraph/Draft，在 Brush/Eraser Tip 页打开：0–100% normalized、Linear/Soft/Hard/S/custom、拖出内部点删除、端点保护、OK/Cancel。实际鼠标操作与1025项旧 Float32 LUT 逐位对照通过，GPU Hard/Soft 响应不同且匹配CPU；不接图像调整预览或文档历史。当前仅应用会话配置，跨重启持久化及旧设置导入待迁，几何长按Spline独立。

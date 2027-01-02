@@ -47,6 +47,7 @@ component RoundSliderRow inherits Rectangle {
 export component RoundBrushControls inherits Rectangle {
     in property <RoundBrushView> state;
     in property <bool> eraser-tool;
+    in property <bool> pressure-editor-enabled:false;
     in property <string> identity;
     in property <bool> enabled;
     callback edit(string,int);
@@ -72,6 +73,7 @@ export component RoundBrushControls inherits Rectangle {
     if !root.tip-tab : RoundSliderRow {x:6px;y:263px;width:root.width - 12px;height:30px;label:"Blue";unit:"";maximum:255;value:root.state.blue;identity:root.identity+"/blue";enabled:root.enabled&&!root.eraser-tool;committed(v)=>{root.edit("blue",v);}}
     if root.tip-tab : RoundSliderRow {x:6px;y:199px;width:root.width - 12px;height:30px;label:"Roundness";minimum:1;value:root.state.roundness;identity:root.identity+"/roundness";enabled:root.enabled;committed(v)=>{root.edit("roundness",v);}}
     if root.tip-tab : RoundSliderRow {x:6px;y:231px;width:root.width - 12px;height:30px;label:"Angle";maximum:360;unit:"°";value:root.state.angle;identity:root.identity+"/angle";enabled:root.enabled;committed(v)=>{root.edit("angle",v);}}
+    if root.tip-tab : SutuButton {x:6px;y:263px;width:root.width - 12px;height:28px;label:"Global pressure curve…";identity:root.identity+"/global-pressure";enabled:root.enabled&&root.pressure-editor-enabled;activated=>{root.edit("pressure-curve",0);}}
     SutuButton {x:6px;y:297px;width:root.width - 12px;height:28px;
         label:root.state.smoothing-available?"Basic smoothing":"Smoothing · Pointer only";
         variant:root.state.smoothing-basic?ButtonVariant.primary:ButtonVariant.normal;

@@ -6,6 +6,7 @@ import { CurveGraph, CurveAnchor } from "curve-graph.slint";
 export { CurveAnchor }
 export component CurvesEditor inherits Rectangle {
     in property <string> token;
+    in property <bool> pressure-mode:false;
     in property <string> path-data;
     in property <[CurveAnchor]> anchors;
     in property <int> channel;
@@ -22,19 +23,20 @@ export component CurvesEditor inherits Rectangle {
     callback event(string,float,float);
     background:SutuTheme.background;
     TouchArea {width:root.width;height:root.height;}
-    Text {x:14px;y:14px;color:SutuTheme.text;font-size:18px;text:"Curves";}
-    SutuSelect { x:14px;y:43px;width:178px;height:28px;label:"Channel";options:["RGB","Red","Green","Blue"];current-index:root.channel;identity:root.token;committed(v)=>{root.event("channel",v,0);} }
-    SutuButton {x:200px;y:43px;width:86px;height:28px;label:"Preview";selected:root.preview;activated=>{root.event("preview",0,0);}}
-    CurveGraph {x:22px;y:84px;path-data:root.path-data;anchors:root.anchors;line-color: root.channel==1 ? #ff6666 : root.channel==2 ? #66dd88 : root.channel==3 ? #7799ff : #eeeeee;gesture(kind,x,y)=>{root.event(kind,x,y);} }
-    SliderField {x:14px;y:354px;width:132px;height:30px;minimum:0;maximum:255;value:root.input-value;label:"Input";enabled:root.selected;identity:root.token;committed(v)=>{root.event("input",v,0);} }
-    SliderField {x:154px;y:354px;width:132px;height:30px;minimum:0;maximum:255;value:root.output-value;label:"Output";enabled:root.selected;identity:root.token;committed(v)=>{root.event("output",v,0);} }
-    Text {x:14px;y:386px;width:272px;color:SutuTheme.secondary;font-size:12px;text:"Input / Output (0–255) · drag an inner point out to delete";wrap:word-wrap;}
+    Text {x:14px;y:14px;color:SutuTheme.text;font-size:18px;text:root.pressure-mode?"Global pressure response":"Curves";}
+    if !root.pressure-mode : SutuSelect { x:14px;y:43px;width:178px;height:28px;label:"Channel";options:["RGB","Red","Green","Blue"];current-index:root.channel;identity:root.token;committed(v)=>{root.event("channel",v,0);} }
+    if root.pressure-mode : SutuSelect { x:14px;y:43px;width:272px;height:28px;label:"Preset";options:["Linear","Soft","Hard","S curve","Custom"];current-index:root.channel;identity:root.token;committed(v)=>{root.event("preset",v,0);} }
+    if !root.pressure-mode : SutuButton {x:200px;y:43px;width:86px;height:28px;label:"Preview";selected:root.preview;activated=>{root.event("preview",0,0);}}
+    CurveGraph {x:22px;y:84px;path-data:root.path-data;anchors:root.anchors;line-color: root.pressure-mode ? SutuTheme.accent : root.channel==1 ? #ff6666 : root.channel==2 ? #66dd88 : root.channel==3 ? #7799ff : #eeeeee;enabled:!root.pressure-mode||!root.pending;gesture(kind,x,y)=>{root.event(kind,x,y);} }
+    SliderField {x:14px;y:354px;width:132px;height:30px;minimum:0;maximum:root.pressure-mode?100:255;unit:root.pressure-mode?"%":"";value:root.input-value;label:"Input";enabled:root.selected;identity:root.token;committed(v)=>{root.event("input",v,0);} }
+    SliderField {x:154px;y:354px;width:132px;height:30px;minimum:0;maximum:root.pressure-mode?100:255;unit:root.pressure-mode?"%":"";value:root.output-value;label:"Output";enabled:root.selected;identity:root.token;committed(v)=>{root.event("output",v,0);} }
+    Text {x:14px;y:386px;width:272px;color:SutuTheme.secondary;font-size:12px;text:root.pressure-mode?"Pen input / response · drag an inner point out to delete":"Input / Output (0–255) · drag an inner point out to delete";wrap:word-wrap;}
     SutuButton {x:14px;y:427px;width:62px;height:28px;label:"Undo";enabled:root.can-undo;activated=>{root.event("undo",0,0);}}
     SutuButton {x:82px;y:427px;width:62px;height:28px;label:"Redo";enabled:root.can-redo;activated=>{root.event("redo",0,0);}}
     SutuButton {x:150px;y:427px;width:62px;height:28px;label:"Delete";enabled:root.can-delete;activated=>{root.event("delete",0,0);}}
     SutuButton {x:218px;y:427px;width:68px;height:28px;label:"Reset";activated=>{root.event("reset",0,0);}}
     SutuButton {x:14px;y:471px;width:130px;height:36px;label:"Cancel";variant:ButtonVariant.secondary;enabled:!root.pending;activated=>{root.event("cancel-session",0,0);}}
     SutuButton {x:156px;y:471px;width:130px;height:36px;label:"OK";variant:ButtonVariant.primary;enabled:root.can-apply&&!root.pending;activated=>{root.event("apply",0,0);}}
-    Text {x:14px;y:520px;width:272px;color:SutuTheme.secondary;font-size:12px;text:"Adjustment preview is temporary. Histogram not yet connected.";wrap:word-wrap;}
+    Text {x:14px;y:520px;width:272px;color:SutuTheme.secondary;font-size:12px;text:root.pressure-mode?"Applies to Brush and Eraser after OK; document pixels are unchanged.":"Adjustment preview is temporary. Histogram not yet connected.";wrap:word-wrap;}
     Text {x:14px;y:558px;width:272px;color:SutuTheme.text;font-size:12px;text:root.status-text;wrap:word-wrap;}
 }
