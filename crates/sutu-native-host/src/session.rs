@@ -196,6 +196,11 @@ impl<T: TileData> HostSession<T> {
             gradient: self.gradient_state(),
             pixel_selection_revision: snapshot.pixel_selection().revision,
             has_pixel_selection: snapshot.pixel_selection().shape != PixelSelection::Unrestricted,
+            can_transform: self.layer_editable
+                && matches!(
+                    snapshot.pixel_selection().shape,
+                    PixelSelection::Rect(_) | PixelSelection::Unrestricted
+                ),
             can_delete_selection: matches!(
                 snapshot.pixel_selection().shape,
                 PixelSelection::Rect(_) | PixelSelection::Mask(_)

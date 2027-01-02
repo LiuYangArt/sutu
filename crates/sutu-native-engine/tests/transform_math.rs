@@ -61,13 +61,16 @@ fn projective_geometry_matches_old_production() {
 }
 
 #[test]
-fn transform_rejects_active_selection_and_does_not_change_revision() {
+fn transform_rejects_mismatched_selection_and_does_not_change_revision() {
     use std::sync::Arc;
     use sutu_native_engine::*;
     let mut e = Engine::new(9, CanvasSize::new(520, 384).unwrap(), Limits::default());
     let source = PixelRect::new([20, 20], [300, 200]).unwrap();
-    e.set_pixel_selection(0, PixelSelection::Rect(source))
-        .unwrap();
+    e.set_pixel_selection(
+        0,
+        PixelSelection::Rect(PixelRect::new([20, 20], [299, 200]).unwrap()),
+    )
+    .unwrap();
     let rev = e.snapshot().revision();
     let edit = TransformEdit::new(source, translate(rect_quad(source), [10., 20.])).unwrap();
     assert!(matches!(
@@ -76,4 +79,184 @@ fn transform_rejects_active_selection_and_does_not_change_revision() {
     ));
     assert_eq!(e.snapshot().revision(), rev);
     assert_eq!(e.queue_len(), 0);
+}
+
+#[test]
+fn selected_pixels_and_selection_publish_atomically_with_save_and_undo() {
+    use std::sync::Arc;
+    use sutu_native_engine::*;
+    let size = CanvasSize::new(80, 64).unwrap();
+    let mut rgba = vec![0; 80 * 64 * 4];
+    let mut put = |x: usize, y: usize, c: [u8; 4]| {
+        rgba[(y * 80 + x) * 4..(y * 80 + x) * 4 + 4].copy_from_slice(&c)
+    };
+    put(12, 13, [240, 30, 10, 255]);
+    put(9, 13, [10, 200, 60, 255]);
+    put(42, 23, [30, 90, 120, 255]);
+    let mut e = Engine::from_recovered_root(
+        Snapshot::from_rgba8(7, size, &rgba, 16).unwrap(),
+        Limits::default(),
+    )
+    .unwrap();
+    let source = PixelRect::new([10, 10], [20, 20]).unwrap();
+    e.set_pixel_selection(0, PixelSelection::Rect(source))
+        .unwrap();
+    let edit =
+        Arc::new(TransformEdit::new(source, translate(rect_quad(source), [30., 10.])).unwrap());
+    e.submit(1, 1, Source::Human, RasterEdit::Transform(edit.clone()))
+        .unwrap();
+    let job = e.next_job().unwrap().unwrap();
+    // A worker that omits the selection may not publish even valid pixel data.
+    assert_eq!(
+        e.complete(job.ticket(), Ok(job.candidate(Default::default()))),
+        Complete::Failed(EngineError::InvalidCandidate)
+    );
+    assert_eq!(e.snapshot().revision(), 1);
+    e.submit(2, 1, Source::Human, RasterEdit::Transform(edit))
+        .unwrap();
+    e.request_save(3).unwrap();
+    let job = e.next_job().unwrap().unwrap();
+    assert_eq!(
+        e.complete(job.ticket(), rasterize_cpu(&job)),
+        Complete::Published(2)
+    );
+    let dst = PixelSelection::Rect(PixelRect::new([40, 20], [50, 30]).unwrap());
+    let root = e.snapshot();
+    assert_eq!(
+        root.pixel_selection(),
+        PixelSelectionState {
+            shape: dst.clone(),
+            revision: 2
+        }
+    );
+    assert_eq!(root.pixel(12, 13), Ok([0; 4]));
+    assert_eq!(root.pixel(9, 13), Ok([10, 200, 60, 255]));
+    assert_eq!(root.pixel(42, 23), Ok([240, 30, 10, 255]));
+    let SaveResult::Ready(saved) = e.release_save(3).unwrap() else {
+        panic!("save barrier not settled")
+    };
+    assert_eq!(saved.pixel_selection(), root.pixel_selection());
+    assert_eq!(saved.pixel(42, 23), root.pixel(42, 23));
+    e.undo().unwrap();
+    assert_eq!(
+        e.snapshot().pixel_selection().shape,
+        PixelSelection::Rect(source)
+    );
+    assert_eq!(e.snapshot().rgba8(rgba.len()).unwrap(), rgba);
+    e.redo().unwrap();
+    assert_eq!(e.snapshot().pixel_selection().shape, dst);
+    assert_eq!(e.snapshot().pixel(42, 23), Ok([240, 30, 10, 255]));
+}
+
+#[test]
+fn empty_selected_region_can_move_rotate_clip_and_undo_without_allocating_pixels() {
+    use std::sync::Arc;
+    use sutu_native_engine::*;
+    let size = CanvasSize::new(8192, 8192).unwrap();
+    let mut e = Engine::new(4, size, Limits::default());
+    let src = PixelRect::new([100, 100], [140, 130]).unwrap();
+    e.set_pixel_selection(0, PixelSelection::Rect(src)).unwrap();
+    let run = |e: &mut Engine, id, edit| {
+        e.submit(
+            id,
+            e.snapshot().revision(),
+            Source::Human,
+            RasterEdit::Transform(Arc::new(edit)),
+        )
+        .unwrap();
+        let job = e.next_job().unwrap().unwrap();
+        e.complete(job.ticket(), rasterize_cpu(&job))
+    };
+    assert_eq!(
+        run(&mut e, 1, TransformEdit::new(src, rect_quad(src)).unwrap()),
+        Complete::NoChange(1)
+    );
+    let oversized = TransformEdit::new(
+        src,
+        Bounds {
+            x: 0.,
+            y: 0.,
+            width: 8192.,
+            height: 8192.,
+        }
+        .quad(),
+    )
+    .unwrap();
+    assert_eq!(
+        e.submit(
+            2,
+            1,
+            Source::Human,
+            RasterEdit::Transform(Arc::new(oversized))
+        ),
+        Err(EngineError::BudgetExceeded)
+    );
+    let rotated = rotate(rect_quad(src), center(rect_quad(src)), 0.4);
+    assert_eq!(
+        run(&mut e, 3, TransformEdit::new(src, rotated).unwrap()),
+        Complete::Published(2)
+    );
+    let shape = e.snapshot().pixel_selection().shape;
+    assert_eq!(shape, polygon_selection(size, &rotated).unwrap());
+    assert_eq!(e.snapshot().tile_count(), 0);
+    e.undo().unwrap();
+    let off = translate(rect_quad(src), [-500., -500.]);
+    assert_eq!(
+        run(&mut e, 4, TransformEdit::new(src, off).unwrap()),
+        Complete::Published(4)
+    );
+    assert_eq!(e.snapshot().pixel_selection().shape, PixelSelection::Empty);
+    assert_eq!(e.snapshot().tile_count(), 0);
+    e.undo().unwrap();
+    assert_eq!(
+        e.snapshot().pixel_selection().shape,
+        PixelSelection::Rect(src)
+    );
+}
+
+#[test]
+fn ninety_degree_selected_rotation_preserves_every_edge_pixel() {
+    use std::sync::Arc;
+    use sutu_native_engine::*;
+    let size = CanvasSize::new(520, 320).unwrap();
+    let mut rgba = vec![0; 520 * 320 * 4];
+    // A 3x2 region rotates into [254,256) x [40,43), touching a tile boundary.
+    let source = PixelRect::new([20, 30], [23, 32]).unwrap();
+    for y in 30..32 {
+        for x in 20..23 {
+            let i = (y * 520 + x) * 4;
+            rgba[i..i + 4].copy_from_slice(&[x as u8, y as u8, 1, 255]);
+        }
+    }
+    let mut e = Engine::from_recovered_root(
+        Snapshot::from_rgba8(8, size, &rgba, 16).unwrap(),
+        Limits::default(),
+    )
+    .unwrap();
+    e.set_pixel_selection(0, PixelSelection::Rect(source))
+        .unwrap();
+    let edit =
+        TransformEdit::new(source, [[256., 40.], [256., 43.], [254., 43.], [254., 40.]]).unwrap();
+    e.submit(1, 1, Source::Human, RasterEdit::Transform(Arc::new(edit)))
+        .unwrap();
+    let job = e.next_job().unwrap().unwrap();
+    assert_eq!(
+        e.complete(job.ticket(), rasterize_cpu(&job)),
+        Complete::Published(2)
+    );
+    let root = e.snapshot();
+    for y in 30..32 {
+        for x in 20..23 {
+            assert_eq!(
+                root.pixel(255 - (y - 30), 40 + (x - 20)),
+                Ok([x as u8, y as u8, 1, 255])
+            );
+            assert_eq!(root.pixel(x, y), Ok([0; 4]));
+        }
+    }
+    assert_eq!(root.pixel(256, 40), Ok([0; 4]));
+    assert_eq!(
+        root.pixel_selection().shape,
+        PixelSelection::Rect(PixelRect::new([254, 40], [256, 43]).unwrap())
+    );
 }

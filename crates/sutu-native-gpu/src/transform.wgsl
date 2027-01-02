@@ -15,14 +15,19 @@ struct Params {
 @group(0) @binding(3) var<uniform> p: Params;
 
 fn sample_source(pos: vec2<f32>) -> vec4<f32> {
-    let h=vec3<f32>(pos,1.);
+    // i0.w carries the selected-region pixel-center offset (zero for the
+    // existing unrestricted layer convention).
+    let offset=p.i0.w;
+    let h=vec3<f32>(pos+vec2<f32>(offset),1.);
     let w=dot(p.i2.xyz,h);
     if abs(w)<1e-8 {return vec4<f32>(0.);}
     let xy=vec2<f32>(dot(p.i0.xyz,h),dot(p.i1.xyz,h))/w;
     let lo=vec2<f32>(p.src_min);
     let hi=vec2<f32>(p.src_max-vec2<u32>(1u));
-    if any(xy<lo-vec2<f32>(1e-4))||any(xy>hi+vec2<f32>(1e-4)){return vec4<f32>(0.);}
-    let local=clamp(xy,lo,hi)-lo;
+    if offset>0. {
+        if any(xy<lo-vec2<f32>(1e-4))||any(xy>=hi+vec2<f32>(1.-1e-4)){return vec4<f32>(0.);}
+    } else if any(xy<lo-vec2<f32>(1e-4))||any(xy>hi+vec2<f32>(1e-4)){return vec4<f32>(0.);}
+    let local=clamp(xy-vec2<f32>(offset),lo,hi)-lo;
     let a=vec2<i32>(floor(local));
     let b=min(a+vec2<i32>(1),vec2<i32>(textureDimensions(atlas))-vec2<i32>(1));
     let t=fract(local);

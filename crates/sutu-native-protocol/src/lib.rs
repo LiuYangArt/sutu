@@ -367,6 +367,8 @@ pub struct HostState {
     #[serde(default)]
     pub has_pixel_selection: bool,
     #[serde(default)]
+    pub can_transform: bool,
+    #[serde(default)]
     pub can_delete_selection: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub round_brush: Option<RoundBrushState>,

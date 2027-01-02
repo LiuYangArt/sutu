@@ -87,7 +87,7 @@ impl CanvasCommand {
                 expected_config_revision: s.config_revision,
                 tool: CanvasTool::RectangleSelect,
             },
-            Self::Transform if s.transform.is_none() && s.layer_editable => {
+            Self::Transform if s.transform.is_none() && s.can_transform => {
                 PanelAction::BeginTransform {
                     expected_doc_revision: s.doc_revision,
                     layer: s.active_layer,

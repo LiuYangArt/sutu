@@ -11,6 +11,22 @@ fn actual_slint_transform_panel_edits_authoritative_settings_and_applies() {
     let (tx, rx) = mpsc::sync_channel(1);
     setup(&panel, m.clone(), tx);
     let mut s = state(7);
+    s.has_pixel_selection = true;
+    s.can_transform = false; // mask / empty selection is not supported yet
+    m.lock()
+        .unwrap()
+        .apply(
+            &panel,
+            PanelUpdate::State {
+                state: s.clone(),
+                accepting_commands: true,
+            },
+        )
+        .unwrap();
+    assert!(!panel.get_transform_available());
+    crate::tap(panel.window(), 168., 22.);
+    assert!(rx.try_recv().is_err());
+    s.can_transform = true; // rectangular selection is supported
     m.lock()
         .unwrap()
         .apply(

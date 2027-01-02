@@ -351,34 +351,37 @@ impl<T: TileData> HostSession<T> {
         {
             return Err(PanelError::Busy);
         }
-        if !root.target_editable()
-            || self.panel_lease == 0
-            || root.pixel_selection().shape != PixelSelection::Unrestricted
-        {
+        if !root.target_editable() || self.panel_lease == 0 {
             return Err(PanelError::Rejected);
         }
-        // Allocated-tile bounds are an honest conservative extent, not exact
-        // alpha bounds. No synchronous GPU readback at tool entry.
-        let mut tiles = root.tiles();
-        let (first, _) = tiles.next().ok_or(PanelError::Rejected)?;
-        let mut lo = [first.0, first.1];
-        let mut hi = lo;
-        for (c, _) in tiles {
-            lo[0] = lo[0].min(c.0);
-            lo[1] = lo[1].min(c.1);
-            hi[0] = hi[0].max(c.0);
-            hi[1] = hi[1].max(c.1);
-        }
-        let source = PixelRect::new(
-            lo.map(|v| v * TILE_EDGE),
-            [(hi[0] + 1) * TILE_EDGE, (hi[1] + 1) * TILE_EDGE],
-        )
-        .map_err(layer_error)?;
-        let max = [
-            source.max()[0].min(root.size().width()),
-            source.max()[1].min(root.size().height()),
-        ];
-        let source = PixelRect::new(source.min(), max).map_err(layer_error)?;
+        let source = match root.pixel_selection().shape {
+            PixelSelection::Rect(rect) => rect,
+            PixelSelection::Unrestricted => {
+                // Allocated-tile bounds are an honest conservative extent, not exact
+                // alpha bounds. No synchronous GPU readback at tool entry.
+                let mut tiles = root.tiles();
+                let (first, _) = tiles.next().ok_or(PanelError::Rejected)?;
+                let mut lo = [first.0, first.1];
+                let mut hi = lo;
+                for (c, _) in tiles {
+                    lo[0] = lo[0].min(c.0);
+                    lo[1] = lo[1].min(c.1);
+                    hi[0] = hi[0].max(c.0);
+                    hi[1] = hi[1].max(c.1);
+                }
+                let source = PixelRect::new(
+                    lo.map(|v| v * TILE_EDGE),
+                    [(hi[0] + 1) * TILE_EDGE, (hi[1] + 1) * TILE_EDGE],
+                )
+                .map_err(layer_error)?;
+                let max = [
+                    source.max()[0].min(root.size().width()),
+                    source.max()[1].min(root.size().height()),
+                ];
+                PixelRect::new(source.min(), max).map_err(layer_error)?
+            }
+            _ => return Err(PanelError::Rejected),
+        };
         // A dense source exceeding the existing production transform budget
         // is rejected before entering a modal that could never apply.
         self.engine

@@ -7,7 +7,7 @@ use crate::{
 use std::collections::BTreeMap;
 use sutu_native_engine::{
     transform::{TransformEdit, TransformPlan},
-    Snapshot, TileCoord,
+    PixelSelection, Snapshot, TileCoord,
 };
 use wgpu::util::DeviceExt;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -91,6 +91,11 @@ impl TransformPipeline {
         let atlas_view = atlas.create_view(&Default::default());
         let mut changed = BTreeMap::new();
         let blank = gpu.blank([0, 0])?;
+        let offset = if matches!(root.pixel_selection().shape, PixelSelection::Rect(_)) {
+            0.5f32
+        } else {
+            0.
+        };
         for &coord in &plan.tiles {
             let origin = [coord.0 * EDGE, coord.1 * EDGE];
             let base = root.tile(coord).map_or(&blank, |v| v.tile());
@@ -103,11 +108,18 @@ impl TransformPipeline {
                 .chain(max)
                 .flat_map(u32::to_le_bytes)
                 .collect::<Vec<_>>();
-            for row in edit.inverse().values().as_chunks::<3>().0 {
+            for (i, row) in edit
+                .inverse()
+                .values()
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .enumerate()
+            {
                 for &v in row {
                     bytes.extend_from_slice(&(v as f32).to_le_bytes());
                 }
-                bytes.extend_from_slice(&0f32.to_le_bytes());
+                bytes.extend_from_slice(&(if i == 0 { offset } else { 0f32 }).to_le_bytes());
             }
             let params = gpu
                 .device

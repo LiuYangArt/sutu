@@ -3,6 +3,9 @@ use super::*;
 use sutu_native_engine::PixelRect;
 impl<T: TileData> HostSession<T> {
     pub fn selection_overlay(&self) -> Option<PixelRect> {
+        if self.transform.is_some() {
+            return None;
+        }
         match self
             .ingress
             .selection_draft()

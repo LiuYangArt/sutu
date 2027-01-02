@@ -15,6 +15,7 @@ pub(super) fn state(revision: u64) -> HostState {
         gradient: None,
         pixel_selection_revision: 0,
         has_pixel_selection: false,
+        can_transform: true,
         can_delete_selection: false,
         round_brush: None,
         undo: 0,

@@ -201,6 +201,61 @@ pub fn run_gpu_transform_probe() -> Result<()> {
     }
     a.undo()?;
     assert_eq!(cold_layer_rgba8(&gpu, &a.snapshot())?, before);
+    // A rotated 3x2 selected region touches an exclusive tile boundary.
+    // Pixel-cell centers must preserve all six texels without a one-pixel
+    // shift/drop, and selection/pixels must share the same revision.
+    let source = PixelRect::new([260, 115], [263, 117])?;
+    let rev = a.snapshot().revision();
+    a.set_pixel_selection(rev, PixelSelection::Rect(source))?;
+    let selected_rev = a.snapshot().revision();
+    let edit = TransformEdit::new(source, [[256., 40.], [256., 43.], [254., 43.], [254., 40.]])?;
+    a.submit(
+        100,
+        selected_rev,
+        Source::Human,
+        RasterEdit::Transform(Arc::new(edit)),
+    )?;
+    let job = a.next_job()?.ok_or("selected rotation")?;
+    assert_eq!(
+        a.complete(job.ticket(), execute(&gpu, &job)),
+        Complete::Published(selected_rev + 1)
+    );
+    let selected = a.snapshot();
+    assert_eq!(
+        selected.pixel_selection(),
+        PixelSelectionState {
+            shape: PixelSelection::Rect(PixelRect::new([254, 40], [256, 43])?),
+            revision: selected_rev + 1,
+        }
+    );
+    let result = cold_layer_rgba8(&gpu, &selected)?;
+    let at = |x: u32, y: u32| ((y * size.width() + x) * 4) as usize;
+    let mut nonzero = 0;
+    for y in 115..117 {
+        for x in 260..263 {
+            let src = at(x, y);
+            let dst = at(255 - (y - 115), 40 + (x - 260));
+            nonzero += usize::from(before[src + 3] != 0);
+            assert_eq!(&result[dst..dst + 4], &before[src..src + 4]);
+            assert_eq!(&result[src..src + 4], &[0; 4]);
+        }
+    }
+    assert_eq!(nonzero, 6);
+    let outside = at(256, 40);
+    assert_eq!(&result[outside..outside + 4], &before[outside..outside + 4]);
+    a.undo()?;
+    assert_eq!(
+        a.snapshot().pixel_selection().shape,
+        PixelSelection::Rect(source)
+    );
+    assert_eq!(cold_layer_rgba8(&gpu, &a.snapshot())?, before);
+    a.redo()?;
+    assert_eq!(
+        a.snapshot().pixel_selection().shape,
+        selected.pixel_selection().shape
+    );
+    assert_eq!(cold_layer_rgba8(&gpu, &a.snapshot())?, result);
+    println!("PASS selected 90-degree rotation: six exact texels and atomic selection/undo/redo");
     println!("PASS actual DX12 transform: cross-tile translation/rotation/perspective/reflection, {total} RGBA8 bytes, max alpha delta={alpha}, max premul delta={premul}, preview==commit, exact immutable source and undo/redo, metadata old-tile removal");
     Ok(())
 }

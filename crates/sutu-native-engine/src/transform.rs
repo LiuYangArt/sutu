@@ -289,10 +289,10 @@ pub fn plan_transform<T: TileData>(
     limits: Limits,
 ) -> Result<TransformPlan, EngineError> {
     edit.validate(root.size())?;
-    // Until selection coordinates are transformed in the same root transaction,
-    // refuse an active selection rather than silently moving only its pixels.
-    if root.pixel_selection().shape != PixelSelection::Unrestricted {
-        return Err(EngineError::InvalidStroke);
+    match root.pixel_selection().shape {
+        PixelSelection::Unrestricted => {}
+        PixelSelection::Rect(rect) if rect == edit.source() => {}
+        _ => return Err(EngineError::InvalidStroke),
     }
     if edit.identity() {
         return Ok(TransformPlan {
@@ -306,13 +306,6 @@ pub fn plan_transform<T: TileData>(
     let mut tiles = coords(source)
         .filter(|&c| root.tile(c).is_some())
         .collect::<BTreeSet<_>>();
-    if tiles.is_empty() {
-        return Ok(TransformPlan {
-            tiles: vec![],
-            removals: vec![],
-            scratch_tiles: 0,
-        });
-    }
     let bounds = quad_bounds(edit.destination()).ok_or(EngineError::InvalidStroke)?;
     let extent = [
         f64::from(root.size().width()),
@@ -327,6 +320,19 @@ pub fn plan_transform<T: TileData>(
         (bounds.y + bounds.height).ceil().clamp(0., extent[1]) as u32,
     ];
     let dst = PixelRect::new(min, max).ok();
+    if matches!(root.pixel_selection().shape, PixelSelection::Rect(_)) {
+        if let Some(dst) = dst {
+            // Bound selection rasterization even when no source pixels exist.
+            source_scratch_tiles(dst, limits)?;
+        }
+    }
+    if tiles.is_empty() {
+        return Ok(TransformPlan {
+            tiles: vec![],
+            removals: vec![],
+            scratch_tiles: 0,
+        });
+    }
     if let Some(dst) = dst {
         for c in coords(dst) {
             tiles.insert(c);
@@ -385,14 +391,25 @@ pub fn transform_pixel(root: &Snapshot<CpuTile>, edit: &TransformEdit, p: [u32; 
     } else {
         base
     };
-    let Some(src) = edit.inverse.project(p.map(f64::from)) else {
+    // Keep the old unrestricted layer sampler unchanged. A selected rectangle
+    // has explicit pixel-cell edges: its integer boundary maps the half-open
+    // area, so sample at cell centers and convert back to texel coordinates.
+    // Otherwise a 90-degree rotation can paste at the exclusive right edge.
+    let selected = matches!(root.pixel_selection().shape, PixelSelection::Rect(_));
+    let offset = if selected { 0.5 } else { 0. };
+    let Some(projected) = edit.inverse.project(p.map(|v| f64::from(v) + offset)) else {
         return base;
     };
     let min = edit.source.min().map(f64::from);
     let max = edit.source.max().map(|v| f64::from(v - 1));
-    if (0..2).any(|i| src[i] < min[i] - 1e-6 || src[i] > max[i] + 1e-6) {
+    if selected {
+        if (0..2).any(|i| projected[i] < min[i] - 1e-6 || projected[i] >= max[i] + 1. - 1e-6) {
+            return base;
+        }
+    } else if (0..2).any(|i| projected[i] < min[i] - 1e-6 || projected[i] > max[i] + 1e-6) {
         return base;
     }
+    let src = projected.map(|v| v - offset);
     let s: [f64; 2] = std::array::from_fn(|i| src[i].clamp(min[i], max[i]));
     let lo = s.map(|v| v.floor() as u32);
     let hi: [u32; 2] = std::array::from_fn(|i| (lo[i] + 1).min(max[i] as u32));
@@ -449,5 +466,45 @@ pub(crate) fn rasterize(
             changed.insert(coord, Arc::from(pixels));
         }
     }
-    Ok(job.candidate_with_removals(changed, plan.removals.into_iter().collect()))
+    job.transform_candidate(changed, plan.removals.into_iter().collect())
+}
+
+/// Transform the geometric selection in the same worker as the raster edit.
+/// Integer axis-aligned quads retain allocation-free rectangle semantics;
+/// arbitrary quads reuse existing antialiased polygon coverage.
+pub(crate) fn transformed_selection<T: TileData>(
+    root: &Snapshot<T>,
+    edit: &TransformEdit,
+    limits: Limits,
+) -> Result<Option<PixelSelection>, EngineError> {
+    match root.pixel_selection().shape {
+        PixelSelection::Unrestricted => Ok(None),
+        PixelSelection::Rect(rect) if rect == edit.source() => {
+            if edit.identity() {
+                return Ok(Some(PixelSelection::Rect(rect)));
+            }
+            plan_transform(root, edit, limits)?;
+            let quad = edit.destination();
+            let bounds = quad_bounds(quad).ok_or(EngineError::InvalidStroke)?;
+            let lo = [bounds.x, bounds.y];
+            let hi = [bounds.x + bounds.width, bounds.y + bounds.height];
+            let close = |a: f64, b: f64| (a - b).abs() <= 1e-7;
+            if quad
+                .iter()
+                .all(|p| (0..2).all(|i| close(p[i], lo[i]) || close(p[i], hi[i])))
+                && lo.into_iter().chain(hi).all(|v| close(v, v.round()))
+            {
+                let size = [root.size().width(), root.size().height()];
+                let clip = |p: [f64; 2]| {
+                    std::array::from_fn(|i| p[i].round().clamp(0., f64::from(size[i])) as u32)
+                };
+                return Ok(Some(
+                    PixelRect::new(clip(lo), clip(hi))
+                        .map_or(PixelSelection::Empty, PixelSelection::Rect),
+                ));
+            }
+            Ok(Some(crate::polygon_selection(root.size(), &quad)?))
+        }
+        _ => Err(EngineError::InvalidStroke),
+    }
 }

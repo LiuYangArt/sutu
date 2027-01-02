@@ -197,11 +197,11 @@ fn layer_transform_gizmos_freeze_draft_cancel_and_publish_one_edit() {
         },
     ));
     assert_eq!(h.snapshot().pixel(100, 90).unwrap(), [200, 80, 20, 255]);
-    // Explicit pixel selection is not yet transformed atomically: reject entry.
+    // Arbitrary masks are not yet transformed atomically: reject entry.
     let revision = h.state().doc_revision;
     h.set_pixel_selection(
         revision,
-        PixelSelection::Rect(PixelRect::new([1, 1], [10, 10]).unwrap()),
+        polygon_selection(size, &[[1., 1.], [10., 1.], [1., 10.]]).unwrap(),
     )
     .unwrap();
     let rev = h.state().doc_revision;
@@ -260,6 +260,9 @@ fn actual_gpu_transform_session_preview_commit_and_undo_match_cpu() {
         Complete::Published(1)
     );
     let before = gpu.readback_for_validation(actual.snapshot()).unwrap();
+    let selection = PixelSelection::Rect(PixelRect::new([0, 0], [256, 256]).unwrap());
+    actual.set_pixel_selection(1, selection.clone()).unwrap();
+    cpu.set_pixel_selection(1, selection.clone()).unwrap();
     actual.attach_panel().unwrap();
     cpu.attach_panel().unwrap();
     begin(&mut actual);
@@ -290,11 +293,11 @@ fn actual_gpu_transform_session_preview_commit_and_undo_match_cpu() {
     );
     finish(&mut actual, 1, true);
     finish(&mut cpu, 1, true);
-    assert_eq!(complete(&mut actual), Complete::Published(2));
+    assert_eq!(complete(&mut actual), Complete::Published(3));
     let job = cpu.dispatch_next().unwrap().unwrap();
     assert_eq!(
         cpu.complete_job(job.ticket(), rasterize_cpu(&job)).unwrap(),
-        Complete::Published(2)
+        Complete::Published(3)
     );
     let result = gpu.readback_for_validation(actual.snapshot()).unwrap();
     let expected = cpu.snapshot().rgba8(result.len()).unwrap();
@@ -318,27 +321,77 @@ fn actual_gpu_transform_session_preview_commit_and_undo_match_cpu() {
         "alpha={max_alpha} premul={max_pm}"
     );
     assert_ne!(result, before);
+    let transformed = actual.snapshot().pixel_selection().shape;
+    assert_eq!(transformed, cpu.snapshot().pixel_selection().shape);
+    assert_ne!(transformed, selection);
     accepted(panel(
         &mut actual,
         2,
         PanelAction::Undo {
-            expected_doc_revision: 2,
+            expected_doc_revision: 3,
         },
     ));
     assert_eq!(
         gpu.readback_for_validation(actual.snapshot()).unwrap(),
         before
     );
+    assert_eq!(actual.snapshot().pixel_selection().shape, selection);
     accepted(panel(
         &mut actual,
         3,
         PanelAction::Redo {
-            expected_doc_revision: 3,
+            expected_doc_revision: 4,
         },
     ));
     assert_eq!(
         gpu.readback_for_validation(actual.snapshot()).unwrap(),
         result
     );
+    assert_eq!(actual.snapshot().pixel_selection().shape, transformed);
     println!("PASS native transform drag/scale/rotate GPU preview + single commit + exact undo/redo, alpha delta {max_alpha}, premul bound {max_pm}");
+}
+
+#[test]
+fn rectangular_transform_uses_selection_not_layer_tiles() {
+    let size = CanvasSize::new(520, 520).unwrap();
+    let mut image = vec![0; 520 * 520 * 4];
+    for (x, y) in [(60, 70), (80, 70), (500, 500)] {
+        let i = (y * 520 + x) * 4;
+        image[i..i + 4].copy_from_slice(&[200, 80, 20, 255]);
+    }
+    let root = Snapshot::from_rgba8(7, size, &image, 16).unwrap();
+    let mut h = HostSession::new(
+        Engine::from_recovered_root(root, Limits::default()).unwrap(),
+        Backend::WinTab,
+    );
+    let rectangle = PixelRect::new([50, 60], [70, 80]).unwrap();
+    h.set_pixel_selection(0, PixelSelection::Rect(rectangle))
+        .unwrap();
+    assert!(h.state().can_transform);
+    h.attach_panel().unwrap();
+    begin(&mut h);
+    assert_eq!(h.state().transform.unwrap().source, [50, 60, 70, 80]);
+    assert_eq!(h.selection_overlay(), None);
+    drag(&mut h, 1, 1, [60., 70.], [100., 110.]);
+    finish(&mut h, 1, true);
+    let job = h.dispatch_next().unwrap().unwrap();
+    assert_eq!(
+        h.complete_job(job.ticket(), rasterize_cpu(&job)).unwrap(),
+        Complete::Published(2)
+    );
+    let dest = PixelRect::new([90, 100], [110, 120]).unwrap();
+    assert_eq!(h.selection_overlay(), Some(dest));
+    assert_eq!(h.snapshot().pixel(60, 70), Ok([0; 4]));
+    for (x, y) in [(100, 110), (80, 70), (500, 500)] {
+        assert_eq!(h.snapshot().pixel(x, y), Ok([200, 80, 20, 255]));
+    }
+    accepted(panel(
+        &mut h,
+        2,
+        PanelAction::Undo {
+            expected_doc_revision: 2,
+        },
+    ));
+    assert_eq!(h.selection_overlay(), Some(rectangle));
+    assert_eq!(h.snapshot().rgba8(image.len()).unwrap(), image);
 }

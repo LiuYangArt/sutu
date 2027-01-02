@@ -158,7 +158,7 @@ pub(crate) fn execute(
         }
         RasterEdit::Transform(edit) => {
             let output = transform_tiles(gpu, job.snapshot(), edit, job.limits())?;
-            Ok(job.candidate_with_removals(output.changed, output.removed))
+            job.transform_candidate(output.changed, output.removed)
         }
     }
 }

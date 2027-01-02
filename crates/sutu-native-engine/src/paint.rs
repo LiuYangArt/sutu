@@ -14,6 +14,7 @@ pub struct Candidate<T: TileData = CpuTile> {
     pub(crate) ticket: Ticket,
     pub(crate) changed: ChangedTiles<T>,
     pub(crate) removed: BTreeSet<TileCoord>,
+    pub(crate) selection: Option<PixelSelection>,
 }
 
 impl<T: TileData> Candidate<T> {
@@ -135,6 +136,7 @@ pub fn rasterize_cpu(job: &Job) -> Result<Candidate, EngineError> {
     Ok(Candidate {
         ticket: job.ticket(),
         removed: BTreeSet::new(),
+        selection: None,
         changed: changed
             .into_iter()
             .map(|(coord, bytes)| (coord, Arc::from(bytes)))

@@ -56,7 +56,7 @@ fn show_state(panel: &Panel, state: &HostState) {
         }
     }
     panel.set_transform_active(state.transform.is_some());
-    panel.set_transform_available(state.layer_editable && !state.has_pixel_selection);
+    panel.set_transform_available(state.can_transform);
     if let Some(t) = state.transform {
         let [x, y, r, b] = t.source;
         panel.set_transform_view(TransformView {
