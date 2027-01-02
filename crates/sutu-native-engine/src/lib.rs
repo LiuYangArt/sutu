@@ -4,6 +4,7 @@
 pub mod adjustment;
 pub mod brush;
 pub mod gradient;
+pub mod transform;
 pub use sutu_core_color::curves::{CurveEndpoints, CurvesLuts, NaturalCurve};
 mod engine;
 mod raster_edit;

@@ -149,6 +149,10 @@ pub(crate) fn execute(
         RasterEdit::Gradient(fill) => {
             Ok(job.candidate(gradient_tiles(gpu, job.snapshot(), fill, job.limits())?))
         }
+        RasterEdit::Transform(edit) => {
+            let output = transform_tiles(gpu, job.snapshot(), edit, job.limits())?;
+            Ok(job.candidate_with_removals(output.changed, output.removed))
+        }
     }
 }
 
@@ -287,6 +291,51 @@ pub(crate) fn curves_tiles(
         changed.insert(coord, GpuTile(Arc::new(result)));
     }
     Ok(changed)
+}
+
+pub(crate) struct TransformOutput {
+    pub(crate) changed: BTreeMap<TileCoord, GpuTile>,
+    pub(crate) removed: BTreeSet<TileCoord>,
+}
+pub(crate) fn transform_tiles(
+    gpu: &Executor,
+    snapshot: &Snapshot<GpuTile>,
+    edit: &sutu_native_engine::transform::TransformEdit,
+    limits: Limits,
+) -> Result<TransformOutput, EngineError> {
+    let plan = sutu_native_engine::transform::plan_transform(snapshot, edit, limits)?;
+    if plan.tiles.is_empty() {
+        return Ok(TransformOutput {
+            changed: BTreeMap::new(),
+            removed: plan.removals.into_iter().collect(),
+        });
+    }
+    let sr = edit.source();
+    let max_dim = gpu.device.limits().max_texture_dimension_2d;
+    if (0..2).any(|i| sr.max()[i] - sr.min()[i] > max_dim)
+        || !gpu.can_admit_work(plan.tiles.len() + plan.scratch_tiles + 1)
+    {
+        return Err(EngineError::BudgetExceeded);
+    }
+    let fail = |_: Box<dyn std::error::Error>| {
+        if gpu.is_lost() {
+            EngineError::DeviceLost
+        } else {
+            EngineError::InvalidCandidate
+        }
+    };
+    let output = gpu
+        .transform_pipeline()
+        .map_err(fail)?
+        .apply(gpu, snapshot, edit, &plan)
+        .map_err(fail)?;
+    Ok(TransformOutput {
+        changed: output
+            .into_iter()
+            .map(|(coord, tile)| (coord, GpuTile(Arc::new(tile))))
+            .collect(),
+        removed: plan.removals.into_iter().collect(),
+    })
 }
 
 pub(crate) fn gradient_tiles(

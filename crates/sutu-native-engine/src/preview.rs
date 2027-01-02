@@ -14,6 +14,7 @@ pub enum PreviewDomain {
     Paint,
     Curves,
     Gradient,
+    Transform,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PreviewKey {
@@ -44,6 +45,7 @@ pub(crate) enum PreviewContent {
     Paint(Vec<Arc<PaintStroke>>),
     Curves(Arc<crate::CurvesLuts>),
     Gradient(Arc<crate::gradient::GradientFill>),
+    Transform(Arc<crate::transform::TransformEdit>),
 }
 #[derive(Clone, Debug)]
 pub struct PreviewWork<T: TileData> {
@@ -81,6 +83,13 @@ impl<T: TileData> PreviewWork<T> {
     pub fn gradient(&self) -> Option<&crate::gradient::GradientFill> {
         if let PreviewContent::Gradient(fill) = &self.content {
             Some(fill.as_ref())
+        } else {
+            None
+        }
+    }
+    pub fn transform(&self) -> Option<&crate::transform::TransformEdit> {
+        if let PreviewContent::Transform(edit) = &self.content {
+            Some(edit.as_ref())
         } else {
             None
         }

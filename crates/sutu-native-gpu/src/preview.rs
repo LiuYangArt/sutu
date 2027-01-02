@@ -1,9 +1,9 @@
 //! A display-only tile replacement set, never a document candidate.
 use crate::{
-    document::{curves_tiles, gradient_tiles, paint_tiles_over, GpuTile},
+    document::{curves_tiles, gradient_tiles, paint_tiles_over, transform_tiles, GpuTile},
     executor::Executor,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use sutu_native_engine::{EngineError, LayerBlend, PreviewKey, PreviewWork, Snapshot, TileCoord};
 
 #[derive(Clone)]
@@ -11,6 +11,7 @@ pub struct PreviewFrame {
     key: PreviewKey,
     base: Snapshot<GpuTile>,
     tiles: BTreeMap<TileCoord, GpuTile>,
+    removed: BTreeSet<TileCoord>,
 }
 impl PreviewFrame {
     pub fn key(&self) -> PreviewKey {
@@ -32,7 +33,10 @@ impl PreviewFrame {
                 self.base
                     .layer_tiles(info.id)
                     .expect("layer belongs to immutable root")
-                    .filter(move |(coord, _)| !target || !self.tiles.contains_key(coord))
+                    .filter(move |(coord, _)| {
+                        !target
+                            || (!self.tiles.contains_key(coord) && !self.removed.contains(coord))
+                    })
                     .chain(
                         self.tiles
                             .iter()
@@ -53,6 +57,7 @@ pub(crate) fn execute_preview(
             key: work.key(),
             base: work.snapshot().clone(),
             tiles,
+            removed: BTreeSet::new(),
         });
     }
     if let Some(fill) = work.gradient() {
@@ -61,6 +66,16 @@ pub(crate) fn execute_preview(
             key: work.key(),
             base: work.snapshot().clone(),
             tiles,
+            removed: BTreeSet::new(),
+        });
+    }
+    if let Some(edit) = work.transform() {
+        let output = transform_tiles(gpu, work.snapshot(), edit, work.limits())?;
+        return Ok(PreviewFrame {
+            key: work.key(),
+            base: work.snapshot().clone(),
+            tiles: output.changed,
+            removed: output.removed,
         });
     }
     let mut tiles = BTreeMap::new();
@@ -81,5 +96,6 @@ pub(crate) fn execute_preview(
         key: work.key(),
         base: work.snapshot().clone(),
         tiles,
+        removed: BTreeSet::new(),
     })
 }

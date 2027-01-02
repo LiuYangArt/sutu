@@ -434,45 +434,6 @@ impl<T: TileData> Engine<T> {
             limits: self.limits,
         })
     }
-    pub fn validate_gradient_fill(
-        &self,
-        fill: &crate::gradient::GradientFill,
-    ) -> Result<bool, EngineError> {
-        self.ensure_live()?;
-        if !self.current.target_editable() {
-            return Err(EngineError::LayerNotEditable);
-        }
-        Ok(!crate::gradient::plan_gradient(&self.current, fill, self.limits)?.is_empty())
-    }
-    pub fn preview_gradient(
-        &self,
-        key: crate::PreviewKey,
-        fill: Arc<crate::gradient::GradientFill>,
-    ) -> Result<crate::PreviewWork<T>, EngineError> {
-        self.ensure_live()?;
-        if key.domain != crate::PreviewDomain::Gradient
-            || key.document != self.current.document()
-            || key.revision != self.current.revision()
-            || key.layer != self.current.layer_id()
-            || key.pending.is_some()
-            || !key.active
-        {
-            return Err(EngineError::RevisionConflict);
-        }
-        if !self.queue.is_empty() {
-            return Err(EngineError::Busy);
-        }
-        if !self.current.target_editable() {
-            return Err(EngineError::LayerNotEditable);
-        }
-        crate::gradient::plan_gradient(&self.current, &fill, self.limits)?;
-        Ok(crate::PreviewWork {
-            key,
-            snapshot: self.snapshot(),
-            content: crate::preview::PreviewContent::Gradient(fill),
-            limits: self.limits,
-        })
-    }
     pub fn requires_recovery(&self) -> bool {
         self.requires_recovery
     }
@@ -537,6 +498,9 @@ impl<T: TileData> Engine<T> {
             return Err(EngineError::LayerNotEditable);
         }
         edit.validate(self.current.size, self.limits)?;
+        if let RasterEdit::Transform(t) = &edit {
+            crate::transform::plan_transform(&self.current, t, self.limits)?;
+        }
         self.requests.insert(
             id,
             Request {
@@ -774,3 +738,6 @@ impl<T: TileData> Engine<T> {
         Ok(())
     }
 }
+
+#[path = "engine/discrete_preview.rs"]
+mod discrete_preview;

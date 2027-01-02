@@ -50,6 +50,12 @@ mod curves;
 mod curves_proof;
 #[cfg(all(windows, feature = "runtime"))]
 mod gradient;
+#[cfg(all(windows,feature="runtime"))]
+mod transform;
+#[cfg(all(windows,feature="runtime"))]
+mod transform_proof;
+#[cfg(all(windows,feature="runtime"))]
+pub use transform_proof::run_gpu_transform_probe;
 #[cfg(all(windows, feature = "runtime"))]
 mod gradient_proof;
 #[cfg(all(windows, feature = "runtime"))]

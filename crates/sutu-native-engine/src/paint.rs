@@ -48,6 +48,7 @@ pub fn rasterize_cpu(job: &Job) -> Result<Candidate, EngineError> {
         RasterEdit::ClearMask(mask) => return clear_mask_cpu(job, mask),
         RasterEdit::Curves(luts) => return curves_cpu(job, luts),
         RasterEdit::Gradient(fill) => return gradient_cpu(job, fill),
+        RasterEdit::Transform(edit) => return crate::transform::rasterize(job, edit),
         RasterEdit::Paint(stroke) => match stroke.as_ref() {
             PaintStroke::Reference(stroke) => stroke,
             PaintStroke::Round(stroke) => return round_cpu::rasterize_round(job, stroke),

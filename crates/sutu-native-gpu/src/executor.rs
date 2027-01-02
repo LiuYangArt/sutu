@@ -77,6 +77,42 @@ impl Tile {
     pub(crate) fn view(&self) -> wgpu::TextureView {
         self.texture.create_view(&Default::default())
     }
+    pub(crate) fn copy_to_atlas(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::Texture,
+        source: [u32; 2],
+        dest: [u32; 2],
+        extent: [u32; 2],
+    ) {
+        encoder.copy_texture_to_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d {
+                    x: source[0],
+                    y: source[1],
+                    z: 0,
+                },
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyTextureInfo {
+                texture: target,
+                mip_level: 0,
+                origin: wgpu::Origin3d {
+                    x: dest[0],
+                    y: dest[1],
+                    z: 0,
+                },
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::Extent3d {
+                width: extent[0],
+                height: extent[1],
+                depth_or_array_layers: 1,
+            },
+        );
+    }
     pub(crate) fn origin(&self) -> [u32; 2] {
         self.origin
     }
@@ -134,6 +170,7 @@ pub(crate) struct Executor {
     mask_pipeline: OnceCell<crate::selection_mask::SelectionMaskPipeline>,
     curves_pipeline: OnceCell<crate::curves::CurvesPipeline>,
     gradient_pipeline: OnceCell<crate::gradient::GradientPipeline>,
+    transform_pipeline: OnceCell<crate::transform::TransformPipeline>,
     identity: Arc<()>,
     lost: Arc<AtomicBool>,
     residency: Arc<ResidentBudget>,
@@ -231,6 +268,7 @@ impl Executor {
             mask_pipeline: OnceCell::new(),
             curves_pipeline: OnceCell::new(),
             gradient_pipeline: OnceCell::new(),
+            transform_pipeline: OnceCell::new(),
             identity: Arc::new(()),
             lost,
             residency,
@@ -294,6 +332,26 @@ impl Executor {
             .gradient_pipeline
             .get()
             .expect("installed gradient pipeline"))
+    }
+    pub(crate) fn transform_pipeline(&self) -> Result<&crate::transform::TransformPipeline> {
+        if self.transform_pipeline.get().is_none() {
+            self.transform_pipeline
+                .set(crate::transform::TransformPipeline::new(self)?)
+                .map_err(|_| "transform pipeline already installed")?;
+        }
+        Ok(self
+            .transform_pipeline
+            .get()
+            .expect("installed transform pipeline"))
+    }
+    pub(crate) fn scratch_permits(&self, count: usize) -> Result<Vec<ResidentPermit>> {
+        (0..count)
+            .map(|_| {
+                self.residency
+                    .reserve()
+                    .ok_or_else(|| "transform scratch residency budget exceeded".into())
+            })
+            .collect()
     }
     pub fn available_tiles(&self) -> usize {
         self.residency.available()

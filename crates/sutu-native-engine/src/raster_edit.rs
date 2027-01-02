@@ -43,6 +43,7 @@ pub enum RasterEdit {
     ClearMask(Arc<SelectionMask>),
     Curves(Arc<crate::CurvesLuts>),
     Gradient(Arc<crate::gradient::GradientFill>),
+    Transform(Arc<crate::transform::TransformEdit>),
 }
 impl From<Stroke> for RasterEdit {
     fn from(s: Stroke) -> Self {
@@ -80,6 +81,7 @@ impl RasterEdit {
             Self::ClearMask(_) => Err(EngineError::OutOfBounds),
             Self::Curves(_) => Ok(()),
             Self::Gradient(fill) => fill.validate(),
+            Self::Transform(edit) => edit.validate(size),
         }
     }
 }
