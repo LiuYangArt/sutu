@@ -199,7 +199,7 @@ impl<T: TileData> HostSession<T> {
             can_transform: self.layer_editable
                 && matches!(
                     snapshot.pixel_selection().shape,
-                    PixelSelection::Rect(_) | PixelSelection::Unrestricted
+                    PixelSelection::Rect(_) | PixelSelection::Mask(_) | PixelSelection::Unrestricted
                 ),
             can_delete_selection: matches!(
                 snapshot.pixel_selection().shape,

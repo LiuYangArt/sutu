@@ -2,8 +2,8 @@
 //! No window, selection UI, or GPU dependency. The legacy rasterizer uses
 //! integer document pixel centers and premultiplied bilinear sampling.
 use crate::{
-    CanvasSize, CpuTile, EngineError, Limits, PixelRect, PixelSelection, Snapshot, TileCoord,
-    TileData, TILE_EDGE,
+    CanvasSize, CpuTile, EngineError, Limits, MaskTile, PixelRect, PixelSelection, SelectionMask,
+    Snapshot, TileCoord, TileData, TILE_EDGE,
 };
 use std::collections::BTreeSet;
 pub type TransformPoint = [f64; 2];
@@ -289,11 +289,13 @@ pub fn plan_transform<T: TileData>(
     limits: Limits,
 ) -> Result<TransformPlan, EngineError> {
     edit.validate(root.size())?;
-    match root.pixel_selection().shape {
-        PixelSelection::Unrestricted => {}
-        PixelSelection::Rect(rect) if rect == edit.source() => {}
+    let selection = root.pixel_selection().shape;
+    let source_mask = match &selection {
+        PixelSelection::Unrestricted => None,
+        PixelSelection::Rect(rect) if *rect == edit.source() => None,
+        PixelSelection::Mask(mask) if mask.bounds() == edit.source() => Some(mask.as_ref()),
         _ => return Err(EngineError::InvalidStroke),
-    }
+    };
     if edit.identity() {
         return Ok(TransformPlan {
             tiles: vec![],
@@ -302,27 +304,16 @@ pub fn plan_transform<T: TileData>(
         });
     }
     let source = edit.source();
-    let scratch_tiles = source_scratch_tiles(source, limits)?;
+    let rgba_scratch = source_scratch_tiles(source, limits)?;
+    // R8 coverage atlas consumes one eighth of an RGBA16F tile's bytes,
+    // rounded up to a whole permit; all allocations stay worker-owned.
+    let scratch_tiles = rgba_scratch + source_mask.map_or(0, |_| rgba_scratch.div_ceil(8));
     let mut tiles = coords(source)
-        .filter(|&c| root.tile(c).is_some())
+        .filter(|&c| root.tile(c).is_some() && source_mask.is_none_or(|m| m.tile(c).is_some()))
         .collect::<BTreeSet<_>>();
-    let bounds = quad_bounds(edit.destination()).ok_or(EngineError::InvalidStroke)?;
-    let extent = [
-        f64::from(root.size().width()),
-        f64::from(root.size().height()),
-    ];
-    let min = [
-        bounds.x.floor().clamp(0., extent[0]) as u32,
-        bounds.y.floor().clamp(0., extent[1]) as u32,
-    ];
-    let max = [
-        (bounds.x + bounds.width).ceil().clamp(0., extent[0]) as u32,
-        (bounds.y + bounds.height).ceil().clamp(0., extent[1]) as u32,
-    ];
-    let dst = PixelRect::new(min, max).ok();
-    if matches!(root.pixel_selection().shape, PixelSelection::Rect(_)) {
+    let dst = destination_rect(root.size(), edit)?;
+    if !matches!(selection, PixelSelection::Unrestricted) {
         if let Some(dst) = dst {
-            // Bound selection rasterization even when no source pixels exist.
             source_scratch_tiles(dst, limits)?;
         }
     }
@@ -360,7 +351,8 @@ pub fn plan_transform<T: TileData>(
         let fully_source = (0..2).all(|i| source.min()[i] <= lo[i] && source.max()[i] >= hi[i]);
         let overlaps_dst =
             dst.is_some_and(|r| (0..2).all(|i| r.min()[i] < hi[i] && r.max()[i] > lo[i]));
-        if fully_source && !overlaps_dst && root.tile(c).is_some() {
+        let fully_covered = source_mask.is_none_or(|m| matches!(m.tile(c), Some(MaskTile::Full)));
+        if fully_source && fully_covered && !overlaps_dst && root.tile(c).is_some() {
             removals.push(c);
         } else {
             work.push(c);
@@ -381,53 +373,57 @@ fn premul(p: [u8; 4]) -> [f64; 4] {
         a,
     ]
 }
-pub fn transform_pixel(root: &Snapshot<CpuTile>, edit: &TransformEdit, p: [u32; 2]) -> [u8; 4] {
-    let base = root.pixel(p[0], p[1]).unwrap_or([0; 4]);
-    if !root.size().contains(p[0], p[1]) {
-        return base;
-    }
-    let base = if edit.source.contains(p) {
-        [0; 4]
-    } else {
-        base
-    };
-    // Keep the old unrestricted layer sampler unchanged. A selected rectangle
-    // has explicit pixel-cell edges: its integer boundary maps the half-open
-    // area, so sample at cell centers and convert back to texel coordinates.
-    // Otherwise a 90-degree rotation can paste at the exclusive right edge.
-    let selected = matches!(root.pixel_selection().shape, PixelSelection::Rect(_));
+fn destination_rect(
+    size: CanvasSize,
+    edit: &TransformEdit,
+) -> Result<Option<PixelRect>, EngineError> {
+    let bounds = quad_bounds(edit.destination()).ok_or(EngineError::InvalidStroke)?;
+    let extent = [f64::from(size.width()), f64::from(size.height())];
+    let min = [
+        bounds.x.floor().clamp(0., extent[0]) as u32,
+        bounds.y.floor().clamp(0., extent[1]) as u32,
+    ];
+    let max = [
+        (bounds.x + bounds.width).ceil().clamp(0., extent[0]) as u32,
+        (bounds.y + bounds.height).ceil().clamp(0., extent[1]) as u32,
+    ];
+    Ok(PixelRect::new(min, max).ok())
+}
+/// Both the sampled color and the mask are bound to this one coordinate/weight
+/// calculation. Selected areas use cell centers and the half-open source
+/// geometry. Unrestricted layer transforms retain the proven legacy sampler.
+fn samples(edit: &TransformEdit, p: [u32; 2], selected: bool) -> Option<([[u32; 2]; 4], [f64; 2])> {
     let offset = if selected { 0.5 } else { 0. };
-    let Some(projected) = edit.inverse.project(p.map(|v| f64::from(v) + offset)) else {
-        return base;
-    };
+    let projected = edit.inverse.project(p.map(|v| f64::from(v) + offset))?;
     let min = edit.source.min().map(f64::from);
     let max = edit.source.max().map(|v| f64::from(v - 1));
     if selected {
         if (0..2).any(|i| projected[i] < min[i] - 1e-6 || projected[i] >= max[i] + 1. - 1e-6) {
-            return base;
+            return None;
         }
     } else if (0..2).any(|i| projected[i] < min[i] - 1e-6 || projected[i] > max[i] + 1e-6) {
-        return base;
+        return None;
     }
-    let src = projected.map(|v| v - offset);
-    let s: [f64; 2] = std::array::from_fn(|i| src[i].clamp(min[i], max[i]));
+    let s: [f64; 2] = std::array::from_fn(|i| (projected[i] - offset).clamp(min[i], max[i]));
     let lo = s.map(|v| v.floor() as u32);
     let hi: [u32; 2] = std::array::from_fn(|i| (lo[i] + 1).min(max[i] as u32));
     let [fx, fy] = std::array::from_fn(|i| s[i] - f64::from(lo[i]));
-    let a = premul(root.pixel(lo[0], lo[1]).unwrap_or([0; 4]));
-    let b = premul(root.pixel(hi[0], lo[1]).unwrap_or([0; 4]));
-    let c = premul(root.pixel(lo[0], hi[1]).unwrap_or([0; 4]));
-    let d = premul(root.pixel(hi[0], hi[1]).unwrap_or([0; 4]));
-    let sample: [f64; 4] = std::array::from_fn(|i| {
-        let t = a[i] + (b[i] - a[i]) * fx;
-        let u = c[i] + (d[i] - c[i]) * fx;
-        t + (u - t) * fy
-    });
-    if sample[3] <= 1e-6 {
-        return base;
-    }
-    let dest = premul(base);
-    let out: [f64; 4] = std::array::from_fn(|i| sample[i] + dest[i] * (1. - sample[3]));
+    Some((
+        [
+            [lo[0], lo[1]],
+            [hi[0], lo[1]],
+            [lo[0], hi[1]],
+            [hi[0], hi[1]],
+        ],
+        [fx, fy],
+    ))
+}
+fn bilerp([a, b, c, d]: [f64; 4], [fx, fy]: [f64; 2]) -> f64 {
+    let t = a + (b - a) * fx;
+    let u = c + (d - c) * fx;
+    t + (u - t) * fy
+}
+fn straight(out: [f64; 4]) -> [u8; 4] {
     let alpha = (out[3] * 255.).round().clamp(0., 255.) as u8;
     if alpha == 0 {
         return [0; 4];
@@ -435,7 +431,48 @@ pub fn transform_pixel(root: &Snapshot<CpuTile>, edit: &TransformEdit, p: [u32; 
     let color = |i: usize| (out[i] / out[3] * 255.).round().clamp(0., 255.) as u8;
     [color(0), color(1), color(2), alpha]
 }
-
+pub fn transform_pixel(root: &Snapshot<CpuTile>, edit: &TransformEdit, p: [u32; 2]) -> [u8; 4] {
+    let selection = root.pixel_selection().shape;
+    transform_pixel_selected(root, edit, p, &selection)
+}
+fn transform_pixel_selected(
+    root: &Snapshot<CpuTile>,
+    edit: &TransformEdit,
+    p: [u32; 2],
+    selection: &PixelSelection,
+) -> [u8; 4] {
+    let base = root.pixel(p[0], p[1]).unwrap_or([0; 4]);
+    if !root.size().contains(p[0], p[1]) {
+        return base;
+    }
+    let coverage = |point| match selection {
+        PixelSelection::Mask(mask) => f64::from(mask.coverage(point)) / 255.,
+        _ => 1.,
+    };
+    let cut = if edit.source.contains(p) {
+        coverage(p)
+    } else {
+        0.
+    };
+    let dest = premul(base).map(|v| v * (1. - cut));
+    let cut_only = || if cut == 0. { base } else { straight(dest) };
+    let Some((points, fraction)) =
+        samples(edit, p, !matches!(selection, PixelSelection::Unrestricted))
+    else {
+        return cut_only();
+    };
+    // Mask before interpolation, not after. Unselected colors cannot bleed
+    // through a soft edge/hole into the transformed selection.
+    let reads =
+        points.map(|p| premul(root.pixel(p[0], p[1]).unwrap_or([0; 4])).map(|v| v * coverage(p)));
+    let sample: [f64; 4] = std::array::from_fn(|i| bilerp(reads.map(|v| v[i]), fraction));
+    if sample[3] <= 1e-6 {
+        return cut_only();
+    }
+    straight(std::array::from_fn(|i| {
+        sample[i] + dest[i] * (1. - sample[3])
+    }))
+}
 /// CPU reference is an immutable before-root sampling operation. No source is
 /// overwritten before all affected destination pixels are produced.
 pub(crate) fn rasterize(
@@ -445,6 +482,7 @@ pub(crate) fn rasterize(
     use std::{collections::BTreeMap, sync::Arc};
     let root = job.snapshot();
     let plan = plan_transform(root, edit, job.limits())?;
+    let selection = root.pixel_selection().shape;
     let mut changed = BTreeMap::new();
     for coord in plan.tiles {
         let old = root.tile(coord);
@@ -457,7 +495,7 @@ pub(crate) fn rasterize(
                 coord.0 * TILE_EDGE + i as u32 % TILE_EDGE,
                 coord.1 * TILE_EDGE + i as u32 / TILE_EDGE,
             ];
-            *pixel = transform_pixel(root, edit, p);
+            *pixel = transform_pixel_selected(root, edit, p, &selection);
         }
         if old.map_or_else(
             || pixels.iter().any(|v| *v != 0),
@@ -505,6 +543,15 @@ pub(crate) fn transformed_selection<T: TileData>(
             }
             Ok(Some(crate::polygon_selection(root.size(), &quad)?))
         }
+        PixelSelection::Mask(mask) if mask.bounds() == edit.source() => {
+            if edit.identity() {
+                return Ok(Some(PixelSelection::Mask(mask)));
+            }
+            plan_transform(root, edit, limits)?;
+            Ok(Some(mask_transform::resample(root.size(), edit, &mask)?))
+        }
         _ => Err(EngineError::InvalidStroke),
     }
 }
+
+mod mask_transform;

@@ -260,3 +260,132 @@ fn ninety_degree_selected_rotation_preserves_every_edge_pixel() {
         PixelSelection::Rect(PixelRect::new([254, 40], [256, 43]).unwrap())
     );
 }
+
+#[test]
+fn feathered_mask_transform_cuts_only_coverage_and_never_interpolates_unselected_color() {
+    use std::{collections::BTreeMap, sync::Arc};
+    use sutu_native_engine::*;
+    let size = CanvasSize::new(80, 64).unwrap();
+    let mut rgba = vec![0; 80 * 64 * 4];
+    let mut alpha = vec![0; MASK_TILE_BYTES];
+    for y in 10..12 {
+        for (x, c, coverage) in [
+            (10, [255, 10, 20, 255], 128),
+            (11, [0, 0, 255, 255], 0),
+            (12, [10, 255, 20, 255], 255),
+        ] {
+            let i = (y * 80 + x) * 4;
+            rgba[i..i + 4].copy_from_slice(&c);
+            alpha[y * 256 + x] = coverage;
+        }
+    }
+    let mask = SelectionMask::new(
+        size,
+        BTreeMap::from([(TileCoord(0, 0), MaskTile::Alpha(Arc::from(alpha)))]),
+    )
+    .unwrap()
+    .unwrap();
+    let selected = PixelSelection::Mask(mask.clone());
+    let mut e = Engine::from_recovered_root(
+        Snapshot::from_rgba8(8, size, &rgba, 16).unwrap(),
+        Limits::default(),
+    )
+    .unwrap();
+    e.set_pixel_selection(0, selected.clone()).unwrap();
+    let edit = TransformEdit::new(
+        mask.bounds(),
+        Bounds {
+            x: 20.,
+            y: 20.,
+            width: 6.,
+            height: 4.,
+        }
+        .quad(),
+    )
+    .unwrap();
+    let plan = plan_transform(&e.snapshot(), &edit, Limits::default()).unwrap();
+    assert_eq!(plan.scratch_tiles, 2);
+    assert!(plan.removals.is_empty());
+    e.submit(1, 1, Source::Human, RasterEdit::Transform(Arc::new(edit)))
+        .unwrap();
+    let job = e.next_job().unwrap().unwrap();
+    assert_eq!(
+        e.complete(job.ticket(), rasterize_cpu(&job)),
+        Complete::Published(2)
+    );
+    let root = e.snapshot();
+    // Soft cut, excluded hole, full cut.
+    assert_eq!(root.pixel(10, 10), Ok([255, 10, 20, 127]));
+    assert_eq!(root.pixel(11, 10), Ok([0, 0, 255, 255]));
+    assert_eq!(root.pixel(12, 10), Ok([0; 4]));
+    // Source alpha is weighted before bilinear interpolation, preventing blue
+    // from the unselected hole contaminating the red and green edges.
+    assert_eq!(root.pixel(21, 20), Ok([255, 10, 20, 96]));
+    assert_eq!(root.pixel(24, 20), Ok([10, 255, 20, 191]));
+    let transformed = root.pixel_selection().shape;
+    assert_eq!(transformed.coverage([21, 20], size), 96);
+    assert_eq!(transformed.coverage([24, 20], size), 191);
+    e.undo().unwrap();
+    assert_eq!(e.snapshot().pixel_selection().shape, selected);
+    assert_eq!(e.snapshot().rgba8(rgba.len()).unwrap(), rgba);
+    e.redo().unwrap();
+    assert_eq!(e.snapshot().pixel_selection().shape, transformed);
+    let second = transformed.bounds(size).unwrap();
+    let next = TransformEdit::new(second, translate(rect_quad(second), [20., 0.])).unwrap();
+    e.submit(
+        2,
+        e.snapshot().revision(),
+        Source::Human,
+        RasterEdit::Transform(Arc::new(next)),
+    )
+    .unwrap();
+    let job = e.next_job().unwrap().unwrap();
+    assert!(matches!(
+        e.complete(job.ticket(), rasterize_cpu(&job)),
+        Complete::Published(_)
+    ));
+    assert_eq!(
+        e.snapshot()
+            .pixel_selection()
+            .shape
+            .coverage([41, 20], size),
+        96
+    );
+}
+
+#[test]
+fn mask_transform_does_not_remove_partially_covered_source_tiles() {
+    use std::{collections::BTreeMap, sync::Arc};
+    use sutu_native_engine::*;
+    let size = CanvasSize::new(1024, 256).unwrap();
+    let mut rgba = vec![0; 1024 * 256 * 4];
+    for x in [0, 256] {
+        rgba[x * 4..x * 4 + 4].copy_from_slice(&[255, 80, 10, 255]);
+    }
+    let mut part = vec![255; MASK_TILE_BYTES];
+    part[0] = 128;
+    let mask = SelectionMask::new(
+        size,
+        BTreeMap::from([
+            (TileCoord(0, 0), MaskTile::Alpha(Arc::from(part))),
+            (TileCoord(1, 0), MaskTile::Full),
+        ]),
+    )
+    .unwrap()
+    .unwrap();
+    let mut e = Engine::from_recovered_root(
+        Snapshot::from_rgba8(9, size, &rgba, 16).unwrap(),
+        Limits::default(),
+    )
+    .unwrap();
+    e.set_pixel_selection(0, PixelSelection::Mask(mask.clone()))
+        .unwrap();
+    let edit = TransformEdit::new(
+        mask.bounds(),
+        translate(rect_quad(mask.bounds()), [512., 0.]),
+    )
+    .unwrap();
+    let plan = plan_transform(&e.snapshot(), &edit, Limits::default()).unwrap();
+    assert_eq!(plan.removals, vec![TileCoord(1, 0)]);
+    assert!(plan.tiles.contains(&TileCoord(0, 0)));
+}

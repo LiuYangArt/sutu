@@ -12,7 +12,7 @@ fn actual_slint_transform_panel_edits_authoritative_settings_and_applies() {
     setup(&panel, m.clone(), tx);
     let mut s = state(7);
     s.has_pixel_selection = true;
-    s.can_transform = false; // mask / empty selection is not supported yet
+    s.can_transform = false; // empty selection has no source
     m.lock()
         .unwrap()
         .apply(
@@ -26,7 +26,7 @@ fn actual_slint_transform_panel_edits_authoritative_settings_and_applies() {
     assert!(!panel.get_transform_available());
     crate::tap(panel.window(), 168., 22.);
     assert!(rx.try_recv().is_err());
-    s.can_transform = true; // rectangular selection is supported
+    s.can_transform = true; // rectangular or mask selection is supported
     m.lock()
         .unwrap()
         .apply(

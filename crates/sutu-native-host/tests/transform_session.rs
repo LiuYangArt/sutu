@@ -197,13 +197,10 @@ fn layer_transform_gizmos_freeze_draft_cancel_and_publish_one_edit() {
         },
     ));
     assert_eq!(h.snapshot().pixel(100, 90).unwrap(), [200, 80, 20, 255]);
-    // Arbitrary masks are not yet transformed atomically: reject entry.
+    // Explicit empty selection has no transform source: reject entry.
     let revision = h.state().doc_revision;
-    h.set_pixel_selection(
-        revision,
-        polygon_selection(size, &[[1., 1.], [10., 1.], [1., 10.]]).unwrap(),
-    )
-    .unwrap();
+    h.set_pixel_selection(revision, PixelSelection::Empty)
+        .unwrap();
     let rev = h.state().doc_revision;
     assert!(matches!(
         panel(
@@ -394,4 +391,41 @@ fn rectangular_transform_uses_selection_not_layer_tiles() {
     ));
     assert_eq!(h.selection_overlay(), Some(rectangle));
     assert_eq!(h.snapshot().rgba8(image.len()).unwrap(), image);
+    let mask = polygon_selection(size, &[[40., 50.], [90., 50.], [40., 100.]]).unwrap();
+    h.set_pixel_selection(h.snapshot().revision(), mask.clone())
+        .unwrap();
+    assert!(h.state().can_transform);
+    begin(&mut h);
+    assert_eq!(h.state().transform.unwrap().source, [40, 50, 90, 100]);
+    let t = h.state().transform.unwrap();
+    accepted(panel(
+        &mut h,
+        3,
+        PanelAction::UpdateTransform {
+            session: t.session,
+            expected_sequence: t.sequence,
+            settings: TransformSettings {
+                dx: 50,
+                dy: 40,
+                ..Default::default()
+            },
+        },
+    ));
+    finish(&mut h, 4, true);
+    let job = h.dispatch_next().unwrap().unwrap();
+    assert!(matches!(
+        h.complete_job(job.ticket(), rasterize_cpu(&job)).unwrap(),
+        Complete::Published(_)
+    ));
+    assert_eq!(
+        h.snapshot()
+            .pixel_selection()
+            .shape
+            .coverage([110, 110], size),
+        mask.coverage([60, 70], size)
+    );
+    assert_eq!(
+        h.snapshot().pixel(110, 110).unwrap()[3],
+        mask.coverage([60, 70], size)
+    );
 }

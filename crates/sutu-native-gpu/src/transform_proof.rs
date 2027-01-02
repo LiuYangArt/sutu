@@ -256,6 +256,105 @@ pub fn run_gpu_transform_probe() -> Result<()> {
     );
     assert_eq!(cold_layer_rgba8(&gpu, &a.snapshot())?, result);
     println!("PASS selected 90-degree rotation: six exact texels and atomic selection/undo/redo");
+    a.undo()?; // restore source pixels for the feathered-mask fixture
+    let mut raw = vec![0u8; MASK_TILE_BYTES];
+    for (i, coverage) in [255, 0, 128, 64, 255, 0].into_iter().enumerate() {
+        let x = 260 + i as u32 % 3;
+        let y = 115 + i as u32 / 3;
+        raw[((y % TILE_EDGE) * TILE_EDGE + x % TILE_EDGE) as usize] = coverage;
+    }
+    let mask = SelectionMask::new(
+        size,
+        std::collections::BTreeMap::from([(TileCoord(1, 0), MaskTile::Alpha(Arc::from(raw)))]),
+    )?
+    .ok_or("fixture mask empty")?;
+    let selected = PixelSelection::Mask(mask.clone());
+    a.set_pixel_selection(a.snapshot().revision(), selected.clone())?;
+    b.set_pixel_selection(b.snapshot().revision(), selected.clone())?;
+    let edit = Arc::new(TransformEdit::new(
+        mask.bounds(),
+        Bounds {
+            x: 252.,
+            y: 40.,
+            width: 6.,
+            height: 4.,
+        }
+        .quad(),
+    )?);
+    let frozen = a.snapshot();
+    let key = PreviewKey {
+        domain: PreviewDomain::Transform,
+        document: frozen.document(),
+        revision: frozen.revision(),
+        layer: frozen.layer_id(),
+        generation: 1,
+        pending: None,
+        active: true,
+        stroke: 101,
+        stroke_start: 101,
+        sequence: 1,
+    };
+    let frame = execute_preview(&gpu, &a.preview_transform(key, edit.clone())?)?;
+    renderer.expect(FrameIdentity::new(&frozen, 1));
+    let (mask_preview, _) =
+        renderer.capture_preview_for_validation(&gpu, &frame, key, view, wgpu::Color::WHITE)?;
+    assert_eq!(cold_layer_rgba8(&gpu, &frozen)?, before);
+    assert_eq!(a.snapshot().pixel_selection().shape, selected);
+    a.submit(
+        101,
+        a.snapshot().revision(),
+        Source::Human,
+        RasterEdit::Transform(edit.clone()),
+    )?;
+    b.submit(
+        101,
+        b.snapshot().revision(),
+        Source::Human,
+        RasterEdit::Transform(edit),
+    )?;
+    let ga = a.next_job()?.ok_or("mask GPU job")?;
+    let gb = b.next_job()?.ok_or("mask CPU job")?;
+    assert!(matches!(
+        a.complete(ga.ticket(), execute(&gpu, &ga)),
+        Complete::Published(_)
+    ));
+    assert!(matches!(
+        b.complete(gb.ticket(), rasterize_cpu(&gb)),
+        Complete::Published(_)
+    ));
+    let gpu_mask_root = a.snapshot();
+    renderer.expect(FrameIdentity::new(&gpu_mask_root, 1));
+    let (display, _) =
+        renderer.capture_for_validation(&gpu, &gpu_mask_root, view, wgpu::Color::WHITE)?;
+    assert_eq!(mask_preview, display);
+    let actual = cold_layer_rgba8(&gpu, &gpu_mask_root)?;
+    let expected = b.snapshot().rgba8(actual.len())?;
+    let (al, pm) = compare(&actual, &expected)?;
+    assert_eq!(
+        gpu_mask_root.pixel_selection().shape,
+        b.snapshot().pixel_selection().shape
+    );
+    assert_eq!(
+        gpu_mask_root
+            .pixel_selection()
+            .shape
+            .coverage([253, 40], size),
+        191
+    );
+    assert_eq!(
+        &actual[at(261, 115)..at(261, 115) + 4],
+        &before[at(261, 115)..at(261, 115) + 4]
+    ); // excluded hole unchanged
+    a.undo()?;
+    assert_eq!(a.snapshot().pixel_selection().shape, selected);
+    assert_eq!(cold_layer_rgba8(&gpu, &a.snapshot())?, before);
+    a.redo()?;
+    assert_eq!(
+        a.snapshot().pixel_selection().shape,
+        gpu_mask_root.pixel_selection().shape
+    );
+    assert_eq!(cold_layer_rgba8(&gpu, &a.snapshot())?, actual);
+    println!("PASS feathered-mask GPU transform with excluded-hole preservation, coverage resampling, exact undo/redo: alpha {al}, premul {pm}");
     println!("PASS actual DX12 transform: cross-tile translation/rotation/perspective/reflection, {total} RGBA8 bytes, max alpha delta={alpha}, max premul delta={premul}, preview==commit, exact immutable source and undo/redo, metadata old-tile removal");
     Ok(())
 }

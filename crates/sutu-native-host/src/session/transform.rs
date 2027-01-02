@@ -356,6 +356,7 @@ impl<T: TileData> HostSession<T> {
         }
         let source = match root.pixel_selection().shape {
             PixelSelection::Rect(rect) => rect,
+            PixelSelection::Mask(mask) => mask.bounds(),
             PixelSelection::Unrestricted => {
                 // Allocated-tile bounds are an honest conservative extent, not exact
                 // alpha bounds. No synchronous GPU readback at tool entry.

@@ -34,11 +34,13 @@ impl<T: TileData> Engine<T> {
             {
                 return Err(EngineError::BudgetExceeded);
             }
-            let requires_selection =
-                matches!(
-                    self.requests[&ticket.request].edit.as_ref(),
-                    RasterEdit::Transform(_)
-                ) && matches!(self.current.pixel_selection.shape, PixelSelection::Rect(_));
+            let requires_selection = matches!(
+                self.requests[&ticket.request].edit.as_ref(),
+                RasterEdit::Transform(_)
+            ) && matches!(
+                self.current.pixel_selection.shape,
+                PixelSelection::Rect(_) | PixelSelection::Mask(_)
+            );
             if candidate.selection.is_some() != requires_selection {
                 return Err(EngineError::InvalidCandidate);
             }

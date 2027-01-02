@@ -7,7 +7,7 @@ use crate::{
 use std::collections::BTreeMap;
 use sutu_native_engine::{
     transform::{TransformEdit, TransformPlan},
-    PixelSelection, Snapshot, TileCoord,
+    MaskTile, PixelSelection, SelectionMask, Snapshot, TileCoord,
 };
 use wgpu::util::DeviceExt;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -89,9 +89,19 @@ impl TransformPipeline {
             );
         }
         let atlas_view = atlas.create_view(&Default::default());
+        let selection = root.pixel_selection().shape;
+        let mask_atlas = if let PixelSelection::Mask(mask) = &selection {
+            Some(upload_mask(gpu, mask, min, dims))
+        } else {
+            None
+        };
+        let mask_view = mask_atlas
+            .as_ref()
+            .map(|texture| texture.create_view(&Default::default()));
+        let mask_view = mask_view.as_ref().unwrap_or(&atlas_view);
         let mut changed = BTreeMap::new();
         let blank = gpu.blank([0, 0])?;
-        let offset = if matches!(root.pixel_selection().shape, PixelSelection::Rect(_)) {
+        let offset = if !matches!(selection, PixelSelection::Unrestricted) {
             0.5f32
         } else {
             0.
@@ -119,7 +129,12 @@ impl TransformPipeline {
                 for &v in row {
                     bytes.extend_from_slice(&(v as f32).to_le_bytes());
                 }
-                bytes.extend_from_slice(&(if i == 0 { offset } else { 0f32 }).to_le_bytes());
+                let flag = match i {
+                    0 => offset,
+                    1 if mask_atlas.is_some() => 1.,
+                    _ => 0.,
+                };
+                bytes.extend_from_slice(&flag.to_le_bytes());
             }
             let params = gpu
                 .device
@@ -150,6 +165,10 @@ impl TransformPipeline {
                         binding: 3,
                         resource: params.as_entire_binding(),
                     },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: wgpu::BindingResource::TextureView(mask_view),
+                    },
                 ],
             });
             {
@@ -169,4 +188,67 @@ impl TransformPipeline {
         }
         Ok(changed)
     }
+}
+
+// A bounded CPU-owned immutable coverage atlas (no pixel readback). R8
+// allocation is reserved by TransformPlan alongside RGBA16F source scratch.
+fn upload_mask(
+    gpu: &Executor,
+    mask: &SelectionMask,
+    min: [u32; 2],
+    dims: [u32; 2],
+) -> wgpu::Texture {
+    let extent = wgpu::Extent3d {
+        width: dims[0],
+        height: dims[1],
+        depth_or_array_layers: 1,
+    };
+    let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("Frozen transform coverage atlas"),
+        size: extent,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::R8Unorm,
+        usage: wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    });
+    let mut bytes = vec![0u8; (dims[0] * dims[1]) as usize];
+    let max = [min[0] + dims[0], min[1] + dims[1]];
+    for (&coord, tile) in mask.tiles() {
+        let origin = [coord.0 * EDGE, coord.1 * EDGE];
+        let lo: [u32; 2] = std::array::from_fn(|i| origin[i].max(min[i]));
+        let hi: [u32; 2] = std::array::from_fn(|i| (origin[i] + EDGE).min(max[i]));
+        if (0..2).any(|i| lo[i] >= hi[i]) {
+            continue;
+        }
+        for y in lo[1]..hi[1] {
+            let start = ((y - min[1]) * dims[0] + lo[0] - min[0]) as usize;
+            let width = (hi[0] - lo[0]) as usize;
+            let out = &mut bytes[start..start + width];
+            match tile {
+                MaskTile::Full => out.fill(255),
+                MaskTile::Alpha(alpha) => {
+                    let src = ((y - origin[1]) * EDGE + lo[0] - origin[0]) as usize;
+                    out.copy_from_slice(&alpha[src..src + width]);
+                }
+            }
+        }
+    }
+    gpu.queue.write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture: &texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        &bytes,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(dims[0]),
+            rows_per_image: Some(dims[1]),
+        },
+        extent,
+    );
+    texture
 }
