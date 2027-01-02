@@ -374,6 +374,7 @@ impl LiveCanvas {
         }
         self.cancel_modal_tools(worker).map(|_| ())
     }
+    #[cfg(feature = "gpu-recovery")]
     pub(crate) fn settle_modal_tools_for_close(&mut self, worker: &GpuWorker) -> Result<()> {
         if self.session.released_layer_move() {
             return self.refresh(worker);
