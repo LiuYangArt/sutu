@@ -23,3 +23,7 @@ Sutu（速涂）是轻量化数字绘画软件（Windows 为主，兼容 macOS�
 - UI 与拖拽交互：`docs/ui-guidelines.md`、`docs/standards/pointer-drag-session-model.md`
 - 统一快捷键规范：`docs/standards/unified-shortcuts.md`（新增命令先注册 `src/commands/registry.ts`，UI 用 `useShortcutLabel`）
 - 专项运维技能：原生输入取证 `wintab-trace-triage`、iPad 真机 `ipad-device-deploy`、Web 预览 `web-preview-deploy` / `web-preview-cleanup`、高优缺陷 `p0p1-nightly-autofix`
+
+## 项目决策 Skills
+
+遇到跨方案取舍、目标与验收、需要实验验证的分歧时，分别读取项目内的 `$design-principles`、`$project-goals`、`$empirical-research`（`.agents/skills/<name>/SKILL.md`）。只加载适用的 Skill；长期原生迁移须先对照目标和停止线。它们不覆盖本指南、用户最新指示或授权边界，也不要求每个小改动重做完整研究。
