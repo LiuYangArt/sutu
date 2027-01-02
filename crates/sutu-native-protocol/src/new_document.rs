@@ -43,6 +43,14 @@ impl NewPsdSpec {
         Ok(())
     }
 }
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub enum StartupDecision {
+    New { spec: NewPsdSpec },
+    Open {},
+    Cancel {},
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -55,6 +63,22 @@ mod tests {
             dpi: 300,
         };
         assert!(custom.validate().is_ok());
+        for decision in [
+            StartupDecision::New { spec: custom },
+            StartupDecision::Open {},
+            StartupDecision::Cancel {},
+        ] {
+            let mut bytes = Vec::new();
+            crate::write_frame(&mut bytes, &decision).unwrap();
+            assert_eq!(
+                crate::read_frame::<StartupDecision>(&mut std::io::Cursor::new(bytes)).unwrap(),
+                Some(decision)
+            );
+        }
+        assert!(serde_json::from_str::<StartupDecision>(
+            r#"{"action":"open","path":"not allowed"}"#
+        )
+        .is_err());
         let mut bytes = Vec::new();
         crate::write_frame(&mut bytes, &custom).unwrap();
         assert_eq!(

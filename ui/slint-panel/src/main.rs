@@ -3,6 +3,7 @@ use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferTyp
 use slint::platform::{Platform, PlatformError, PointerEventButton, WindowAdapter, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, ModelRc, VecModel};
 mod gallery_probe;
+mod startup_dialog;
 mod stream;
 use std::{
     cell::{Cell, RefCell},
@@ -154,6 +155,17 @@ fn drag_value(window: &slint::Window, x: f32, y: f32, end_x: f32) {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mode = std::env::args().nth(1).ok_or("start through host")?;
+    #[cfg(feature = "native-window")]
+    if mode == "--startup-dialog" {
+        return startup_dialog::live();
+    }
+    if mode == "--startup-dialog-probe" {
+        slint::platform::set_platform(Box::new(Offscreen))?;
+        let choice = std::env::args()
+            .nth(2)
+            .ok_or("expected new/open/cancel startup probe")?;
+        return startup_dialog::probe(&choice);
+    }
     #[cfg(feature = "native-window")]
     if mode == "--live" {
         return stream::run_live(std::env::args().any(|arg| arg == "--dev-mode"));

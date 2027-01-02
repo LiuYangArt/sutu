@@ -2,7 +2,9 @@
 mod framing;
 mod new_document;
 pub use framing::{read_frame, write_frame};
-pub use new_document::{NewPsdSpec, NEW_PSD_MAX_AXIS, NEW_PSD_MAX_DPI, PSD8_RASTER_BUDGET_BYTES};
+pub use new_document::{
+    NewPsdSpec, StartupDecision, NEW_PSD_MAX_AXIS, NEW_PSD_MAX_DPI, PSD8_RASTER_BUDGET_BYTES,
+};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 

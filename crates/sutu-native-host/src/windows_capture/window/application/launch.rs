@@ -5,11 +5,13 @@ use super::{lifetime::run, startup::StartupSource, NativePaintMode, PanelLaunch,
 use crate::windows_capture::{NativeBrushMode, NativeInputBackend};
 use std::{
     ffi::OsString,
-    os::windows::ffi::OsStringExt,
+    io::BufReader,
+    os::windows::{ffi::OsStringExt, process::CommandExt},
     path::Path,
+    process::{Command, Stdio},
     time::{SystemTime, UNIX_EPOCH},
 };
-use sutu_native_protocol::NewPsdSpec;
+use sutu_native_protocol::{read_frame, NewPsdSpec, StartupDecision};
 use windows::{
     core::{w, PCWSTR, PWSTR},
     Win32::{
@@ -28,6 +30,52 @@ enum Intent {
 enum Choice {
     New(NewPsdSpec),
     Open,
+}
+fn choice_from_decision(decision: StartupDecision) -> Result<Option<Choice>> {
+    Ok(match decision {
+        StartupDecision::New { spec } => {
+            spec.validate()?;
+            Some(Choice::New(spec))
+        }
+        StartupDecision::Open {} => Some(Choice::Open),
+        StartupDecision::Cancel {} => None,
+    })
+}
+/// Startup peer has no document authority. One bounded reply then EOF and
+/// successful process exit; malformed/extra replies cannot open a file or
+/// create recovery. The caller owns and retires exactly its spawned child.
+fn startup_choice(panel: &Path, args: &[&str]) -> Result<Option<Choice>> {
+    let mut child = Command::new(panel)
+        .args(args)
+        .creation_flags(0x08000000) // no console; real UI only in explicit startup mode
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()?;
+    let result = (|| -> Result<Option<Choice>> {
+        let mut reader = BufReader::new(
+            child
+                .stdout
+                .take()
+                .ok_or("startup peer has no reply pipe")?,
+        );
+        let decision = read_frame::<StartupDecision>(&mut reader)?
+            .ok_or("startup peer did not send a decision")?;
+        // Validate before waiting for EOF, including independently of the UI.
+        let choice = choice_from_decision(decision)?;
+        if read_frame::<StartupDecision>(&mut reader)?.is_some() {
+            return Err("startup peer sent more than one decision".into());
+        }
+        Ok(choice)
+    })();
+    if result.is_err() {
+        let _ = child.kill();
+    }
+    let status = child.wait()?;
+    if !status.success() && result.is_ok() {
+        return Err("startup peer failed after sending decision".into());
+    }
+    result
 }
 struct Plan {
     source: Option<StartupSource>,
@@ -216,19 +264,8 @@ pub fn run_native_launch(panel: PathBuf, dev_mode: bool, input: NativeInputBacke
         return Err("Build the native Slint panel and provide its executable".into());
     }
     super::lifetime::ensure_per_monitor_dpi()?;
-    let choice = unsafe {
-        MessageBoxW(
-            HWND(0),
-            w!("Yes: New 1024 × 768 PSD (8-bit)\nNo: Open existing document\nCancel: Exit\n\nSource documents are retained. PSD Save As only writes a new file."),
-            w!("Sutu Native · New or Open"),
-            MB_YESNOCANCEL | MB_ICONQUESTION,
-        )
-    };
-    let choice = match choice {
-        IDYES => Choice::New(NewPsdSpec::default()),
-        IDNO => Choice::Open,
-        IDCANCEL => return Ok(()),
-        _ => return Err("Native launch choice failed".into()),
+    let Some(choice) = startup_choice(&panel, &["--startup-dialog"])? else {
+        return Ok(());
     };
     let plan = match choose_plan(choice, pick_file) {
         Ok(value) => value,
@@ -325,11 +362,19 @@ mod tests {
             scratch.0.join("wrong.png")
         )))
         .is_err());
+        assert!(choice_from_decision(StartupDecision::Cancel {})
+            .unwrap()
+            .is_none());
+        assert!(matches!(
+            choice_from_decision(StartupDecision::Open {}).unwrap(),
+            Some(Choice::Open)
+        ));
         let impossible = NewPsdSpec {
             width: 8192,
             height: 8192,
             dpi: 300,
         };
+        assert!(choice_from_decision(StartupDecision::New { spec: impossible }).is_err());
         assert!(choose_plan(Choice::New(impossible), |_| panic!(
             "invalid spec opened file chooser"
         ))
@@ -411,7 +456,26 @@ mod tests {
             height: 900,
             dpi: 300,
         };
-        let plan = choose_plan(Choice::New(spec), |intent| {
+        let choice = if let Some(panel) = std::env::var_os("SUTU_NATIVE_STARTUP_PROBE_PANEL") {
+            let panel = PathBuf::from(panel);
+            assert!(
+                startup_choice(&panel, &["--startup-dialog-probe", "cancel"])
+                    .unwrap()
+                    .is_none()
+            );
+            assert!(matches!(
+                startup_choice(&panel, &["--startup-dialog-probe", "open"]).unwrap(),
+                Some(Choice::Open)
+            ));
+            let choice = startup_choice(&panel, &["--startup-dialog-probe", "new"])
+                .unwrap()
+                .unwrap();
+            assert!(matches!(choice, Choice::New(received) if received==spec));
+            choice
+        } else {
+            Choice::New(spec)
+        };
+        let plan = choose_plan(choice, |intent| {
             assert_eq!(intent, Intent::NewPsd);
             Ok(Some(target.clone()))
         })
