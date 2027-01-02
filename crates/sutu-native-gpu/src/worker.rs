@@ -34,9 +34,15 @@ enum StartupContent {
         image: sutu_native_storage::recovery::RecoveryImage,
         new_document: u64,
         budget: sutu_native_storage::recovery::RecoveryBudget,
+        seed_baseline: bool,
     },
 }
-type StartupResult = std::result::Result<Option<Snapshot<GpuTile>>, String>;
+struct StartupReady {
+    root: Option<Snapshot<GpuTile>>,
+    #[cfg(feature = "recovery-runtime")]
+    seed: Option<crate::RestoredRecoverySeed>,
+}
+type StartupResult = std::result::Result<StartupReady, String>;
 enum Command {
     Render(Job<GpuTile>),
     Preview(PreviewWork<GpuTile>),
@@ -78,6 +84,8 @@ pub struct GpuWorker {
     last_capture_id: Cell<u64>,
     ready: Option<Receiver<StartupResult>>,
     startup_root: Option<Snapshot<GpuTile>>,
+    #[cfg(feature = "recovery-runtime")]
+    startup_seed: Option<crate::RestoredRecoverySeed>,
     frame_epoch: Arc<AtomicU64>,
     frame_pending: Cell<bool>,
     last_frame_epoch: Cell<u64>,
@@ -111,6 +119,7 @@ impl GpuWorker {
                 image,
                 new_document,
                 budget,
+                seed_baseline: false,
             },
             capacity.resident_tiles(),
             || true,
@@ -119,11 +128,12 @@ impl GpuWorker {
     }
 
     fn wait_started(mut worker: Self) -> std::result::Result<Self, Box<dyn std::error::Error>> {
-        worker.startup_root = worker
+        let ready = worker
             .ready
             .take()
             .ok_or("missing worker init")?
             .recv_timeout(TIMEOUT)??;
+        worker.apply_startup(ready);
         Ok(worker)
     }
 
@@ -164,6 +174,7 @@ impl GpuWorker {
                 image,
                 new_document,
                 budget,
+                seed_baseline: false,
             },
             DEFAULT_RESIDENT_TILES,
             wakeup,
@@ -188,6 +199,7 @@ impl GpuWorker {
                 image,
                 new_document,
                 budget: capacity.recovery_budget(),
+                seed_baseline: true,
             },
             capacity.resident_tiles(),
             wakeup,
@@ -237,14 +249,29 @@ impl GpuWorker {
                     }
                 };
                 let startup_result: StartupResult = match startup {
-                    StartupContent::Blank => Ok(None),
+                    StartupContent::Blank => Ok(StartupReady {
+                        root: None,
+                        #[cfg(feature = "recovery-runtime")]
+                        seed: None,
+                    }),
                     #[cfg(feature = "recovery-runtime")]
                     StartupContent::Restore {
                         image,
                         new_document,
                         budget,
+                        seed_baseline,
                     } => crate::recovery::restore(&gpu, &image, new_document, budget)
-                        .map(Some)
+                        .and_then(|root| {
+                            let seed = if seed_baseline {
+                                Some(crate::RestoredRecoverySeed::from_uploaded(image, &root)?)
+                            } else {
+                                None
+                            };
+                            Ok(StartupReady {
+                                root: Some(root),
+                                seed,
+                            })
+                        })
                         .map_err(|e| e.to_string()),
                 };
                 let ready_ok = startup_result.is_ok();
@@ -376,6 +403,8 @@ impl GpuWorker {
             last_capture_id: Cell::new(0),
             ready: Some(ready),
             startup_root: None,
+            #[cfg(feature = "recovery-runtime")]
+            startup_seed: None,
             frame_epoch,
             frame_pending: Cell::new(false),
             last_frame_epoch: Cell::new(0),
@@ -396,12 +425,23 @@ impl GpuWorker {
         match ready.try_recv() {
             Ok(result) => {
                 self.ready.take();
-                self.startup_root = result?;
+                self.apply_startup(result?);
                 Ok(Some(()))
             }
             Err(TryRecvError::Empty) => Ok(None),
             Err(TryRecvError::Disconnected) => Err("GPU startup disconnected".into()),
         }
+    }
+    fn apply_startup(&mut self, ready: StartupReady) {
+        self.startup_root = ready.root;
+        #[cfg(feature = "recovery-runtime")]
+        {
+            self.startup_seed = ready.seed;
+        }
+    }
+    #[cfg(feature = "recovery-runtime")]
+    pub fn take_startup_seed(&mut self) -> Option<crate::RestoredRecoverySeed> {
+        self.startup_seed.take()
     }
     /// Transfer the freshly uploaded immutable root to the document owner.
     /// Blank startup returns None; an expected import must not fall back.

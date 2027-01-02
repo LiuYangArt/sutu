@@ -66,6 +66,13 @@ impl RecoveryTileIndex {
     pub fn head(&self) -> RecoveryHead {
         self.head
     }
+    pub(crate) fn matches_root(&self, root: &Snapshot<GpuTile>) -> bool {
+        self.head == head(root)
+            && self.tiles.len() == root.total_tile_count()
+            && root
+                .document_tiles()
+                .all(|(key, tile)| self.tiles.get(&key) == Some(&tile.identity()))
+    }
     pub fn patch_request(
         &self,
         id: u64,

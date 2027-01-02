@@ -82,11 +82,12 @@ impl Application {
             Option<sutu_native_engine::Snapshot<GpuTile>>,
             NativePaintMode,
             Option<RecoveryOrigin>,
+            Option<sutu_native_gpu::RestoredRecoverySeed>,
         ),
         #[cfg(feature = "gpu-psd-copy")] opened: Option<OpenedMeta>,
     ) -> Result<Self> {
         let (export, save_target) = targets;
-        let (root, mode, restored) = startup;
+        let (root, mode, restored, seed) = startup;
         let geom = CanvasGeometry::new(1, placement(hwnd)?).map_err(|e| format!("{e:?}"))?;
         #[cfg(feature = "gpu-psd-copy")]
         let has_source = opened.is_some();
@@ -98,6 +99,9 @@ impl Application {
             return Err("expected imported GPU startup root missing or unexpected".into());
         }
         let capacity = restored.as_ref().and_then(|origin| origin.capacity);
+        if capacity.is_some() != seed.is_some() {
+            return Err("expected restore startup seed missing or unexpected".into());
+        }
         let limits = capacity.map_or_else(
             Limits::default,
             sutu_native_gpu::RecoveryGpuCapacity::engine_limits,
@@ -129,9 +133,12 @@ impl Application {
         let initial = engine.snapshot();
         let live = LiveCanvas::with_mode(engine, geom, has_source, mode.clone());
         let hwnd_value = hwnd.0;
-        let recovery = LiveRecovery::create(path, recovery_budget, move || {
+        let mut recovery = LiveRecovery::create(path, recovery_budget, move || {
             unsafe { PostMessageW(HWND(hwnd_value), WAKE, WPARAM(0), LPARAM(0)) }.is_ok()
         })?;
+        if let Some(seed) = seed {
+            recovery.stage_restored_seed(seed)?;
+        }
         #[cfg(feature = "gpu-psd-copy")]
         let save = save_target.clone().map(save_as::SaveAs::new);
         let mut app = Self {
@@ -672,6 +679,7 @@ fn run_loop(
                     Event::Wake => {
                         if gpu.poll_ready()?.is_some() {
                             let root = gpu.take_startup_root();
+                            let seed = gpu.take_startup_seed();
                             let mut owner = Application::create(
                                 hwnd,
                                 gpu,
@@ -685,6 +693,7 @@ fn run_loop(
                                         brush: ctx.brush.clone(),
                                     },
                                     restored.clone(),
+                                    seed,
                                 ),
                                 #[cfg(feature = "gpu-psd-copy")]
                                 opened.clone(),

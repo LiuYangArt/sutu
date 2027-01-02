@@ -582,3 +582,11 @@ macOS hosted 53148110040 旧 .sutu fixture 并行创建时同一时钟粒度/同
 - 首次诊断过早在 CloseState::Choose 检查最终 durable patch 数，发现该阶段只是用户选择前的 frame 身份；移至 Keep Recovery 完成后核对，失败日志保留。源父路径与目标未覆盖；默认小 180dpi/三层 SUTR 新身份 rev13、0.5MiB瓦片增量及恢复选区精确通过；Pointer/WinTab 合成 Class A、分层 PSD SaveAs 新目标与原稿保护均回归通过。证据 `artifacts/v2/native-slint/dense-window-proof-20270102-0918/`。
 - 下一步消除大图恢复重复首轮回读：从已验证并准确上传的源 F16 image 转交独立新 recovery writer（不克隆、不读取 GPU 520MiB），用实际 root 的弱纹理身份及相同 head/manifest 验证、只在匹配 durable receipt 后建立 baseline，输入仍等待；修改后的像素继续正常增量 capture。该优化与正式选择大型预算/格式保存、冷瓦片换入换出分别验证。
 - 最终 workspace150、combined host tests、default/GPU-only/recovery-only/combined strict、standard2273 pass / 1 skip / 8 todo、build audit（最大源码633/旧 probe790，均 ≤800）、diff check 全通过；Cargo.lock 不变。
+
+### Round 78：大文档启动复用确已上传的 F16 数据，消除重复整根 GPU readback
+
+- 新 `RestoredRecoverySeed` 一次性封装在真实 GPU restore 成功后从同一 validated、逐 tile 等待 upload completion 的 CPU F16 image 移交数据（不复制原图），仅重绑定 fresh document ID，验证 head/revision/profile/size/manifest/全部 layer+coord，绑定实际 GPU immutable root 的弱 tile identity。消费时再次核对同一 head、metadata、所有 Weak 纹理身份（不额外 pin GPU）；同一 document/revision 甚至相同像素的另一次 GPU 上传也不得复用。真实小图 proof 实际拒绝此错误 root，正确 seed 原始 bytes/manifest 精确。
+- `LiveRecovery` 仅 fresh independent store 安装 seed，待 Ready 后转移给 SQLite writer；利用原有 token、匹配 durable receipt、pending/durable Weak index 和失败/重试规则，不预先承认 baseline。用户输入仍等新库 durable baseline，原稿仍只读；修改像素后正常 GPU patch capture，只统计实际 GPU bytes，另计 seeded baseline bytes。仅显式 hidden dense SUTR route 启用，默认小 SUTR、PSD 等旧路径 unchanged，不宣称已开放大文件产品工作流。
+- RTX5090 上与 R77 相同实际 8192² SUTR hidden HWND trace（相同 source、profile1040/1152、两笔、close/cancel/resize 与最终 durable close）：初始 545,259,520 bytes 直接来自 seed，**GPU 初始回读 0 bytes**；最终 full1/patch2、GPU总1,048,576 bytes。两次运行 3512.1ms, 3585.6ms（R77 同 harness 35605.5ms/35707.0ms，约10倍更短；包括打开/初始化/新库/两笔/关闭，不是笔延迟或物理 Present）。相同 1040 tiles，1039 未改原 bits、1 活动层修改、第二层不变，原 SUTR 字节精确不变，默认/occupied 拒绝，rev3/geometry2 hidden submission，peak1043、shutdown live0。实际独立真实 GPU F16 recovery/false identity 测试和旧小原生打开/PSD SaveAs回归通过。
+- 证据 `artifacts/v2/native-slint/seeded-recovery-proof-20270102-0925/`。后续实际 larger-profile 准入与内存预算动态压力、cold tier / file import & export 策略仍需完成；不将初始化时间和延迟混同，不宣称可见帧或真实触笔。
+- 最终 workspace150、combined host tests、default/GPU-only/recovery-only/combined strict、standard2273/1 skip/8 todo、build audit 与 diff check 通过；Cargo.lock 不变。

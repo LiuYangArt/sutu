@@ -200,13 +200,14 @@ pub(super) fn restored_baseline_ready(
                 || frame.draws == 0
                 || root.total_tile_count() != capacity.engine_limits().max_tiles
                 || gpu.residency_stats().capacity_tiles != capacity.resident_tiles()
-                || owner.recovery.stats().captured_bytes
+                || owner.recovery.stats().seeded_bytes
                     != capacity.recovery_budget().max_raw_bytes as u64
+                || owner.recovery.stats().captured_bytes != 0
             {
                 return Err("dense initial frame, capacity or recovery receipt mismatch".into());
             }
-            println!("PASS dense hidden startup: doc={} rev{baseline} draws={} resident_capacity={} tiles={} exact cold baseline bytes={}",
-                frame.document, frame.draws, capacity.resident_tiles(), root.total_tile_count(), owner.recovery.stats().captured_bytes);
+            println!("PASS dense hidden startup: doc={} rev{baseline} draws={} resident_capacity={} tiles={} seeded_baseline_bytes={} initial_gpu_readback_bytes={}",
+                frame.document, frame.draws, capacity.resident_tiles(), root.total_tile_count(), owner.recovery.stats().seeded_bytes, owner.recovery.stats().captured_bytes);
         }
         println!("PASS restored/imported baseline: fresh document, source rev{baseline}, profile/layers/watermark preserved, zero history, saved=None, new exact recovery baseline before input");
     }
@@ -251,16 +252,17 @@ pub(super) fn report_recovery(
     if let Some(capacity) = owner.restored.as_ref().and_then(|origin| origin.capacity) {
         let full_bytes = capacity.recovery_budget().max_raw_bytes as u64;
         if stats.patches == 0
-            || stats.captured_bytes <= full_bytes
-            || stats.captured_bytes >= 2 * full_bytes
+            || stats.seeded_bytes != full_bytes
+            || stats.captured_bytes == 0
+            || stats.captured_bytes >= full_bytes
         {
-            return Err(format!("dense live recovery was not incremental after durable close: full={} patches={} captured={}", stats.full, stats.patches, stats.captured_bytes).into());
+            return Err(format!("dense seeded recovery was not incremental after durable close: full={} patches={} captured={} seeded={}", stats.full, stats.patches, stats.captured_bytes, stats.seeded_bytes).into());
         }
     }
     #[cfg(feature = "gpu-psd-copy")]
     if owner.save_as.is_some() && owner.mode.brush.is_class_a() && stats.patches == 0 {
         return Err("runtime Save As fixture did not exercise durable-relative patch".into());
     }
-    println!("PASS native application HWND: two close intents deduplicated; Cancel resumed input; resize fence=true; exact recovery rev{revision}; saved={saved:?}; undo={edits}; hidden=true; durable_full={} durable_patches={} recovery_gpu_bytes={}",stats.full,stats.patches,stats.captured_bytes);
+    println!("PASS native application HWND: two close intents deduplicated; Cancel resumed input; resize fence=true; exact recovery rev{revision}; saved={saved:?}; undo={edits}; hidden=true; durable_full={} durable_patches={} recovery_gpu_bytes={} seeded_baseline_bytes={}",stats.full,stats.patches,stats.captured_bytes,stats.seeded_bytes);
     Ok(())
 }

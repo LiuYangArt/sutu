@@ -2,7 +2,7 @@
 //! to the current root when idle, then writes through the separate store worker.
 use crate::{LiveCanvas, RecoveryToken};
 use std::path::PathBuf;
-use sutu_native_gpu::{GpuWorker, RecoveryCaptureRequest, RecoveryTileIndex};
+use sutu_native_gpu::{GpuWorker, RecoveryCaptureRequest, RecoveryTileIndex, RestoredRecoverySeed};
 use sutu_native_storage::recovery::{
     RecoveryBudget, RecoveryImage, RecoveryPatch, RecoveryStoreEvent, RecoveryStoreWorker,
 };
@@ -18,6 +18,7 @@ enum Pending {
         token: RecoveryToken,
         patch: bool,
         bytes: u64,
+        seeded_bytes: u64,
     },
 }
 enum Captured {
@@ -29,6 +30,7 @@ pub(crate) struct RecoveryStats {
     pub full: u64,
     pub patches: u64,
     pub captured_bytes: u64,
+    pub seeded_bytes: u64,
 }
 pub struct LiveRecovery {
     store: RecoveryStoreWorker,
@@ -39,6 +41,7 @@ pub struct LiveRecovery {
     pending: Option<Pending>,
     durable_tiles: Option<RecoveryTileIndex>,
     pending_tiles: Option<RecoveryTileIndex>,
+    startup_seed: Option<RestoredRecoverySeed>,
     stats: RecoveryStats,
     failed_revision: Option<u64>,
     warning: Option<String>,
@@ -60,10 +63,24 @@ impl LiveRecovery {
             pending: None,
             durable_tiles: None,
             pending_tiles: None,
+            startup_seed: None,
             stats: RecoveryStats::default(),
             failed_revision: None,
             warning: None,
         })
+    }
+    /// Install once, before the fresh independent store becomes ready.
+    /// The seed's immutable GPU identity is checked again at dispatch.
+    pub(crate) fn stage_restored_seed(&mut self, seed: RestoredRecoverySeed) -> Result<()> {
+        if self.ready
+            || self.pending.is_some()
+            || self.startup_seed.is_some()
+            || self.durable_tiles.is_some()
+        {
+            return Err("restore seed may only be installed on a fresh store".into());
+        }
+        self.startup_seed = Some(seed);
+        Ok(())
     }
     pub(crate) fn stats(&self) -> RecoveryStats {
         self.stats
@@ -98,7 +115,6 @@ impl LiveRecovery {
         {
             return Ok(());
         }
-        let capture_id = worker.next_capture_id()?;
         let id = self.next_id;
         self.next_id = id.checked_add(1).ok_or("recovery request exhausted")?;
         let token = live.begin_recovery(id, status.committed)?;
@@ -107,6 +123,38 @@ impl LiveRecovery {
             live.recovery_done(token, None)?;
             return Err("recovery root changed on owner".into());
         }
+        if let Some(seed) = self.startup_seed.take() {
+            if self.durable_tiles.is_some() || status.recoverable.is_some() {
+                return self.fail(
+                    live,
+                    token,
+                    "restore seed cannot replace durable baseline".into(),
+                );
+            }
+            let (image, index) = match seed.into_parts(&root) {
+                Ok(value) => value,
+                Err(error) => return self.fail(live, token, format!("Restore seed: {error}")),
+            };
+            if let Err(error) = image.validate(self.budget) {
+                return self.fail(live, token, format!("Restore seed budget: {error}"));
+            }
+            let seeded_bytes = image.tiles.values().map(Vec::len).sum::<usize>() as u64;
+            if let Err(error) = self.store.dispatch(token.request, image) {
+                return self.fail(live, token, format!("Restore seed dispatch: {error:?}"));
+            }
+            self.pending_tiles = Some(index);
+            self.pending = Some(Pending::Store {
+                token,
+                patch: false,
+                bytes: 0,
+                seeded_bytes,
+            });
+            return Ok(());
+        }
+        let capture_id = match worker.next_capture_id() {
+            Ok(id) => id,
+            Err(error) => return self.fail(live, token, format!("Recovery capture ID: {error:?}")),
+        };
         let index = RecoveryTileIndex::new(&root);
         let patch = self.durable_tiles.as_ref().filter(|base| {
             status.recoverable == Some(base.head().revision)
@@ -214,6 +262,7 @@ impl LiveRecovery {
                     token,
                     patch,
                     bytes,
+                    seeded_bytes: 0,
                 });
             }
         }
@@ -251,6 +300,7 @@ impl LiveRecovery {
                         token,
                         patch,
                         bytes,
+                        seeded_bytes,
                     }) = self.pending
                     else {
                         return Err("unexpected SQLite receipt".into());
@@ -283,6 +333,8 @@ impl LiveRecovery {
                             }
                             self.stats.captured_bytes =
                                 self.stats.captured_bytes.saturating_add(bytes);
+                            self.stats.seeded_bytes =
+                                self.stats.seeded_bytes.saturating_add(seeded_bytes);
                             self.pending = None;
                             self.failed_revision = None;
                             self.warning = None;

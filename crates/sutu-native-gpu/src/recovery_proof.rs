@@ -163,6 +163,24 @@ pub fn run_gpu_recovery_probe() -> Result<()> {
     }
     let start = Instant::now();
     let new_root = restore(&fresh, &image, 8, budget)?;
+    // Identical document numbers, revision and pixels do not authorize the
+    // seed for even a separate upload on the same device.
+    let unrelated = restore(&fresh, &image, 8, budget)?;
+    let wrong_seed = crate::RestoredRecoverySeed::from_uploaded(image.clone(), &new_root)?;
+    if wrong_seed.into_parts(&unrelated).is_ok() {
+        return Err("restore seed accepted wrong same-metadata GPU root".into());
+    }
+    drop(unrelated);
+    let seed = crate::RestoredRecoverySeed::from_uploaded(image.clone(), &new_root)?;
+    let (seeded, identity) = seed.into_parts(&new_root)?;
+    if seeded.tiles != image.tiles
+        || seeded.manifest != image.manifest
+        || seeded.head.document != 8
+        || identity.head() != seeded.head
+    {
+        return Err("valid uploaded seed changed pixel or manifest data".into());
+    }
+    println!("PASS restore seed exact CPU data and fresh identity; rejected different same-metadata GPU root");
     let restore_ms = start.elapsed().as_secs_f64() * 1000.;
     let roundtrip = capture(&fresh, &new_root, budget)?;
     if roundtrip.tiles != second.tiles
