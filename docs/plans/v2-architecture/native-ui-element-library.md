@@ -187,3 +187,6 @@
 
 ### 原生渐变控件接入（R107）
 共享 Slint GradientEditor/GradientRamp 首次用于 live G 工具与 Dev Mode Gallery。两条 marker 轨、中点圆形、棋盘色带、拖出完整 block 立即删除并终止旧拖拽、最少两点、标记位置和透明度 SliderField、来源 Select 和 HSV Popover、共用旧数学，已覆盖真实 Slint 点击/拖拽/迟到 Up 测试。当前 UI 编辑不反转标记轨，Reverse 只改变应用方向；当前背景默认白，旧预设管理/持久化和更多颜色状态后续迁移。HTML gallery 样式仍是审阅合同，正式 dock 与视觉密度待实际界面验收。
+
+### 原生图层行交互（R122）
+实际 LayerPanel 和 Slint Dev Mode Gallery 采用共享 ReorderGrip 六点拖拽手柄，配合主题中性 hover；移动超过4px才显示插入线，释放后一次 MoveTo、点击不误选；当前页内从显示 top-to-bottom 换算 owner bottom-to-top，其余用 Move up/down 和分页，不在拖动中直接改文档。Name… 内联 TextInput 选中原完整可见名，Enter/失焦提交、Esc取消；有界显示名若可能截断/净化，显示 Full replacement name 提示及空初稿，拒绝误将省略名当作真实名称保存。所有命令冻结 view identity、禁用/换文档/换分页取消，使用原有版本化 layer owner，实际 GUI 和独立进程9操作回归通过。正式 Dock/Tab 容器、跨页拖动、多选、缩略图和长名称按需读取仍待；HTML审阅页不宣称这些实际业务操作已接入。

@@ -102,6 +102,7 @@ fn show_state(panel: &Panel, state: &HostState) {
             .map(|v| LayerRow {
                 id: v.id.to_string().into(),
                 name: v.display_name.clone().into(),
+                name_abbreviated: v.display_name.ends_with('…') || v.display_name.contains('�'),
                 opacity: i32::from(v.opacity),
                 visible: v.visible,
                 locked: v.locked,
@@ -120,8 +121,9 @@ fn show_state(panel: &Panel, state: &HostState) {
             (i32::from(state.layer_rows[i].opacity) * 100 + 127) / 255
         }));
         panel.set_active_layer_blend(active.map_or(0, |i| state.layer_rows[i].blend.ui_index()));
-        panel.set_layer_rows(ModelRc::new(VecModel::from(rows)));
+        // Retire old gestures before replacing the row model.
         panel.set_layer_state_token(token.into());
+        panel.set_layer_rows(ModelRc::new(VecModel::from(rows)));
     }
 }
 
@@ -313,6 +315,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             layer_send(action);
         }
     });
+    let rename_send = send.clone();
+    let rename_state = state.clone();
+    panel.on_layer_rename(move |id, name| {
+        let action = {
+            let current = rename_state.borrow();
+            stream::layer_rename(&current, id.as_str(), name.as_str())
+        };
+        if let Some(action) = action {
+            rename_send(action);
+        }
+    });
     let round_send = send.clone();
     let round_state = state.clone();
     panel.on_round_edit(move |kind, value| {
@@ -428,15 +441,44 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if panel.get_active_layer_id() != "1" {
             return Err("actual layer selection failed".into());
         }
-        tap(w, 55., 650.); // move bottom to top
+        // Drag the bottom layer to the top with the shared reorder grip.
+        let from = LogicalPosition::new(31., 350.);
+        let to = LogicalPosition::new(31., 320.);
+        let button = PointerEventButton::Left;
+        for event in [
+            WindowEvent::PointerMoved { position: from },
+            WindowEvent::PointerPressed {
+                position: from,
+                button,
+            },
+            WindowEvent::PointerMoved { position: to },
+            WindowEvent::PointerReleased {
+                position: to,
+                button,
+            },
+        ] {
+            w.dispatch_event(event);
+        }
         tap(w, 240., 650.); // delete selected
         if panel.get_layer_count() != 1
             || panel.get_active_layer_id() == "1"
             || panel.get_revision() != "7"
         {
-            return Err("layer move/delete GUI failed".into());
+            return Err("layer drag/delete GUI failed".into());
         }
-        eprintln!("PASS actual Slint LayerPanel: add, opacity, blend, visibility, lock, selection, move/delete, held identity cancellation");
+        tap(w, 138., 286.); // inline rename on remaining active layer
+        for text in [
+            slint::SharedString::from("墨"),
+            slint::SharedString::from("线"),
+            slint::platform::Key::Return.into(),
+        ] {
+            w.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+            w.dispatch_event(WindowEvent::KeyReleased { text });
+        }
+        if panel.get_revision() != "8" {
+            return Err("layer rename failed".into());
+        }
+        eprintln!("PASS actual Slint LayerPanel: add, opacity, blend, visibility, lock, selection, drag reorder/delete, Unicode rename, held identity cancellation");
     } else if mode == "--probe-first" {
         if !panel.get_drawing() || panel.get_brush_size() != 16 {
             return Err("initial in-flight state not restored".into());

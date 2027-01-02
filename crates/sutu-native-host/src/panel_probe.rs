@@ -166,14 +166,14 @@ pub fn run_layers(panel: &Path) -> Result<(), Box<dyn std::error::Error>> {
         Engine::new(7, CanvasSize::new(32, 32)?, Limits::default()),
         InputSourceV3::WinTab,
     );
-    let _pid = run_panel(&mut host, panel, "--probe-layers", 8)?;
+    let _pid = run_panel(&mut host, panel, "--probe-layers", 9)?;
     let root = host.snapshot();
     let layer = root.layer_info().next().ok_or("missing remaining layer")?;
-    if root.revision() != 7
+    if root.revision() != 8
         || root.layer_count() != 1
-        || host.state().undo != 7
+        || host.state().undo != 8
         || layer.id.get() == 1
-        || layer.name != "Layer 2"
+        || layer.name != "墨线"
         || layer.blend != sutu_native_engine::LayerBlend::Screen
         || layer.visible
         || !layer.locked
@@ -181,6 +181,6 @@ pub fn run_layers(panel: &Path) -> Result<(), Box<dyn std::error::Error>> {
     {
         return Err("wrong actual LayerPanel authoritative state".into());
     }
-    println!("PASS LayerPanel command process: 8 operations, rev7/undo7, Screen preserved, stable remaining layer ID={}, opacity={}, hidden/locked, no visible window",layer.id.get(),layer.opacity);
+    println!("PASS LayerPanel command process: 9 operations, rev8/undo8, drag/Unicode rename/Screen preserved, stable remaining layer ID={}, opacity={}, hidden/locked, no visible window",layer.id.get(),layer.opacity);
     Ok(())
 }

@@ -15,10 +15,13 @@ use std::{
     },
 };
 use sutu_native_protocol::{
-    read_frame, write_frame, HostState, PanelAction, PanelBlendMode, PanelLayerEdit, PanelReply,
-    PanelRequest, PanelUpdate, RoundBrushEdit, LAYER_PAGE_SIZE,
+    read_frame, write_frame, HostState, PanelAction, PanelBlendMode, PanelReply, PanelRequest, PanelUpdate,
+    RoundBrushEdit,
 };
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+#[path = "stream/layers.rs"]
+mod layers;
+pub(crate) use layers::{layer_action, layer_rename};
 #[path = "stream/curves.rs"]
 mod curves;
 #[cfg(test)]
@@ -228,27 +231,7 @@ fn setup(panel: &Panel, model: Arc<Mutex<Client>>, tx: SyncSender<PanelRequest>)
         };
         m.submit(&panel, &button_tx, action);
     });
-    let weak = panel.as_weak();
-    let layer_model = model.clone();
-    let layer_tx = tx.clone();
-    panel.on_layer_action(move |kind, id, value| {
-        let Some(panel) = weak.upgrade() else {
-            return;
-        };
-        let Ok(mut m) = layer_model.lock() else {
-            return;
-        };
-        if kind == "modifier-unavailable" {
-            panel.set_status_text("Layer multi-selection is not available yet".into());
-            return;
-        }
-        let Some(state) = m.state.as_ref() else {
-            return;
-        };
-        if let Some(action) = layer_action(state, kind.as_str(), id.as_str(), value) {
-            m.submit(&panel, &layer_tx, action);
-        }
-    });
+    layers::wire(panel, model.clone(), tx.clone());
     let weak = panel.as_weak();
     let round_model = model.clone();
     let round_tx = tx.clone();
@@ -351,78 +334,6 @@ pub(crate) fn round_action(state: &HostState, kind: &str, value: i32) -> Option<
         expected_config_revision: state.config_revision,
         edit,
     })
-}
-pub(crate) fn layer_action(
-    state: &HostState,
-    kind: &str,
-    id: &str,
-    value: i32,
-) -> Option<PanelAction> {
-    let doc = state.doc_revision;
-    let view = state.layer_view_revision;
-    match kind {
-        "page-up" if state.layer_page_start + LAYER_PAGE_SIZE < state.layer_count => {
-            Some(PanelAction::LayerPage {
-                expected_doc_revision: doc,
-                expected_layer_view_revision: view,
-                start: state.layer_page_start + LAYER_PAGE_SIZE,
-            })
-        }
-        "page-down" if state.layer_page_start > 0 => Some(PanelAction::LayerPage {
-            expected_doc_revision: doc,
-            expected_layer_view_revision: view,
-            start: state.layer_page_start.saturating_sub(LAYER_PAGE_SIZE),
-        }),
-        "add" if !state.drawing => Some(PanelAction::LayerAdd {
-            expected_doc_revision: doc,
-            expected_layer_view_revision: view,
-            name: format!("Layer {}", state.layer_count + 1),
-        }),
-        _ if !state.drawing => {
-            let layer = id.parse::<u64>().ok()?;
-            let position = state.layer_rows.iter().position(|v| v.id == layer)?;
-            let row = &state.layer_rows[position];
-            let index = position + state.layer_page_start;
-            if kind == "select" {
-                return Some(PanelAction::LayerSelect {
-                    expected_doc_revision: doc,
-                    expected_layer_view_revision: view,
-                    layer,
-                });
-            }
-            let edit = match kind {
-                "visible" => PanelLayerEdit::Visible {
-                    value: !row.visible,
-                },
-                "lock" => PanelLayerEdit::Locked { value: !row.locked },
-                "opacity" if layer == state.active_layer && (0..=100).contains(&value) => {
-                    PanelLayerEdit::Opacity {
-                        value: ((value * 255 + 50) / 100) as u8,
-                    }
-                }
-                "blend" if layer == state.active_layer => PanelLayerEdit::Blend {
-                    value: PanelBlendMode::from_ui_index(value)?,
-                },
-                "move-up" if layer == state.active_layer && index + 1 < state.layer_count => {
-                    PanelLayerEdit::MoveTo { index: index + 1 }
-                }
-                "move-down" if layer == state.active_layer && index > 0 => {
-                    PanelLayerEdit::MoveTo { index: index - 1 }
-                }
-                "delete" if layer == state.active_layer && state.layer_count > 1 => {
-                    PanelLayerEdit::Delete
-                }
-                _ => return None,
-            };
-            Some(PanelAction::LayerEdit {
-                expected_doc_revision: doc,
-                expected_layer_view_revision: view,
-                layer,
-                edit,
-            })
-        }
-        _ => None,
-    }
 }
 /// The UI event loop is also bounded: neighbouring state snapshots can be
 /// replaced by the newest state, but never replace or drop a reply.

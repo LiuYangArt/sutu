@@ -2,8 +2,9 @@ import { SutuTheme } from "theme.slint";
 import { SutuButton, ButtonVariant } from "button.slint";
 import { SliderField } from "slider-field.slint";
 import { SutuSelect } from "select.slint";
+import { ReorderGrip } from "reorder-grip.slint";
 
-export struct LayerRow { id: string, name: string, opacity: int, visible: bool, locked: bool, selected: bool }
+export struct LayerRow { id: string, name: string, name-abbreviated: bool, opacity: int, visible: bool, locked: bool, selected: bool }
 
 export component LayerPanel inherits Rectangle {
     background: SutuTheme.panel;
@@ -19,15 +20,77 @@ export component LayerPanel inherits Rectangle {
     in property <bool> mutations-enabled: true;
     in property <bool> commands-enabled: true;
     callback action(string,string,int);
-    Text { x:10px; y:7px; color:SutuTheme.text; text:"LAYERS · " + root.total; font-size:15px; }
+    callback rename(string,string);
+    private property <string> drag-id;
+    private property <string> drag-token;
+    private property <int> drag-from: -1;
+    private property <int> drag-to: -1;
+    private property <length> drag-origin;
+    private property <bool> dragging;
+    private property <bool> renaming;
+    private property <string> rename-id;
+    private property <string> rename-token;
+    private property <int> rename-row: -1;
+    private property <bool> rename-replaces;
+    function cancel-drag() {root.drag-id="";root.drag-from=-1;root.drag-to=-1;root.dragging=false;}
+    function start-drag(id:string, index:int, y:length) {
+        if !root.mutations-enabled { return; }
+        root.cancel-rename();root.drag-id=id;root.drag-token=root.view-token;root.drag-from=index;root.drag-to=index;root.drag-origin=y;root.dragging=false;
+    }
+    function update-drag(id:string, y:length) {
+        if root.drag-id==id && root.drag-token==root.view-token && root.mutations-enabled {
+            if abs((y - root.drag-origin)/1px)>=4 {root.dragging=true;}
+            root.drag-to=max(0,min(root.rows.length - 1,root.drag-from+round((y - root.drag-origin)/30px)));
+        }
+    }
+    function finish-drag(id:string,y:length) {
+        root.update-drag(id,y);
+        let valid=root.dragging && root.mutations-enabled && root.drag-id==id && root.drag-token==root.view-token && root.drag-to!=root.drag-from;
+        let target=root.page-start+root.rows.length - 1 - root.drag-to;
+        root.cancel-drag();
+        if valid {root.action("move-to",id,target);}
+    }
+    function cancel-rename(){root.renaming=false;root.rename-id="";root.rename-row=-1;}
+    function start-rename(){
+        if root.mutations-enabled && root.active-index>=root.page-start && root.active-index<root.page-start+root.rows.length {
+            root.cancel-drag();
+            let i=root.rows.length - 1 - (root.active-index - root.page-start);
+            root.rename-id=root.rows[i].id;root.rename-token=root.view-token;root.rename-row=i;root.renaming=true;
+            root.rename-replaces=root.rows[i].name-abbreviated;
+            name-edit.text=root.rename-replaces?"":root.rows[i].name;name-edit.focus();name-edit.select-all();
+        }
+    }
+    function finish-rename(apply:bool){
+        if root.renaming {
+            let id=root.rename-id;let text=name-edit.text;
+            let valid=apply && text!="" && root.mutations-enabled && root.rename-token==root.view-token && id==root.active-id;
+            root.cancel-rename();
+            if valid {root.rename(id,text);}
+        }
+    }
+    changed view-token => {root.cancel-drag();root.cancel-rename();}
+    changed mutations-enabled => {if !root.mutations-enabled {root.cancel-drag();root.cancel-rename();}}
+    Text { x:10px; y:7px; width:80px; overflow:elide;color:SutuTheme.text; text:"LAYERS · " + root.total; font-size:15px; }
+    SutuButton {x:92px;y:4px;width:64px;height:28px;label:"Name…";identity:root.view-token+"/"+root.active-id+"/rename";enabled:root.mutations-enabled&&root.active-index>=0;activated=>{root.start-rename();}}
     SutuButton { x:root.width - 108px; y:4px; width:32px;height:28px;label:"↑";identity:root.view-token + "/page-up"; enabled:root.commands-enabled && root.page-start + 8 < root.total; activated=>{root.action("page-up","",0);} }
     SutuButton { x:root.width - 72px; y:4px; width:32px;height:28px;label:"↓";identity:root.view-token + "/page-down";enabled:root.commands-enabled && root.page-start > 0;activated=>{root.action("page-down","",0);} }
     SutuButton { x:root.width - 36px; y:4px; width:30px;height:28px;label:"+"; identity:root.view-token + "/add"; enabled:root.mutations-enabled && root.total < 256;activated=>{root.action("add","",0);} }
     for row[i] in root.rows: Rectangle {
         x:6px;y:38px+i*30px;width:root.width - 12px;height:28px;
-        SutuButton { x:0;y:0;width:parent.width - 86px;height:28px;label:row.name;selected:row.selected;identity:root.view-token + "/" + row.id + "/select"; enabled:root.mutations-enabled; plain-primary-only:true; modifier-unavailable=>{root.action("modifier-unavailable",row.id,0);} activated=>{root.action("select",row.id,0);} }
+        ReorderGrip {x:0;y:0;width:22px;height:28px;identity:root.view-token+"/"+row.id+"/reorder";label:"Reorder "+row.name;enabled:root.mutations-enabled&&root.rows.length>1;
+            started(y)=>{root.start-drag(row.id,i,y);} dragged(y)=>{root.update-drag(row.id,y);} released(y)=>{root.finish-drag(row.id,y);} cancelled=>{if root.drag-id==row.id{root.cancel-drag();}}
+        }
+        SutuButton { x:26px;y:0;width:parent.width - 112px;height:28px;label:row.name;selected:row.selected;identity:root.view-token + "/" + row.id + "/select"; enabled:root.mutations-enabled; plain-primary-only:true; modifier-unavailable=>{root.action("modifier-unavailable",row.id,0);} activated=>{root.action("select",row.id,0);} }
         SutuButton { x:parent.width - 82px;y:0;width:38px;height:28px;label:row.visible ? "Vis" : "Hide";selected:row.visible;identity:root.view-token + "/" + row.id + "/visible";enabled:root.mutations-enabled;activated=>{root.action("visible",row.id,0);} }
         SutuButton { x:parent.width - 40px;y:0;width:40px;height:28px;label:row.locked ? "Lock" : "Edit";selected:row.locked;identity:root.view-token + "/" + row.id + "/lock";enabled:root.mutations-enabled;activated=>{root.action("lock",row.id,0);} }
+    }
+    Rectangle {x:6px;y:38px+root.drag-to*30px+(root.drag-to>root.drag-from?27px:0px);width:root.width - 12px;height:2px;border-radius:1px;background:SutuTheme.accent;visible:root.dragging&&root.drag-to!=root.drag-from;}
+    Rectangle {x:32px;y:38px+root.rename-row*30px;width:root.width - 124px;height:28px;visible:root.renaming;background:SutuTheme.field;border-radius:SutuTheme.radius;border-width:1px;border-color:SutuTheme.accent;
+        Text {x:6px;width:parent.width - 12px;height:parent.height;vertical-alignment:center;color:SutuTheme.secondary;font-size:12px;visible:root.rename-replaces&&name-edit.text=="";text:"Full replacement name";}
+        name-edit := TextInput {x:6px;width:parent.width - 12px;height:parent.height;single-line:true;enabled:root.renaming&&root.mutations-enabled;color:SutuTheme.text;font-size:SutuTheme.font;vertical-alignment:center;accessible-label:"Layer name";
+            accepted=>{root.finish-rename(true);} changed has-focus=>{if !self.has-focus&&root.renaming {root.finish-rename(true);}}
+            key-pressed(event)=>{if event.text==Key.Escape {root.finish-rename(false);return accept;}reject}
+        }
     }
     Text { x:10px; y:286px;width:50px;height:28px;vertical-alignment:center;horizontal-alignment:right;color:SutuTheme.secondary;font-size:12px;text:"Blend"; }
     SutuSelect { x:68px;y:282px;width:root.width - 76px;height:28px;label:"Layer blend";options:["Normal","Multiply","Screen","Overlay","Darken","Lighten","Difference","Exclusion","Hard Light","Soft Light","Color Burn","Color Dodge","Linear Burn","Linear Dodge","Vivid Light","Linear Light","Pin Light","Subtract","Divide","Hard Mix","Darker Color","Lighter Color","Hue","Saturation","Color","Luminosity","Dissolve"];current-index:root.active-blend;identity:root.view-token+"/"+root.active-id+"/blend";enabled:root.mutations-enabled&&root.active-index>=0;open-above:true;committed(v)=>{root.action("blend",root.active-id,v);} }

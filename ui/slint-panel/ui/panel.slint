@@ -58,6 +58,7 @@ export component Panel inherits Window {
     in property <int> active-layer-opacity:100;
     in property <int> active-layer-blend:0;
     callback layer-action(string,string,int);
+    callback layer-rename(string,string);
     callback command(string);
     callback brush-committed(int);
     callback open-library();
@@ -98,7 +99,7 @@ export component Panel inherits Window {
         active-id:root.active-layer-id;active-index:root.active-layer-index;active-opacity:root.active-layer-opacity;active-blend:root.active-layer-blend;
         commands-enabled:!root.command-pending;
         mutations-enabled:!root.command-pending&&!root.drawing;
-        action(kind,id,value)=>{root.layer-action(kind,id,value);}
+        action(kind,id,value)=>{root.layer-action(kind,id,value);} rename(id,name)=>{root.layer-rename(id,name);}
     }
     SutuButton { x:14px; y:root.gradient-tool||root.has-round ? 1020px : 678px; width:64px; height:28px; label:"Rect"; selected:root.rectangle-tool; identity:root.selection-token; enabled:!root.command-pending && !root.drawing; activated => { root.command("rectangle"); } }
     SutuButton { x:82px; y:root.gradient-tool||root.has-round ? 1020px : 678px; width:64px; height:28px; label:"Lasso"; selected:root.lasso-tool; identity:root.selection-token; enabled:!root.command-pending && !root.drawing; activated => { root.command("lasso"); } }
@@ -174,7 +175,7 @@ export component ElementGallery inherits Window {
     SliderField { x:14px; y:171px; width:330px; height:30px; value:root.sample-opacity; unit:"%"; label:"Opacity"; committed(v) => { root.sample-opacity = v; } }
     LayerPanel {x:14px;y:212px;width:330px;height:402px;
         view-token:"gallery";total:3;page-start:0;active-id:"2";active-index:1;active-opacity:root.sample-opacity;active-blend:root.sample-blend;mutations-enabled:root.layer-controls-enabled;
-        rows:[{id:"3",name:"Highlights",opacity:255,visible:true,locked:false,selected:false},{id:"2",name:"Paint",opacity:128,visible:true,locked:false,selected:true},{id:"1",name:"Background",opacity:255,visible:true,locked:true,selected:false}];
+        rows:[{id:"3",name:"Highlights",name-abbreviated:false,opacity:255,visible:true,locked:false,selected:false},{id:"2",name:"Paint",name-abbreviated:false,opacity:128,visible:true,locked:false,selected:true},{id:"1",name:"Background",name-abbreviated:false,opacity:255,visible:true,locked:true,selected:false}];
         action(kind,id,value)=>{if kind=="opacity" {root.sample-opacity=value;} else if kind=="blend" {root.sample-blend=value;}}
     }
     Text {x:14px;y:620px;color:SutuTheme.secondary;font-size:14px;text:"Select · long list (Dev Mode sample)";}
