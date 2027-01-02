@@ -34,6 +34,73 @@ fn sample(
     }
 }
 #[test]
+fn late_outside_contact_after_trace_quota_does_not_lose_next_round_stroke() {
+    let mut h = HostSession::new_round(
+        Engine::new(1, CanvasSize::new(128, 128).unwrap(), Limits::default()),
+        Backend::WinTab,
+        BrushRecipe::round_v1(
+            RoundBrushSettings {
+                size_px: 3.,
+                ..Default::default()
+            },
+            PressureLut::linear(),
+        )
+        .unwrap(),
+    );
+    let v = Viewport {
+        revision: 1,
+        physical_origin_x: 0.,
+        physical_origin_y: 0.,
+        physical_per_document_pixel: 1.,
+    };
+    // 98 completed contacts cross the 192 terminal edge detail limit even
+    // without GPU commit records. Each stroke paints its own position.
+    for id in 1..=98u64 {
+        let x = 4. + ((id - 1) % 24) as f32 * 5.;
+        let y = 4. + ((id - 1) / 24) as f32 * 5.;
+        assert!(h
+            .input(
+                0,
+                sample(Backend::WinTab, id * 2 - 1, id, Phase::Down, x, y),
+                v
+            )
+            .unwrap()
+            .is_none());
+        assert_eq!(
+            h.input(0, sample(Backend::WinTab, id * 2, id, Phase::Up, x, y), v)
+                .unwrap(),
+            Some(Complete::Published(id))
+        );
+    }
+    assert!(h
+        .input(
+            0,
+            sample(Backend::WinTab, 197, 99, Phase::Down, -5., 50.),
+            v
+        )
+        .unwrap()
+        .is_none());
+    assert!(h
+        .input(0, sample(Backend::WinTab, 198, 99, Phase::Up, 10., 50.), v)
+        .unwrap()
+        .is_none());
+    assert!(h
+        .input(
+            0,
+            sample(Backend::WinTab, 199, 100, Phase::Down, 40., 50.),
+            v
+        )
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        h.input(0, sample(Backend::WinTab, 200, 100, Phase::Up, 40., 50.), v)
+            .unwrap(),
+        Some(Complete::Published(99))
+    );
+    assert!(h.snapshot().pixel(40, 50).unwrap()[3] > 0);
+}
+
+#[test]
 fn held_round_contact_crosses_document_edge_without_fence_or_clamped_chord() {
     use Phase::*;
     for backend in [Backend::WinTab, Backend::PointerEvent] {

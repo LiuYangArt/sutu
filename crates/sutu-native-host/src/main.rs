@@ -35,11 +35,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Some(path) => std::fs::canonicalize(path)?,
             None => std::env::current_exe()?.with_file_name("sutu-native-panel.exe"),
         };
-        return sutu_native_host::windows_capture::run_native_launch(
+        let result = sutu_native_host::windows_capture::run_native_launch(
             panel,
             dev_mode,
             input.unwrap_or_default(),
         );
+        sutu_native_host::finish_input_diagnostics();
+        return result;
     }
     #[cfg(all(windows, feature = "gpu-ora-import"))]
     if std::env::args().nth(1).as_deref() == Some("--hidden-native-ora-probe") {

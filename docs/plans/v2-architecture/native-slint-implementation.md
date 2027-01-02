@@ -885,3 +885,8 @@ macOS hosted 53148110040 旧 .sutu fixture 并行创建时同一时钟粒度/同
 - 为后续真人反馈可归因，在原 opt-in 192行 edge log 追加 `new_contact_block`（CurvesModal/OutsideClient/OutsideDocument/LayerNotEditable/EditQueueBusy），与 route 分开；已捕获的 Up 仍可在新接触 gate 封闭时完成。输入接纳从 session.rs 提取到独立 session/input.rs（687+134行），原布尔结果逐项2048组合对照一致；实际 WinTab/Pointer 外框起笔日志均 OutsideDocument，合法出界再进入/抬笔仍发布。
 - 新真实 GPU 回归证实只排一次完成 edit，下一活动笔迹仍有 preview且旧根 retired 后以 revision1 重发；旧 budget-defer/expose真实GPU回归、WinTab/Pointer各24连续GPU笔迹与24外部接触（全有效笔迹像素可见，GPU/CPU maxdelta1）、host gpu-runtime全部常规测试、default/gpu-runtime/combined strict Clippy 全通过。物理Wacom/可见延迟仍待真实使用，不声称已消除用户主观闪烁或全部 ignored Down；没有逐项重发包。
 - 实际优化版 combined host 构建、R123真实Slint→hidden GPU Round/Layer/Erase/SQLite rev5、WinTab V3 hidden 150/1024 hover/临时Alt取色/迟到样本隔离/两笔及恢复 rev2均通过；build audit exit0，既有debug target缓存soft warning，不新增依赖或工作树。
+
+### R125 — 长会话诊断采样不再只保留开头（2027-01-02 21:12）
+- 旧192行 Down/Up/commit共享固定额度约64条正常笔迹，随后原因不再打印；旧128个 preview detail 慢样本优先且截断，R124的代理p50/p95只能描述已打印样本，不可推断整会话或跨会话比较。45笔仅指两段日志实际观测到的45个接纳/完成/commit，不推断未记录接触或用户可见体验。
+- 原 opt-in诊断保留前192条详细记录，后续每192记录滚动窗口仅头3条、各类第一异常与其后4条，窗口独立重置；每窗和正常启动流程返回时输出生命周期 accepted/ignored/finished/commit/no-publication/error及六类ignored原因总计。单窗口详细输出有界，异常后的合法Down/Up/commit仍可关联；未启用诊断不附加锁或日志，不采集坐标/压力原值。另累计全部sample→Present return固定桶<=2/5/12/20/50ms与>50ms，结束打印无慢样本选择偏差的分布（仍非物理显示）；保留原128 detail采样。异常中断未必有最终摘要，仍有周期记录。
+- 策略单测先70组真实端点风格记录跨192并验证OutsideDocument及后继Up/Down/Up/commit记录、全计数和后续重复异常输出受限。真实HostSession Round WinTab合成输入98笔独立像素，再外部Down/Up和合法下一笔；实际终端日志在第192记录后保留stroke99 OutsideDocument、stroke100 Down/Finished Up，99次CPU publication完整且末点可见。default/combined strict Clippy通过；无需用户重测、无需新包。

@@ -5,6 +5,8 @@ mod geometry;
 mod ingress;
 mod input_diagnostics;
 pub use geometry::{CanvasGeometry, CanvasPlacement, GeometryError};
+#[cfg(all(windows, feature = "gpu-runtime"))]
+pub use input_diagnostics::finish as finish_input_diagnostics;
 mod paint_profiles;
 mod panel;
 mod preview_gate;
