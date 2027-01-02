@@ -109,8 +109,10 @@ pub fn run_native_paint_new_psd8(
     dev_mode: bool,
     export: Option<PathBuf>,
     target: PathBuf,
+    spec: sutu_native_protocol::NewPsdSpec,
     mode: NativePaintMode,
 ) -> Result<()> {
+    spec.validate()?;
     if !target.is_absolute()
         || !target
             .extension()
@@ -139,7 +141,7 @@ pub fn run_native_paint_new_psd8(
             layer_probe: false,
         }),
         export,
-        None,
+        Some(StartupSource::NewPsd(spec)),
         Some(target),
         mode,
     )

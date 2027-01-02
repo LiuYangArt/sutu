@@ -32,7 +32,7 @@ impl Application {
             let hwnd_value = hwnd.0;
             self.copy = Some(crate::LivePsdCopy::start(
                 RecoveryBudget::default(),
-                128 * 1024 * 1024,
+                sutu_native_protocol::PSD8_RASTER_BUDGET_BYTES,
                 move || {
                     unsafe { PostMessageW(HWND(hwnd_value), WAKE, WPARAM(0), LPARAM(0)) }.is_ok()
                 },

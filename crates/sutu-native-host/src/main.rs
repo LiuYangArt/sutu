@@ -180,6 +180,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut legacy_source = None;
         let mut save_as_target = None;
         let mut new_psd8 = false;
+        let mut new_size: Option<(u32, u32)> = None;
+        let mut new_dpi: Option<u32> = None;
         let mut dev = false;
         let mut backend = None;
         let mut brush = None;
@@ -220,6 +222,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     recovery_source = Some(args.next().ok_or("expected exact SUTR source")?)
                 }
                 Some("--new-psd8") if !new_psd8 => new_psd8 = true,
+                Some("--new-size") if new_size.is_none() => {
+                    let width = args
+                        .next()
+                        .and_then(|v| v.to_str().and_then(|s| s.parse().ok()))
+                        .ok_or("expected new width in pixels")?;
+                    let height = args
+                        .next()
+                        .and_then(|v| v.to_str().and_then(|s| s.parse().ok()))
+                        .ok_or("expected new height in pixels")?;
+                    new_size = Some((width, height));
+                }
+                Some("--new-dpi") if new_dpi.is_none() => {
+                    new_dpi = Some(
+                        args.next()
+                            .and_then(|v| v.to_str().and_then(|s| s.parse().ok()))
+                            .ok_or("expected new DPI")?,
+                    );
+                }
                 Some("--dev-mode") => dev = true,
                 Some("--input-backend") if backend.is_none() => {
                     backend = Some(match args.next().as_deref().and_then(|v| v.to_str()) {
@@ -247,6 +267,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 _ => return Err("unknown or duplicate native-paint option".into()),
             }
+        }
+        if (new_size.is_some() || new_dpi.is_some()) && !new_psd8 {
+            return Err("--new-size and --new-dpi require --new-psd8".into());
         }
         let mode = NativePaintMode {
             input: backend.unwrap_or_default(),
@@ -305,14 +328,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 return Err("--new-psd8 requires --save-as and no --open-psd".into());
             }
             #[cfg(feature = "gpu-psd-copy")]
-            return sutu_native_host::windows_capture::run_native_paint_new_psd8(
-                path.into(),
-                panel.map(Into::into),
-                dev,
-                export.map(Into::into),
-                save_as_target.ok_or("missing new PSD target")?.into(),
-                mode,
-            );
+            {
+                let mut spec = sutu_native_protocol::NewPsdSpec::default();
+                if let Some((width, height)) = new_size {
+                    spec.width = width;
+                    spec.height = height;
+                }
+                if let Some(dpi) = new_dpi {
+                    spec.dpi = dpi;
+                }
+                spec.validate()?;
+                return sutu_native_host::windows_capture::run_native_paint_new_psd8(
+                    path.into(),
+                    panel.map(Into::into),
+                    dev,
+                    export.map(Into::into),
+                    save_as_target.ok_or("missing new PSD target")?.into(),
+                    spec,
+                    mode,
+                );
+            }
             #[cfg(not(feature = "gpu-psd-copy"))]
             return Err("new PSD requires gpu-psd-copy feature".into());
         }

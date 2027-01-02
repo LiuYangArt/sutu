@@ -71,6 +71,13 @@ struct Application {
     #[cfg(feature = "gpu-psd-copy")]
     save_picker: Option<save_picker::SavePicker>,
 }
+struct StartupRoot {
+    root: Option<sutu_native_engine::Snapshot<GpuTile>>,
+    mode: NativePaintMode,
+    restored: Option<RecoveryOrigin>,
+    seed: Option<sutu_native_gpu::RestoredRecoverySeed>,
+    new_spec: Option<sutu_native_protocol::NewPsdSpec>,
+}
 impl Application {
     fn create(
         hwnd: HWND,
@@ -78,16 +85,23 @@ impl Application {
         path: PathBuf,
         launch: Option<PanelLaunch>,
         targets: (Option<PathBuf>, Option<PathBuf>),
-        startup: (
-            Option<sutu_native_engine::Snapshot<GpuTile>>,
-            NativePaintMode,
-            Option<RecoveryOrigin>,
-            Option<sutu_native_gpu::RestoredRecoverySeed>,
-        ),
+        startup: StartupRoot,
         #[cfg(feature = "gpu-psd-copy")] opened: Option<OpenedMeta>,
     ) -> Result<Self> {
         let (export, save_target) = targets;
-        let (root, mode, restored, seed) = startup;
+        let StartupRoot {
+            root,
+            mode,
+            restored,
+            seed,
+            new_spec,
+        } = startup;
+        if new_spec.is_some() && (root.is_some() || save_target.is_none()) {
+            return Err(
+                "new PSD metadata is incompatible with restored/imported root or missing target"
+                    .into(),
+            );
+        }
         let geom = CanvasGeometry::new(1, placement(hwnd)?).map_err(|e| format!("{e:?}"))?;
         #[cfg(feature = "gpu-psd-copy")]
         let has_source = opened.is_some();
@@ -118,17 +132,24 @@ impl Application {
             }
             Engine::from_recovered_root(root, limits)?
         } else {
-            let profile = if save_target.is_some() {
-                sutu_native_engine::DocumentProfile::psd8(72)?
+            let (size, profile) = if let Some(spec) = new_spec {
+                spec.validate()?;
+                (
+                    CanvasSize::new(spec.width, spec.height)?,
+                    sutu_native_engine::DocumentProfile::psd8(spec.dpi)?,
+                )
+            } else if save_target.is_some() {
+                (
+                    CanvasSize::new(SIZE[0], SIZE[1])?,
+                    sutu_native_engine::DocumentProfile::psd8(72)?,
+                )
             } else {
-                sutu_native_engine::DocumentProfile::native()
+                (
+                    CanvasSize::new(SIZE[0], SIZE[1])?,
+                    sutu_native_engine::DocumentProfile::native(),
+                )
             };
-            Engine::<GpuTile>::new_with_profile(
-                7,
-                CanvasSize::new(SIZE[0], SIZE[1])?,
-                Limits::default(),
-                profile,
-            )
+            Engine::<GpuTile>::new_with_profile(7, size, Limits::default(), profile)
         };
         let initial = engine.snapshot();
         let live = LiveCanvas::with_mode(engine, geom, has_source, mode.clone());
@@ -171,7 +192,7 @@ impl Application {
             let hwnd_value = hwnd.0;
             app.copy = Some(crate::LivePsdCopy::start(
                 RecoveryBudget::default(),
-                128 * 1024 * 1024,
+                sutu_native_protocol::PSD8_RASTER_BUDGET_BYTES,
                 move || {
                     unsafe { PostMessageW(HWND(hwnd_value), WAKE, WPARAM(0), LPARAM(0)) }.is_ok()
                 },
@@ -600,6 +621,7 @@ struct RunOptions {
     export: Option<PathBuf>,
     save_as_target: Option<PathBuf>,
     restored: Option<RecoveryOrigin>,
+    new_spec: Option<sutu_native_protocol::NewPsdSpec>,
     #[cfg(feature = "gpu-psd-copy")]
     opened: Option<OpenedMeta>,
 }
@@ -618,6 +640,7 @@ fn run_loop(
         export,
         save_as_target,
         restored,
+        new_spec,
         #[cfg(feature = "gpu-psd-copy")]
         opened,
     } = options;
@@ -686,15 +709,16 @@ fn run_loop(
                                 path.clone(),
                                 launch.clone(),
                                 (export.clone(), save_as_target.clone()),
-                                (
+                                StartupRoot {
                                     root,
-                                    NativePaintMode {
+                                    mode: NativePaintMode {
                                         input: ctx.backend,
                                         brush: ctx.brush.clone(),
                                     },
-                                    restored.clone(),
+                                    restored: restored.clone(),
                                     seed,
-                                ),
+                                    new_spec,
+                                },
                                 #[cfg(feature = "gpu-psd-copy")]
                                 opened.clone(),
                             )?;

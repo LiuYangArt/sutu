@@ -9,6 +9,7 @@ use std::{
     path::Path,
     time::{SystemTime, UNIX_EPOCH},
 };
+use sutu_native_protocol::NewPsdSpec;
 use windows::{
     core::{w, PCWSTR, PWSTR},
     Win32::{
@@ -25,7 +26,7 @@ enum Intent {
 }
 
 enum Choice {
-    New,
+    New(NewPsdSpec),
     Open,
 }
 struct Plan {
@@ -62,13 +63,14 @@ fn choose_plan(
     mut pick: impl FnMut(Intent) -> Result<Option<PathBuf>>,
 ) -> Result<Option<Plan>> {
     let source = match choice {
-        Choice::New => {
+        Choice::New(spec) => {
+            spec.validate()?;
             let Some(target) = pick(Intent::NewPsd)? else {
                 return Ok(None);
             };
             validate_new_psd(&target)?;
             return Ok(Some(Plan {
-                source: None,
+                source: Some(StartupSource::NewPsd(spec)),
                 target: Some(target),
             }));
         }
@@ -223,7 +225,7 @@ pub fn run_native_launch(panel: PathBuf, dev_mode: bool, input: NativeInputBacke
         )
     };
     let choice = match choice {
-        IDYES => Choice::New,
+        IDYES => Choice::New(NewPsdSpec::default()),
         IDNO => Choice::Open,
         IDCANCEL => return Ok(()),
         _ => return Err("Native launch choice failed".into()),
@@ -305,18 +307,42 @@ mod tests {
         let source = scratch.0.join("原稿.PSD");
         let target = scratch.0.join("副本.psd");
         std::fs::write(&source, b"original").unwrap();
-        assert!(choose_plan(Choice::New, |_| Ok(None)).unwrap().is_none());
+        assert!(
+            choose_plan(Choice::New(NewPsdSpec::default()), |_| Ok(None))
+                .unwrap()
+                .is_none()
+        );
         assert!(choose_plan(Choice::Open, |_| Ok(None)).unwrap().is_none());
-        assert!(choose_plan(Choice::New, |_| Ok(Some(source.clone()))).is_err());
-        assert!(choose_plan(Choice::New, |_| Ok(Some(PathBuf::from("relative.psd")))).is_err());
-        assert!(choose_plan(Choice::New, |_| Ok(Some(scratch.0.join("wrong.png")))).is_err());
-        let new = choose_plan(Choice::New, |intent| {
+        assert!(choose_plan(Choice::New(NewPsdSpec::default()), |_| Ok(Some(
+            source.clone()
+        )))
+        .is_err());
+        assert!(choose_plan(Choice::New(NewPsdSpec::default()), |_| Ok(Some(
+            PathBuf::from("relative.psd")
+        )))
+        .is_err());
+        assert!(choose_plan(Choice::New(NewPsdSpec::default()), |_| Ok(Some(
+            scratch.0.join("wrong.png")
+        )))
+        .is_err());
+        let impossible = NewPsdSpec {
+            width: 8192,
+            height: 8192,
+            dpi: 300,
+        };
+        assert!(choose_plan(Choice::New(impossible), |_| panic!(
+            "invalid spec opened file chooser"
+        ))
+        .is_err());
+        let new = choose_plan(Choice::New(NewPsdSpec::default()), |intent| {
             assert_eq!(intent, Intent::NewPsd);
             Ok(Some(target.clone()))
         })
         .unwrap()
         .unwrap();
-        assert!(new.source.is_none());
+        assert!(
+            matches!(new.source, Some(StartupSource::NewPsd(spec)) if spec == NewPsdSpec::default())
+        );
         assert_eq!(new.target.as_ref(), Some(&target));
         let open = choose_plan(Choice::Open, |intent| {
             assert_eq!(intent, Intent::Open);
@@ -380,7 +406,12 @@ mod tests {
     fn gpu_new_psd_from_picker_plan() {
         let scratch = Scratch::new();
         let target = scratch.0.join("new.psd");
-        let plan = choose_plan(Choice::New, |intent| {
+        let spec = NewPsdSpec {
+            width: 1600,
+            height: 900,
+            dpi: 300,
+        };
+        let plan = choose_plan(Choice::New(spec), |intent| {
             assert_eq!(intent, Intent::NewPsd);
             Ok(Some(target.clone()))
         })
@@ -413,7 +444,9 @@ mod tests {
             32 * 1024 * 1024,
         )
         .unwrap();
-        assert_eq!(psd.dpi, 72);
+        assert_eq!(psd.dpi, spec.dpi);
+        assert_eq!(psd.size.width(), spec.width);
+        assert_eq!(psd.size.height(), spec.height);
         assert_eq!(psd.layers.len(), 1);
         assert!(psd.layers[0].rgba8.iter().any(|&b| b != 0));
         let image = sutu_native_storage::recovery::read_recovery(
@@ -423,7 +456,11 @@ mod tests {
         .unwrap()
         .unwrap();
         assert_eq!(image.head.revision, 2);
+        assert_eq!(image.head.size.width(), spec.width);
+        assert_eq!(image.head.size.height(), spec.height);
+        assert_eq!(image.head.profile.dpi(), spec.dpi);
         assert!(!image.tiles.is_empty());
+        println!("PASS custom New PSD through actual hidden owner: {}x{} @{}dpi, independent PSD copy and recovery metadata/ink",spec.width,spec.height,spec.dpi);
     }
     #[test]
     fn recovery_path_skips_existing_file_and_sidecar_without_writing_target() {

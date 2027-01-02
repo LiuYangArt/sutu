@@ -17,6 +17,8 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 pub(super) enum StartupSource {
     #[cfg(feature = "gpu-psd-copy")]
+    NewPsd(sutu_native_protocol::NewPsdSpec),
+    #[cfg(feature = "gpu-psd-copy")]
     Psd(PathBuf),
     Recovery(PathBuf, Option<RecoveryGpuCapacity>),
     #[cfg(feature = "gpu-ora-import")]

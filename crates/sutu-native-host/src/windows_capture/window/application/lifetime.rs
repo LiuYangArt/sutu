@@ -474,6 +474,21 @@ pub(super) fn run(
     save_as_target: Option<PathBuf>,
     mode: NativePaintMode,
 ) -> Result<()> {
+    #[cfg(feature = "gpu-psd-copy")]
+    let new_spec = match &source {
+        Some(StartupSource::NewPsd(spec)) => {
+            spec.validate()?;
+            super::launch::validate_new_psd(
+                save_as_target
+                    .as_ref()
+                    .ok_or("new PSD requires an explicit new target")?,
+            )?;
+            Some(*spec)
+        }
+        _ => None,
+    };
+    #[cfg(not(feature = "gpu-psd-copy"))]
+    let new_spec = None;
     let explicit_capacity = matches!(&source, Some(StartupSource::Recovery(_, Some(_))));
     if explicit_capacity && (!hidden || export.is_some() || save_as_target.is_some()) {
         return Err(
@@ -638,6 +653,12 @@ pub(super) fn run(
                         )?
                     }
                 }
+                #[cfg(feature = "gpu-psd-copy")]
+                Some(StartupSource::NewPsd(_)) => GpuWorker::start_surface_async(
+                    raw,
+                    placement(hwnd)?.physical_extent,
+                    move || PostMessageW(HWND(hwnd_value), WAKE, WPARAM(0), LPARAM(0)).is_ok(),
+                )?,
                 None => GpuWorker::start_surface_async(
                     raw,
                     placement(hwnd)?.physical_extent,
@@ -658,6 +679,7 @@ pub(super) fn run(
                     export,
                     save_as_target,
                     restored,
+                    new_spec,
                     #[cfg(feature = "gpu-psd-copy")]
                     opened,
                 },
