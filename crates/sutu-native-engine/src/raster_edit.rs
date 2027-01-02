@@ -66,6 +66,13 @@ impl From<PixelRect> for RasterEdit {
     }
 }
 impl RasterEdit {
+    pub(crate) fn effective_limits(&self, limits: Limits) -> Limits {
+        if self.paint().and_then(PaintStroke::round).is_some() {
+            limits.for_round()
+        } else {
+            limits
+        }
+    }
     pub fn paint(&self) -> Option<&PaintStroke> {
         if let Self::Paint(s) = self {
             Some(s)

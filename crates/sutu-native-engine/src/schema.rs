@@ -111,9 +111,21 @@ pub struct Limits {
     pub max_history: usize,
     pub max_tiles: usize,
     pub max_changed_tiles: usize,
+    /// Interactive GPU Round strokes may span the admitted document's tile
+    /// budget. Actual GPU residency and bounded raster batches remain separate.
+    pub full_document_round_budget: bool,
     pub max_points: usize,
     pub max_raster_work: u64,
     pub max_snapshots: usize,
+}
+
+impl Limits {
+    pub(crate) fn for_round(mut self) -> Self {
+        if self.full_document_round_budget {
+            self.max_changed_tiles = self.max_tiles;
+        }
+        self
+    }
 }
 
 impl Default for Limits {
@@ -124,6 +136,7 @@ impl Default for Limits {
             max_history: 32,
             max_tiles: 256,
             max_changed_tiles: 64,
+            full_document_round_budget: false,
             max_points: 4096,
             max_raster_work: 16 * 1024 * 1024,
             max_snapshots: 8,

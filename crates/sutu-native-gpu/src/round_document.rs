@@ -604,3 +604,150 @@ fn chunked_static_tip_soft_selection_pixels_match_single_batch() {
     }
     println!("PASS chunked static tip and soft-mask: exact F16 tile pixels, unchanged one-time mask application");
 }
+
+#[test]
+#[ignore = "requires actual DX12 GPU"]
+fn wide_round_stroke_uses_document_budget_without_bypassing_residency() {
+    use sutu_native_engine::{
+        brush::{BrushPhase, BrushSample, PressureLut, RoundBrushSettings, RoundStroke},
+        CanvasSize, Complete, Engine, Source,
+    };
+    let size = CanvasSize::new(4096, 4096).unwrap();
+    let clip = PixelRect::new([0, 0], [4096, 4096]).unwrap();
+    let limits = Limits {
+        max_tiles: 272,
+        full_document_round_budget: true,
+        ..Limits::default()
+    };
+    let recipe = BrushRecipe::round_v1(
+        RoundBrushSettings {
+            size_px: 1024.,
+            hardness: 1.,
+            flow: 1.,
+            ..Default::default()
+        },
+        PressureLut::linear(),
+    )
+    .unwrap();
+    let samples = (0..424)
+        .map(|i| {
+            let p = 1. + 4094. * f64::from(i) / 423.;
+            BrushSample {
+                position: [p, p],
+                pressure: if i == 423 { 0. } else { 1. },
+                tilt_deg: [0.; 2],
+                rotation_deg: 0.,
+                time_us: (i as u64 + 1) * 5000,
+                phase: if i == 0 {
+                    BrushPhase::Down
+                } else if i == 423 {
+                    BrushPhase::Up
+                } else {
+                    BrushPhase::Move
+                },
+            }
+        })
+        .collect();
+    let stroke = RoundStroke::new(recipe.clone(), samples);
+    let dabs = stroke.dabs(limits).unwrap();
+    let reference_limits = Limits {
+        max_changed_tiles: limits.max_tiles,
+        max_raster_work: limits.max_raster_work * 16,
+        ..limits
+    };
+    let plan = plan_brush_tiles_clipped(&dabs, size, reference_limits, None, clip).unwrap();
+    assert_eq!(plan.tiles.len(), 124);
+    assert!(plan.work > limits.max_raster_work);
+    assert_eq!(
+        plan_brush_tiles_clipped(
+            &dabs,
+            size,
+            Limits {
+                max_raster_work: reference_limits.max_raster_work,
+                ..limits
+            },
+            None,
+            clip
+        )
+        .unwrap_err(),
+        EngineError::BudgetExceeded
+    );
+    let gpu = Executor::with_budget(512).unwrap();
+    let mut engine = Engine::<GpuTile>::new_with_tiles(1, size, limits);
+    let root = engine.snapshot();
+    let pipeline = gpu.round_pipeline().unwrap();
+    let batch = pipeline.prepare(&gpu, &recipe, &dabs).unwrap();
+    let (reference, fence) = submit_unmasked(
+        &gpu,
+        &root,
+        &BTreeMap::new(),
+        &plan.tiles,
+        pipeline,
+        &batch,
+        clip,
+    )
+    .unwrap();
+    fence.wait(&gpu).unwrap();
+    let key = sutu_native_engine::PreviewKey {
+        domain: sutu_native_engine::PreviewDomain::Paint,
+        document: root.document(),
+        revision: root.revision(),
+        layer: root.layer_id(),
+        generation: 0,
+        pending: None,
+        active: true,
+        stroke: 1,
+        stroke_start: 1,
+        sequence: 423,
+    };
+    let prefix = RoundStroke::new(recipe, stroke.samples()[..423].to_vec());
+    let work = engine.preview_paint(key, Some(prefix.into())).unwrap();
+    assert_eq!(work.limits().max_changed_tiles, limits.max_tiles);
+    assert_eq!(work.limits().max_raster_work, limits.max_raster_work);
+    let mut cache = None;
+    let (frame, _) = crate::preview::execute_cached_preview(&gpu, &work, &mut cache).unwrap();
+    drop(frame);
+    engine.submit(1, 0, Source::Human, stroke.clone()).unwrap();
+    let job = engine.next_job().unwrap().unwrap();
+    assert_eq!(job.limits().max_changed_tiles, limits.max_tiles);
+    let result = cache.take().unwrap().render_job(&gpu, &job).unwrap();
+    assert_eq!(
+        engine.complete(job.ticket(), result),
+        Complete::Published(1)
+    );
+    let painted = engine.snapshot();
+    assert_eq!(painted.tile_count(), 124);
+    for (coord, expected) in reference {
+        assert_eq!(
+            gpu.readback_for_validation(expected.tile()).unwrap(),
+            gpu.readback_for_validation(painted.tile(coord).unwrap().tile())
+                .unwrap()
+        );
+    }
+    engine.undo().unwrap();
+    assert_eq!(engine.snapshot().tile_count(), 0);
+    engine.redo().unwrap();
+    assert_eq!(engine.snapshot().tile_count(), 124);
+    assert_eq!(engine.history_depth(), (1, 0));
+    println!(
+        "PASS 4K diagonal 1024px {} dabs, {} work, 124 tiles, exact F16, one atomic edit/undo",
+        dabs.len(),
+        plan.work
+    );
+    // Even with the larger logical Round domain, real allocation bounds are
+    // authoritative. A low-residency device cannot publish a partial stroke.
+    let small_gpu = Executor::with_budget(128).unwrap();
+    let mut small = Engine::<GpuTile>::new_with_tiles(2, size, limits);
+    let before = small_gpu.available_tiles();
+    small.submit(1, 0, Source::Human, stroke).unwrap();
+    let job = small.next_job().unwrap().unwrap();
+    let result = super::execute(&small_gpu, &job);
+    assert_eq!(
+        small.complete(job.ticket(), result),
+        Complete::Failed(EngineError::BudgetExceeded)
+    );
+    assert_eq!(small.snapshot().revision(), 0);
+    assert_eq!(small.snapshot().tile_count(), 0);
+    assert_eq!(small_gpu.available_tiles(), before);
+    println!("PASS insufficient scratch residency rejects atomically and frees every permit");
+}

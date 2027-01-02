@@ -137,10 +137,13 @@ impl Application {
             return Err("expected restore startup seed missing or unexpected".into());
         }
         let capacity = restored_capacity.or(new_capacity);
-        let limits = capacity.map_or_else(
+        let mut limits = capacity.map_or_else(
             Limits::default,
             sutu_native_gpu::RecoveryGpuCapacity::engine_limits,
         );
+        // Only the real interactive GPU owner has independently admitted
+        // live texture/scratch/history capacity. Fixed probes keep their cap.
+        limits.full_document_round_budget = !hidden;
         let recovery_budget = capacity.map_or_else(
             RecoveryBudget::default,
             sutu_native_gpu::RecoveryGpuCapacity::recovery_budget,

@@ -397,7 +397,11 @@ impl<T: TileData> Engine<T> {
         {
             return Err(EngineError::BudgetExceeded);
         }
-        let mut limits = self.limits;
+        let mut limits = if strokes.iter().all(|s| s.round().is_some()) {
+            self.limits.for_round()
+        } else {
+            self.limits
+        };
         limits.max_raster_work /= strokes.len() as u64;
         Ok(crate::PreviewWork {
             key,
@@ -576,7 +580,7 @@ impl<T: TileData> Engine<T> {
             },
             snapshot: self.current.for_layer(r.layer)?,
             edit: r.edit.clone(),
-            limits: self.limits,
+            limits: r.edit.effective_limits(self.limits),
         })
     }
 
@@ -606,7 +610,10 @@ impl<T: TileData> Engine<T> {
                 .changed
                 .len()
                 .saturating_add(candidate.removed.len())
-                > self.limits.max_changed_tiles
+                > self.requests[&ticket.request]
+                    .edit
+                    .effective_limits(self.limits)
+                    .max_changed_tiles
             {
                 return Err(EngineError::BudgetExceeded);
             }

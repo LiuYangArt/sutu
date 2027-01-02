@@ -156,6 +156,7 @@ fn duplicate_stale_and_device_generation_protection() {
 fn sparse_budget_and_export_budget_fail_closed() {
     let limits = Limits {
         max_changed_tiles: 1,
+        full_document_round_budget: true,
         ..Limits::default()
     };
     let mut e = Engine::new(42, CanvasSize::new(520, 260).unwrap(), limits);
