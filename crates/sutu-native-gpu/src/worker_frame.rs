@@ -24,6 +24,7 @@ pub struct FrameRequest {
     pub view: RenderView,
     pub content: FrameContent,
     pub selection_overlay: Option<PixelRect>,
+    pub retain_selection: bool,
     pub lasso_draft: Option<Arc<[[f32; 4]]>>,
     pub cursor_ring: Option<ScreenRing>,
 }
@@ -64,6 +65,7 @@ impl FrameRequest {
                 self.view,
                 DrawDecorations {
                     selection: self.selection_overlay,
+                    retain_selection: self.retain_selection,
                     lasso_draft: self.lasso_draft.as_deref(),
                     cursor: self.cursor_ring,
                 },

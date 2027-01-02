@@ -5,7 +5,9 @@ use std::{
     collections::BTreeMap,
     sync::{Arc, OnceLock},
 };
+mod boolean;
 mod complement;
+pub use boolean::SelectionCombine;
 mod outline;
 
 mod polygon;

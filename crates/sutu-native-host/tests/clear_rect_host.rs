@@ -416,6 +416,79 @@ fn select_all_invert_preserve_exact_coverage_history_and_owner_gate() {
 }
 
 #[test]
+fn selection_modifier_is_frozen_at_down_and_each_shape_is_one_history_entry() {
+    use sutu_native_host::CanvasCommand as Cmd;
+    use Phase::*;
+    let size = CanvasSize::new(520, 260).unwrap();
+    let mut h = HostSession::new(Engine::new(9, size, Limits::default()), Backend::WinTab);
+    let v = Viewport {
+        revision: 1,
+        physical_origin_x: 0.,
+        physical_origin_y: 0.,
+        physical_per_document_pixel: 1.,
+    };
+    h.local_command(Cmd::Rectangle).unwrap();
+    h.input(0, pt(1, 1, Down, 10., 10.), v).unwrap();
+    h.input(0, pt(2, 1, Up, 30., 30.), v).unwrap();
+    let first = h.snapshot().pixel_selection().shape;
+    assert_eq!(h.state().undo, 1);
+    // Shift at admission adds, even though Ctrl is held before Move/Up.
+    h.set_selection_modifiers(true, false);
+    h.input(0, pt(3, 2, Down, 20., 20.), v).unwrap();
+    h.set_selection_modifiers(false, true);
+    h.input(0, pt(4, 2, Move, 40., 40.), v).unwrap();
+    assert_eq!(h.snapshot().pixel_selection().shape, first);
+    assert_eq!(h.state().undo, 1);
+    h.input(0, pt(5, 2, Up, 40., 40.), v).unwrap();
+    let union = h.snapshot().pixel_selection().shape;
+    for p in [[15, 15], [25, 25], [35, 35]] {
+        assert_eq!(union.coverage(p, size), 255);
+    }
+    assert_eq!(union.coverage([35, 15], size), 0);
+    assert_eq!(h.state().undo, 2);
+    // Ctrl now subtracts; a zero-area modifier click cannot discard the base.
+    h.input(0, pt(6, 3, Down, 24., 24.), v).unwrap();
+    h.input(0, pt(7, 3, Up, 24., 24.), v).unwrap();
+    assert_eq!(h.snapshot().pixel_selection().shape, union);
+    assert_eq!(h.state().undo, 2);
+    h.input(0, pt(8, 4, Down, 23., 23.), v).unwrap();
+    h.input(0, pt(9, 4, Up, 27., 27.), v).unwrap();
+    let subtracted = h.snapshot().pixel_selection().shape;
+    assert_eq!(subtracted.coverage([25, 25], size), 0);
+    assert_eq!(subtracted.coverage([15, 15], size), 255);
+    assert_eq!(h.state().undo, 3);
+    // The lasso intersects with the same frozen selection and preserves its hole.
+    h.local_command(Cmd::Lasso).unwrap();
+    h.set_selection_modifiers(true, true);
+    h.input(0, pt(10, 5, Down, 20., 20.), v).unwrap();
+    h.set_selection_modifiers(false, false);
+    h.input(0, pt(11, 5, Move, 33., 20.), v).unwrap();
+    h.input(0, pt(12, 5, Move, 33., 33.), v).unwrap();
+    h.input(0, pt(13, 5, Move, 20., 33.), v).unwrap();
+    h.input(0, pt(14, 5, Up, 20., 20.), v).unwrap();
+    let intersected = h.snapshot().pixel_selection().shape;
+    assert_eq!(intersected.coverage([21, 21], size), 255);
+    assert_eq!(intersected.coverage([25, 25], size), 0);
+    assert_eq!(intersected.coverage([15, 15], size), 0);
+    assert_eq!(h.state().undo, 4);
+    h.local_command(Cmd::Undo).unwrap();
+    assert_eq!(h.snapshot().pixel_selection().shape, subtracted);
+    h.local_command(Cmd::Redo).unwrap();
+    assert_eq!(h.snapshot().pixel_selection().shape, intersected);
+    let before = h.state().doc_revision;
+    h.set_selection_modifiers(true, false);
+    h.input(0, pt(15, 6, Down, 210., 210.), v).unwrap();
+    h.input(0, pt(16, 6, Move, 220., 210.), v).unwrap();
+    let generation = h.fence().unwrap();
+    assert_ne!(generation, 0);
+    assert_eq!(h.state().doc_revision, before);
+    assert_eq!(h.snapshot().pixel_selection().shape, intersected);
+    assert!(h.input(0, pt(17, 6, Up, 220., 220.), v).unwrap().is_none());
+    assert_eq!(h.state().doc_revision, before);
+    assert_eq!(h.snapshot().tile_count(), 0);
+}
+
+#[test]
 fn lasso_capture_is_one_selection_transaction_and_keeps_paint_off() {
     use sutu_native_protocol::{CanvasTool, PanelAction, PanelReply, PanelRequest};
     use Phase::*;

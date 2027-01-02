@@ -210,3 +210,5 @@
 - **R135** Round/eraser 圆度与角度同步 OS brush cursor，保留 2048 physical px 界限、静态纹理 crosshair fallback；移动无重新创建，参数变更/zoom/DPI 更新。圆笔原样，资源像素验证通过。
 
 - **R136** Rect/Lasso 工具页共享 Selection 控件：Select all、Invert，保留 Deselect/Clear，owner revision 双校验；旧 Ctrl+A/Ctrl+Shift+I，未选区反选无效，显式空选区仍可反选。实际 Slint 点击、15K 稀疏覆盖与 GPU soft-mask 通过。
+
+- **R137** Rect/Lasso 共用 Selection modifier：Shift 加选、Ctrl 减选、Shift+Ctrl 交集，Down 冻结、Up 仅一次提交。拖动显示原轮廓及草稿，GPU 像素验证，无 Move 重算覆盖；工具页增加快捷键提示。其他旧编辑模式另迁。

@@ -43,6 +43,7 @@ pub(crate) struct SurfaceOutput<'w> {
 #[derive(Clone, Copy, Default)]
 pub(crate) struct DrawDecorations<'a> {
     pub selection: Option<PixelRect>,
+    pub retain_selection: bool,
     pub lasso_draft: Option<&'a [[f32; 4]]>,
     pub cursor: Option<ScreenRing>,
 }
@@ -249,10 +250,11 @@ impl<'w> SurfaceOutput<'w> {
         let target = frame.texture.create_view(&Default::default());
         let DrawDecorations {
             selection: overlay,
+            retain_selection,
             lasso_draft,
             cursor,
         } = decorations;
-        if let Some(ring) = cursor.filter(|_| lasso_draft.is_none()) {
+        if let Some(ring) = cursor.filter(|_| lasso_draft.is_none() && !retain_selection) {
             if CursorCache::admits(extent) && self.cursor_blocked != Some(extent) {
                 let encoded = (|| {
                     if self.cursor_cache.is_none() {
@@ -330,9 +332,19 @@ impl<'w> SurfaceOutput<'w> {
         if !is_current() {
             return Ok(FrameOutcome::Stale);
         }
-        let outline =
-            self.renderer
-                .encode_selection(gpu, &target, view, root, overlay, lasso_draft)?;
+        // Retain committed selection beneath an unfinished boolean gesture.
+        // No combined mask is built on Move.
+        let outlines = self.renderer.encode_selection_layers(
+            gpu,
+            &target,
+            view,
+            root,
+            crate::display::SelectionDecorations {
+                rect: overlay,
+                draft: lasso_draft,
+                retain: retain_selection,
+            },
+        )?;
         if !is_current() {
             return Ok(FrameOutcome::Stale);
         }
@@ -340,8 +352,11 @@ impl<'w> SurfaceOutput<'w> {
         if !is_current() {
             return Ok(FrameOutcome::Stale);
         }
-        gpu.queue
-            .submit(std::iter::once(commands).chain(outline).chain(exterior));
+        gpu.queue.submit(
+            std::iter::once(commands)
+                .chain(outlines.into_iter().flatten())
+                .chain(exterior),
+        );
         crate::runtime_timing::timed("surface present", || gpu.queue.present(frame));
         self.reconfigure = suboptimal;
         Ok(FrameOutcome::Submitted {

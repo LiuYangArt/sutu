@@ -348,6 +348,46 @@ fn prove_lasso(gpu: &Executor) -> Result<()> {
     if clipped != bits(gpu, &drawn)? {
         return Err("lasso overlay touched authoritative pixels".into());
     }
+    let draft = PixelRect::new([20, 20], [80, 80])?;
+    let (draft_only, _) =
+        renderer.capture_outline_for_validation(gpu, &drawn, view, wgpu::Color::WHITE, draft)?;
+    let (retained, _) = renderer.capture_retained_rect_for_validation(
+        gpu,
+        &drawn,
+        view,
+        wgpu::Color::WHITE,
+        draft,
+    )?;
+    let mut both = [0usize; 2];
+    for (i, (((base, committed), draft), actual)) in plain
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(overlay.as_chunks::<4>().0.iter())
+        .zip(draft_only.as_chunks::<4>().0.iter())
+        .zip(retained.as_chunks::<4>().0.iter())
+        .enumerate()
+    {
+        if committed != base && draft != base {
+            return Err("proof outlines overlap; expected disjoint".into());
+        }
+        let expected = if committed != base {
+            both[0] += 1;
+            committed
+        } else if draft != base {
+            both[1] += 1;
+            draft
+        } else {
+            base
+        };
+        if actual != expected {
+            return Err(format!("retained outline pixel differs {i}").into());
+        }
+    }
+    if both.contains(&0) || clipped != bits(gpu, &drawn)? {
+        return Err("missing retained outline or modified root".into());
+    }
+    println!("PASS GPU retained selection + draft overlay: committed {} and draft {} disjoint pixels exact, root unchanged",both[0],both[1]);
     apply(gpu, &mut a, 2, RasterEdit::ClearMask(mask))?;
     let deleted = bits(gpu, &a.snapshot())?;
     for (&coord, values) in &clipped {
@@ -423,6 +463,58 @@ fn prove_lasso(gpu: &Executor) -> Result<()> {
         return Err("inverse selection clear redo differs".into());
     }
     println!("PASS GPU inverted lasso: {inverse_channels} channels; delete preserves original soft coverage, undo/redo exact");
+    b.undo()?;
+    let other = polygon_selection(
+        size,
+        &[
+            [252.25, 228.],
+            [281.25, 242.5],
+            [262.5, 259.5],
+            [235.5, 249.25],
+        ],
+    )?;
+    let combined = shape.combined(&other, SelectionCombine::Intersect, size)?;
+    let PixelSelection::Mask(combined_mask) = combined.clone() else {
+        return Err("expected combined selection".into());
+    };
+    b.set_pixel_selection(b.snapshot().revision(), combined)?;
+    apply(gpu, &mut b, 3, RasterEdit::ClearMask(combined_mask))?;
+    let pixels = bits(gpu, &b.snapshot())?;
+    let mut checked = 0;
+    for (&coord, values) in &full {
+        for y in 0..EDGE {
+            for x in 0..EDGE {
+                let p = [coord.0 * EDGE + x, coord.1 * EDGE + y];
+                let w = shape.coverage(p, size).min(other.coverage(p, size));
+                let i = ((y * EDGE + x) * 4) as usize;
+                for c in 0..4 {
+                    let got = pixels.get(&coord).map_or(0, |v| v[i + c]);
+                    let expected = f16::from_f32(
+                        f16::from_bits(values[i + c]).to_f32() * (1. - f32::from(w) / 255.),
+                    )
+                    .to_f32();
+                    if (f16::from_bits(got).to_f32() - expected).abs() > 0.0005
+                        || (w == 255 && got != 0)
+                        || (w == 0 && got != values[i + c])
+                    {
+                        return Err(format!("combined mask clear differs at {p:?}").into());
+                    }
+                    checked += 1;
+                }
+            }
+        }
+    }
+    b.undo()?;
+    if bits(gpu, &b.snapshot())? != full {
+        return Err("combined mask undo differs".into());
+    }
+    b.redo()?;
+    if bits(gpu, &b.snapshot())? != pixels {
+        return Err("combined mask redo differs".into());
+    }
+    println!(
+        "PASS GPU soft intersection: {checked} channels, min-alpha clear oracle, exact undo/redo"
+    );
     println!("PASS GPU lasso: fractional channels={fractional}, covered channels={nonzero}, display-only changed pixels={changed}, delete/undo exact within F16 tolerance");
     Ok(())
 }

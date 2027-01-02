@@ -76,6 +76,7 @@ pub struct HostSession<T: TileData = CpuTile> {
     transform_serial: u64,
     exact_transform_bounds: bool,
     gradient: gradient_tool::GradientTool,
+    selection_modes: selection::SelectionModes,
     curves_serial: u64,
     pick: tools::PickInbox,
     cursor_screen: Option<[f32; 2]>,
@@ -139,6 +140,7 @@ impl<T: TileData> HostSession<T> {
             transform_serial: 0,
             exact_transform_bounds: false,
             gradient: Default::default(),
+            selection_modes: Default::default(),
             curves_serial: 0,
             pick: tools::PickInbox::default(),
             cursor_screen: None,
@@ -331,6 +333,7 @@ impl<T: TileData> HostSession<T> {
     }
     pub fn fence(&mut self) -> Result<u64, HostError> {
         self.cancel_transform_drag().map_err(HostError::Input)?;
+        self.selection_modes = Default::default();
         self.pan_modifier = false;
         self.gradient.snap = false;
         self.pick_modifier = false;
@@ -359,6 +362,7 @@ impl<T: TileData> HostSession<T> {
     pub fn device_lost(&mut self) -> Result<(), HostError> {
         self.curves = None;
         self.transform = None;
+        self.selection_modes = Default::default();
         self.in_flight = None;
         self.engine.device_lost().map_err(HostError::Engine)?;
         self.ingress.fence().map_err(HostError::Input)?;

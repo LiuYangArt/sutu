@@ -16,6 +16,7 @@ struct Scene {
     context: Option<PreviewKey>,
     overlay: Option<PixelRect>,
     lasso_draft: Option<(u64, u64, u64)>,
+    retain_selection: bool,
     transform_session: Option<(u64, sutu_native_protocol::TransformMode)>,
     awaiting_edit: bool,
 }
@@ -66,6 +67,7 @@ impl LiveDisplay {
             geometry: geometry.revision(),
             overlay: host.selection_overlay(),
             lasso_draft: host.lasso_draft_identity(),
+            retain_selection: host.retains_selection(),
             transform_session: host.transform_session_id(),
             awaiting_edit: key.is_none() && host.edit_in_flight(),
             context: key.map(|key| PreviewKey { sequence: 0, ..key }),
@@ -298,6 +300,7 @@ impl LiveDisplay {
             },
             content,
             selection_overlay: host.selection_overlay(),
+            retain_selection: host.retains_selection(),
             lasso_draft: transform_guide.or_else(|| {
                 host.lasso_draft()
                     .map(|points| {

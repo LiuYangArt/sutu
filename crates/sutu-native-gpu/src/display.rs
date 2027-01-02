@@ -76,9 +76,15 @@ impl FrameGate {
 enum CaptureOverlay {
     None,
     Rect(PixelRect),
+    RetainedRect(PixelRect),
     Mask,
     #[cfg(windows)]
     Workspace,
+}
+pub(crate) struct SelectionDecorations<'a> {
+    pub rect: Option<PixelRect>,
+    pub draft: Option<&'a [[f32; 4]]>,
+    pub retain: bool,
 }
 pub(crate) struct DisplayRenderer {
     pipeline: wgpu::RenderPipeline,
@@ -452,6 +458,35 @@ impl DisplayRenderer {
             .unwrap()
             .encode(gpu, target, view, segments))
     }
+    pub(crate) fn encode_selection_layers(
+        &self,
+        gpu: &Executor,
+        target: &wgpu::TextureView,
+        view: RenderView,
+        root: &Snapshot<GpuTile>,
+        decorations: SelectionDecorations<'_>,
+    ) -> Result<[Option<wgpu::CommandBuffer>; 2]> {
+        let SelectionDecorations {
+            rect,
+            draft,
+            retain,
+        } = decorations;
+        let base = if retain {
+            let committed_rect = match root.pixel_selection().shape {
+                sutu_native_engine::PixelSelection::Rect(r) => Some(r),
+                _ => None,
+            };
+            self.encode_selection(gpu, target, view, root, committed_rect, None)?
+        } else {
+            None
+        };
+        let outline = if retain && rect.is_none() && draft.is_none() {
+            None
+        } else {
+            self.encode_selection(gpu, target, view, root, rect, draft)?
+        };
+        Ok([base, outline])
+    }
     pub(crate) fn encode_outline(
         &self,
         gpu: &Executor,
@@ -474,6 +509,23 @@ impl DisplayRenderer {
         self.capture(gpu, snapshot, None, view, clear, CaptureOverlay::Rect(rect))
     }
 
+    pub(crate) fn capture_retained_rect_for_validation(
+        &self,
+        gpu: &Executor,
+        snapshot: &Snapshot<GpuTile>,
+        view: RenderView,
+        clear: wgpu::Color,
+        draft: PixelRect,
+    ) -> Result<(Vec<u8>, usize)> {
+        self.capture(
+            gpu,
+            snapshot,
+            None,
+            view,
+            clear,
+            CaptureOverlay::RetainedRect(draft),
+        )
+    }
     /// A bounded offscreen cold capture for an independent pixel oracle.
     pub fn capture_for_validation(
         &self,
@@ -600,22 +652,41 @@ impl DisplayRenderer {
             },
             extent,
         );
-        let outline = match overlay {
-            CaptureOverlay::None => None,
+        let outlines = match overlay {
+            CaptureOverlay::None => [None, None],
             #[cfg(windows)]
-            CaptureOverlay::Workspace => crate::canvas_exterior::CanvasExterior::new(
+            CaptureOverlay::Workspace => [
+                None,
+                crate::canvas_exterior::CanvasExterior::new(gpu, self.format)?.encode(
+                    gpu,
+                    &target_view,
+                    view,
+                    snapshot.size(),
+                ),
+            ],
+            CaptureOverlay::Rect(rect) => [
+                None,
+                Some(self.encode_outline(gpu, &target_view, view, rect)),
+            ],
+            CaptureOverlay::RetainedRect(rect) => self.encode_selection_layers(
                 gpu,
-                self.format,
-            )?
-            .encode(gpu, &target_view, view, snapshot.size()),
-            CaptureOverlay::Rect(rect) => Some(self.encode_outline(gpu, &target_view, view, rect)),
-            CaptureOverlay::Mask => {
-                self.encode_selection(gpu, &target_view, view, snapshot, None, None)?
-            }
+                &target_view,
+                view,
+                snapshot,
+                SelectionDecorations {
+                    rect: Some(rect),
+                    draft: None,
+                    retain: true,
+                },
+            )?,
+            CaptureOverlay::Mask => [
+                None,
+                self.encode_selection(gpu, &target_view, view, snapshot, None, None)?,
+            ],
         };
         let submission = gpu.queue.submit(
             std::iter::once(render)
-                .chain(outline)
+                .chain(outlines.into_iter().flatten())
                 .chain(std::iter::once(encoder.finish())),
         );
         let slice = buffer.slice(..);

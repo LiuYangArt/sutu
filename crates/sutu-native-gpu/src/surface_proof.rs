@@ -113,6 +113,7 @@ pub unsafe fn run_hidden_surface_probe(
             view,
             crate::surface::DrawDecorations {
                 selection: None,
+                retain_selection: false,
                 lasso_draft: None,
                 cursor: Some(ring),
             },

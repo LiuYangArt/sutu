@@ -101,6 +101,7 @@ impl<T: TileData> HostSession<T> {
             Ok(route) => route,
             Err(error) => {
                 self.cancel_transform_drag().map_err(HostError::Input)?;
+                self.selection_modes.cancel();
                 self.pick.clear();
                 self.cursor_screen = None;
                 return Err(HostError::Input(error));
@@ -110,6 +111,9 @@ impl<T: TileData> HostSession<T> {
             self.cursor_screen = screen.into_iter().all(f32::is_finite).then_some(screen);
         }
         if down && matches!(route, Route::Buffered) {
+            if matches!(tool, CaptureTool::Rectangle | CaptureTool::Lasso) {
+                self.selection_modes.begin();
+            }
             if let Some((handle, p)) = transform_start {
                 self.begin_transform_drag(handle, p);
             }
@@ -133,13 +137,18 @@ impl<T: TileData> HostSession<T> {
                 return Ok(None);
             }
             Route::LassoFinished(points) => {
-                let shape = sutu_native_engine::polygon_selection(snap.size(), &points)
-                    .map_err(HostError::Engine)?;
-                self.set_pixel_selection(snap.revision(), shape)?;
+                let shape = match sutu_native_engine::polygon_selection(snap.size(), &points) {
+                    Ok(shape) => shape,
+                    Err(error) => {
+                        self.selection_modes.cancel();
+                        return Err(HostError::Engine(error));
+                    }
+                };
+                self.finish_selection_shape(&snap, shape)?;
                 return Ok(None);
             }
             Route::SelectionFinished(shape) => {
-                self.set_pixel_selection(snap.revision(), shape)?;
+                self.finish_selection_shape(&snap, shape)?;
                 return Ok(None);
             }
             _ => return Ok(None),

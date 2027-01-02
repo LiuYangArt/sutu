@@ -11,8 +11,8 @@ mod raster_edit;
 mod selection;
 pub use raster_edit::{plan_clear_mask, plan_clear_rect, ClearTile, PixelRect, RasterEdit};
 pub use selection::{
-    polygon_selection, MaskTile, PixelSelection, PixelSelectionState, SelectionMask,
-    MASK_TILE_BYTES, MAX_MASK_BYTES, MAX_POLYGON_POINTS,
+    polygon_selection, MaskTile, PixelSelection, PixelSelectionState, SelectionCombine,
+    SelectionMask, MASK_TILE_BYTES, MAX_MASK_BYTES, MAX_POLYGON_POINTS,
 };
 pub use sutu_core_color::{composite_layer_reference, LayerBlend};
 mod layer;

@@ -1,7 +1,54 @@
 //! Selection UI and discrete edits share the document owner, independent of paint profiles.
 use super::*;
-use sutu_native_engine::PixelRect;
+use sutu_native_engine::{PixelRect, SelectionCombine};
+#[derive(Default)]
+pub(super) struct SelectionModes {
+    next: SelectionCombine,
+    captured: Option<SelectionCombine>,
+}
+impl SelectionModes {
+    pub(super) fn begin(&mut self) {
+        self.captured = Some(self.next);
+    }
+    pub(super) fn cancel(&mut self) {
+        self.captured = None;
+    }
+    fn take(&mut self) -> SelectionCombine {
+        self.captured.take().unwrap_or_default()
+    }
+}
 impl<T: TileData> HostSession<T> {
+    pub fn selection_tool_active(&self) -> bool {
+        matches!(
+            self.tool,
+            CanvasTool::RectangleSelect | CanvasTool::LassoSelect
+        )
+    }
+    /// The modifier selects the next admitted Down, never changes a held shape.
+    pub fn set_selection_modifiers(&mut self, shift: bool, control: bool) {
+        self.selection_modes.next = SelectionCombine::from_modifiers(shift, control);
+    }
+    #[cfg(all(windows, feature = "gpu-runtime"))]
+    pub(crate) fn retains_selection(&self) -> bool {
+        self.selection_modes
+            .captured
+            .is_some_and(|mode| mode != SelectionCombine::Replace)
+            && self.snapshot().pixel_selection().shape != PixelSelection::Unrestricted
+    }
+    pub(super) fn finish_selection_shape(
+        &mut self,
+        root: &Snapshot<T>,
+        shape: PixelSelection,
+    ) -> Result<(), HostError> {
+        let mode = self.selection_modes.take();
+        let next = root
+            .pixel_selection()
+            .shape
+            .combined(&shape, mode, root.size())
+            .map_err(HostError::Engine)?;
+        self.set_pixel_selection(root.revision(), next)?;
+        Ok(())
+    }
     pub fn selection_overlay(&self) -> Option<PixelRect> {
         if self.transform.is_some() {
             return None;

@@ -615,6 +615,9 @@ impl Application {
                 } else if !ctx.hidden && self.live.gradient_tool_active() {
                     self.live
                         .set_gradient_snap(lifetime::gradient_shift_pressed());
+                } else if !ctx.hidden && self.live.selection_tool_active() {
+                    let (shift, control) = lifetime::selection_modifiers();
+                    self.live.set_selection_modifiers(shift, control);
                 }
                 if let Err(error) = self.live.accept(gpu, epoch, batch) {
                     use crate::{windows_capture::PointerOwnerError, HostError};

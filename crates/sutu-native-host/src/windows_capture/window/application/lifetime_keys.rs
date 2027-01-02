@@ -6,6 +6,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 pub(crate) fn gradient_shift_pressed() -> bool {
     key_modifiers().shift
 }
+pub(crate) fn selection_modifiers() -> (bool, bool) {
+    let mods = key_modifiers();
+    (mods.shift, mods.control)
+}
 pub(crate) fn pan_key_pressed() -> bool {
     unsafe { GetKeyState(i32::from(VK_SPACE.0)) < 0 }
 }
