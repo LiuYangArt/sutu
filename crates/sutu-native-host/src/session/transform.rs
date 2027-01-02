@@ -17,6 +17,7 @@ pub(super) struct TransformSession {
     source: PixelRect,
     settings: TransformSettings,
     edit: Arc<TransformEdit>,
+    soft: Vec<transform::warp::SoftDeformation>,
     drag: Option<TransformGesture>,
     drag_rejected: bool,
     bounds_pending: bool,
@@ -88,6 +89,7 @@ impl<T: TileData> HostSession<T> {
                 start: p,
                 original: s.settings,
                 original_edit: s.edit.clone(),
+                original_soft: s.soft.clone(),
             });
             s.drag_rejected = false;
         }
@@ -98,7 +100,8 @@ impl<T: TileData> HostSession<T> {
         };
         let Some(g) = s.drag.as_ref() else { return };
         let settings = drag_settings(s.source, g, p, s.shift);
-        let result = self.update_transform(s.id, s.sequence, settings);
+        let soft = drag_soft(s.source, g, p);
+        let result = self.update_transform_draft(s.id, s.sequence, settings, soft);
         if let Some(s) = self.transform.as_mut() {
             s.drag_rejected = result.is_err();
             if finished {
@@ -109,7 +112,7 @@ impl<T: TileData> HostSession<T> {
     pub(super) fn cancel_transform_drag(&mut self) -> Result<(), IngressError> {
         if let Some(s) = self.transform.as_mut() {
             if let Some(g) = s.drag.take() {
-                if s.settings != g.original {
+                if s.settings != g.original || s.soft != g.original_soft {
                     s.sequence = s
                         .sequence
                         .checked_add(1)
@@ -120,6 +123,7 @@ impl<T: TileData> HostSession<T> {
                         .ok_or(IngressError::ResetRequired)?;
                     s.settings = g.original;
                     s.edit = g.original_edit;
+                    s.soft = g.original_soft;
                 }
                 s.drag_rejected = false;
             }
@@ -148,7 +152,7 @@ impl<T: TileData> HostSession<T> {
             lines.push([a[0] as f32, a[1] as f32, b[0] as f32, b[1] as f32])
         };
         if s.settings.mode == TransformMode::Warp {
-            let surface = warp_surface(s.source, s.settings);
+            let surface = warp_surface_with_soft(s.source, s.settings, &s.soft);
             let forward = s.edit.inverse().inverse()?;
             let lo = s.source.min().map(f64::from);
             let hi = s.source.max().map(f64::from);
@@ -362,6 +366,7 @@ impl<T: TileData> HostSession<T> {
             source,
             settings,
             edit,
+            soft: Vec::new(),
             drag: None,
             drag_rejected: false,
             bounds_pending,
@@ -413,11 +418,21 @@ impl<T: TileData> HostSession<T> {
         sequence: u64,
         settings: TransformSettings,
     ) -> Result<(), PanelError> {
+        let soft = self.validate_transform(id, sequence)?.soft.clone();
+        self.update_transform_draft(id, sequence, settings, soft)
+    }
+    fn update_transform_draft(
+        &mut self,
+        id: u64,
+        sequence: u64,
+        settings: TransformSettings,
+        soft: Vec<transform::warp::SoftDeformation>,
+    ) -> Result<(), PanelError> {
         let old = self.validate_transform(id, sequence)?;
         if old.bounds_pending {
             return Err(PanelError::Busy);
         }
-        if old.settings == settings {
+        if old.settings == settings && old.soft == soft {
             return Ok(());
         }
         let next = sequence.checked_add(1).ok_or(PanelError::Budget)?;
@@ -425,7 +440,7 @@ impl<T: TileData> HostSession<T> {
             .config_revision
             .checked_add(1)
             .ok_or(PanelError::Budget)?;
-        let edit = Arc::new(make_edit(old.source, settings).map_err(layer_error)?);
+        let edit = Arc::new(make_edit_with_soft(old.source, settings, &soft).map_err(layer_error)?);
         let key = PreviewKey {
             sequence: next,
             ..old.key(self.ingress.generation())
@@ -436,6 +451,7 @@ impl<T: TileData> HostSession<T> {
         let s = self.transform.as_mut().unwrap();
         s.sequence = next;
         s.settings = settings;
+        s.soft = soft;
         s.edit = edit;
         s.drag_rejected = false;
         self.config_revision = config;

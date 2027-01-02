@@ -34,7 +34,7 @@ export component TransformEditor inherits Rectangle {
         enabled:!root.pending&&!root.view.dragging&&!root.view.bounds-pending;
         activated=>{root.edit("mode",i);}
     }
-    Text {x:14px;y:386px;width:272px;color:SutuTheme.secondary;wrap:word-wrap;text:root.view.mode==0?"Drag to move, scale or rotate. Shift toggles scale link.":root.view.mode==1?"Drag any corner independently.":root.view.mode==2?"Perspective: drag a corner; its diagonal opposite follows inversely.":root.view.mode==3?"Drag an edge to skew its endpoints.":"Drag corners or Bézier handles to bend the grid. Interior push/pull not yet available.";}
+    Text {x:14px;y:386px;width:272px;color:SutuTheme.secondary;wrap:word-wrap;text:root.view.mode==0?"Drag to move, scale or rotate. Shift toggles scale link.":root.view.mode==1?"Drag any corner independently.":root.view.mode==2?"Perspective: drag a corner; its diagonal opposite follows inversely.":root.view.mode==3?"Drag an edge to skew its endpoints.":"Drag corners or Bézier handles, or push/pull inside the grid.";}
     Rectangle {x:14px;y:442px;width:272px;height:48px;background:SutuTheme.panel;border-radius:SutuTheme.shell-radius;
         SutuButton {x:6px;y:6px;width:126px;height:36px;label:"Cancel";variant:ButtonVariant.secondary;enabled:!root.pending&&!root.view.dragging;activated=>{root.edit("cancel",0);}}
         SutuButton {x:140px;y:6px;width:126px;height:36px;label:"Apply";variant:ButtonVariant.primary;enabled:!root.pending&&!root.view.dragging&&!root.view.bounds-pending;activated=>{root.edit("apply",0);}}

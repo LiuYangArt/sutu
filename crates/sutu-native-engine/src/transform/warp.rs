@@ -5,15 +5,23 @@ use crate::{EngineError, PixelRect, TileCoord, TILE_EDGE};
 use std::collections::BTreeMap;
 
 pub const WARP_DIVISIONS: usize = 48;
+pub const WARP_SOFT_LIMIT: usize = 24;
+const SOFT_RADIUS: f64 = 0.28;
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SoftDeformation {
+    pub center_uv: [f64; 2],
+    pub delta: TransformPoint,
+}
 pub const WARP_BIN: u32 = 16;
 const MAX_BIN_REFS: usize = 524_288;
 const MAX_AXIS: i32 = 15000;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct WarpSurface {
     pub corners: Quad,
     /// Per corner: in, out. Order TL, TR, BR, BL as in warpSurface.ts.
     pub handles: [[TransformPoint; 2]; 4],
+    pub soft: Vec<SoftDeformation>,
 }
 fn lerp(a: TransformPoint, b: TransformPoint, t: f64) -> TransformPoint {
     std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t)
@@ -26,7 +34,11 @@ impl WarpSurface {
                 lerp(corners[i], corners[(i + 1) % 4], 1. / 3.),
             ]
         });
-        Self { corners, handles }
+        Self {
+            corners,
+            handles,
+            soft: Vec::new(),
+        }
     }
     fn curve(&self, i: usize, j: usize, reverse: bool, t: f64) -> TransformPoint {
         let [h0, h1] = if reverse {
@@ -51,12 +63,33 @@ impl WarpSurface {
             lerp(self.corners[3], self.corners[2], u),
             v,
         );
+        // Existing soft-irregular Warp: gaussian field multiplied by the
+        // fixed boundary envelope; the four boundary curves never drift.
+        let envelope = 16. * u * (1. - u) * v * (1. - v);
+        let mut residual = [0.; 2];
+        if envelope > 1e-6 {
+            for deformation in &self.soft {
+                let dist =
+                    (u - deformation.center_uv[0]).powi(2) + (v - deformation.center_uv[1]).powi(2);
+                if dist > (3. * SOFT_RADIUS).powi(2) {
+                    continue;
+                }
+                let weight = (-dist / (2. * SOFT_RADIUS * SOFT_RADIUS)).exp();
+                if weight <= 1e-6 {
+                    continue;
+                }
+                for (r, d) in residual.iter_mut().zip(deformation.delta) {
+                    *r += weight * d;
+                }
+            }
+        }
         std::array::from_fn(|i| {
             top[i] * (1. - v) + bottom[i] * v + left[i] * (1. - u) + right[i] * u - b[i]
+                + residual[i] * envelope
         })
     }
     pub fn is_linear(&self) -> bool {
-        self.handles == Self::from_quad(self.corners).handles
+        self.soft.is_empty() && self.handles == Self::from_quad(self.corners).handles
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -123,6 +156,15 @@ fn intersect(a: TransformPoint, b: TransformPoint, c: TransformPoint, d: Transfo
 }
 impl WarpMesh {
     pub fn new(source: PixelRect, surface: WarpSurface) -> Result<Self, EngineError> {
+        if surface.soft.len() > WARP_SOFT_LIMIT
+            || surface.soft.iter().any(|d| {
+                d.center_uv.iter().any(|v| !(0. ..=1.).contains(v))
+                    || d.delta.iter().any(|v| !v.is_finite() || v.abs() > 65536.)
+            })
+        {
+            return Err(EngineError::InvalidStroke);
+        }
+        let surface = &surface;
         let n = WARP_DIVISIONS;
         let vertices: Vec<_> = (0..=n)
             .flat_map(|y| {
@@ -297,11 +339,29 @@ mod tests {
         // on the boundary and linearly falls to zero at opposite boundary.
         assert!((surface.evaluate(0.5, 0.)[1] - (-5.)).abs() < 1e-9);
         assert!((surface.evaluate(0.5, 0.5)[1] - 52.5).abs() < 1e-9);
-        let mesh = WarpMesh::new(source, surface).unwrap();
+        let mesh = WarpMesh::new(source, surface.clone()).unwrap();
         let at = surface.evaluate(0.5, 0.5);
         let mapped = mesh.project(at).unwrap();
         assert!((mapped[0] - 60.).abs() < 1e-3 && (mapped[1] - 60.).abs() < 1e-3);
         assert!(mesh.bounds().y < 10.);
+        // Oracle generated directly from the legacy warpSurface.ts evaluation,
+        // including the default Gaussian field and fixed-boundary envelope.
+        surface.soft.push(SoftDeformation {
+            center_uv: [0.5, 0.5],
+            delta: [12., 8.],
+        });
+        for (uv, expected) in [
+            ([0.5, 0.], [60., -5.]),
+            ([0.5, 0.5], [72., 60.5]),
+            ([0.25, 0.75], [38.041493346892686, 82.80891223126179]),
+            ([0.75, 0.25], [88.04149334689268, 32.80891223126179]),
+        ] {
+            let got = surface.evaluate(uv[0], uv[1]);
+            assert!(got
+                .into_iter()
+                .zip(expected)
+                .all(|(a, b)| (a - b).abs() < 1e-8));
+        }
         surface.handles[0][1] = [-200., 220.];
         assert!(WarpMesh::new(source, surface).is_err());
     }

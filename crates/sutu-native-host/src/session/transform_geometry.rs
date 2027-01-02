@@ -1,6 +1,9 @@
 //! Geometry and handle gestures for the one native transform owner.
 use super::*;
-use transform::{warp::WarpSurface, Quad};
+use transform::{
+    warp::{SoftDeformation, WarpSurface, WARP_SOFT_LIMIT},
+    Quad,
+};
 
 const OFFSET_UNITS: f64 = 256.;
 const MAX_OFFSET: i32 = 65536 * 256;
@@ -8,6 +11,13 @@ const MAX_OFFSET: i32 = 65536 * 256;
 pub(super) fn make_edit(
     source: PixelRect,
     settings: TransformSettings,
+) -> Result<TransformEdit, EngineError> {
+    make_edit_with_soft(source, settings, &[])
+}
+pub(super) fn make_edit_with_soft(
+    source: PixelRect,
+    settings: TransformSettings,
+    soft: &[SoftDeformation],
 ) -> Result<TransformEdit, EngineError> {
     if !(-15000..=15000).contains(&settings.dx)
         || !(-15000..=15000).contains(&settings.dy)
@@ -29,8 +39,13 @@ pub(super) fn make_edit(
         return Err(EngineError::InvalidStroke);
     }
     let edit = TransformEdit::new(source, quad_for(source, settings))?.with_cell_centers();
-    let surface = warp_surface(source, settings);
-    if surface.is_linear() {
+    let surface = warp_surface_with_soft(source, settings, soft);
+    // The old explicit Warp mode uses Coons even for a default non-affine
+    // quadrilateral. A default affine quad needs no mesh and identity stays
+    // a genuine no-op (important for a feathered selection).
+    let q = surface.corners;
+    let affine = (0..2).all(|i| (q[0][i] + q[2][i] - q[1][i] - q[3][i]).abs() < 1e-7);
+    if surface.is_linear() && (settings.mode != TransformMode::Warp || affine) {
         Ok(edit)
     } else {
         edit.with_warp(surface)
@@ -71,6 +86,13 @@ fn quad_for(source: PixelRect, s: TransformSettings) -> Quad {
     })
 }
 pub(super) fn warp_surface(source: PixelRect, s: TransformSettings) -> WarpSurface {
+    warp_surface_with_soft(source, s, &[])
+}
+pub(super) fn warp_surface_with_soft(
+    source: PixelRect,
+    s: TransformSettings,
+    soft: &[SoftDeformation],
+) -> WarpSurface {
     let mut surface = WarpSurface::from_quad(quad_for(source, s));
     let (u, v) = axes(s.angle);
     let scales = signed_scales(s);
@@ -83,6 +105,15 @@ pub(super) fn warp_surface(source: PixelRect, s: TransformSettings) -> WarpSurfa
             }
         }
     }
+    surface.soft = soft
+        .iter()
+        .map(|d| SoftDeformation {
+            center_uv: d.center_uv,
+            delta: std::array::from_fn(|i| {
+                u[i] * d.delta[0] * scales[0] + v[i] * d.delta[1] * scales[1]
+            }),
+        })
+        .collect();
     surface
 }
 pub(super) fn point_for(
@@ -124,12 +155,14 @@ pub(in crate::session) enum Handle {
     Edge(u8),
     WarpCorner(u8),
     WarpTangent(u8, u8),
+    WarpBody,
 }
 pub(super) struct TransformGesture {
     pub(super) handle: Handle,
     pub(super) start: [f64; 2],
     pub(super) original: TransformSettings,
     pub(super) original_edit: Arc<TransformEdit>,
+    pub(super) original_soft: Vec<SoftDeformation>,
 }
 pub(super) fn rotate_handle(source: PixelRect, settings: TransformSettings, unit: f64) -> [f64; 2] {
     let top = point_for(source, settings, 0., -1.);
@@ -184,7 +217,12 @@ pub(super) fn hit(
     unit: f64,
     edit: &TransformEdit,
 ) -> Option<Handle> {
-    let near = |v: [f64; 2]| (v[0] - p[0]).hypot(v[1] - p[1]) <= 8. * unit;
+    let radius = if s.mode == TransformMode::Warp {
+        6.
+    } else {
+        8.
+    };
+    let near = |v: [f64; 2]| (v[0] - p[0]).hypot(v[1] - p[1]) <= radius * unit;
     if let Some((h, _)) = handles(source, s, unit, edit)
         .into_iter()
         .find(|(_, v)| near(*v))
@@ -194,7 +232,11 @@ pub(super) fn hit(
     let p = edit.project_source(p)?;
     let lo = source.min().map(f64::from);
     let hi = source.max().map(f64::from);
-    ((0..2).all(|i| p[i] >= lo[i] && p[i] <= hi[i])).then_some(Handle::Move)
+    ((0..2).all(|i| p[i] >= lo[i] && p[i] <= hi[i])).then_some(if s.mode == TransformMode::Warp {
+        Handle::WarpBody
+    } else {
+        Handle::Move
+    })
 }
 pub(super) fn drag_settings(
     source: PixelRect,
@@ -206,6 +248,7 @@ pub(super) fn drag_settings(
     let [dx, dy] = std::array::from_fn(|i| point[i] - g.start[i]);
     let offset = |v: f64| v.round().clamp(-15000., 15000.) as i32;
     match g.handle {
+        Handle::WarpBody => {}
         Handle::Move => {
             s.dx = offset(f64::from(s.dx) + dx);
             s.dy = offset(f64::from(s.dy) + dy);
@@ -325,4 +368,52 @@ fn add_offset(offset: &mut [i32; 2], local: [f64; 2]) {
 fn offset_corner(s: &mut TransformSettings, i: usize, delta: [f64; 2]) {
     let local = local_delta(*s, delta);
     add_offset(&mut s.corners[i], local);
+}
+
+/// On each Move, rebuild exactly the one active deformation from the
+/// frozen begin-state. The original list is never mutated by pointer events.
+pub(super) fn drag_soft(
+    source: PixelRect,
+    g: &TransformGesture,
+    point: [f64; 2],
+) -> Vec<SoftDeformation> {
+    let mut soft = g.original_soft.clone();
+    if g.handle != Handle::WarpBody {
+        return soft;
+    }
+    let delta = [point[0] - g.start[0], point[1] - g.start[1]];
+    if delta[0].hypot(delta[1]) <= 1e-6 {
+        return soft;
+    }
+    let Some(src) = g.original_edit.project_source(g.start) else {
+        return soft;
+    };
+    let lo = source.min().map(f64::from);
+    let hi = source.max().map(f64::from);
+    let center_uv = std::array::from_fn(|i| ((src[i] - lo[i]) / (hi[i] - lo[i])).clamp(0., 1.));
+    // Same defaults as warpSurface.ts: strength=1, radius=.28, Gaussian.
+    // At 24 merge nearest centre, average centers and sum unit-strength vectors.
+    if soft.len() >= WARP_SOFT_LIMIT {
+        let mut best = (0, 1, f64::INFINITY);
+        for i in 0..soft.len() {
+            for j in i + 1..soft.len() {
+                let dist = (soft[i].center_uv[0] - soft[j].center_uv[0]).powi(2)
+                    + (soft[i].center_uv[1] - soft[j].center_uv[1]).powi(2);
+                if dist < best.2 {
+                    best = (i, j, dist);
+                }
+            }
+        }
+        let b = soft.remove(best.1);
+        let a = &mut soft[best.0];
+        for i in 0..2 {
+            a.center_uv[i] = (a.center_uv[i] + b.center_uv[i]) / 2.;
+            a.delta[i] += b.delta[i];
+        }
+    }
+    soft.push(SoftDeformation {
+        center_uv,
+        delta: local_delta(g.original, delta),
+    });
+    soft
 }

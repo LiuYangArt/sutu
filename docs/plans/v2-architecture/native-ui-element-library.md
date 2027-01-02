@@ -202,3 +202,5 @@
 - **R131** Free Transform 共享 Slint TransformEditor / 画布 guide 新增 Free、Distort、Perspective、Skew 显式模式；分别绘制原8缩放/旋转、4角、4角反向对角、4边中点手柄。模式选中颜色与禁用状态沿用 SutuButton，准备中不可编辑；真实 owner 模式切换不丢已有四边形，仍用单会话 Apply/Cancel。Warp 曲面及自动 modifier 模式待迁。
 
 - **R132** Warp 边界工具使用 Free Transform 共享模式选择与 Apply/Cancel，画布 4×4 Coons 网格、4角/8 Bézier tangent 复用同一 owner 捕获；弯曲形状能随后平移/缩放/旋转/反射。内部 push/pull 与 smooth/Alt 自动模式待迁，非新增一套 UI。
+
+- **R133** Warp 网格内部 push/pull 接入同一画布捕获；旧默认 Gaussian 衰减和固定边界、24 项软场预算，焦点取消回退完整 draft；共享 Slint 提示已改为 corners / Bézier handles / inside-grid push-pull。参数调节、smooth tangent、自动 modifier 待迁。

@@ -142,11 +142,31 @@ fn projective_modes_preserve_shape_and_reject_foldovers() {
     drag(&mut h, 10, 4, [40., 75.], [400., 400.]);
     assert!(h.state().transform.unwrap().drag_rejected);
     assert_eq!(settings(&h).corners, prior.corners);
-    mode(&mut h, 5, TransformMode::Free);
+    mode(&mut h, 5, TransformMode::Warp);
+    let before_soft = h.preview_key().unwrap();
+    let gen = h.generation();
+    h.admit_input(gen, sample(13, 5, Phase::Down, 120., 120.), viewport())
+        .unwrap();
+    h.admit_input(gen, sample(14, 5, Phase::Move, 128., 128.), viewport())
+        .unwrap();
+    assert!(h.preview_key().unwrap().sequence > before_soft.sequence);
+    h.fence().unwrap();
+    // The partial soft gesture was canceled, not made authoritative. New
+    // generation starts a fresh held gesture from the original shape.
+    drag(&mut h, 1, 6, [120., 120.], [128., 128.]);
+    assert!(h
+        .preview_work()
+        .unwrap()
+        .unwrap()
+        .transform()
+        .unwrap()
+        .warp()
+        .is_some());
+    mode(&mut h, 6, TransformMode::Free);
     assert_eq!(settings(&h).corners, prior.corners);
     assert_eq!(h.snapshot().rgba8(image.len()).unwrap(), image);
     assert_eq!(h.state().undo, 0);
-    finish(&mut h, 6, true);
+    finish(&mut h, 7, true);
     let job = h.dispatch_next().unwrap().unwrap();
     assert_eq!(
         h.complete_job(job.ticket(), rasterize_cpu(&job)).unwrap(),
@@ -156,7 +176,7 @@ fn projective_modes_preserve_shape_and_reject_foldovers() {
     assert_eq!(h.state().undo, 1);
     accepted(panel(
         &mut h,
-        7,
+        8,
         PanelAction::Undo {
             expected_doc_revision: 1,
         },
@@ -365,6 +385,10 @@ fn actual_gpu_transform_session_preview_commit_and_undo_match_cpu() {
     drag(&mut actual, 15, 6, [363.333, 182.667], [395., 187.]);
     drag(&mut cpu, 15, 6, [363.333, 182.667], [395., 187.]);
     assert_ne!(settings(&actual).warp_handles, [[[0; 2]; 2]; 4]);
+    let before_soft = actual.preview_key().unwrap();
+    drag(&mut actual, 18, 7, [190., 228.], [202., 238.]);
+    drag(&mut cpu, 18, 7, [190., 228.], [202., 238.]);
+    assert!(actual.preview_key().unwrap().sequence > before_soft.sequence);
 
     assert_eq!(settings(&actual), settings(&cpu));
     let key = actual.preview_key().unwrap();
@@ -441,7 +465,7 @@ fn actual_gpu_transform_session_preview_commit_and_undo_match_cpu() {
         result
     );
     assert_eq!(actual.snapshot().pixel_selection().shape, transformed);
-    println!("PASS native transform drag/scale/rotate/perspective/warp boundary GPU preview + single commit + exact undo/redo, alpha delta {max_alpha}, premul bound {max_pm}");
+    println!("PASS native transform drag/scale/rotate/perspective/warp boundary+soft GPU preview + single commit + exact undo/redo, alpha delta {max_alpha}, premul bound {max_pm}");
 }
 
 #[test]
