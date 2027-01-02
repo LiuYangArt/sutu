@@ -476,6 +476,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return sutu_native_gpu::run_gpu_round_probe();
     }
     #[cfg(all(windows, feature = "gpu-recovery"))]
+    if std::env::args().nth(1).as_deref() == Some("--gpu-checkpoint-latency-probe") {
+        return sutu_native_gpu::run_checkpoint_latency_probe();
+    }
+    #[cfg(all(windows, feature = "gpu-recovery"))]
     if std::env::args().nth(1).as_deref() == Some("--gpu-incremental-recovery-probe") {
         return sutu_native_gpu::run_gpu_incremental_recovery_probe();
     }
