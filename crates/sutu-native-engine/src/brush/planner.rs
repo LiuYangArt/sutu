@@ -11,7 +11,7 @@ use crate::EngineError;
 const EPSILON: f64 = 1e-6;
 const LOW_PRESSURE_INITIAL_DAB_MAX: f64 = 0.08;
 const BUILDUP_INTERVAL_US: f64 = 200_000.;
-const MAX_STROKE_DABS: usize = 65_536;
+pub(super) const MAX_STROKE_DABS: usize = 65_536;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BrushPhase {

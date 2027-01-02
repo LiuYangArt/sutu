@@ -146,7 +146,7 @@ fn execute_preview_inner(
             .flatten()
             .and_then(|stroke| match stroke {
                 sutu_native_engine::brush::PaintStroke::Round(round) => {
-                    round.samples().last().map(|sample| sample.time_us)
+                    round.last_sample().map(|sample| sample.time_us)
                 }
                 _ => None,
             }),
@@ -172,7 +172,7 @@ impl RoundPreviewCache {
         job: &sutu_native_engine::Job<GpuTile>,
     ) -> Option<Result<sutu_native_engine::Candidate<GpuTile>, EngineError>> {
         let round = job.stroke()?.round()?;
-        let dabs = round.dabs(job.limits()).ok()?;
+        let dabs = round.dab_view(job.limits()).ok()?;
         if !self
             .accumulator
             .matches(job.snapshot(), round.recipe(), &dabs)
@@ -221,7 +221,7 @@ pub(crate) fn execute_cached_preview(
         *cache = None;
         return execute_live_preview(gpu, work);
     };
-    let dabs = round.dabs(work.limits())?;
+    let dabs = round.dab_view(work.limits())?;
     if cache.as_ref().is_none_or(|cached| {
         !cached.key.same_context(key)
             || !cached
@@ -244,7 +244,7 @@ pub(crate) fn execute_cached_preview(
         let cached = cache.as_mut().expect("large brush cache initialized");
         let previous = cached.accumulator.dab_count();
         cached.accumulator.append(gpu, &dabs)?;
-        let sample_us = round.samples().last().map(|sample| sample.time_us);
+        let sample_us = round.last_sample().map(|sample| sample.time_us);
         // Motion with no new spaced dabs needs no GPU raster or composite.
         if previous == dabs.len() {
             if let Some(frame) = cached.last_frame.as_ref() {

@@ -1111,12 +1111,12 @@ fn round_recipe_and_subpixel_samples_are_frozen_until_next_contact() {
     h.admit_input(0, down, viewport()).unwrap();
     let initial = h.preview_work().unwrap().unwrap();
     let round = initial.stroke().round().unwrap();
-    assert_eq!(round.samples()[0].position, [245.25, 125.5]);
-    assert_eq!(round.samples()[0].pressure, 0.25);
-    assert_eq!(round.samples()[0].tilt_deg, [25., -10.]);
-    assert_eq!(round.samples()[0].rotation_deg, 270.);
-    assert_eq!(round.samples()[0].time_us, 1000);
-    assert_eq!(round.samples()[0].phase, BrushPhase::Down);
+    assert_eq!(round.first_sample().unwrap().position, [245.25, 125.5]);
+    assert_eq!(round.first_sample().unwrap().pressure, 0.25);
+    assert_eq!(round.first_sample().unwrap().tilt_deg, [25., -10.]);
+    assert_eq!(round.first_sample().unwrap().rotation_deg, 270.);
+    assert_eq!(round.first_sample().unwrap().time_us, 1000);
+    assert_eq!(round.first_sample().unwrap().phase, BrushPhase::Down);
     assert_eq!(round.recipe().settings().size_px, 20.);
     assert!(round.dabs(Limits::default()).unwrap().is_empty());
     assert!(matches!(
@@ -1156,8 +1156,7 @@ fn round_recipe_and_subpixel_samples_are_frozen_until_next_contact() {
             .unwrap()
             .round()
             .unwrap()
-            .samples()
-            .last()
+            .last_sample()
             .unwrap()
             .phase,
         BrushPhase::Up

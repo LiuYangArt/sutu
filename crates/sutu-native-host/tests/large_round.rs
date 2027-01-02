@@ -197,3 +197,218 @@ fn actual_large_round_soft_tap_hard_drag_and_static_tip() {
         println!("PASS actual 1024px hardness={hardness} drag={drag} static_tip={static_tip} tiles={} rgba8={} max_alpha={max_alpha} max_rgb_visible={max_rgb} worker_completion_ms={}; cold diagnostic readback only; no physical pen or Present",gpu.snapshot().tile_count(),actual.len(),completed.as_millis());
     }
 }
+
+// 8192 real logical samples at 200Hz = about 41 seconds. No fabricated
+// terminal edge, sample thinning, or splitting one undo into several edits.
+fn long_contact_event(i: u64) -> NativeTabletEventV3 {
+    let t = i as f32 * 0.005;
+    let mut e = point(
+        i,
+        if i == 1 {
+            Phase::Down
+        } else if i == 8192 {
+            Phase::Up
+        } else {
+            Phase::Move
+        },
+        512. + 180. * t.cos(),
+        384. + 120. * t.sin(),
+    );
+    e.host_time_us = i * 5000;
+    if i != 8192 {
+        e.pressure_0_1 = 0.7;
+    }
+    e
+}
+fn raw_oracle(recipe: &BrushRecipe) -> sutu_native_engine::brush::RoundStroke {
+    use sutu_native_engine::brush::{BrushPhase, BrushSample, RoundStroke};
+    RoundStroke::new(
+        recipe.clone(),
+        (1..=8192)
+            .map(|i| {
+                let e = long_contact_event(i);
+                BrushSample {
+                    position: [f64::from(e.x_px), f64::from(e.y_px)],
+                    pressure: f64::from(e.pressure_0_1),
+                    tilt_deg: [0.; 2],
+                    rotation_deg: 0.,
+                    time_us: e.host_time_us,
+                    phase: if i == 1 {
+                        BrushPhase::Down
+                    } else if i == 8192 {
+                        BrushPhase::Up
+                    } else {
+                        BrushPhase::Move
+                    },
+                }
+            })
+            .collect(),
+    )
+}
+#[test]
+fn long_contact_preserves_all_samples_and_one_cpu_history_entry() {
+    let size = CanvasSize::new(1024, 768).unwrap();
+    let limits = Limits::default();
+    let recipe = BrushRecipe::round_v1(
+        RoundBrushSettings {
+            size_px: 13.,
+            ..Default::default()
+        },
+        PressureLut::linear(),
+    )
+    .unwrap();
+    let mut host = HostSession::new_round(
+        Engine::new(1, size, limits),
+        Backend::WinTab,
+        recipe.clone(),
+    );
+    for i in 1..=8192 {
+        let result = host
+            .admit_input(0, long_contact_event(i), viewport())
+            .unwrap();
+        if i == 8192 {
+            assert_eq!(result, Some(1));
+        } else if [4096, 4097, 8191].contains(&i) {
+            let p = host.preview_work().unwrap().unwrap();
+            assert_eq!(p.stroke().round().unwrap().sample_count(), i as usize);
+            assert!(p.stroke().round().unwrap().raw_samples().is_none());
+        }
+    }
+    let job = host.dispatch_next().unwrap().unwrap();
+    let planned = job.stroke().unwrap().round().unwrap();
+    assert_eq!(planned.sample_count(), 8192);
+    assert_eq!(
+        planned.dabs(limits).unwrap(),
+        raw_oracle(&recipe).dabs(limits).unwrap()
+    );
+    assert_eq!(
+        host.complete_job(job.ticket(), sutu_native_engine::rasterize_cpu(&job))
+            .unwrap(),
+        Complete::Published(1)
+    );
+    assert_eq!(host.state().undo, 1);
+    assert!(host.snapshot().tile_count() > 0);
+    println!("PASS 8192 accepted real logical samples / 40.96s at 200Hz; no raw cap or reconstruction; one CPU publication, one undo");
+}
+
+#[cfg(all(windows, feature = "gpu-recovery"))]
+#[test]
+#[ignore = "actual GPU long held input and exact F16 reference oracle"]
+fn long_contact_gpu_preview_then_one_atomic_commit() {
+    use std::time::{Duration, Instant};
+    use sutu_native_engine::Source;
+    use sutu_native_gpu::{GpuTile, GpuWorker, RecoveryCaptureRequest};
+    use sutu_native_storage::recovery::RecoveryBudget;
+    let size = CanvasSize::new(1024, 768).unwrap();
+    let limits = Limits::default();
+    for diameter in [13., 1024.] {
+        let recipe = BrushRecipe::round_v1(
+            RoundBrushSettings {
+                size_px: diameter,
+                hardness: 0.6,
+                flow: 0.45,
+                ..Default::default()
+            },
+            PressureLut::linear(),
+        )
+        .unwrap();
+        let mut host = HostSession::<GpuTile>::new_round(
+            Engine::new_with_tiles(7, size, limits),
+            Backend::WinTab,
+            recipe.clone(),
+        );
+        let gpu = GpuWorker::start().unwrap();
+        for i in 1..=8192 {
+            host.admit_input(0, long_contact_event(i), viewport())
+                .unwrap();
+            if [1024, 4096, 4097, 8191].contains(&i) {
+                let work = host.preview_work().unwrap().unwrap();
+                assert_eq!(work.stroke().round().unwrap().sample_count(), i as usize);
+                let key = work.key();
+                gpu.dispatch_preview(work).unwrap();
+                let deadline = Instant::now() + Duration::from_secs(30);
+                loop {
+                    if let Some(complete) = gpu.poll_preview().unwrap() {
+                        assert_eq!(complete.key, key);
+                        assert!(
+                            complete.result.is_ok(),
+                            "held prefix {i}: {:?}",
+                            complete.result.err()
+                        );
+                        break;
+                    }
+                    assert!(Instant::now() < deadline);
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            }
+        }
+        let job = host.dispatch_next().unwrap().unwrap();
+        assert_eq!(
+            job.stroke().unwrap().round().unwrap().dabs(limits).unwrap(),
+            raw_oracle(&recipe).dabs(limits).unwrap()
+        );
+        gpu.dispatch(job).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            if let Some(result) = gpu.poll().unwrap() {
+                assert_eq!(
+                    host.complete_job(result.ticket, result.result).unwrap(),
+                    Complete::Published(1)
+                );
+                break;
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(host.state().undo, 1);
+        let mut oracle = Engine::<GpuTile>::new_with_tiles(
+            8,
+            size,
+            Limits {
+                max_points: 8192,
+                ..limits
+            },
+        );
+        oracle
+            .submit(1, 0, Source::Human, raw_oracle(&recipe))
+            .unwrap();
+        let job = oracle.next_job().unwrap().unwrap();
+        gpu.dispatch(job).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            if let Some(result) = gpu.poll().unwrap() {
+                assert_eq!(
+                    oracle.complete(result.ticket, result.result),
+                    Complete::Published(1)
+                );
+                break;
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let capture = |root| {
+            let id = gpu.next_capture_id().unwrap();
+            gpu.dispatch_capture(RecoveryCaptureRequest {
+                id,
+                root,
+                budget: RecoveryBudget::default(),
+            })
+            .unwrap();
+            let deadline = Instant::now() + Duration::from_secs(30);
+            loop {
+                if let Some(result) = gpu.poll_capture().unwrap() {
+                    break result.result.unwrap();
+                }
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        let actual = capture(host.snapshot());
+        let expected = capture(oracle.snapshot());
+        assert!(
+            actual.tiles == expected.tiles,
+            "F16 mismatch at diameter {diameter}"
+        );
+        println!("PASS {diameter}px held 8192 raw samples, four actual GPU prefixes, F16 terminal identical to replay, one undo; tiles={}",actual.tiles.len());
+    }
+}

@@ -457,7 +457,7 @@ fn long_1024_stroke_keeps_ordered_alpha_across_bounded_batches() {
                 .preview_paint(
                     key,
                     Some(
-                        RoundStroke::new(recipe.clone(), stroke.samples()[..prefix_len].to_vec())
+                        RoundStroke::new(recipe.clone(), stroke.raw_samples().unwrap()[..prefix_len].to_vec())
                             .into(),
                     ),
                 )
@@ -700,7 +700,7 @@ fn wide_round_stroke_uses_document_budget_without_bypassing_residency() {
         stroke_start: 1,
         sequence: 423,
     };
-    let prefix = RoundStroke::new(recipe, stroke.samples()[..423].to_vec());
+    let prefix = RoundStroke::new(recipe, stroke.raw_samples().unwrap()[..423].to_vec());
     let work = engine.preview_paint(key, Some(prefix.into())).unwrap();
     assert_eq!(work.limits().max_changed_tiles, limits.max_tiles);
     assert_eq!(work.limits().max_raster_work, limits.max_raster_work);

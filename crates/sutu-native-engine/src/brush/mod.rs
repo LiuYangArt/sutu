@@ -15,7 +15,7 @@ pub use bins::{
 };
 pub use coverage::{alpha_darken, dab_mask, effective_radius, round_mask, round_pixel};
 mod stroke;
-pub use stroke::{PaintStroke, RoundStroke};
+pub use stroke::{PaintStroke, RoundStroke, RoundStrokeBuilder};
 
 mod leash_smoothing;
 pub use leash_smoothing::{LeashSmoothingSession, LeashSmoothingSettings};

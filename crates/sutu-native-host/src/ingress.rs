@@ -2,7 +2,9 @@ use std::sync::Arc;
 use sutu_input::types::{InputPhaseV3 as Phase, InputSourceV3 as Backend, NativeTabletEventV3};
 use sutu_native_engine::gradient::{GradientFill, GradientRecipe};
 use sutu_native_engine::{
-    brush::{BrushPhase, BrushRecipe, BrushSample, PaintStroke, RoundStroke, StrokeComposite},
+    brush::{
+        BrushPhase, BrushRecipe, BrushSample, PaintStroke, RoundStrokeBuilder, StrokeComposite,
+    },
     CanvasSize, EngineError, PixelRect, PixelSelection, Point, Stroke,
 };
 use sutu_native_protocol::{RoundBrushEdit, RoundBrushState};
@@ -247,13 +249,14 @@ pub enum IngressError {
     OutsideReferenceCanvas,
     ChangedViewport,
     PointBudget,
+    BrushWorkBudget,
 }
 
-/// Raw attributes remain available for the future curve/tilt executor.
+/// A complete immutable contact; native raw attributes have already been
+/// consumed by the frozen brush planner and terminal edge metadata is retained.
 #[derive(Clone, Debug)]
 pub struct CapturedStroke {
     pub stroke: PaintStroke,
-    pub events: Vec<NativeTabletEventV3>,
 }
 
 #[derive(Debug)]
@@ -319,7 +322,8 @@ struct GradientDrag {
     last: u64,
 }
 enum ActiveCapture {
-    Paint(Brush),
+    PaintReference { diameter: u16, color: [u8; 4] },
+    PaintRound(Box<RoundStrokeBuilder>),
     Rectangle(RectDrag),
     Lasso(Vec<[f64; 2]>),
     Gradient(GradientDrag),
@@ -334,20 +338,25 @@ struct Active {
     viewport: Viewport,
     capture: ActiveCapture,
     last_time: u64,
-    events: Vec<NativeTabletEventV3>,
+    first_seq: u64,
+    last_seq: u64,
     points: Vec<Point>,
-    round_samples: Vec<BrushSample>,
 }
 
 impl Active {
     fn push(&mut self, event: NativeTabletEventV3, size: CanvasSize) -> Result<(), IngressError> {
         self.last_time = event.host_time_us;
         match &mut self.capture {
-            ActiveCapture::Paint(Brush::Reference { .. }) => {
+            ActiveCapture::PaintReference { .. } => {
                 self.points.push(self.viewport.point(&event, size)?)
             }
-            ActiveCapture::Paint(Brush::Round(_)) => {
-                self.round_samples.push(self.viewport.brush_sample(&event)?)
+            ActiveCapture::PaintRound(builder) => {
+                builder
+                    .push(self.viewport.brush_sample(&event)?)
+                    .map_err(|error| match error {
+                        EngineError::BudgetExceeded => IngressError::BrushWorkBudget,
+                        _ => IngressError::InvalidSample,
+                    })?;
             }
             ActiveCapture::Rectangle(drag) => {
                 drag.current = self.viewport.selection_point(&event, size)?;
@@ -394,47 +403,44 @@ impl Active {
                 return Ok(());
             }
         }
-        self.events.push(event);
+        self.last_seq = event.seq;
         Ok(())
     }
     fn prefix(&self) -> Option<PaintStroke> {
-        let ActiveCapture::Paint(brush) = &self.capture else {
-            return None;
-        };
-        Some(match brush {
-            Brush::Reference { diameter, color } => Stroke {
-                points: self.points.clone(),
-                diameter: *diameter,
-                color: *color,
-            }
-            .into(),
-            Brush::Round(recipe) => {
-                RoundStroke::new(recipe.clone(), self.round_samples.clone()).into()
-            }
-        })
+        match &self.capture {
+            ActiveCapture::PaintReference { diameter, color } => Some(
+                Stroke {
+                    points: self.points.clone(),
+                    diameter: *diameter,
+                    color: *color,
+                }
+                .into(),
+            ),
+            ActiveCapture::PaintRound(builder) => builder.snapshot().map(Into::into),
+            _ => None,
+        }
     }
-    fn finish(self) -> Route {
-        let brush = match self.capture {
-            ActiveCapture::Paint(brush) => brush,
-            ActiveCapture::Rectangle(drag) => return Route::SelectionFinished(drag.selection()),
-            ActiveCapture::Lasso(points) => return Route::LassoFinished(points),
-            ActiveCapture::Gradient(drag) => return Route::GradientFinished(drag.fill),
-            ActiveCapture::Pan(drag) => return Route::PanMoved(drag.delta),
-            ActiveCapture::Pick(point) => return Route::PickPoint(point),
-        };
-        let stroke = match brush {
-            Brush::Reference { diameter, color } => Stroke {
+    fn finish(self) -> Result<Route, IngressError> {
+        let stroke = match self.capture {
+            ActiveCapture::PaintReference { diameter, color } => Stroke {
                 points: self.points,
                 diameter,
                 color,
             }
             .into(),
-            Brush::Round(recipe) => RoundStroke::new(recipe, self.round_samples).into(),
+            ActiveCapture::PaintRound(builder) => builder
+                .snapshot()
+                .ok_or(IngressError::UnexpectedPhase)?
+                .into(),
+            ActiveCapture::Rectangle(drag) => {
+                return Ok(Route::SelectionFinished(drag.selection()))
+            }
+            ActiveCapture::Lasso(points) => return Ok(Route::LassoFinished(points)),
+            ActiveCapture::Gradient(drag) => return Ok(Route::GradientFinished(drag.fill)),
+            ActiveCapture::Pan(drag) => return Ok(Route::PanMoved(drag.delta)),
+            ActiveCapture::Pick(point) => return Ok(Route::PickPoint(point)),
         };
-        Route::Finished(CapturedStroke {
-            stroke,
-            events: self.events,
-        })
+        Ok(Route::Finished(CapturedStroke { stroke }))
     }
 }
 
@@ -477,11 +483,17 @@ impl Ingress {
 
     pub(crate) fn prefix_identity(&self) -> Option<(u64, u64, u64, u64)> {
         let active = self.active.as_ref()?;
+        if !matches!(
+            active.capture,
+            ActiveCapture::PaintReference { .. } | ActiveCapture::PaintRound(_)
+        ) {
+            return None;
+        }
         Some((
             self.generation,
             active.stroke,
-            active.events.first()?.seq,
-            active.events.last()?.seq,
+            active.first_seq,
+            active.last_seq,
         ))
     }
     pub(crate) fn gradient_draft(&self) -> Option<(&GradientFill, u64, u64, u64)> {
@@ -593,7 +605,9 @@ impl Ingress {
         match event.phase {
             Phase::Hover if self.active.is_none() => Ok(Route::Hover),
             Phase::Down if self.active.is_none() => {
-                if self.max_points == 0 {
+                if self.max_points == 0
+                    && matches!(tool, CaptureTool::Paint(Brush::Reference { .. }))
+                {
                     return Err(IngressError::PointBudget);
                 }
                 let mut active = Active {
@@ -602,7 +616,18 @@ impl Ingress {
                     stroke: event.stroke_id,
                     viewport,
                     capture: match tool {
-                        CaptureTool::Paint(brush) => ActiveCapture::Paint(brush.clone()),
+                        CaptureTool::Paint(Brush::Reference { diameter, color }) => {
+                            ActiveCapture::PaintReference {
+                                diameter: *diameter,
+                                color: *color,
+                            }
+                        }
+                        CaptureTool::Paint(Brush::Round(recipe)) => {
+                            ActiveCapture::PaintRound(Box::new(
+                                RoundStrokeBuilder::new(recipe.clone())
+                                    .map_err(|_| IngressError::InvalidSample)?,
+                            ))
+                        }
                         CaptureTool::Pick => ActiveCapture::Pick(None),
                         CaptureTool::Pan => ActiveCapture::Pan(PanDrag {
                             last: PanDrag::position(&event)?,
@@ -632,9 +657,9 @@ impl Ingress {
                         }
                     },
                     last_time: 0,
-                    events: Vec::new(),
+                    first_seq: event.seq,
+                    last_seq: event.seq,
                     points: Vec::new(),
-                    round_samples: Vec::new(),
                 };
                 active.push(event, size)?;
                 let route = if let ActiveCapture::Pick(point) = &active.capture {
@@ -647,7 +672,9 @@ impl Ingress {
             }
             Phase::Move | Phase::Up if self.active.is_some() => {
                 let active = self.active.as_mut().ok_or(IngressError::UnexpectedPhase)?;
-                if active.events.len() >= self.max_points {
+                if matches!(active.capture, ActiveCapture::PaintReference { .. })
+                    && active.points.len() >= self.max_points
+                {
                     return Err(IngressError::PointBudget);
                 }
                 let last = event.phase == Phase::Up;
@@ -659,7 +686,7 @@ impl Ingress {
                 active.push(event, size)?;
                 if last {
                     let active = self.active.take().ok_or(IngressError::UnexpectedPhase)?;
-                    Ok(active.finish())
+                    active.finish()
                 } else if let ActiveCapture::Pan(drag) = &active.capture {
                     Ok(Route::PanMoved(drag.delta))
                 } else if let ActiveCapture::Pick(point) = &active.capture {

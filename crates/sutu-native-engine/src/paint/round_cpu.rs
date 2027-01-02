@@ -17,7 +17,7 @@ pub(super) fn rasterize_round(job: &Job, stroke: &RoundStroke) -> Result<Candida
     let Some(clip) = selection.bounds(size) else {
         return Ok(job.candidate(BTreeMap::new()));
     };
-    let dabs = stroke.dabs(limits)?;
+    let dabs = stroke.dab_view(limits)?;
     let plan = plan_brush_tiles_clipped(&dabs, size, limits, stroke.recipe().static_tip(), clip)?;
     let mut changed = BTreeMap::new();
     for (coord, bins) in plan.tiles {

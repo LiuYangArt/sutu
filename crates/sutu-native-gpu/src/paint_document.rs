@@ -70,7 +70,7 @@ pub(crate) fn paint_tiles_over(
             {
                 return Ok(BTreeMap::new());
             }
-            let dabs = crate::runtime_timing::timed("round dabs", || stroke.dabs(limits))?;
+            let dabs = crate::runtime_timing::timed("round dabs", || stroke.dab_view(limits))?;
             if erase
                 && dabs
                     .iter()

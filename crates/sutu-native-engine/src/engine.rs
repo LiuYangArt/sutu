@@ -393,7 +393,7 @@ impl<T: TileData> Engine<T> {
         }
         // Do not make one preview arbitrarily expensive when edits back up.
         if strokes.len() > 4
-            || strokes.iter().map(|s| s.point_count()).sum::<usize>() > self.limits.max_points
+            || !PaintStroke::preview_budget_ok(strokes.iter().map(Arc::as_ref), self.limits)
         {
             return Err(EngineError::BudgetExceeded);
         }

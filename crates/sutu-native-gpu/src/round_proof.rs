@@ -545,7 +545,7 @@ fn interactive_wide_history_rolls_without_artificial_residency_cap() {
                 stroke_start: 1,
                 sequence: n as u64,
             };
-            let prefix = RoundStroke::new(recipe.clone(), stroke.samples()[..n].to_vec());
+            let prefix = RoundStroke::new(recipe.clone(), stroke.raw_samples().unwrap()[..n].to_vec());
             let work = engine.preview_paint(key, Some(prefix.into())).unwrap();
             let (frame, _) = crate::preview::execute_cached_preview(&gpu, &work, &mut cache)
                 .unwrap_or_else(|e| {
