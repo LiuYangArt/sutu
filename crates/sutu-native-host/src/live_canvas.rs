@@ -475,6 +475,9 @@ impl LiveCanvas {
                 Complete::Published(revision) => {
                     self.durability.committed(revision)?;
                     crate::input_diagnostics::commit(edit.ticket, revision);
+                    // Floating Move Undo may reverse that publication in
+                    // the same wake. Keep durability ordered through both.
+                    self.reconcile_immediate_commits()?;
                 }
                 Complete::NoChange(_) | Complete::Stale | Complete::Recompute => {
                     crate::input_diagnostics::edit_outcome(edit.ticket, "no publication");

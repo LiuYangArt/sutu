@@ -75,11 +75,14 @@ impl CanvasCommand {
     pub(crate) fn action(self, s: &HostState) -> Option<PanelAction> {
         // Local requests are resolved on the owner, not sent through a fake
         // Slint lease or replay ID. Explicit selection clear never deletes a layer.
+        let floating = s.has_pixel_selection
+            && s.transform
+                .is_some_and(|t| t.move_only && !t.dragging && !t.bounds_pending);
         let action = match self {
-            Self::Undo if s.undo > 0 => PanelAction::Undo {
+            Self::Undo if s.undo > 0 || floating => PanelAction::Undo {
                 expected_doc_revision: s.doc_revision,
             },
-            Self::Redo if s.redo > 0 => PanelAction::Redo {
+            Self::Redo if s.redo > 0 || floating => PanelAction::Redo {
                 expected_doc_revision: s.doc_revision,
             },
             Self::SelectAll => PanelAction::SelectAll {

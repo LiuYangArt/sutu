@@ -10,6 +10,16 @@ pub(super) struct MoveGesture {
     pub begun: bool,
     pub released: bool,
 }
+#[derive(Clone, Copy)]
+pub(super) enum MoveFollowUp {
+    Undo,
+    SelectLayer(LayerId),
+}
+#[derive(Clone, Copy)]
+pub(super) struct PendingMoveFollowUp {
+    pub request: RequestId,
+    pub action: MoveFollowUp,
+}
 #[derive(Default)]
 pub(super) struct MoveTool {
     pub gesture: Option<MoveGesture>,
@@ -30,6 +40,27 @@ impl MoveTool {
     }
 }
 impl<T: TileData> HostSession<T> {
+    pub(super) fn complete_move_follow_up(&mut self, ticket: Ticket, complete: Complete) {
+        let Some(pending) = self.move_follow_up else {
+            return;
+        };
+        if pending.request != ticket.request_id() || complete == Complete::Recompute {
+            return;
+        }
+        self.move_follow_up = None;
+        // Accepted canvas action outlives its original UI lease. No
+        // unrelated history or layer mutation if the anchor failed.
+        let result = match (complete, pending.action) {
+            (Complete::Published(_), MoveFollowUp::Undo) => self.history_step(true),
+            (Complete::Published(_) | Complete::NoChange(_), MoveFollowUp::SelectLayer(layer)) => {
+                self.select_layer_owner(layer).map(|_| ())
+            }
+            _ => Ok(()),
+        };
+        if let Err(error) = result {
+            self.move_tool.warning = Some(error);
+        }
+    }
     pub fn move_tool_active(&self) -> bool {
         self.tool == CanvasTool::Move && (self.transform.is_none() || self.moving_transform())
     }

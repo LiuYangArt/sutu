@@ -216,3 +216,128 @@ fn actual_layer_page_drag_rename_and_retired_identity() {
     );
     println!("PASS actual Slint grip drag within nonzero layer page, one versioned move, rename Unicode, Escape/stale identity guards and explicit abbreviated-name replacement");
 }
+
+#[test]
+fn actual_idle_floating_move_enables_only_layer_select_and_history_controls() {
+    use sutu_native_protocol::{CanvasTool, TransformSettings, TransformState};
+    slint::platform::set_platform(Box::new(Offscreen)).unwrap();
+    let panel = Panel::new().unwrap();
+    panel.window().set_size(PhysicalSize::new(300, 650));
+    panel.show().unwrap();
+    let model = Arc::new(Mutex::new(Client::default()));
+    let (tx, rx) = mpsc::sync_channel(1);
+    super::super::setup(&panel, model.clone(), tx);
+    let mut state = super::super::tests::state(7);
+    state.layer_count = 2;
+    state.active_layer = 1;
+    state.layer_rows = Arc::new(
+        (1..=2)
+            .map(|id| PanelLayer {
+                id,
+                blend: PanelBlendMode::Normal,
+                display_name: format!("Layer {id}"),
+                opacity: 255,
+                visible: true,
+                locked: false,
+            })
+            .collect(),
+    );
+    state.tool = CanvasTool::Move;
+    state.drawing = true;
+    state.has_pixel_selection = true;
+    state.redo = 0;
+    state.transform = Some(TransformState {
+        session: 4,
+        sequence: 2,
+        source: [30, 40, 80, 90],
+        settings: TransformSettings {
+            dx: 12,
+            dy: 7,
+            ..Default::default()
+        },
+        dragging: true,
+        drag_rejected: false,
+        bounds_pending: false,
+        exact_layer_bounds: false,
+        move_only: true,
+    });
+    let update = |state: HostState| {
+        model
+            .lock()
+            .unwrap()
+            .apply(
+                &panel,
+                PanelUpdate::State {
+                    state,
+                    accepting_commands: true,
+                },
+            )
+            .unwrap()
+    };
+    let reply = |id, state: HostState| {
+        model
+            .lock()
+            .unwrap()
+            .apply(
+                &panel,
+                PanelUpdate::Reply {
+                    request_id: id,
+                    reply: PanelReply::Accepted { state },
+                },
+            )
+            .unwrap()
+    };
+    update(state.clone());
+    tap(panel.window(), 220., 196.);
+    assert!(panel.get_layers_tab());
+    tap(panel.window(), 100., 264.);
+    tap(panel.window(), 70., 130.);
+    tap(panel.window(), 220., 130.);
+    assert!(rx.try_recv().is_err());
+    state.transform.as_mut().unwrap().dragging = false;
+    update(state.clone());
+    tap(panel.window(), 220., 264.); // visibility stays disabled
+    tap(panel.window(), 260., 264.); // lock stays disabled
+    assert!(rx.try_recv().is_err());
+    tap(panel.window(), 100., 264.);
+    let select = rx.try_recv().unwrap();
+    assert_eq!(
+        select.action,
+        PanelAction::LayerSelect {
+            expected_doc_revision: 7,
+            expected_layer_view_revision: state.layer_view_revision,
+            layer: 2
+        }
+    );
+    let mut pending = state.clone();
+    pending.transform = None;
+    reply(select.request_id, pending.clone());
+    tap(panel.window(), 100., 294.);
+    assert!(rx.try_recv().is_err());
+    // Simulate owner state for a new idle floating move after publication;
+    // Undo/Redo both send versioned intent even when redo depth is zero.
+    state.active_layer = 2;
+    state.doc_revision = 8;
+    update(state.clone());
+    tap(panel.window(), 70., 130.);
+    let undo = rx.try_recv().unwrap();
+    assert_eq!(
+        undo.action,
+        PanelAction::Undo {
+            expected_doc_revision: 8
+        }
+    );
+    pending.doc_revision = 8;
+    reply(undo.request_id, pending);
+    state.doc_revision = 10;
+    update(state.clone());
+    tap(panel.window(), 220., 130.);
+    let redo = rx.try_recv().unwrap();
+    assert_eq!(
+        redo.action,
+        PanelAction::Redo {
+            expected_doc_revision: 10
+        }
+    );
+    panel.hide().unwrap();
+}

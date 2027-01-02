@@ -470,3 +470,167 @@ fn selection_shortcuts_anchor_floating_move_and_publish_final_selection_once() {
         }
     }
 }
+
+#[test]
+fn floating_undo_targets_just_anchored_move_and_redo_restores_it() {
+    let mut h = host();
+    select_mask(&mut h);
+    let original = h.snapshot();
+    h.local_command(Cmd::Move).unwrap();
+    assert!(drag(&mut h, 1, 1, [100., 100.], [112., 104.]).is_none());
+    h.local_command(Cmd::Undo).unwrap();
+    assert_eq!(h.state().doc_revision, 1);
+    assert_eq!(h.local_command(Cmd::Undo), Err(PanelError::Busy));
+    assert_eq!(commit(&mut h), Complete::Published(2));
+    assert_eq!(h.state().doc_revision, 3);
+    assert_eq!((h.state().undo, h.state().redo), (1, 1));
+    assert_eq!(
+        h.snapshot().rgba8(540800).unwrap(),
+        original.rgba8(540800).unwrap()
+    );
+    assert_eq!(
+        h.snapshot().pixel_selection().shape,
+        original.pixel_selection().shape
+    );
+    h.local_command(Cmd::Redo).unwrap();
+    let moved = direct_translation(original, 12, 4);
+    assert_eq!(
+        h.snapshot().rgba8(540800).unwrap(),
+        moved.rgba8(540800).unwrap()
+    );
+    assert_eq!(
+        h.snapshot().pixel_selection().shape,
+        moved.pixel_selection().shape
+    );
+    assert_eq!((h.state().undo, h.state().redo), (2, 0));
+    let prior = h.snapshot();
+    assert!(drag(&mut h, 4, 2, [100., 100.], [107., 110.]).is_none());
+    // Old history-redo first anchors floating and then has no redo after
+    // the new edit. It must still anchor from an empty redo stack.
+    h.local_command(Cmd::Redo).unwrap();
+    assert_eq!(commit(&mut h), Complete::Published(5));
+    let expected = direct_translation(prior, 7, 10);
+    assert_eq!(
+        h.snapshot().rgba8(540800).unwrap(),
+        expected.rgba8(540800).unwrap()
+    );
+    assert_eq!((h.state().undo, h.state().redo), (3, 0));
+}
+#[test]
+fn failed_floating_anchor_never_undoes_an_older_transaction() {
+    let mut h = host();
+    select_mask(&mut h);
+    let before = h.snapshot();
+    h.local_command(Cmd::Move).unwrap();
+    assert!(drag(&mut h, 1, 1, [100., 100.], [112., 104.]).is_none());
+    h.local_command(Cmd::Undo).unwrap();
+    let job = h.dispatch_next().unwrap().unwrap();
+    assert_eq!(
+        h.complete_job(job.ticket(), Err(EngineError::BudgetExceeded))
+            .unwrap(),
+        Complete::Failed(EngineError::BudgetExceeded)
+    );
+    assert_eq!(h.state().doc_revision, 1);
+    assert_eq!((h.state().undo, h.state().redo), (1, 0));
+    assert_eq!(
+        h.snapshot().pixel_selection().shape,
+        before.pixel_selection().shape
+    );
+    assert_eq!(
+        h.snapshot().rgba8(540800).unwrap(),
+        before.rgba8(540800).unwrap()
+    );
+    h.local_command(Cmd::Undo).unwrap(); // explicitly requested new undo still works
+    assert_eq!(h.state().doc_revision, 2);
+}
+#[test]
+fn layer_switch_waits_for_frozen_move_commit_and_survives_panel_reconnect() {
+    let mut engine = Engine::from_recovered_root(cpu_root(), Limits::default()).unwrap();
+    let upper = engine.add_raster_layer("Blank upper".into()).unwrap();
+    engine.select_layer(LayerId::BASE).unwrap();
+    let mut h = HostSession::new(engine, Backend::WinTab);
+    h.attach_panel().unwrap();
+    select_mask(&mut h);
+    let before = h.snapshot();
+    h.local_command(Cmd::Move).unwrap();
+    assert!(drag(&mut h, 1, 1, [100., 100.], [112., 104.]).is_none());
+    let s = h.state();
+    let send = |h: &mut HostSession, id, view, target| {
+        h.panel(PanelRequest {
+            document: s.document,
+            panel_lease: s.panel_lease,
+            request_id: id,
+            action: PanelAction::LayerSelect {
+                expected_doc_revision: s.doc_revision,
+                expected_layer_view_revision: view,
+                layer: target,
+            },
+        })
+    };
+    assert!(matches!(
+        send(&mut h, 1, s.layer_view_revision + 1, upper.get()),
+        PanelReply::Rejected {
+            error: PanelError::RevisionConflict,
+            ..
+        }
+    ));
+    assert!(matches!(
+        send(&mut h, 2, s.layer_view_revision, 999),
+        PanelReply::Rejected { .. }
+    ));
+    assert!(h.state().transform.is_some());
+    assert!(matches!(
+        send(&mut h, 3, s.layer_view_revision, upper.get()),
+        PanelReply::Accepted { .. }
+    ));
+    assert_eq!(h.state().active_layer, LayerId::BASE.get());
+    assert_eq!(h.state().doc_revision, s.doc_revision);
+    assert!(h.state().transform.is_none());
+    h.fence().unwrap();
+    h.attach_panel().unwrap();
+    assert!(matches!(
+        send(&mut h, 4, s.layer_view_revision, LayerId::BASE.get()),
+        PanelReply::Rejected {
+            error: PanelError::StalePanel,
+            ..
+        }
+    ));
+    assert_eq!(commit(&mut h), Complete::Published(s.doc_revision + 1));
+    assert_eq!(h.state().active_layer, upper.get());
+    assert_eq!(h.state().layer_view_revision, s.layer_view_revision + 1);
+    assert_eq!(h.state().undo, s.undo + 1);
+    let single = Snapshot::from_rgba8(
+        7,
+        before.size(),
+        &before
+            .for_layer(LayerId::BASE)
+            .unwrap()
+            .layer_rgba8(540800)
+            .unwrap(),
+        16,
+    )
+    .unwrap();
+    let mut cpu = Engine::from_recovered_root(single, Limits::default()).unwrap();
+    cpu.set_pixel_selection(0, before.pixel_selection().shape)
+        .unwrap();
+    let expected = direct_translation(cpu.snapshot(), 12, 4);
+    let root = h.snapshot();
+    assert_eq!(
+        root.for_layer(LayerId::BASE)
+            .unwrap()
+            .layer_rgba8(540800)
+            .unwrap(),
+        expected.rgba8(540800).unwrap()
+    );
+    assert!(root
+        .for_layer(upper)
+        .unwrap()
+        .layer_rgba8(540800)
+        .unwrap()
+        .iter()
+        .all(|&v| v == 0));
+    assert_eq!(
+        root.pixel_selection().shape,
+        expected.pixel_selection().shape
+    );
+}

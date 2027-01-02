@@ -1,9 +1,17 @@
 //! Versioned UI/local command dispatch; modal tool state remains owner-local.
-use super::*;
+use super::{move_tool::MoveFollowUp, *};
 use sutu_native_engine::{transform::TransformSelection, LayerEdit};
 use sutu_native_protocol::PanelLayerEdit;
 impl<T: TileData> HostSession<T> {
     pub(super) fn apply(&mut self, action: PanelAction) -> Result<(), PanelError> {
+        if self.move_follow_up.is_some()
+            && !matches!(
+                &action,
+                PanelAction::Inspect | PanelAction::LayerPage { .. }
+            )
+        {
+            return Err(PanelError::Busy);
+        }
         if self.feather.running()
             && !matches!(
                 &action,
@@ -37,6 +45,10 @@ impl<T: TileData> HostSession<T> {
                         | PanelAction::SelectAll { .. }
                         | PanelAction::InvertSelection { .. }
                         | PanelAction::Deselect { .. }
+                        | PanelAction::Undo { .. }
+                        | PanelAction::Redo { .. }
+                        | PanelAction::LayerPage { .. }
+                        | PanelAction::LayerSelect { .. }
                 ))
         {
             return Err(PanelError::Busy);
@@ -203,19 +215,10 @@ impl<T: TileData> HostSession<T> {
                 if self.ingress.held() || self.engine.queue_len() != 0 {
                     return Err(PanelError::Busy);
                 }
-                let active_before = (self.engine.snapshot().layer_id(), self.active_page());
-                let result = if is_undo {
-                    self.engine.undo()
-                } else {
-                    self.engine.redo()
-                };
-                result.map_err(|_| PanelError::Rejected)?;
-                let page = self.active_page();
-                if active_before != (self.engine.snapshot().layer_id(), page) {
-                    self.layer_page_start = page;
+                if self.idle_floating_move() {
+                    return self.anchor_floating_then(is_undo.then_some(MoveFollowUp::Undo));
                 }
-                self.refresh_layer_page();
-                Ok(())
+                self.history_step(is_undo)
             }
             PanelAction::LayerPage {
                 expected_doc_revision,
@@ -265,6 +268,13 @@ impl<T: TileData> HostSession<T> {
                     true,
                 )?;
                 let layer = LayerId::from_raw(layer).map_err(layer_error)?;
+                if self.idle_floating_move() && layer != self.snapshot().layer_id() {
+                    // Validate the destination and view budget before accepting
+                    // the Move. Only its matching GPU result may switch layers.
+                    self.snapshot().for_layer(layer).map_err(layer_error)?;
+                    self.bump_layer_view()?;
+                    return self.anchor_floating_then(Some(MoveFollowUp::SelectLayer(layer)));
+                }
                 self.select_layer_owner(layer).map(|_| ())
             }
             PanelAction::LayerEdit {
@@ -307,5 +317,20 @@ impl<T: TileData> HostSession<T> {
                 Ok(())
             }
         }
+    }
+    pub(super) fn history_step(&mut self, undo: bool) -> Result<(), PanelError> {
+        let active_before = (self.engine.snapshot().layer_id(), self.active_page());
+        let result = if undo {
+            self.engine.undo()
+        } else {
+            self.engine.redo()
+        };
+        result.map_err(|_| PanelError::Rejected)?;
+        let page = self.active_page();
+        if active_before != (self.engine.snapshot().layer_id(), page) {
+            self.layer_page_start = page;
+        }
+        self.refresh_layer_page();
+        Ok(())
     }
 }

@@ -18,6 +18,7 @@ export component LayerPanel inherits Rectangle {
     in property <int> active-opacity: 100;
     in property <int> active-blend: 0;
     in property <bool> mutations-enabled: true;
+    in property <bool> selection-enabled: root.mutations-enabled;
     in property <bool> commands-enabled: true;
     callback action(string,string,int);
     callback rename(string,string);
@@ -80,7 +81,7 @@ export component LayerPanel inherits Rectangle {
         ReorderGrip {x:0;y:0;width:22px;height:28px;identity:root.view-token+"/"+row.id+"/reorder";label:"Reorder "+row.name;enabled:root.mutations-enabled&&root.rows.length>1;
             started(y)=>{root.start-drag(row.id,i,y);} dragged(y)=>{root.update-drag(row.id,y);} released(y)=>{root.finish-drag(row.id,y);} cancelled=>{if root.drag-id==row.id{root.cancel-drag();}}
         }
-        SutuButton { x:26px;y:0;width:parent.width - 112px;height:28px;label:row.name;selected:row.selected;identity:root.view-token + "/" + row.id + "/select"; enabled:root.mutations-enabled; plain-primary-only:true; modifier-unavailable=>{root.action("modifier-unavailable",row.id,0);} activated=>{root.action("select",row.id,0);} }
+        SutuButton { x:26px;y:0;width:parent.width - 112px;height:28px;label:row.name;selected:row.selected;identity:root.view-token + "/" + row.id + "/select"; enabled:root.selection-enabled; plain-primary-only:true; modifier-unavailable=>{root.action("modifier-unavailable",row.id,0);} activated=>{root.action("select",row.id,0);} }
         SutuButton { x:parent.width - 82px;y:0;width:38px;height:28px;label:row.visible ? "Vis" : "Hide";selected:row.visible;identity:root.view-token + "/" + row.id + "/visible";enabled:root.mutations-enabled;activated=>{root.action("visible",row.id,0);} }
         SutuButton { x:parent.width - 40px;y:0;width:40px;height:28px;label:row.locked ? "Lock" : "Edit";selected:row.locked;identity:root.view-token + "/" + row.id + "/lock";enabled:root.mutations-enabled;activated=>{root.action("lock",row.id,0);} }
     }

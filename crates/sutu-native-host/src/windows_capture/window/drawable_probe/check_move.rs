@@ -101,7 +101,12 @@ fn move_drag(
             time_ms: id,
             performance_ticks: u64::from(id) * 1000,
         };
-        if owner.accept(worker, epoch, batch(message, vec![raw]))? == 0 {
+        let mut input = batch(message, vec![raw]);
+        if id >= 100 {
+            input.clock.arrival_tick_ms = u64::from(id) + 5;
+            input.clock.arrival_qpc_us = input.clock.arrival_tick_ms * 1000;
+        }
+        if owner.accept(worker, epoch, input)? == 0 {
             return Err("Move fixture contact not admitted".into());
         }
     }
@@ -424,5 +429,100 @@ pub(super) fn run(
         center = [center[0] + delta[0], center[1] + delta[1]];
         before = pixels;
     }
+    let rect = sutu_native_engine::PixelRect::new(
+        [(center[0] - 3).max(0) as u32, (center[1] - 3).max(0) as u32],
+        [(center[0] + 4).min(w) as u32, (center[1] + 4).min(h) as u32],
+    )?;
+    let selection = PixelSelection::Rect(rect).feathered(size, 2, || false)?;
+    owner.set_pixel_selection(worker, owner.state().doc_revision, selection.clone())?;
+    let original = owner.state();
+    let delta = move_drag(
+        owner,
+        worker,
+        ctx.epoch.get(),
+        105,
+        [100., 80.],
+        [108., 85.],
+    )?;
+    let oracle = cpu_one_move(&before, size, selection.clone(), delta)?;
+    command(owner, worker, CanvasCommand::Undo)?;
+    let rev = original.doc_revision + 2;
+    wait_frame(ctx, rx, owner, worker, |o| {
+        o.state().doc_revision == rev
+            && o.durability().committed == rev
+            && o.submitted()
+                .is_some_and(|f| f.revision == rev && f.preview.is_none())
+    })?;
+    if owner.state().undo != original.undo
+        || owner.state().redo != 1
+        || owner.snapshot().pixel_selection().shape != selection
+        || worker.readback_layer_for_validation(owner.snapshot().for_layer(layer)?)? != before
+    {
+        return Err("floating Ctrl+Z reversed an older edit or lost redo".into());
+    }
+    command(owner, worker, CanvasCommand::Redo)?;
+    wait_frame(ctx, rx, owner, worker, |o| {
+        o.state().doc_revision == rev + 1 && o.durability().committed == rev + 1
+    })?;
+    let root = owner.snapshot();
+    let moved = worker.readback_layer_for_validation(root.for_layer(layer)?)?;
+    let (alpha, pm) = compare_soft(&moved, &oracle.rgba8(moved.len())?)?;
+    if root.pixel_selection().shape != oracle.pixel_selection().shape
+        || owner.state().undo != original.undo + 1
+    {
+        return Err("floating Move redo did not restore exact coverage".into());
+    }
+    println!("PASS hidden floating Ctrl+Z commits and undoes exactly this Move (durability advances both revisions), redo restores alpha delta {alpha}, premul {pm}, exact mask");
+    let before_switch = owner.state();
+    let delta = move_drag(
+        owner,
+        worker,
+        ctx.epoch.get(),
+        110,
+        [100., 80.],
+        [106., 85.],
+    )?;
+    let oracle = cpu_one_move(&moved, size, root.pixel_selection().shape, delta)?;
+    let state = owner.state();
+    let request = crate::PanelRequest {
+        document: state.document,
+        panel_lease: state.panel_lease,
+        request_id: 2,
+        action: crate::PanelAction::LayerSelect {
+            expected_doc_revision: state.doc_revision,
+            expected_layer_view_revision: state.layer_view_revision,
+            layer: upper.get(),
+        },
+    };
+    if !matches!(
+        owner.panel(worker, request)?,
+        crate::PanelReply::Accepted { .. }
+    ) || owner.state().active_layer != layer.get()
+    {
+        return Err("layer selection happened before frozen Move commit".into());
+    }
+    owner.retire_panel_tools(worker)?;
+    owner.attach_panel()?;
+    let revision = before_switch.doc_revision + 1;
+    wait_frame(ctx, rx, owner, worker, |o| {
+        o.state().doc_revision == revision
+            && o.state().active_layer == upper.get()
+            && o.submitted()
+                .is_some_and(|f| f.revision == revision && f.preview.is_none())
+    })?;
+    let root = owner.snapshot();
+    let pixels = worker.readback_layer_for_validation(root.for_layer(layer)?)?;
+    let (alpha, pm) = compare_soft(&pixels, &oracle.rgba8(pixels.len())?)?;
+    if root.pixel_selection().shape != oracle.pixel_selection().shape
+        || owner.state().undo != before_switch.undo + 1
+        || owner.state().layer_view_revision != before_switch.layer_view_revision + 1
+        || worker
+            .readback_layer_for_validation(root.for_layer(upper)?)?
+            .iter()
+            .any(|&v| v != 0)
+    {
+        return Err("switch layer redirected Move or modified new target".into());
+    }
+    println!("PASS hidden floating Move anchors old layer before panel row selection/new active layer; panel reconnect preserves accepted intent; alpha {alpha} premul {pm} coverage exact, upper blank");
     Ok(())
 }

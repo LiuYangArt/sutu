@@ -135,6 +135,33 @@ impl<T: TileData> HostSession<T> {
             self.advance_move_capture(g.latest, g.released);
         }
     }
+    pub(in crate::session) fn anchor_floating_then(
+        &mut self,
+        follow_up: Option<crate::session::move_tool::MoveFollowUp>,
+    ) -> Result<(), PanelError> {
+        use crate::session::move_tool::{MoveFollowUp, PendingMoveFollowUp};
+        if !self.idle_floating_move() || self.move_follow_up.is_some() {
+            return Err(PanelError::Busy);
+        }
+        // Undo publishes the move and reverses that specific edit (one redo
+        // entry), not an older selection/raster history entry.
+        if matches!(follow_up, Some(MoveFollowUp::Undo)) {
+            self.snapshot()
+                .revision()
+                .checked_add(2)
+                .ok_or(PanelError::Budget)?;
+        }
+        let old = self.transform.as_ref().unwrap();
+        let request = self.finish_transform_inner(old.id, old.sequence, true)?;
+        if let Some(action) = follow_up {
+            if let Some(request) = request {
+                self.move_follow_up = Some(PendingMoveFollowUp { request, action });
+            } else if let MoveFollowUp::SelectLayer(layer) = action {
+                self.select_layer_owner(layer)?;
+            }
+        }
+        Ok(())
+    }
     pub(in crate::session) fn anchor_floating_selection(
         &mut self,
         expected_doc: u64,

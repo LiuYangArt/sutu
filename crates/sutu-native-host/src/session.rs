@@ -79,6 +79,7 @@ pub struct HostSession<T: TileData = CpuTile> {
     transform: Option<transform::TransformSession>,
     transform_serial: u64,
     move_tool: move_tool::MoveTool,
+    move_follow_up: Option<move_tool::PendingMoveFollowUp>,
     exact_transform_bounds: bool,
     gradient: gradient_tool::GradientTool,
     selection_modes: selection::SelectionModes,
@@ -145,6 +146,7 @@ impl<T: TileData> HostSession<T> {
             transform: None,
             transform_serial: 0,
             move_tool: Default::default(),
+            move_follow_up: None,
             exact_transform_bounds: false,
             gradient: Default::default(),
             selection_modes: Default::default(),
@@ -384,6 +386,7 @@ impl<T: TileData> HostSession<T> {
         self.curves = None;
         self.transform = None;
         self.move_tool.clear();
+        self.move_follow_up = None;
         self.selection_modes = Default::default();
         self.feather.abandon();
         self.in_flight = None;
@@ -404,7 +407,9 @@ impl<T: TileData> HostSession<T> {
             self.device_lost()?;
             return Ok(Complete::Failed(EngineError::DeviceLost));
         }
-        Ok(self.engine.complete(ticket, result))
+        let complete = self.engine.complete(ticket, result);
+        self.complete_move_follow_up(ticket, complete);
+        Ok(complete)
     }
 
     fn reject(&self, error: PanelError) -> PanelReply {

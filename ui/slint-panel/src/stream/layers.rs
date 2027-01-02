@@ -32,18 +32,26 @@ pub(crate) fn layer_action(
             expected_layer_view_revision: view,
             name: format!("Layer {}", state.layer_count + 1),
         }),
+        "select"
+            if !state.drawing
+                || (state.has_pixel_selection
+                    && state
+                        .transform
+                        .is_some_and(|t| t.move_only && !t.dragging && !t.bounds_pending)) =>
+        {
+            let layer = id.parse::<u64>().ok()?;
+            state.layer_rows.iter().find(|v| v.id == layer)?;
+            Some(PanelAction::LayerSelect {
+                expected_doc_revision: doc,
+                expected_layer_view_revision: view,
+                layer,
+            })
+        }
         _ if !state.drawing => {
             let layer = id.parse::<u64>().ok()?;
             let position = state.layer_rows.iter().position(|v| v.id == layer)?;
             let row = &state.layer_rows[position];
             let index = position + state.layer_page_start;
-            if kind == "select" {
-                return Some(PanelAction::LayerSelect {
-                    expected_doc_revision: doc,
-                    expected_layer_view_revision: view,
-                    layer,
-                });
-            }
             let edit = match kind {
                 "visible" => PanelLayerEdit::Visible {
                     value: !row.visible,

@@ -22,6 +22,9 @@ impl Ticket {
     pub fn layer(self) -> LayerId {
         self.layer
     }
+    pub fn request_id(self) -> RequestId {
+        self.request
+    }
 }
 
 #[derive(Clone, Debug)]
