@@ -73,6 +73,8 @@ fn actual_slint_transform_panel_edits_authoritative_settings_and_applies() {
     reply(begin.request_id, &s);
     assert!(panel.get_transform_active());
     assert!(panel.get_transform_view().bounds_pending);
+    crate::tap(panel.window(), 180., 359.);
+    assert!(rx.try_recv().is_err());
     crate::tap(panel.window(), 220., 466.);
     assert!(rx.try_recv().is_err());
     crate::tap(panel.window(), 149., 199.);
@@ -173,13 +175,29 @@ fn actual_slint_transform_panel_edits_authoritative_settings_and_applies() {
     s.config_revision = 5;
     reply(flip.request_id, &s);
     assert!(panel.get_transform_view().flip_x);
+    crate::tap(panel.window(), 180., 359.);
+    let mode = rx.try_recv().unwrap();
+    expected.mode = sutu_native_protocol::TransformMode::Perspective;
+    assert_eq!(
+        mode.action,
+        PanelAction::UpdateTransform {
+            session: 4,
+            expected_sequence: 5,
+            settings: expected
+        }
+    );
+    s.transform.as_mut().unwrap().settings = expected;
+    s.transform.as_mut().unwrap().sequence = 6;
+    s.config_revision = 6;
+    reply(mode.request_id, &s);
+    assert_eq!(panel.get_transform_view().mode, 2);
     crate::tap(panel.window(), 220., 466.);
     let apply = rx.try_recv().unwrap();
     assert_eq!(
         apply.action,
         PanelAction::FinishTransform {
             session: 4,
-            expected_sequence: 5,
+            expected_sequence: 6,
             apply: true
         }
     );

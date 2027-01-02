@@ -17,6 +17,15 @@ pub(super) fn wire(panel: &Panel, model: Arc<Mutex<Client>>, tx: SyncSender<Pane
         } else {
             let mut settings = t.settings;
             match kind.as_str() {
+                "mode" => {
+                    settings.mode = match value {
+                        0 => sutu_native_protocol::TransformMode::Free,
+                        1 => sutu_native_protocol::TransformMode::Distort,
+                        2 => sutu_native_protocol::TransformMode::Perspective,
+                        3 => sutu_native_protocol::TransformMode::Skew,
+                        _ => return,
+                    }
+                }
                 "dx" => settings.dx = value,
                 "dy" => settings.dy = value,
                 "sx" | "sy" | "sx-linked" | "sy-linked" => {

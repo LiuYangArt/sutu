@@ -2,7 +2,9 @@
 use sutu_input::types::{InputPhaseV3 as Phase, InputSourceV3 as Backend, NativeTabletEventV3};
 use sutu_native_engine::*;
 use sutu_native_host::{CanvasCommand, HostSession, Viewport};
-use sutu_native_protocol::{PanelAction, PanelError, PanelReply, PanelRequest, TransformSettings};
+use sutu_native_protocol::{
+    PanelAction, PanelError, PanelReply, PanelRequest, TransformMode, TransformSettings,
+};
 fn viewport() -> Viewport {
     Viewport {
         revision: 1,
@@ -68,6 +70,18 @@ fn begin<T: TileData>(h: &mut HostSession<T>) {
 fn settings<T: TileData>(h: &HostSession<T>) -> TransformSettings {
     h.state().transform.unwrap().settings
 }
+fn mode<T: TileData>(h: &mut HostSession<T>, request: u64, mode: TransformMode) {
+    let t = h.state().transform.unwrap();
+    accepted(panel(
+        h,
+        request,
+        PanelAction::UpdateTransform {
+            session: t.session,
+            expected_sequence: t.sequence,
+            settings: TransformSettings { mode, ..t.settings },
+        },
+    ));
+}
 fn finish<T: TileData>(h: &mut HostSession<T>, request: u64, apply: bool) {
     let t = h.state().transform.unwrap();
     accepted(panel(
@@ -80,6 +94,76 @@ fn finish<T: TileData>(h: &mut HostSession<T>, request: u64, apply: bool) {
         },
     ));
 }
+#[test]
+fn projective_modes_preserve_shape_and_reject_foldovers() {
+    let size = CanvasSize::new(520, 520).unwrap();
+    let mut image = vec![0; 520 * 520 * 4];
+    for y in 60..100 {
+        for x in 60..100 {
+            let i = (y * 520 + x) * 4;
+            image[i..i + 4].copy_from_slice(&[210, 50, 20, 255]);
+        }
+    }
+    let root = Snapshot::from_rgba8(5, size, &image, 16).unwrap();
+    let mut h = HostSession::new(
+        Engine::from_recovered_root(root, Limits::default()).unwrap(),
+        Backend::WinTab,
+    );
+    h.attach_panel().unwrap();
+    begin(&mut h);
+    mode(&mut h, 1, TransformMode::Distort);
+    drag(&mut h, 1, 1, [0., 0.], [30., 20.]);
+    assert_eq!(
+        settings(&h).corners,
+        [[30 * 256, 20 * 256], [0; 2], [0; 2], [0; 2]]
+    );
+    mode(&mut h, 2, TransformMode::Perspective);
+    drag(&mut h, 4, 2, [30., 20.], [20., 40.]);
+    assert_eq!(
+        settings(&h).corners,
+        [[20 * 256, 40 * 256], [0; 2], [10 * 256, -20 * 256], [0; 2]]
+    );
+    mode(&mut h, 3, TransformMode::Skew);
+    // Old explicit Skew moves both edge endpoints by the same document delta.
+    drag(&mut h, 7, 3, [138., 20.], [158., 55.]);
+    let prior = settings(&h);
+    assert_eq!(
+        prior.corners,
+        [
+            [40 * 256, 75 * 256],
+            [20 * 256, 35 * 256],
+            [10 * 256, -20 * 256],
+            [0; 2]
+        ]
+    );
+    mode(&mut h, 4, TransformMode::Distort);
+    // Drag an actual deformed corner across the diagonal: invalid geometry is
+    // rejected without publishing or changing the last valid draft.
+    drag(&mut h, 10, 4, [40., 75.], [400., 400.]);
+    assert!(h.state().transform.unwrap().drag_rejected);
+    assert_eq!(settings(&h).corners, prior.corners);
+    mode(&mut h, 5, TransformMode::Free);
+    assert_eq!(settings(&h).corners, prior.corners);
+    assert_eq!(h.snapshot().rgba8(image.len()).unwrap(), image);
+    assert_eq!(h.state().undo, 0);
+    finish(&mut h, 6, true);
+    let job = h.dispatch_next().unwrap().unwrap();
+    assert_eq!(
+        h.complete_job(job.ticket(), rasterize_cpu(&job)).unwrap(),
+        Complete::Published(1)
+    );
+    assert_ne!(h.snapshot().rgba8(image.len()).unwrap(), image);
+    assert_eq!(h.state().undo, 1);
+    accepted(panel(
+        &mut h,
+        7,
+        PanelAction::Undo {
+            expected_doc_revision: 1,
+        },
+    ));
+    assert_eq!(h.snapshot().rgba8(image.len()).unwrap(), image);
+}
+
 #[test]
 fn layer_transform_gizmos_freeze_draft_cancel_and_publish_one_edit() {
     let size = CanvasSize::new(520, 520).unwrap();
@@ -270,6 +354,11 @@ fn actual_gpu_transform_session_preview_commit_and_undo_match_cpu() {
     drag(&mut cpu, 6, 3, [286., 228.], [350., 228.]);
     drag(&mut actual, 9, 4, [190., 44.], [374., 228.]);
     drag(&mut cpu, 9, 4, [190., 44.], [374., 228.]);
+    mode(&mut actual, 1, TransformMode::Perspective);
+    mode(&mut cpu, 1, TransformMode::Perspective);
+    drag(&mut actual, 12, 5, [350., 68.], [370., 80.]);
+    drag(&mut cpu, 12, 5, [350., 68.], [370., 80.]);
+    assert_ne!(settings(&actual).corners, [[0; 2]; 4]);
     assert_eq!(settings(&actual), settings(&cpu));
     let key = actual.preview_key().unwrap();
     gpu.dispatch_preview(actual.preview_work().unwrap().unwrap())
@@ -288,8 +377,8 @@ fn actual_gpu_transform_session_preview_commit_and_undo_match_cpu() {
         gpu.readback_for_validation(actual.snapshot()).unwrap(),
         before
     );
-    finish(&mut actual, 1, true);
-    finish(&mut cpu, 1, true);
+    finish(&mut actual, 2, true);
+    finish(&mut cpu, 2, true);
     assert_eq!(complete(&mut actual), Complete::Published(3));
     let job = cpu.dispatch_next().unwrap().unwrap();
     assert_eq!(
@@ -323,7 +412,7 @@ fn actual_gpu_transform_session_preview_commit_and_undo_match_cpu() {
     assert_ne!(transformed, selection);
     accepted(panel(
         &mut actual,
-        2,
+        3,
         PanelAction::Undo {
             expected_doc_revision: 3,
         },
@@ -335,7 +424,7 @@ fn actual_gpu_transform_session_preview_commit_and_undo_match_cpu() {
     assert_eq!(actual.snapshot().pixel_selection().shape, selection);
     accepted(panel(
         &mut actual,
-        3,
+        4,
         PanelAction::Redo {
             expected_doc_revision: 4,
         },
@@ -345,7 +434,7 @@ fn actual_gpu_transform_session_preview_commit_and_undo_match_cpu() {
         result
     );
     assert_eq!(actual.snapshot().pixel_selection().shape, transformed);
-    println!("PASS native transform drag/scale/rotate GPU preview + single commit + exact undo/redo, alpha delta {max_alpha}, premul bound {max_pm}");
+    println!("PASS native transform drag/scale/rotate/perspective GPU preview + single commit + exact undo/redo, alpha delta {max_alpha}, premul bound {max_pm}");
 }
 
 #[test]

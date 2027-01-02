@@ -288,6 +288,17 @@ pub enum PanelError {
     Rejected,
 }
 
+/// Current canvas handle mode. All modes share one immutable transform draft.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TransformMode {
+    #[default]
+    Free,
+    Distort,
+    Perspective,
+    Skew,
+}
+
 /// Versioned free-transform controls. Values are fixed-point/UI
 /// integers, not arbitrary untrusted floating-point matrices.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -303,6 +314,12 @@ pub struct TransformSettings {
     pub flip_x: bool,
     #[serde(default)]
     pub flip_y: bool,
+    #[serde(default)]
+    pub mode: TransformMode,
+    /// Four source-local corner offsets in 1/256 document-pixel units.
+    /// Order follows the canonical source quad: TL, TR, BR, BL.
+    #[serde(default)]
+    pub corners: [[i32; 2]; 4],
 }
 impl TransformSettings {
     /// Flip the current transformed quad in document X about its pivot.
@@ -327,6 +344,8 @@ impl Default for TransformSettings {
             linked: true,
             flip_x: false,
             flip_y: false,
+            mode: TransformMode::Free,
+            corners: [[0; 2]; 4],
         }
     }
 }

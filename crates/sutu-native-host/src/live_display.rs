@@ -16,7 +16,7 @@ struct Scene {
     context: Option<PreviewKey>,
     overlay: Option<PixelRect>,
     lasso_draft: Option<(u64, u64, u64)>,
-    transform_session: Option<u64>,
+    transform_session: Option<(u64, sutu_native_protocol::TransformMode)>,
     awaiting_edit: bool,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

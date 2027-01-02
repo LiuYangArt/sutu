@@ -2,10 +2,10 @@
 //! publishes a document change; Apply submits exactly one existing edit.
 use super::*;
 use sutu_native_engine::{
-    transform::{self, Bounds, TransformEdit},
+    transform::{self, TransformEdit},
     PixelRect, PreviewDomain, PreviewKey, RasterEdit, TILE_EDGE,
 };
-use sutu_native_protocol::{TransformSettings, TransformState};
+use sutu_native_protocol::{TransformMode, TransformSettings, TransformState};
 
 pub(super) struct TransformSession {
     id: u64,
@@ -53,180 +53,9 @@ impl TransformSession {
         }
     }
 }
-fn make_edit(source: PixelRect, settings: TransformSettings) -> Result<TransformEdit, EngineError> {
-    if !(-15000..=15000).contains(&settings.dx)
-        || !(-15000..=15000).contains(&settings.dy)
-        || !(1..=400).contains(&settings.scale_x)
-        || !(1..=400).contains(&settings.scale_y)
-        || !(-180..=180).contains(&settings.angle)
-    {
-        return Err(EngineError::InvalidStroke);
-    }
-    let [x, y] = source.min().map(f64::from);
-    let [r, b] = source.max().map(f64::from);
-    let base = Bounds {
-        x,
-        y,
-        width: r - x,
-        height: b - y,
-    };
-    let pivot = transform::center(base.quad());
-    let w = base.width * f64::from(settings.scale_x) / 100.;
-    let h = base.height * f64::from(settings.scale_y) / 100.;
-    let scaled = Bounds {
-        x: pivot[0] - w / 2.,
-        y: pivot[1] - h / 2.,
-        width: w,
-        height: h,
-    }
-    .quad();
-    let reflected = scaled.map(|mut p| {
-        if settings.flip_x {
-            p[0] = 2. * pivot[0] - p[0];
-        }
-        if settings.flip_y {
-            p[1] = 2. * pivot[1] - p[1];
-        }
-        p
-    });
-    let rotated = transform::rotate(reflected, pivot, f64::from(settings.angle).to_radians());
-    TransformEdit::new(
-        source,
-        transform::translate(rotated, [f64::from(settings.dx), f64::from(settings.dy)]),
-    )
-    .map(TransformEdit::with_cell_centers)
-}
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum Handle {
-    Move,
-    Scale(i8, i8),
-    Rotate,
-}
-struct TransformGesture {
-    handle: Handle,
-    start: [f64; 2],
-    original: TransformSettings,
-    original_edit: Arc<TransformEdit>,
-}
-fn source_metrics(source: PixelRect) -> ([f64; 2], [f64; 2]) {
-    let a = source.min().map(f64::from);
-    let b = source.max().map(f64::from);
-    (
-        std::array::from_fn(|i| (a[i] + b[i]) / 2.),
-        std::array::from_fn(|i| b[i] - a[i]),
-    )
-}
-fn axes(angle: i16) -> ([f64; 2], [f64; 2]) {
-    let a = f64::from(angle).to_radians();
-    ([a.cos(), a.sin()], [-a.sin(), a.cos()])
-}
-fn point_for(source: PixelRect, settings: TransformSettings, x: f64, y: f64) -> [f64; 2] {
-    let (c, d) = source_metrics(source);
-    let (u, v) = axes(settings.angle);
-    std::array::from_fn(|i| {
-        c[i] + f64::from(if i == 0 { settings.dx } else { settings.dy })
-            + u[i] * x * d[0] * f64::from(settings.scale_x) / 200.
-            + v[i] * y * d[1] * f64::from(settings.scale_y) / 200.
-    })
-}
-const SCALE_HANDLES: [(i8, i8); 8] = [
-    (-1, -1),
-    (0, -1),
-    (1, -1),
-    (1, 0),
-    (1, 1),
-    (0, 1),
-    (-1, 1),
-    (-1, 0),
-];
-fn rotate_handle(source: PixelRect, settings: TransformSettings, unit: f64) -> [f64; 2] {
-    let top = point_for(source, settings, 0., -1.);
-    let (_, v) = axes(settings.angle);
-    std::array::from_fn(|i| top[i] - v[i] * 24. * unit)
-}
-fn hit(
-    source: PixelRect,
-    settings: TransformSettings,
-    point: [f64; 2],
-    unit: f64,
-    edit: &TransformEdit,
-) -> Option<Handle> {
-    let near = |p: [f64; 2]| (p[0] - point[0]).hypot(p[1] - point[1]) <= 8. * unit;
-    if near(rotate_handle(source, settings, unit)) {
-        return Some(Handle::Rotate);
-    }
-    for (x, y) in SCALE_HANDLES {
-        if near(point_for(source, settings, f64::from(x), f64::from(y))) {
-            return Some(Handle::Scale(x, y));
-        }
-    }
-    let p = edit.inverse().project(point)?;
-    let lo = source.min().map(f64::from);
-    let hi = source.max().map(f64::from);
-    ((0..2).all(|i| p[i] >= lo[i] && p[i] <= hi[i])).then_some(Handle::Move)
-}
-fn drag_settings(
-    source: PixelRect,
-    g: &TransformGesture,
-    point: [f64; 2],
-    shift: bool,
-) -> TransformSettings {
-    let mut s = g.original;
-    let [dx, dy] = std::array::from_fn(|i| point[i] - g.start[i]);
-    let (c, d) = source_metrics(source);
-    let offset = |v: f64| v.round().clamp(-15000., 15000.) as i32;
-    match g.handle {
-        Handle::Move => {
-            s.dx = offset(f64::from(s.dx) + dx);
-            s.dy = offset(f64::from(s.dy) + dy);
-        }
-        Handle::Rotate => {
-            let p = point_for(source, s, 0., 0.);
-            let first = (g.start[1] - p[1]).atan2(g.start[0] - p[0]);
-            let now = (point[1] - p[1]).atan2(point[0] - p[0]);
-            s.angle = ((f64::from(s.angle) + (now - first).to_degrees() + 180.).rem_euclid(360.)
-                - 180.)
-                .round() as i16;
-        }
-        Handle::Scale(x, y) => {
-            let (u, v) = axes(s.angle);
-            let old_x = f64::from(s.scale_x);
-            let old_y = f64::from(s.scale_y);
-            let mut sx = old_x + f64::from(x) * (dx * u[0] + dy * u[1]) * 100. / d[0];
-            let mut sy = old_y + f64::from(y) * (dx * v[0] + dy * v[1]) * 100. / d[1];
-            if transform::aspect_locked(s.linked, shift) {
-                let rx = sx / old_x;
-                let ry = sy / old_y;
-                let ratio = if x == 0 {
-                    ry
-                } else if y == 0 || (rx - 1.).abs() >= (ry - 1.).abs() {
-                    rx
-                } else {
-                    ry
-                };
-                let ratio = ratio.clamp(
-                    (1. / old_x).max(1. / old_y),
-                    (400. / old_x).min(400. / old_y),
-                );
-                sx = old_x * ratio;
-                sy = old_y * ratio;
-            }
-            let original_anchor = point_for(source, s, -f64::from(x), -f64::from(y));
-            s.scale_x = sx.round().clamp(1., 400.) as u16;
-            s.scale_y = sy.round().clamp(1., 400.) as u16;
-            // Move the center so the opposite handle remains anchored, even
-            // when rotated. Zero axis means the opposite edge's midpoint.
-            let center_new: [f64; 2] = std::array::from_fn(|i| {
-                original_anchor[i]
-                    + u[i] * f64::from(x) * d[0] * f64::from(s.scale_x) / 200.
-                    + v[i] * f64::from(y) * d[1] * f64::from(s.scale_y) / 200.
-            });
-            s.dx = offset(center_new[0] - c[0]);
-            s.dy = offset(center_new[1] - c[1]);
-        }
-    }
-    s
-}
+#[path = "transform_geometry.rs"]
+mod geometry;
+use geometry::*;
 
 impl<T: TileData> HostSession<T> {
     #[cfg(all(windows, feature = "gpu-runtime"))]
@@ -301,11 +130,11 @@ impl<T: TileData> HostSession<T> {
         self.transform.as_ref().is_some_and(|s| s.drag.is_some())
     }
     #[cfg(all(windows, feature = "gpu-runtime"))]
-    pub(crate) fn transform_session_id(&self) -> Option<u64> {
+    pub(crate) fn transform_session_id(&self) -> Option<(u64, TransformMode)> {
         self.transform
             .as_ref()
             .filter(|s| !s.bounds_pending)
-            .map(|s| s.id)
+            .map(|s| (s.id, s.settings.mode))
     }
     #[cfg(all(windows, feature = "gpu-runtime"))]
     pub(crate) fn transform_guide(&self) -> Option<Arc<[[f32; 4]]>> {
@@ -323,13 +152,13 @@ impl<T: TileData> HostSession<T> {
         }
         let unit = self.canvas_units_per_logical_pixel;
         let r = 4. * unit;
-        let rotation = rotate_handle(s.source, s.settings, unit);
-        line(point_for(s.source, s.settings, 0., -1.), rotation);
-        for p in SCALE_HANDLES
-            .map(|(x, y)| point_for(s.source, s.settings, f64::from(x), f64::from(y)))
-            .into_iter()
-            .chain([rotation])
-        {
+        if s.settings.mode == TransformMode::Free {
+            line(
+                point_for(s.source, s.settings, 0., -1.),
+                rotate_handle(s.source, s.settings, unit),
+            );
+        }
+        for (_, p) in handles(s.source, s.settings, unit, &s.edit) {
             let corners = [
                 [p[0] - r, p[1] - r],
                 [p[0] + r, p[1] - r],

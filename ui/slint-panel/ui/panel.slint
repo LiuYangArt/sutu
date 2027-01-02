@@ -156,7 +156,7 @@ export component ElementGallery inherits Window {
     out property <int> preview-color: hsv-picker.preview-rgb;
     out property <int> color-commits;
     out property <bool> panel-second-active:tab-sample.second-active;
-    in-out property <TransformView> sample-transform: {token:"gallery-transform",source:"512 × 384 px · (0, 0)",dx:0,dy:0,sx:100,sy:100,angle:0,linked:true,flip-x:false,flip-y:false,selected-region:true,bounds-pending:false,exact-layer-bounds:false,dragging:false,rejected:false};
+    in-out property <TransformView> sample-transform: {token:"gallery-transform",source:"512 × 384 px · (0, 0)",dx:0,dy:0,sx:100,sy:100,angle:0,linked:true,flip-x:false,flip-y:false,mode:0,selected-region:true,bounds-pending:false,exact-layer-bounds:false,dragging:false,rejected:false};
     out property <int> transform-sample-edits;
     public pure function hsv-color(h:float,s:float,v:float)->int {return hsv-picker.rgb-for(h,s,v);}
     out property <int> long-first-row: long-select.first-visible-row;
@@ -179,7 +179,8 @@ export component ElementGallery inherits Window {
     Text {x:384px;y:800px;width:244px;height:72px;text:tab-sample.second-active?"Color · shared pane frame":"Layers · shared pane frame";color:SutuTheme.secondary;horizontal-alignment:center;vertical-alignment:center;}
     TransformEditor {x:658px;y:14px;width:300px;height:650px;view:root.sample-transform;status-text:"Gallery only · no document writes";
         edit(kind,v)=>{
-            if kind=="dx" {root.sample-transform.dx=v;}
+            if kind=="mode" {root.sample-transform.mode=v;}
+            else if kind=="dx" {root.sample-transform.dx=v;}
             else if kind=="dy" {root.sample-transform.dy=v;}
             else if kind=="sx" {root.sample-transform.sx=v;}
             else if kind=="sy" {root.sample-transform.sy=v;}

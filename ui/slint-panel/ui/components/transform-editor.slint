@@ -1,7 +1,7 @@
 import { SutuTheme } from "theme.slint";
 import { SutuButton, ButtonVariant } from "button.slint";
 import { SliderField } from "slider-field.slint";
-export struct TransformView { token:string, source:string, dx:int, dy:int, sx:int, sy:int, angle:int, linked:bool, flip-x:bool, flip-y:bool, selected-region:bool, bounds-pending:bool, exact-layer-bounds:bool, dragging:bool, rejected:bool }
+export struct TransformView { token:string, source:string, dx:int, dy:int, sx:int, sy:int, angle:int, linked:bool, flip-x:bool, flip-y:bool, mode:int, selected-region:bool, bounds-pending:bool, exact-layer-bounds:bool, dragging:bool, rejected:bool }
 component TransformRow inherits Rectangle {
     in property <string> label; in property <int> value; in property <int> minimum; in property <int> maximum; in property <string> unit; in property <string> token; in property <bool> enabled;
     callback committed(int);
@@ -29,7 +29,12 @@ export component TransformEditor inherits Rectangle {
         TransformRow {x:6px;y:152px;width:260px;height:30px;label:"Scale Y";value:root.view.sy;minimum:1;maximum:400;unit:"%";token:root.view.token;enabled:!root.pending&&!root.view.dragging&&!root.view.bounds-pending;committed(v)=>{root.edit(root.linked?"sy-linked":"sy",v);}}
         TransformRow {x:6px;y:188px;width:260px;height:30px;label:"Angle";value:root.view.angle;minimum:-180;maximum:180;unit:"°";token:root.view.token;enabled:!root.pending&&!root.view.dragging&&!root.view.bounds-pending;committed(v)=>{root.edit("angle",v);}}
     }
-    Text {x:14px;y:350px;width:272px;color:SutuTheme.secondary;wrap:word-wrap;text:"Drag to move, scale or rotate. Space pans; Shift toggles the scale link. Enter applies; Escape cancels. Warp is not yet available.";}
+    for mode[i] in ["Free", "Distort", "Persp.", "Skew"]: SutuButton {
+        x:14px+i*69px;y:345px;width:65px;height:28px;label:mode;selected:root.view.mode==i;
+        enabled:!root.pending&&!root.view.dragging&&!root.view.bounds-pending;
+        activated=>{root.edit("mode",i);}
+    }
+    Text {x:14px;y:386px;width:272px;color:SutuTheme.secondary;wrap:word-wrap;text:root.view.mode==0?"Drag to move, scale or rotate. Shift toggles scale link.":root.view.mode==1?"Drag any corner independently.":root.view.mode==2?"Perspective: drag a corner; its diagonal opposite follows inversely.":"Drag an edge to skew its endpoints.";}
     Rectangle {x:14px;y:442px;width:272px;height:48px;background:SutuTheme.panel;border-radius:SutuTheme.shell-radius;
         SutuButton {x:6px;y:6px;width:126px;height:36px;label:"Cancel";variant:ButtonVariant.secondary;enabled:!root.pending&&!root.view.dragging;activated=>{root.edit("cancel",0);}}
         SutuButton {x:140px;y:6px;width:126px;height:36px;label:"Apply";variant:ButtonVariant.primary;enabled:!root.pending&&!root.view.dragging&&!root.view.bounds-pending;activated=>{root.edit("apply",0);}}
