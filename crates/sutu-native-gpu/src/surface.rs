@@ -156,8 +156,14 @@ impl<'w> SurfaceOutput<'w> {
             self.config.width = extent[0];
             self.config.height = extent[1];
             let scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
-            self.surface.configure(&gpu.device, &self.config);
-            if let Some(error) = await_native(scope.pop()) {
+            crate::runtime_timing::timed("surface configure", || {
+                self.surface.configure(&gpu.device, &self.config)
+            });
+            if let Some(error) =
+                crate::runtime_timing::timed("surface configure validation", || {
+                    await_native(scope.pop())
+                })
+            {
                 return Err(error.into());
             }
             self.reconfigure = false;
@@ -269,6 +275,9 @@ impl<'w> SurfaceOutput<'w> {
                             view,
                             root.size(),
                         ));
+                        if !is_current() {
+                            return Ok(FrameOutcome::Stale);
+                        }
                         self.cursor_cache
                             .as_mut()
                             .expect("cache initialized")
@@ -315,11 +324,12 @@ impl<'w> SurfaceOutput<'w> {
         if !is_current() {
             return Ok(FrameOutcome::Stale);
         }
-        gpu.queue.submit(
-            std::iter::once(commands)
-                .chain(outline)
-                .chain(self.exterior.encode(gpu, &target, view, root.size())),
-        );
+        let exterior = self.exterior.encode(gpu, &target, view, root.size());
+        if !is_current() {
+            return Ok(FrameOutcome::Stale);
+        }
+        gpu.queue
+            .submit(std::iter::once(commands).chain(outline).chain(exterior));
         crate::runtime_timing::timed("surface present", || gpu.queue.present(frame));
         self.reconfigure = suboptimal;
         Ok(FrameOutcome::Submitted {
