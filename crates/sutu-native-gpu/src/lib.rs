@@ -15,6 +15,10 @@ mod incremental_proof;
 #[cfg(all(windows, feature = "recovery-runtime"))]
 pub use incremental_proof::run_gpu_incremental_recovery_probe;
 #[cfg(all(windows, feature = "recovery-runtime"))]
+mod dense_document_proof;
+#[cfg(all(windows, feature = "recovery-runtime"))]
+pub use dense_document_proof::run_dense_document_probe;
+#[cfg(all(windows, feature = "recovery-runtime"))]
 mod checkpoint_latency_proof;
 #[cfg(all(windows, feature = "recovery-runtime"))]
 pub use checkpoint_latency_proof::run_checkpoint_latency_probe;

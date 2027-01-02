@@ -13,9 +13,9 @@ use std::{
 use sutu_native_engine::{CanvasSize, Complete, Engine, Limits, Point, Source, Stroke};
 use sutu_native_storage::recovery::{read_recovery, RecoveryBudget, RecoveryDelta, RecoveryWriter};
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-struct Scratch(PathBuf);
+pub(crate) struct Scratch(PathBuf);
 impl Scratch {
-    fn new() -> Result<Self> {
+    pub(crate) fn new() -> Result<Self> {
         let n = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
         let path = std::env::temp_dir().join(format!(
             "sutu-gpu-recovery-proof-{}-{n}",
@@ -24,7 +24,7 @@ impl Scratch {
         fs::create_dir(&path)?;
         Ok(Self(path))
     }
-    fn file(&self) -> PathBuf {
+    pub(crate) fn file(&self) -> PathBuf {
         self.0.join("recovery.sqlite")
     }
 }
