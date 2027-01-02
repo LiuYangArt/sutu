@@ -6,6 +6,7 @@ use crate::recovery_capture::{
 use crate::{
     document::{cold_layer_rgba8, cold_rgba8, execute, GpuTile},
     executor::Executor,
+    pick::{PickCompletion, PickPipeline, PickRequest, PickTask},
     preview::{execute_preview, PreviewFrame},
     residency::{ResidencyStats, ResidentBudget, DEFAULT_RESIDENT_TILES},
     surface::SurfaceOutput,
@@ -47,6 +48,7 @@ enum Command {
     Render(Job<GpuTile>),
     Preview(PreviewWork<GpuTile>),
     Frame(FrameRequest),
+    Pick(PickRequest),
     #[cfg(feature = "recovery-runtime")]
     Capture(CaptureWork),
     // Deliberate cold validation path. No panel or live input calls this.
@@ -76,6 +78,9 @@ pub struct GpuWorker {
     rx: Receiver<GpuCompletion>,
     preview_rx: Receiver<GpuPreviewCompletion>,
     frame_rx: Receiver<GpuFrameCompletion>,
+    pick_rx: Receiver<PickCompletion>,
+    pick_pending: Cell<bool>,
+    last_pick_id: Cell<u64>,
     #[cfg(feature = "recovery-runtime")]
     capture_rx: Receiver<CaptureResult>,
     #[cfg(feature = "recovery-runtime")]
@@ -230,15 +235,16 @@ impl GpuWorker {
         resident_tiles: usize,
         wakeup: impl Fn() -> bool + Send + 'static,
     ) -> std::result::Result<Self, Box<dyn std::error::Error>> {
-        // Reserve one queued edit, preview and display; none may consume another slot.
+        // Reserve one queued edit, preview, display and explicit pick; none consumes another slot.
         let (tx, jobs) = mpsc::sync_channel(if cfg!(feature = "recovery-runtime") {
-            4
+            5
         } else {
-            3
+            4
         });
         #[cfg(feature = "recovery-runtime")]
         let (capture_results, capture_rx) = mpsc::sync_channel(1);
         let (frame_results, frame_rx) = mpsc::sync_channel(1);
+        let (pick_results, pick_rx) = mpsc::sync_channel(1);
         let frame_epoch = Arc::new(AtomicU64::new(0));
         let latest = frame_epoch.clone();
         let (preview_results, preview_rx) = mpsc::sync_channel(1);
@@ -299,28 +305,53 @@ impl GpuWorker {
                 }
                 #[cfg(feature = "recovery-runtime")]
                 let mut capture: Option<CaptureTask> = None;
+                let mut pick: Option<(u64, PickTask)> = None;
+                let mut pick_pipeline: Option<PickPipeline> = None;
                 loop {
+                    if let Some((id, task)) = pick.as_mut() {
+                        let completed = match task.poll(&gpu) {
+                            Ok(None) => None,
+                            Ok(Some(result)) => Some(Ok(result)),
+                            Err(error) => Some(Err(error.to_string())),
+                        };
+                        if let Some(result) = completed {
+                            let id = *id;
+                            pick.take();
+                            if pick_results
+                                .try_send(PickCompletion { id, result })
+                                .is_err()
+                                || !wakeup()
+                            {
+                                break;
+                            }
+                        }
+                    }
                     #[cfg(feature = "recovery-runtime")]
-                    let command = if capture.is_some() {
+                    let idle_work = pick.is_some() || capture.is_some();
+                    #[cfg(not(feature = "recovery-runtime"))]
+                    let idle_work = pick.is_some();
+                    let command = if idle_work {
                         match jobs.recv_timeout(Duration::from_millis(2)) {
                             Ok(command) => command,
                             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
                             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                                let task = capture.as_mut().expect("capture present");
-                                let completed = match task.step_product(&gpu) {
-                                    Ok(None) => None,
-                                    Ok(Some(image)) => Some(Ok(image)),
-                                    Err(error) => Some(Err(error.to_string())),
-                                };
-                                if let Some(result) = completed {
-                                    let key = task.key();
-                                    capture.take();
-                                    if capture_results
-                                        .try_send(CaptureResult { key, result })
-                                        .is_err()
-                                        || !wakeup()
-                                    {
-                                        break;
+                                #[cfg(feature = "recovery-runtime")]
+                                if let Some(task) = capture.as_mut() {
+                                    let completed = match task.step_product(&gpu) {
+                                        Ok(None) => None,
+                                        Ok(Some(image)) => Some(Ok(image)),
+                                        Err(error) => Some(Err(error.to_string())),
+                                    };
+                                    if let Some(result) = completed {
+                                        let key = task.key();
+                                        capture.take();
+                                        if capture_results
+                                            .try_send(CaptureResult { key, result })
+                                            .is_err()
+                                            || !wakeup()
+                                        {
+                                            break;
+                                        }
                                     }
                                 }
                                 continue;
@@ -331,11 +362,6 @@ impl GpuWorker {
                             Ok(command) => command,
                             Err(_) => break,
                         }
-                    };
-                    #[cfg(not(feature = "recovery-runtime"))]
-                    let command = match jobs.recv() {
-                        Ok(command) => command,
-                        Err(_) => break,
                     };
                     match command {
                         Command::Render(job) => {
@@ -392,6 +418,36 @@ impl GpuWorker {
                                 }
                             }
                         }
+                        Command::Pick(request) => {
+                            if pick.is_some() {
+                                break;
+                            }
+                            let id = request.id;
+                            let result = (|| {
+                                if pick_pipeline.is_none() {
+                                    pick_pipeline = Some(PickPipeline::new(&gpu)?);
+                                }
+                                pick_pipeline
+                                    .as_ref()
+                                    .expect("pick pipeline initialized")
+                                    .start(&gpu, &request.root, request.point, request.sample_size)
+                            })();
+                            match result {
+                                Ok(task) => pick = Some((id, task)),
+                                Err(error) => {
+                                    if pick_results
+                                        .try_send(PickCompletion {
+                                            id,
+                                            result: Err(error.to_string()),
+                                        })
+                                        .is_err()
+                                        || !wakeup()
+                                    {
+                                        break;
+                                    }
+                                }
+                            }
+                        }
                         Command::MemoryBudget(reply) => {
                             let _ =
                                 reply.send(gpu.local_memory_budget().map_err(|e| e.to_string()));
@@ -414,6 +470,9 @@ impl GpuWorker {
             rx,
             preview_rx,
             frame_rx,
+            pick_rx,
+            pick_pending: Cell::new(false),
+            last_pick_id: Cell::new(0),
             #[cfg(feature = "recovery-runtime")]
             capture_rx,
             #[cfg(feature = "recovery-runtime")]
@@ -497,6 +556,33 @@ impl GpuWorker {
         match self.frame_rx.try_recv() {
             Ok(value) => {
                 self.frame_pending.set(false);
+                Ok(Some(value))
+            }
+            Err(TryRecvError::Empty) => Ok(None),
+            Err(TryRecvError::Disconnected) => Err(EngineError::DeviceLost),
+        }
+    }
+    /// One bounded explicit sample. No ordinary raster command invokes this.
+    pub fn dispatch_pick(&self, request: PickRequest) -> Result<()> {
+        if self.pick_pending.get() || self.edit_pending.get() {
+            return Err(EngineError::Busy);
+        }
+        if request.id <= self.last_pick_id.get() {
+            return Err(EngineError::RevisionConflict);
+        }
+        let id = request.id;
+        self.send(Command::Pick(request))?;
+        self.last_pick_id.set(id);
+        self.pick_pending.set(true);
+        Ok(())
+    }
+    pub fn pick_pending(&self) -> bool {
+        self.pick_pending.get()
+    }
+    pub fn poll_pick(&self) -> Result<Option<PickCompletion>> {
+        match self.pick_rx.try_recv() {
+            Ok(value) => {
+                self.pick_pending.set(false);
                 Ok(Some(value))
             }
             Err(TryRecvError::Empty) => Ok(None),
@@ -632,7 +718,11 @@ impl GpuWorker {
     pub fn memory_budget_for_validation(
         &self,
     ) -> std::result::Result<crate::LocalMemoryBudget, Box<dyn std::error::Error>> {
-        if self.edit_pending.get() || self.preview_pending.get() || self.frame_pending.get() {
+        if self.edit_pending.get()
+            || self.preview_pending.get()
+            || self.frame_pending.get()
+            || self.pick_pending.get()
+        {
             return Err("worker has pending GPU results".into());
         }
         #[cfg(feature = "recovery-runtime")]
@@ -666,7 +756,11 @@ impl GpuWorker {
         snapshot: Snapshot<GpuTile>,
         layer_only: bool,
     ) -> std::result::Result<Vec<u8>, Box<dyn std::error::Error>> {
-        if self.edit_pending.get() || self.preview_pending.get() || self.frame_pending.get() {
+        if self.edit_pending.get()
+            || self.preview_pending.get()
+            || self.frame_pending.get()
+            || self.pick_pending.get()
+        {
             return Err("worker has pending GPU results".into());
         }
         #[cfg(feature = "recovery-runtime")]

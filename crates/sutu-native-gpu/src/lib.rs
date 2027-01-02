@@ -65,6 +65,10 @@ mod display;
 mod display_proof;
 #[cfg(all(windows, feature = "runtime"))]
 mod layer_blend;
+#[cfg(all(windows, feature = "runtime"))]
+mod pick;
+#[cfg(all(windows, feature = "runtime"))]
+pub use pick::{PickCompletion, PickRequest, PickSample};
 #[cfg(all(windows, feature = "recovery-runtime"))]
 mod layer_blend_proof;
 #[cfg(all(windows, feature = "runtime"))]

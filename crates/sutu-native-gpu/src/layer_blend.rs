@@ -20,7 +20,14 @@ impl BlendPipeline {
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("Layer blend kernel"),
-                source: wgpu::ShaderSource::Wgsl(include_str!("layer_blend.wgsl").into()),
+                source: wgpu::ShaderSource::Wgsl(
+                    concat!(
+                        include_str!("layer_blend_math.wgsl"),
+                        "\n",
+                        include_str!("layer_blend.wgsl")
+                    )
+                    .into(),
+                ),
             });
         let pipeline = gpu
             .device
