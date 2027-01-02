@@ -605,6 +605,33 @@ impl RecoveryWriter {
     }
 }
 
+/// The caller owns this newly reserved, empty staging file. Unlike the live
+/// crash journal, a published copy must be one self-contained closed file.
+pub(super) fn write_closed_snapshot(
+    path: &Path,
+    budget: RecoveryBudget,
+    image: &RecoveryImage,
+) -> RecoveryResult<RecoveryHead> {
+    if std::fs::metadata(path)?.len() != 0 {
+        return Err(RecoveryError::Conflict);
+    }
+    let conn = connection(path, false)?;
+    let mode: String = conn.query_row("PRAGMA journal_mode=DELETE", [], |r| r.get(0))?;
+    if mode != "delete" {
+        return Err(RecoveryError::Unsupported);
+    }
+    conn.execute_batch("PRAGMA synchronous=FULL;")?;
+    conn.execute_batch(SCHEMA)?;
+    inspect(&conn)?;
+    let mut writer = RecoveryWriter { conn, budget };
+    let head = writer.checkpoint(None, image)?;
+    writer
+        .conn
+        .close()
+        .map_err(|(_, error)| RecoveryError::Sql(error))?;
+    Ok(head)
+}
+
 pub fn read_recovery(path: &Path, budget: RecoveryBudget) -> RecoveryResult<Option<RecoveryImage>> {
     let mut conn = connection(path, true)?;
     inspect(&conn)?;

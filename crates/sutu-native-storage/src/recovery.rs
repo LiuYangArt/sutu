@@ -1,10 +1,12 @@
 //! Versioned internal recovery store; no old workspace migration or UI dependency.
 mod model;
+mod snapshot_copy;
 mod sqlite;
 pub use model::{
     RecoveryBudget, RecoveryDelta, RecoveryError, RecoveryHead, RecoveryImage, RecoveryPatch,
     RecoveryResult, TileEncoding,
 };
+pub use snapshot_copy::{write_new_native_snapshot, NativeSnapshotReceipt};
 pub use sqlite::{read_recovery, RecoveryWriter};
 
 mod worker;

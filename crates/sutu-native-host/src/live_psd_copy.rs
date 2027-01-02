@@ -11,7 +11,7 @@ use sutu_native_gpu::{
     compatibility_rgba8, declared_psd8_layers_rgba8, GpuTile, GpuWorker, RecoveryCaptureRequest,
 };
 use sutu_native_storage::{
-    recovery::{RecoveryBudget, RecoveryImage},
+    recovery::{write_new_native_snapshot, NativeSnapshotReceipt, RecoveryBudget, RecoveryImage},
     write_new_psd8_raster_document, write_new_psd_rgba8_copy, NativeRasterLayer, PsdCopyReceipt,
     PsdSource,
 };
@@ -21,6 +21,13 @@ pub(crate) fn is_ora_target(path: &std::path::Path) -> bool {
             .extension()
             .and_then(|v| v.to_str())
             .is_some_and(|v| v.eq_ignore_ascii_case("ora"))
+}
+pub(crate) fn is_native_snapshot_target(path: &std::path::Path) -> bool {
+    path.is_absolute()
+        && path
+            .extension()
+            .and_then(|v| v.to_str())
+            .is_some_and(|v| v.eq_ignore_ascii_case("sutr"))
 }
 pub(crate) fn compatibility_target(path: &std::path::Path) -> bool {
     path.is_absolute()
@@ -44,6 +51,7 @@ pub struct CopyReceipt {
     pub token: CopyToken,
     pub result: std::result::Result<PsdCopyReceipt, String>,
     pub written_source: Option<PsdSource>,
+    pub written_native: Option<NativeSnapshotReceipt>,
 }
 struct WriteRequest {
     token: CopyToken,
@@ -88,6 +96,7 @@ impl LivePsdCopy {
                     while let Ok(request) = requests.recv() {
                         let WriteRequest { token, image } = request;
                         let mut written_source = None;
+                        let mut written_native = None;
                         let result = (|| -> Result<PsdCopyReceipt> {
                             if image.head.document != token.document
                                 || image.head.revision != token.revision
@@ -96,13 +105,24 @@ impl LivePsdCopy {
                             }
                             let size = image.head.size;
                             if let Some(profile) = token.save_as_profile {
-                                if image.head.profile != profile
-                                    || profile.format() != DocumentFormat::Psd8
-                                {
+                                if image.head.profile != profile {
                                     return Err(
                                         "captured document declaration differs from Save As intent"
                                             .into(),
                                     );
+                                }
+                                if is_native_snapshot_target(&token.target) {
+                                    let native =
+                                        write_new_native_snapshot(&token.target, &image, budget)?;
+                                    let file = PsdCopyReceipt {
+                                        bytes: usize::try_from(native.bytes)?,
+                                        retained_staging: native.retained_staging.clone(),
+                                    };
+                                    written_native = Some(native);
+                                    return Ok(file);
+                                }
+                                if profile.format() != DocumentFormat::Psd8 {
+                                    return Err("non-PSD native root cannot be saved as PSD".into());
                                 }
                                 let dpi = profile.dpi();
                                 let layers =
@@ -173,6 +193,7 @@ impl LivePsdCopy {
                                 token,
                                 result,
                                 written_source,
+                                written_native,
                             })
                             .is_err()
                             || !wake()
@@ -205,8 +226,8 @@ impl LivePsdCopy {
         target: PathBuf,
     ) -> Result<CopyToken> {
         let profile = root.profile();
-        if profile.format() != DocumentFormat::Psd8 {
-            return Err("undeclared native F16 document cannot be marked saved as PSD8".into());
+        if !is_native_snapshot_target(&target) && profile.format() != DocumentFormat::Psd8 {
+            return Err("undeclared native F16 document cannot be marked saved as PSD8; choose a new SUTR snapshot".into());
         }
         self.request_kind(root, target, Some(profile))
     }
@@ -222,8 +243,14 @@ impl LivePsdCopy {
         {
             return Err("PSD compatibility copy is busy or unavailable".into());
         }
-        if !compatibility_target(&target) || (save_as_profile.is_some() && is_ora_target(&target)) {
-            return Err("copy requires an explicit absolute supported target (PSD or enabled ORA); Save As requires PSD".into());
+        let native = is_native_snapshot_target(&target);
+        let allowed = if save_as_profile.is_some() {
+            native || (compatibility_target(&target) && !is_ora_target(&target))
+        } else {
+            compatibility_target(&target)
+        };
+        if !allowed {
+            return Err("copy requires an explicit absolute supported target; Save As requires declared PSD or exact native SUTR".into());
         }
         let request = self.next_id;
         self.next_id = request.checked_add(1).ok_or("PSD copy request exhausted")?;
@@ -255,6 +282,7 @@ impl LivePsdCopy {
             token,
             result: Err(error),
             written_source: None,
+            written_native: None,
         });
     }
     pub fn refresh(&mut self, worker: &GpuWorker) -> Result<()> {
@@ -389,5 +417,168 @@ mod declared_save_tests {
         assert_eq!(token.save_as_profile, Some(profile));
         assert!(worker.cancel_queued(&token));
         assert!(!target.exists());
+        let native = target.with_extension("sutr");
+        let root = Engine::<GpuTile>::new_with_tiles(9, size, Limits::default()).snapshot();
+        assert!(worker.request(root.clone(), native.clone()).is_err());
+        let token = worker.request_save_as(root, native.clone()).unwrap();
+        assert_eq!(token.save_as_profile, Some(DocumentProfile::native()));
+        assert!(worker.cancel_queued(&token));
+        assert!(!native.exists());
+    }
+
+    #[test]
+    #[ignore = "requires a real native GPU; synthetic in-memory tiles only"]
+    fn gpu_native_snapshot_save_pins_exact_f16_and_revision() {
+        use std::{
+            collections::BTreeMap,
+            fs,
+            time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+        };
+        use sutu_native_engine::{
+            DocumentFormat, LayerBlend, LayerEdit, LayerId, LayerInfo, LayerManifest, LayerTileKey,
+            TileCoord,
+        };
+        use sutu_native_storage::recovery::{read_recovery, RecoveryHead, TileEncoding};
+        let capacity = sutu_native_gpu::RecoveryGpuCapacity::new(8, 128).unwrap();
+        let budget = capacity.recovery_budget();
+        let layer = LayerId::from_raw(2).unwrap();
+        let size = CanvasSize::new(520, 260).unwrap();
+        let profile = DocumentProfile::new(DocumentFormat::NativeWorking, 300).unwrap();
+        let head = RecoveryHead {
+            document: 12,
+            revision: 18,
+            size,
+            encoding: TileEncoding::GpuRgba16fPremultiplied,
+            profile,
+        };
+        let mut manifest = LayerManifest::plain();
+        manifest.layers[0].locked = true;
+        manifest.layers.push(LayerInfo {
+            blend: LayerBlend::Multiply,
+            id: layer,
+            name: "Native paint".into(),
+            opacity: 173,
+            visible: true,
+            locked: false,
+        });
+        manifest.active = layer;
+        manifest.next_layer = 3;
+        let mut base = vec![0; head.encoding.tile_bytes()];
+        base[..8].copy_from_slice(&[1, 0x34, 2, 0x38, 3, 0x3a, 0, 0x3c]);
+        let mut paint = vec![0; head.encoding.tile_bytes()];
+        paint[..8].copy_from_slice(&[7, 0x2c, 11, 0x30, 13, 0x34, 0, 0x38]);
+        let original = RecoveryImage {
+            head,
+            manifest,
+            tiles: BTreeMap::from([
+                (LayerTileKey::base(TileCoord(0, 0)), base),
+                (
+                    LayerTileKey {
+                        layer,
+                        coord: TileCoord(1, 0),
+                    },
+                    paint,
+                ),
+            ]),
+        };
+        let dir = std::env::temp_dir().join(format!(
+            "sutu-gpu-snapshot-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&dir).unwrap();
+        struct Scratch(PathBuf);
+        impl Drop for Scratch {
+            fn drop(&mut self) {
+                let _ = fs::remove_file(self.0.join("copy.sutr"));
+                let _ = fs::remove_dir(&self.0);
+            }
+        }
+        let scratch = Scratch(dir);
+        let target = scratch.0.join("copy.sutr");
+        let mut worker =
+            GpuWorker::start_restored_with_capacity(original.clone(), 22, capacity).unwrap();
+        let mut engine = Engine::from_recovered_root(
+            worker.take_startup_root().unwrap(),
+            capacity.engine_limits(),
+        )
+        .unwrap();
+        let mut files = LivePsdCopy::start(budget, 65536, || true).unwrap();
+        let mut durability = crate::Durability::new(22, 18);
+        let token = files
+            .request_save_as(engine.snapshot(), target.clone())
+            .unwrap();
+        let save = durability
+            .begin_save_as(token.request, token.revision)
+            .unwrap();
+        files.refresh(&worker).unwrap();
+        assert!(worker.capture_pending());
+        assert!(engine
+            .edit_layer(18, layer, LayerEdit::Opacity(99))
+            .unwrap());
+        durability.committed(19).unwrap();
+        fn finish(files: &mut LivePsdCopy, worker: &GpuWorker) {
+            let deadline = Instant::now() + Duration::from_secs(20);
+            while files.is_pending() {
+                assert!(Instant::now() < deadline, "snapshot copy timed out");
+                files.poll(worker).unwrap();
+                files.refresh(worker).unwrap();
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+        finish(&mut files, &worker);
+        let receipt = files.last_receipt().unwrap();
+        assert_eq!(receipt.token, token);
+        assert!(receipt.result.is_ok());
+        assert!(receipt.written_source.is_none());
+        let native = receipt.written_native.as_ref().unwrap();
+        assert_eq!(
+            (
+                native.head.document,
+                native.head.revision,
+                native.head.profile
+            ),
+            (22, 18, profile)
+        );
+        durability
+            .save_done(
+                save,
+                Some((token.document, token.revision, save.target_generation)),
+            )
+            .unwrap();
+        assert_eq!(durability.status().saved, Some(18));
+        assert!(durability.status().has_unsaved_changes());
+        let mut expected = original.clone();
+        expected.head.document = 22;
+        let reopened = read_recovery(&target, budget).unwrap().unwrap();
+        assert_eq!(reopened, expected);
+        let before = fs::read(&target).unwrap();
+        let collision = files
+            .request_save_as(engine.snapshot(), target.clone())
+            .unwrap();
+        let pending = durability
+            .begin_save_as(collision.request, collision.revision)
+            .unwrap();
+        files.refresh(&worker).unwrap();
+        finish(&mut files, &worker);
+        let receipt = files.last_receipt().unwrap();
+        assert!(receipt.result.is_err());
+        assert!(receipt.written_native.is_none());
+        durability.save_done(pending, None).unwrap();
+        assert_eq!(durability.status().saved, Some(18));
+        assert_eq!(fs::read(&target).unwrap(), before);
+        drop(files);
+        drop(engine);
+        worker.begin_shutdown();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !worker.is_finished() {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(worker.residency_stats().live_tiles, 0);
+        println!("PASS actual GPU native snapshot: 2 exact F16 tiles, 300dpi, saved rev18 committed rev19, late collision retained bytes, no live permits");
     }
 }
