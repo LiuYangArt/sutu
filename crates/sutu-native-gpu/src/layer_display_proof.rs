@@ -125,6 +125,7 @@ pub(crate) fn verify(gpu: &Executor) -> Result<()> {
     c.select_layer(LayerId::BASE)?;
     let root = g.snapshot();
     let key = PreviewKey {
+        domain: sutu_native_engine::PreviewDomain::Paint,
         document: 71,
         revision: 4,
         layer: LayerId::BASE,
@@ -341,6 +342,7 @@ fn verify_blended(gpu: &Executor) -> Result<()> {
     c.select_layer(LayerId::BASE)?;
     let root = g.snapshot();
     let key = PreviewKey {
+        domain: sutu_native_engine::PreviewDomain::Paint,
         document: 72,
         revision: root.revision(),
         layer: LayerId::BASE,

@@ -470,6 +470,7 @@ mod tests {
         assert!(!fresh.hit);
         cache.submitted(fresh, &gpu);
         let key = PreviewKey {
+            domain: sutu_native_engine::PreviewDomain::Paint,
             document: 9,
             revision: 1,
             layer: root.layer_id(),

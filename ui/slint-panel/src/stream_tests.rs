@@ -1,5 +1,5 @@
 use super::*;
-fn state(revision: u64) -> HostState {
+pub(super) fn state(revision: u64) -> HostState {
     HostState {
         panel_lease: 1,
         document: 7,
@@ -10,6 +10,7 @@ fn state(revision: u64) -> HostState {
         eyedropper_sample_size: 1,
         temporary_eyedropper: false,
         tool: Default::default(),
+        curves: None,
         pixel_selection_revision: 0,
         has_pixel_selection: false,
         can_delete_selection: false,

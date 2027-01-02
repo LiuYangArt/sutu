@@ -97,6 +97,7 @@ fn total_tile_budget_and_stale_preview_are_document_scoped() {
     let top = e.add_raster_layer("Top".into()).unwrap();
     let current = e.snapshot();
     let key = PreviewKey {
+        domain: sutu_native_engine::PreviewDomain::Paint,
         document: 8,
         revision: current.revision(),
         layer: top,
@@ -169,6 +170,7 @@ fn ordered_layer_metadata_composite_and_history() {
     // A locked target remains visible. Selecting the base is not an edit.
     assert_eq!(composite_pixel(&e.snapshot()), [127, 0, 128, 255]);
     let key = PreviewKey {
+        domain: sutu_native_engine::PreviewDomain::Paint,
         document: 9,
         revision: 7,
         layer: top,

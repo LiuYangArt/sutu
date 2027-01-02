@@ -11,6 +11,7 @@ pub enum CanvasCommand {
     ClearSelection,
     Rectangle,
     Lasso,
+    Curves,
     Brush,
     Eraser,
     Eyedropper,
@@ -48,6 +49,7 @@ impl CanvasCommand {
             (CanvasKey::D, true, false) => Some(Self::Deselect),
             (CanvasKey::Delete, false, false) => Some(Self::ClearSelection),
             (CanvasKey::M, false, false) => Some(Self::Rectangle),
+            (CanvasKey::M, true, false) => Some(Self::Curves),
             (CanvasKey::S, false, false) => Some(Self::Lasso),
             (CanvasKey::B, false, false) => Some(Self::Brush),
             (CanvasKey::E, false, false) => Some(Self::Eraser),
@@ -78,6 +80,10 @@ impl CanvasCommand {
             Self::Rectangle if s.tool != CanvasTool::RectangleSelect => PanelAction::SetTool {
                 expected_config_revision: s.config_revision,
                 tool: CanvasTool::RectangleSelect,
+            },
+            Self::Curves if s.curves.is_none() && s.layer_editable => PanelAction::BeginCurves {
+                expected_doc_revision: s.doc_revision,
+                layer: s.active_layer,
             },
             Self::Lasso if s.tool != CanvasTool::LassoSelect => PanelAction::SetTool {
                 expected_config_revision: s.config_revision,
@@ -139,6 +145,10 @@ mod tests {
         assert_eq!(
             CanvasCommand::resolve(CanvasKey::M, none, false),
             Some(CanvasCommand::Rectangle)
+        );
+        assert_eq!(
+            CanvasCommand::resolve(CanvasKey::M, ctrl, false),
+            Some(CanvasCommand::Curves)
         );
         assert_eq!(
             CanvasCommand::resolve(CanvasKey::B, none, false),

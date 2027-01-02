@@ -129,6 +129,7 @@ pub fn run_gpu_selection_probe() -> Result<()> {
         let prior = a.snapshot();
         a.set_pixel_selection(0, PixelSelection::Rect(rect))?;
         let held_key = PreviewKey {
+            domain: sutu_native_engine::PreviewDomain::Paint,
             document: a.snapshot().document(),
             revision: 1,
             layer: LayerId::BASE,
@@ -146,6 +147,7 @@ pub fn run_gpu_selection_probe() -> Result<()> {
             return Err("selection changed across queued stroke".into());
         }
         let key = PreviewKey {
+            domain: sutu_native_engine::PreviewDomain::Paint,
             document: a.snapshot().document(),
             revision: 1,
             layer: LayerId::BASE,

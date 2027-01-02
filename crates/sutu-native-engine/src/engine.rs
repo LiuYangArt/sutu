@@ -356,7 +356,8 @@ impl<T: TileData> Engine<T> {
         active: Option<PaintStroke>,
     ) -> Result<crate::PreviewWork<T>, EngineError> {
         self.ensure_live()?;
-        if key.document != self.current.document()
+        if key.domain != crate::PreviewDomain::Paint
+            || key.document != self.current.document()
             || key.revision != self.current.revision()
             || key.layer != self.current.layer_id()
             || key.pending != self.pending_preview_key()
@@ -400,10 +401,41 @@ impl<T: TileData> Engine<T> {
             key,
             snapshot: self.snapshot(),
             strokes,
+            curves: None,
             limits,
         })
     }
 
+    pub fn preview_curves(
+        &self,
+        key: crate::PreviewKey,
+        luts: Arc<crate::CurvesLuts>,
+    ) -> Result<crate::PreviewWork<T>, EngineError> {
+        self.ensure_live()?;
+        if key.domain != crate::PreviewDomain::Curves
+            || key.document != self.current.document()
+            || key.revision != self.current.revision()
+            || key.layer != self.current.layer_id()
+            || key.pending.is_some()
+            || !key.active
+        {
+            return Err(EngineError::RevisionConflict);
+        }
+        if !self.queue.is_empty() {
+            return Err(EngineError::Busy);
+        }
+        if !self.current.target_editable() {
+            return Err(EngineError::LayerNotEditable);
+        }
+        crate::adjustment::plan_curves(&self.current, &luts, self.limits)?;
+        Ok(crate::PreviewWork {
+            key,
+            snapshot: self.snapshot(),
+            strokes: Vec::new(),
+            curves: Some(luts),
+            limits: self.limits,
+        })
+    }
     pub fn requires_recovery(&self) -> bool {
         self.requires_recovery
     }

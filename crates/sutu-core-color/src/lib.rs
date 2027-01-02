@@ -1,4 +1,5 @@
-//! Stable modes for the existing Sutu layer compositing semantics and CPU oracle.
+//! Shared color math and stable layer compositing semantics.
+pub mod curves;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u8)]
 pub enum LayerBlend {

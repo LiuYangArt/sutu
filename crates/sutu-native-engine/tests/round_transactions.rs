@@ -42,6 +42,7 @@ fn round_stroke_complete_prefix_and_save_share_one_history_owner() {
     );
     let root = e.snapshot();
     let key = PreviewKey {
+        domain: sutu_native_engine::PreviewDomain::Paint,
         document: root.document(),
         revision: 1,
         layer: upper,

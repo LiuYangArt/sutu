@@ -45,6 +45,12 @@ mod clear_rect;
 #[cfg(all(windows, feature = "runtime"))]
 mod clear_rect_proof;
 #[cfg(all(windows, feature = "runtime"))]
+mod curves;
+#[cfg(all(windows, feature = "runtime"))]
+mod curves_proof;
+#[cfg(all(windows, feature = "runtime"))]
+pub use curves_proof::run_gpu_curves_probe;
+#[cfg(all(windows, feature = "runtime"))]
 mod selection_mask;
 #[cfg(all(windows, feature = "runtime"))]
 pub use clear_rect_proof::run_gpu_clear_rect_probe;

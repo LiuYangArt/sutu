@@ -3961,11 +3961,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "sutu-core-color"
+version = "0.1.0"
+
+[[package]]
 name = "sutu-native-panel"
 version = "0.1.0"
 dependencies = [
  "slint",
  "slint-build",
+ "sutu-core-color",
  "sutu-native-protocol",
 ]
 

@@ -78,7 +78,7 @@ impl<T: TileData> HostSession<T> {
     ) -> Result<RequestId, HostError> {
         self.admit_discrete(expected_revision, expected_layer, rect.into())
     }
-    fn admit_discrete(
+    pub(super) fn admit_discrete(
         &mut self,
         expected_revision: u64,
         expected_layer: LayerId,

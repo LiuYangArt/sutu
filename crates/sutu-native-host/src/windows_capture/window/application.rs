@@ -615,6 +615,7 @@ impl Application {
             }
             Event::Redraw => self.live.redraw(gpu)?,
             Event::Fault(error) => {
+                self.live.cancel_curves(gpu)?;
                 #[cfg(all(feature = "gpu-psd-copy", feature = "gpu-brush-assets"))]
                 if let Some(picker) = self.brush_picker.as_mut() {
                     picker.ticket = None;
@@ -623,6 +624,7 @@ impl Application {
             }
             Event::Close => {
                 if self.close.request() {
+                    self.live.cancel_curves(gpu)?;
                     self.live.fence(gpu, ctx.bump())?;
                 }
             }
@@ -643,7 +645,9 @@ impl Application {
                     self.live.fence(gpu, ctx.bump())?;
                     self.ensure_wintab_available(ctx, gpu)?;
                     ctx.set_input(self.admits_edit());
-                } else if self.live.selection_drag_active() || self.live.pan_active() {
+                } else if !self.live.cancel_curves(gpu)?
+                    && (self.live.selection_drag_active() || self.live.pan_active())
+                {
                     self.live.fence(gpu, ctx.bump())?;
                 }
             }

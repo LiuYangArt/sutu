@@ -7,6 +7,7 @@ publish = false
 
 [dependencies]
 sutu-native-protocol = { path = "../../crates/sutu-native-protocol" }
+sutu-core-color = { path = "../../crates/sutu-core-color" }
 slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-18", "renderer-software"] }
 
 [build-dependencies]

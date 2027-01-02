@@ -47,6 +47,7 @@ fn hard_clear_uses_authoritative_rect_and_removes_full_valid_tiles() {
     );
     assert_eq!(e.submit(2, 0, Source::Human, rect), Err(EngineError::Busy));
     let key = PreviewKey {
+        domain: sutu_native_engine::PreviewDomain::Paint,
         document: 7,
         revision: 0,
         layer: before.layer_id(),

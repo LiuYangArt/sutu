@@ -1,7 +1,9 @@
 //! Native headless document slice, independent of desktop and panel runtimes.
 //! The CPU reference uses RGBA8; it is not the production GPU renderer.
 
+pub mod adjustment;
 pub mod brush;
+pub use sutu_core_color::curves::{CurveEndpoints, CurvesLuts, NaturalCurve};
 mod engine;
 mod raster_edit;
 mod selection;
@@ -15,7 +17,7 @@ mod layer;
 pub use layer::{LayerEdit, LayerId, LayerInfo, LayerManifest, LayerTileKey};
 mod paint;
 mod preview;
-pub use preview::{PendingPreviewKey, PreviewKey, PreviewWork};
+pub use preview::{PendingPreviewKey, PreviewDomain, PreviewKey, PreviewWork};
 mod schema;
 mod tile;
 

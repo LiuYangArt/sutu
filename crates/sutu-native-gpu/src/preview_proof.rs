@@ -50,6 +50,7 @@ pub(crate) fn verify(gpu: &Executor) -> Result<()> {
     let root = engine.snapshot();
     let before = cold_rgba8(gpu, &root)?;
     let key = PreviewKey {
+        domain: sutu_native_engine::PreviewDomain::Paint,
         document: root.document(),
         revision: root.revision(),
         layer: root.layer_id(),
@@ -121,6 +122,7 @@ fn verify_ordered(gpu: &Executor, a: Stroke, b: Stroke) -> Result<()> {
     engine.submit(1, 0, Source::Human, a)?;
     let root = engine.snapshot();
     let initial = PreviewKey {
+        domain: sutu_native_engine::PreviewDomain::Paint,
         document: root.document(),
         revision: 0,
         layer: root.layer_id(),

@@ -1,0 +1,28 @@
+import { SutuTheme } from "theme.slint";
+export struct CurveAnchor { x:int, y:int, selected:bool }
+export component CurveGraph inherits Rectangle {
+    in property <string> path-data;
+    in property <[CurveAnchor]> anchors;
+    in property <brush> line-color:#f0f0f0;
+    in property <bool> enabled:true;
+    callback gesture(string,float,float);
+    width:256px; height:256px;
+    background:SutuTheme.field; border-radius:4px; clip:true;
+    for i in [1,2,3] : Rectangle { x:root.width*i/4; width:1px; height:root.height; background:SutuTheme.secondary.with-alpha(0.25); }
+    for i in [1,2,3] : Rectangle { y:root.height*i/4; height:1px; width:root.width; background:SutuTheme.secondary.with-alpha(0.25); }
+    Path { width:root.width; height:root.height; viewbox-width:256;viewbox-height:256; commands:"M 0 255 L 255 0";stroke:SutuTheme.secondary;stroke-width:1px;fill:transparent; }
+    Path { width:root.width; height:root.height; viewbox-width:256;viewbox-height:256; commands:root.path-data;stroke:root.line-color;stroke-width:1.5px;fill:transparent; }
+    for node in root.anchors : Rectangle {
+        x:node.x*1px-4px;y:(255-node.y)*1px-4px;width:8px;height:8px;border-radius:4px;
+        border-width:1px;border-color:node.selected?SutuTheme.accent:SutuTheme.text;background:node.selected?SutuTheme.accent:SutuTheme.field;
+    }
+    touch:=TouchArea {
+        width:root.width;height:root.height;enabled:root.enabled;
+        pointer-event(event)=>{
+            if event.kind==PointerEventKind.cancel {root.gesture("cancel",self.mouse-x/1px,self.mouse-y/1px);}
+            else if event.button==PointerEventButton.left && event.kind==PointerEventKind.down {root.gesture("down",self.mouse-x/1px,self.mouse-y/1px);}
+            else if event.button==PointerEventButton.left && event.kind==PointerEventKind.up {root.gesture("up",self.mouse-x/1px,self.mouse-y/1px);}
+        }
+        moved=>{if self.pressed {root.gesture("move",self.mouse-x/1px,self.mouse-y/1px);}}
+    }
+}

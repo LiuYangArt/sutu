@@ -1,6 +1,6 @@
 //! A display-only tile replacement set, never a document candidate.
 use crate::{
-    document::{paint_tiles_over, GpuTile},
+    document::{curves_tiles, paint_tiles_over, GpuTile},
     executor::Executor,
 };
 use std::collections::BTreeMap;
@@ -47,6 +47,14 @@ pub(crate) fn execute_preview(
     gpu: &Executor,
     work: &PreviewWork<GpuTile>,
 ) -> Result<PreviewFrame, EngineError> {
+    if let Some(curves) = work.curves() {
+        let tiles = curves_tiles(gpu, work.snapshot(), curves, work.limits())?;
+        return Ok(PreviewFrame {
+            key: work.key(),
+            base: work.snapshot().clone(),
+            tiles,
+        });
+    }
     let mut tiles = BTreeMap::new();
     for stroke in work.strokes() {
         let changed = paint_tiles_over(gpu, work.snapshot(), &tiles, stroke, work.limits())?;

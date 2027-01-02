@@ -143,6 +143,9 @@ pub(crate) fn execute(
         }
         RasterEdit::ClearRect(rect) => clear_rect(gpu, job, *rect),
         RasterEdit::ClearMask(mask) => clear_mask(gpu, job, mask),
+        RasterEdit::Curves(luts) => {
+            Ok(job.candidate(curves_tiles(gpu, job.snapshot(), luts, job.limits())?))
+        }
     }
 }
 
@@ -237,6 +240,50 @@ fn clear_mask(
         }
     }
     Ok(job.candidate_with_removals(changed, removed))
+}
+
+pub(crate) fn curves_tiles(
+    gpu: &Executor,
+    snapshot: &Snapshot<GpuTile>,
+    luts: &sutu_native_engine::CurvesLuts,
+    limits: Limits,
+) -> Result<BTreeMap<TileCoord, GpuTile>, EngineError> {
+    let plan = sutu_native_engine::adjustment::plan_curves(snapshot, luts, limits)?;
+    let selection = snapshot.pixel_selection().shape;
+    let Some(clip) = selection.bounds(snapshot.size()) else {
+        return Ok(BTreeMap::new());
+    };
+    if plan.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    if !gpu.can_admit_work(plan.len()) {
+        return Err(EngineError::BudgetExceeded);
+    }
+    let fail = |_: Box<dyn std::error::Error>| {
+        if gpu.is_lost() {
+            EngineError::DeviceLost
+        } else {
+            EngineError::InvalidCandidate
+        }
+    };
+    let pipeline = gpu.curves_pipeline().map_err(fail)?;
+    let lut = pipeline.prepare(gpu, luts);
+    let mut changed = BTreeMap::new();
+    for coord in plan {
+        let base = snapshot.tile(coord).ok_or(EngineError::InvalidCandidate)?;
+        let mask = match &selection {
+            PixelSelection::Mask(mask) => match mask.tile(coord) {
+                Some(MaskTile::Alpha(alpha)) => Some(alpha.as_ref()),
+                _ => None,
+            },
+            _ => None,
+        };
+        let result = pipeline
+            .apply(gpu, base.tile(), &lut, clip, mask)
+            .map_err(fail)?;
+        changed.insert(coord, GpuTile(Arc::new(result)));
+    }
+    Ok(changed)
 }
 
 pub(crate) fn paint_tiles(

@@ -19,12 +19,19 @@ use sutu_native_protocol::{
     PanelRequest, PanelUpdate, RoundBrushEdit, LAYER_PAGE_SIZE,
 };
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+#[path = "stream/curves.rs"]
+mod curves;
+#[cfg(test)]
+#[path = "stream/curves_tests.rs"]
+mod curves_tests;
 #[derive(Default)]
 struct Client {
     state: Option<HostState>,
     accepting: bool,
     pending: Option<u64>,
     next_id: u64,
+    curve_draft: curves::Draft,
+    curve_tx: Option<SyncSender<PanelRequest>>,
 }
 impl Client {
     fn display(&self, panel: &Panel) {
@@ -32,6 +39,7 @@ impl Client {
             show_state(panel, state);
         }
         panel.set_command_pending(!self.accepting || self.pending.is_some());
+        self.curve_draft.show(panel);
     }
     fn apply(&mut self, panel: &Panel, update: PanelUpdate) -> Result<()> {
         match update {
@@ -56,6 +64,8 @@ impl Client {
                     return Err("unexpected reply identity".into());
                 }
                 self.pending = None;
+                self.curve_draft
+                    .ack(request_id, matches!(&reply, PanelReply::Accepted { .. }));
                 let (state, status) = match reply {
                     PanelReply::Accepted { state } => (state, String::new()),
                     PanelReply::Rejected { state, error } => {
@@ -91,6 +101,9 @@ impl Client {
                 panel.set_status_text(status.into());
             }
         }
+        self.curve_draft
+            .sync(self.state.as_ref().and_then(|s| s.curves));
+        self.flush_curve(panel);
         self.display(panel);
         Ok(())
     }
@@ -121,6 +134,7 @@ impl Client {
     }
 }
 fn setup(panel: &Panel, model: Arc<Mutex<Client>>, tx: SyncSender<PanelRequest>) {
+    curves::wire(panel, model.clone(), tx.clone());
     panel.set_command_pending(true);
     panel.set_build_label(
         option_env!("SUTU_NATIVE_PANEL_GENERATION")
@@ -156,6 +170,10 @@ fn setup(panel: &Panel, model: Arc<Mutex<Client>>, tx: SyncSender<PanelRequest>)
             },
             "reset-tip" if panel.get_static_tip_controls() => PanelAction::ResetBrushTip {
                 expected_config_revision: state.config_revision,
+            },
+            "curves" => PanelAction::BeginCurves {
+                expected_doc_revision: state.doc_revision,
+                layer: state.active_layer,
             },
             "lasso" => PanelAction::SetTool {
                 expected_config_revision: state.config_revision,
@@ -433,7 +451,10 @@ pub fn run_live(dev_mode: bool, static_tip_controls: bool) -> Result<()> {
         let mut gallery = stored.borrow_mut();
         if gallery.is_none() {
             match ElementGallery::new() {
-                Ok(g) => *gallery = Some(g),
+                Ok(g) => {
+                    curves::wire_gallery(&g);
+                    *gallery = Some(g);
+                }
                 Err(error) => {
                     if let Some(panel) = weak.upgrade() {
                         panel.set_status_text(error.to_string().into());

@@ -316,6 +316,16 @@ impl LiveCanvas {
         self.refresh(worker)?;
         Ok(n)
     }
+    pub fn cancel_curves(&mut self, worker: &GpuWorker) -> Result<bool> {
+        let cancelled = self
+            .session
+            .cancel_curves()
+            .map_err(|e| format!("curves cancellation: {e:?}"))?;
+        if cancelled {
+            self.refresh(worker)?;
+        }
+        Ok(cancelled)
+    }
     pub fn fence(&mut self, worker: &GpuWorker, epoch: u64) -> Result<()> {
         self.input
             .fence_to(&mut self.session, epoch)

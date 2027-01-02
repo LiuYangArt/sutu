@@ -12,6 +12,8 @@ use sutu_native_protocol::{
     CanvasTool, PanelLayer, PanelLayerEdit, LAYER_DISPLAY_NAME_BYTES, LAYER_PAGE_SIZE,
 };
 
+#[path = "session/curves.rs"]
+mod curves;
 #[path = "session/selection.rs"]
 mod selection;
 #[path = "session/tools.rs"]
@@ -63,6 +65,8 @@ pub struct HostSession<T: TileData = CpuTile> {
     ingress: Ingress,
     brush: crate::paint_profiles::PaintProfiles,
     tool: CanvasTool,
+    curves: Option<curves::CurvesSession>,
+    curves_serial: u64,
     pick: tools::PickInbox,
     cursor_screen: Option<[f32; 2]>,
     pan_modifier: bool,
@@ -120,6 +124,8 @@ impl<T: TileData> HostSession<T> {
             ingress: Ingress::new(source, 4096),
             brush: crate::paint_profiles::PaintProfiles::new(brush),
             tool: CanvasTool::Brush,
+            curves: None,
+            curves_serial: 0,
             pick: tools::PickInbox::default(),
             cursor_screen: None,
             pan_modifier: false,
@@ -153,6 +159,7 @@ impl<T: TileData> HostSession<T> {
         {
             self.requested_tip = None;
         }
+        self.curves = None;
         self.replies.clear();
         self.last_panel_request = 0;
         Ok(self.state())
@@ -171,6 +178,7 @@ impl<T: TileData> HostSession<T> {
             eyedropper_sample_size: self.pick.sample_size,
             temporary_eyedropper: self.temporary_eyedropper(),
             tool: self.tool,
+            curves: self.curves.as_ref().map(|s| s.state()),
             pixel_selection_revision: snapshot.pixel_selection().revision,
             has_pixel_selection: snapshot.pixel_selection().shape != PixelSelection::Unrestricted,
             can_delete_selection: matches!(
@@ -185,7 +193,7 @@ impl<T: TileData> HostSession<T> {
             .round_state(self.ingress.backend() == InputSourceV3::PointerEvent),
             undo,
             redo,
-            drawing: self.ingress.held() || self.engine.queue_len() != 0,
+            drawing: self.curves.is_some() || self.ingress.held() || self.engine.queue_len() != 0,
             layer_view_revision: self.layer_view_revision,
             layer_count: snapshot.layer_count(),
             layer_page_start: self.layer_page_start,
@@ -216,6 +224,9 @@ impl<T: TileData> HostSession<T> {
         if self.engine.has_pending_discrete() {
             return None;
         }
+        if self.curves.is_some() {
+            return self.curves_preview_key();
+        }
         let pending = self.engine.pending_preview_key();
         let active = self.ingress.prefix_identity();
         if pending.is_none() && active.is_none() {
@@ -225,6 +236,7 @@ impl<T: TileData> HostSession<T> {
             active.unwrap_or((self.ingress.generation(), 0, 0, 0));
         let root = self.snapshot();
         Some(sutu_native_engine::PreviewKey {
+            domain: sutu_native_engine::PreviewDomain::Paint,
             document: root.document(),
             revision: root.revision(),
             layer: root.layer_id(),
@@ -240,6 +252,13 @@ impl<T: TileData> HostSession<T> {
         let Some(key) = self.preview_key() else {
             return Ok(None);
         };
+        if let Some(curves) = self.curves.as_ref() {
+            return self
+                .engine
+                .preview_curves(key, curves.luts.clone())
+                .map(Some)
+                .map_err(HostError::Engine);
+        }
         let stroke = self.ingress.prefix();
         self.engine
             .preview_paint(key, stroke)
@@ -335,7 +354,7 @@ impl<T: TileData> HostSession<T> {
             viewport,
             snap.size(),
             tool,
-            editable && allow_new_contact,
+            self.curves.is_none() && editable && allow_new_contact,
         ) {
             Ok(route) => route,
             Err(error) => {
@@ -396,6 +415,7 @@ impl<T: TileData> HostSession<T> {
 
     /// The owner receives a device-loss/disconnect event even without a job ticket.
     pub fn device_lost(&mut self) -> Result<(), HostError> {
+        self.curves = None;
         self.in_flight = None;
         self.engine.device_lost().map_err(HostError::Engine)?;
         self.ingress.fence().map_err(HostError::Input)?;
@@ -478,9 +498,34 @@ impl<T: TileData> HostSession<T> {
     }
 
     fn apply(&mut self, action: PanelAction) -> Result<(), PanelError> {
+        if self.curves.is_some()
+            && !matches!(
+                &action,
+                PanelAction::Inspect
+                    | PanelAction::UpdateCurves { .. }
+                    | PanelAction::FinishCurves { .. }
+            )
+        {
+            return Err(PanelError::Busy);
+        }
         let is_undo = matches!(action, PanelAction::Undo { .. });
         match action {
             PanelAction::Inspect => Ok(()),
+            PanelAction::BeginCurves {
+                expected_doc_revision,
+                layer,
+            } => self.begin_curves(expected_doc_revision, layer),
+            PanelAction::UpdateCurves {
+                session,
+                expected_sequence,
+                points,
+                preview,
+            } => self.update_curves(session, expected_sequence, points, preview),
+            PanelAction::FinishCurves {
+                session,
+                expected_sequence,
+                apply,
+            } => self.finish_curves(session, expected_sequence, apply),
             PanelAction::SetTool {
                 expected_config_revision,
                 tool,

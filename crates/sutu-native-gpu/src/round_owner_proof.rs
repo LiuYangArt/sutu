@@ -108,6 +108,7 @@ fn verify_mode(gpu: &Executor, tip: Option<StaticTip>, erase: bool) -> Result<()
     engine.request_save(99)?;
     let base = engine.snapshot();
     let initial = PreviewKey {
+        domain: sutu_native_engine::PreviewDomain::Paint,
         document: base.document(),
         revision: 1,
         layer,

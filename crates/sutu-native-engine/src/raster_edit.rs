@@ -41,6 +41,7 @@ pub enum RasterEdit {
     Paint(Arc<PaintStroke>),
     ClearRect(PixelRect),
     ClearMask(Arc<SelectionMask>),
+    Curves(Arc<crate::CurvesLuts>),
 }
 impl From<Stroke> for RasterEdit {
     fn from(s: Stroke) -> Self {
@@ -76,6 +77,7 @@ impl RasterEdit {
             Self::ClearRect(r) => r.validate(size),
             Self::ClearMask(mask) if mask.size() == size => Ok(()),
             Self::ClearMask(_) => Err(EngineError::OutOfBounds),
+            Self::Curves(_) => Ok(()),
         }
     }
 }

@@ -46,6 +46,7 @@ pub fn rasterize_cpu(job: &Job) -> Result<Candidate, EngineError> {
     let stroke = match job.edit() {
         RasterEdit::ClearRect(rect) => return clear_rect_cpu(job, *rect),
         RasterEdit::ClearMask(mask) => return clear_mask_cpu(job, mask),
+        RasterEdit::Curves(luts) => return curves_cpu(job, luts),
         RasterEdit::Paint(stroke) => match stroke.as_ref() {
             PaintStroke::Reference(stroke) => stroke,
             PaintStroke::Round(stroke) => return round_cpu::rasterize_round(job, stroke),
@@ -214,6 +215,26 @@ fn clear_mask_cpu(job: &Job, mask: &SelectionMask) -> Result<Candidate, EngineEr
         }
     }
     Ok(job.candidate_with_removals(changed, removed))
+}
+
+fn curves_cpu(job: &Job, luts: &crate::CurvesLuts) -> Result<Candidate, EngineError> {
+    let root = job.snapshot();
+    let size = root.size();
+    let selection = root.pixel_selection().shape;
+    let mut changed = BTreeMap::new();
+    for coord in crate::adjustment::plan_curves(root, luts, job.limits())? {
+        let old = root.tile(coord).ok_or(EngineError::InvalidCandidate)?;
+        let mut pixels = old.to_vec();
+        for (i, pixel) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let x = coord.0 * crate::TILE_EDGE + i as u32 % crate::TILE_EDGE;
+            let y = coord.1 * crate::TILE_EDGE + i as u32 / crate::TILE_EDGE;
+            *pixel = crate::adjustment::curve_pixel(*pixel, luts, selection.coverage([x, y], size));
+        }
+        if pixels.as_slice() != old.as_ref() {
+            changed.insert(coord, Arc::from(pixels));
+        }
+    }
+    Ok(job.candidate(changed))
 }
 
 /// Traverse the same ordered, uncoalesced integer trajectory for CPU and GPU.

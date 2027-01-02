@@ -1,4 +1,7 @@
 import { SutuTheme } from "components/theme.slint";
+import { CurvesEditor, CurveAnchor } from "components/curve-editor.slint";
+import { CurveGraph } from "components/curve-graph.slint";
+export { CurveAnchor }
 import { StartupDialog } from "startup-dialog.slint";
 export { StartupDialog }
 import { LegacyPicker } from "legacy-picker.slint";
@@ -52,11 +55,26 @@ export component Panel inherits Window {
     callback command(string);
     callback brush-committed(int);
     callback open-library();
+    in property <bool> curves-active;
+    in property <string> curves-token;
+    in property <string> curve-path;
+    in property <[CurveAnchor]> curve-anchors;
+    in property <int> curve-channel;
+    in property <bool> curve-preview;
+    in property <bool> curve-selected;
+    in property <bool> curve-can-delete;
+    in property <int> curve-input;
+    in property <int> curve-output;
+    in property <bool> curve-can-undo;
+    in property <bool> curve-can-redo;
+    in property <bool> curve-can-apply;
+    callback curve-event(string,float,float);
     Text { x:14px; y:14px; color:SutuTheme.text; text:"Sutu · " + root.build-label; font-size:18px; }
+    SutuButton {x:212px;y:9px;width:74px;height:28px;label:"Curves";enabled:!root.command-pending&&!root.drawing;activated=>{root.command("curves");}}
     Text { x:14px; y:47px; color:SutuTheme.secondary; text:root.eyedropper-tool?"Eyedropper · visible layers":(root.eraser-tool ? "Eraser size: " : "Brush size: ") + root.brush-size + " px"; }
     SutuButton { x:174px; y:41px; width:112px; height:32px; label:"+ 8"; enabled:!root.eyedropper-tool&&!root.command-pending && root.brush-size <= root.brush-size-limit - 8; activated => { root.command("plus"); } }
     Text { x:14px; y:86px; width:88px; overflow:elide; color:SutuTheme.secondary; text:"Document rev " + root.revision + (root.drawing ? " (drawing)" : ""); }
-    SutuButton { x:106px; y:82px; width:58px; height:29px; label:"Brush"; selected:!root.rectangle-tool&&!root.eraser-tool&&!root.eyedropper-tool; identity:root.brush-state-token; enabled:!root.command-pending&&!root.drawing; activated=>{root.command("brush");} }
+    SutuButton { x:106px; y:82px; width:58px; height:29px; label:"Brush"; selected:!root.rectangle-tool&&!root.lasso-tool&&!root.eraser-tool&&!root.eyedropper-tool; identity:root.brush-state-token; enabled:!root.command-pending&&!root.drawing; activated=>{root.command("brush");} }
     SutuButton { x:166px; y:82px; width:58px; height:29px; label:"Eraser"; selected:root.eraser-tool; identity:root.brush-state-token; enabled:root.has-round&&!root.command-pending&&!root.drawing; activated=>{root.command("eraser");} }
     SutuButton { x:226px; y:82px; width:60px; height:29px; label:"Pick"; selected:root.eyedropper-tool; identity:root.brush-state-token; enabled:root.has-round&&!root.command-pending&&!root.drawing; activated=>{root.command("pick");} }
     SutuButton { x:14px; y:120px; width:126px; height:39px; label:"Undo " + root.undo-count; enabled:!root.drawing && !root.command-pending && root.undo-count > 0; activated => { root.command("undo"); } }
@@ -90,10 +108,18 @@ export component Panel inherits Window {
         state:root.round-brush;identity:root.brush-state-token;enabled:!root.command-pending&&!root.rectangle-tool;eraser-tool:root.eraser-tool;
         edit(kind,value)=>{root.round-edit(kind,value);}
     }
+    if root.curves-active : CurvesEditor {
+        width:root.width;height:root.height;
+        token:root.curves-token;path-data:root.curve-path;anchors:root.curve-anchors;channel:root.curve-channel;preview:root.curve-preview;selected:root.curve-selected;can-delete:root.curve-can-delete;input-value:root.curve-input;output-value:root.curve-output;can-undo:root.curve-can-undo;can-redo:root.curve-can-redo;can-apply:root.curve-can-apply;pending:root.command-pending;status-text:root.status-text;
+        event(kind,x,y)=>{root.curve-event(kind,x,y);}
+    }
 }
 export component ElementGallery inherits Window {
     title:"Sutu · UI Element Library (Dev Mode)";
-    width: 360px; height: 914px;
+    width: 660px; height: 914px;
+    in property <string> curve-path;
+    in property <[CurveAnchor]> curve-anchors;
+    callback curve-sample(string,float,float);
     background:SutuTheme.canvas;
     in-out property <int> brush-size:100;
     in-out property <int> sample-opacity:50;
@@ -117,6 +143,9 @@ export component ElementGallery inherits Window {
     out property <bool> brush-focus-outline: brush.focus-outline;
     public pure function brush-value(t: float) -> int { return brush.value-for(t); }
     public pure function brush-progress(v: int) -> float { return brush.progress-for(v); }
+    Text {x:378px;y:14px;color:SutuTheme.text;font-size:16px;text:"CurveGraph · shared";}
+    CurveGraph {x:378px;y:42px;path-data:root.curve-path;anchors:root.curve-anchors;gesture(kind,x,y)=>{root.curve-sample(kind,x,y);}}
+    Text {x:378px;y:306px;width:264px;color:SutuTheme.secondary;font-size:12px;text:"Natural spline · endpoint protection · drag-out delete. Isolated sample.";wrap:word-wrap;}
     Text { x:14px; y:10px; color:SutuTheme.text; font-size:18px; text:"Button · shared"; }
     SutuButton { x:14px; y:37px; width:62px; height:30px; label:"Normal"; activated => { root.buttons += 1; } }
     SutuButton { x:81px; y:37px; width:62px; height:30px; label:"Primary"; variant:ButtonVariant.primary; activated => { root.buttons += 1; } }

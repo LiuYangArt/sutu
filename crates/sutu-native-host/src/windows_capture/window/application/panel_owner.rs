@@ -29,6 +29,9 @@ impl Application {
             };
             panel.reply(id, reply);
         }
+        if panel.is_disconnected() {
+            self.live.cancel_curves(gpu)?;
+        }
         if panel.is_disconnected() && !panel.succeeded() {
             self.capture_warning =
                 Some("Independent panel disconnected; canvas remains live".into());

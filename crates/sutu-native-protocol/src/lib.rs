@@ -166,6 +166,21 @@ pub enum CanvasTool {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PanelAction {
     Inspect,
+    BeginCurves {
+        expected_doc_revision: u64,
+        layer: u64,
+    },
+    UpdateCurves {
+        session: u64,
+        expected_sequence: u64,
+        points: CurvePoints,
+        preview: bool,
+    },
+    FinishCurves {
+        session: u64,
+        expected_sequence: u64,
+        apply: bool,
+    },
     SetTool {
         expected_config_revision: u64,
         tool: CanvasTool,
@@ -249,6 +264,15 @@ pub enum PanelError {
     Rejected,
 }
 
+pub const MAX_CURVE_POINTS: usize = 32;
+pub type CurvePoints = [Vec<[u8; 2]>; 4];
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct CurvesState {
+    pub session: u64,
+    pub sequence: u64,
+    pub preview: bool,
+}
+
 pub const EYEDROPPER_SAMPLE_SIZES: [u16; 7] = [1, 3, 5, 11, 31, 51, 101];
 
 fn default_pick_size() -> u16 {
@@ -274,6 +298,8 @@ pub struct HostState {
     pub temporary_eyedropper: bool,
     #[serde(default)]
     pub tool: CanvasTool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub curves: Option<CurvesState>,
     #[serde(default)]
     pub pixel_selection_revision: u64,
     #[serde(default)]
