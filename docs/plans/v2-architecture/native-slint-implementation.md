@@ -808,3 +808,7 @@ macOS hosted 53148110040 旧 .sutu fixture 并行创建时同一时钟粒度/同
 
 - 15:23 优化候选 20040938 已保存 artifacts/v2/native-slint/SutuNative-WorkflowTest-20040938/Start-Sutu.cmd。最终 optimized host/panel 实际 GPU round 65536B max0；hidden surface灰色边缘像素 exact、discard 后265us，WinTab/Pointer 两笔恢复 exact rev2、实际Slint启动 New 通过。用户获知位置，明确不急于再次测试，真实笔感未验收。Host SHA ECE7B6339D7DDC9CD1501F240E5C1F6860B11E0D7408C4703713C47AC7CEFC8D; Panel SHA CF06B064DD46EA567A200DAC535D87208723BAB704C8C7347DA0433E129B1FF3。
 - 15:25 追加慢帧定位：优化版隐藏故意 resize 路径单次 frame 590–807ms；既有 c23ecec1 对照同 RTX5090 590–881ms，非 R109 回归。临时全阶段计时实际复现 surface configure 605344us 与整帧605376us，仅32us差值，是 wgpu surface.configure (DXGI swapchain resize) 不是 ordinary pen/GPU raster、acquire/Present 或 exterior。保留罕见 configure/validation 日志，移除临时每帧细分计时；外部遮罩编码后再检查 frame epoch，避免迟到提交。真实笔触日志既有连续五笔3.5–9.4ms；仍需实际使用验证，不能将 resize 隐藏窗口耗时当真人实笔延迟。未覆盖已交付候选，未新建 worktree，未修改 master。
+
+### R110 — 连续笔触队列针对性复核（2027-01-02 15:47）
+- 20040938 候选仍未发现运行诊断日志，不要求用户重测。针对“画一笔等半天/多处丢笔”补一个真实 GPU owner 队列回归，不新建测试宿主。每个 WinTab/Pointer V3 backend 分别 24 合法 Down/Move 出界/Move 再入/Up，交错 24 次外区新接触（忽略整个接触），第一笔交给真实 GPU worker 后继续收满队列、期间不处理一个完成。随后依序每笔发布，24 undo、generation0、不绘制伪笔/伪线；CPU/GPU 262144 RGBA8 bytes max delta1，24 个独立笔触像素均存在。RTX5090 实测收完后清空队列 98.57ms WinTab /80.67ms Pointer（合成测试、有并行的第一笔、含CPU参考和轮询，不是单笔实际呈现延迟）；未获取真实 Wacom、未打开可见窗口、没有改动绘画热路径，未替换交付候选。
+- 现有边界测试和 focused GPU runtime test Clippy 通过；仅测试/文档，不重跑旧 Tauri/TS、不新依赖、不重新打包。基础流程仍需实际体验验收，之后按真实日志追因，暂停高级工具。
