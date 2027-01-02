@@ -82,6 +82,29 @@ impl Application {
         let (token, file) = save.pending.take().ok_or("missing SaveAs token")?;
         match &receipt.result {
             Ok(_) => {
+                if crate::live_psd_copy::is_native_snapshot_target(&file.target) {
+                    let Some(native) = receipt.written_native.as_ref().filter(|native| {
+                        native.head.document == file.document
+                            && native.head.revision == file.revision
+                            && Some(native.head.profile) == file.save_as_profile
+                    }) else {
+                        self.live.save_done(token, None)?;
+                        self.copy_status =
+                            Some("Native snapshot receipt mismatch; not marked saved".into());
+                        return Ok(());
+                    };
+                    self.live.save_done(
+                        token,
+                        Some((file.document, file.revision, token.target_generation)),
+                    )?;
+                    self.native_saved_target = Some(file.target.clone());
+                    self.opened = None;
+                    self.copy_status = Some(format!(
+                        "Exact native snapshot rev{} saved; originals retained",
+                        native.head.revision
+                    ));
+                    return Ok(());
+                }
                 let Some(source) = receipt
                     .written_source
                     .as_ref()
@@ -94,7 +117,7 @@ impl Application {
                     );
                     return Ok(());
                 };
-                let had_target = self.opened.is_some();
+                let had_target = self.opened.is_some() || self.native_saved_target.is_some();
                 self.live.save_done(
                     token,
                     Some((file.document, file.revision, token.target_generation)),
@@ -102,6 +125,7 @@ impl Application {
                 self.opened = Some(super::OpenedMeta {
                     source: source.clone(),
                 });
+                self.native_saved_target = None;
                 let suffix = if had_target {
                     "; original retained"
                 } else {
@@ -136,11 +160,8 @@ impl Application {
                 Some("Finish the current input or file operation before Save As".into());
             return Ok(());
         }
-        if self.live.snapshot().profile().format() != sutu_native_engine::DocumentFormat::Psd8 {
-            self.copy_status =
-                Some("Only declared PSD8 documents can be saved as PSD without conversion".into());
-            return Ok(());
-        }
+        let allow_psd =
+            self.live.snapshot().profile().format() == sutu_native_engine::DocumentFormat::Psd8;
         // Hidden diagnostic passes the preselected fresh target through the
         // actual worker/receipt gate, never shows a dialog or uses system input.
         let simulated = if ctx.hidden {
@@ -166,12 +187,12 @@ impl Application {
             move || {
                 let choice = match simulated {
                     Some(target) => Ok(Some(target)),
-                    None => super::launch::pick_runtime_psd(HWND(hwnd_value)),
+                    None => super::launch::pick_runtime_save(HWND(hwnd_value), allow_psd),
                 };
                 choice
                     .and_then(|choice| {
                         if let Some(target) = choice.as_ref() {
-                            super::launch::validate_new_psd(target)?;
+                            super::launch::validate_new_save_target(target, allow_psd)?;
                         }
                         Ok(choice)
                     })
@@ -243,12 +264,20 @@ impl Application {
     }
 }
 
-pub(super) fn post_probe_save(hwnd: HWND, runtime: bool) -> Result<()> {
-    if runtime {
-        super::lifetime::post(hwnd, super::lifetime::PICK_SAVE_AS_PROBE, 0)?;
+pub(super) fn post_probe_save(hwnd: HWND, runtime: bool, normal_save: bool) -> Result<()> {
+    if runtime || normal_save {
+        super::lifetime::post(
+            hwnd,
+            super::lifetime::PICK_SAVE_AS_PROBE,
+            usize::from(normal_save),
+        )?;
         // A repeated local request while the first chooser is active cannot
         // create another worker or retarget the first file transaction.
-        super::lifetime::post(hwnd, super::lifetime::PICK_SAVE_AS_PROBE, 0)
+        super::lifetime::post(
+            hwnd,
+            super::lifetime::PICK_SAVE_AS_PROBE,
+            usize::from(normal_save),
+        )
     } else {
         super::lifetime::post(hwnd, WM_KEYDOWN, super::lifetime::SAVE_AS)
     }

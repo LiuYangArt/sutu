@@ -79,7 +79,7 @@ pub(super) enum Event {
     #[cfg(feature = "gpu-psd-copy")]
     SaveAs,
     #[cfg(feature = "gpu-psd-copy")]
-    PickSaveAs(u64),
+    PickSaveAs(u64, bool),
     Fault(String),
     Timeout,
 }
@@ -286,13 +286,20 @@ unsafe extern "system" fn procedure(
             }
             #[cfg(feature = "gpu-psd-copy")]
             PICK_SAVE_AS_PROBE if ctx.hidden => {
-                ctx.deliver(Event::PickSaveAs(ctx.epoch.get()));
+                ctx.deliver(Event::PickSaveAs(ctx.epoch.get(), wparam.0 != 0));
                 return LRESULT(0);
             }
             #[cfg(feature = "gpu-psd-copy")]
             WM_KEYDOWN if save_as_key(wparam, lparam, key_modifiers()) => {
                 if ctx.input.get() {
-                    ctx.deliver(Event::PickSaveAs(ctx.epoch.get()));
+                    ctx.deliver(Event::PickSaveAs(ctx.epoch.get(), false));
+                }
+                return LRESULT(0);
+            }
+            #[cfg(feature = "gpu-psd-copy")]
+            WM_KEYDOWN if save_key(wparam, lparam, key_modifiers()) => {
+                if ctx.input.get() {
+                    ctx.deliver(Event::PickSaveAs(ctx.epoch.get(), true));
                 }
                 return LRESULT(0);
             }
@@ -435,12 +442,15 @@ fn key_modifiers() -> crate::KeyModifiers {
 }
 #[cfg(feature = "gpu-psd-copy")]
 fn save_as_key(wparam: WPARAM, lparam: LPARAM, mods: crate::KeyModifiers) -> bool {
-    wparam.0 == 0x53
-        && lparam.0 & (1 << 30) == 0
-        && mods.control
-        && mods.shift
-        && !mods.alt
-        && !mods.system
+    mods.shift && save_chord(wparam, lparam, mods)
+}
+#[cfg(feature = "gpu-psd-copy")]
+fn save_key(wparam: WPARAM, lparam: LPARAM, mods: crate::KeyModifiers) -> bool {
+    !mods.shift && save_chord(wparam, lparam, mods)
+}
+#[cfg(feature = "gpu-psd-copy")]
+fn save_chord(wparam: WPARAM, lparam: LPARAM, mods: crate::KeyModifiers) -> bool {
+    wparam.0 == 0x53 && lparam.0 & (1 << 30) == 0 && mods.control && !mods.alt && !mods.system
 }
 
 /// Windows rejects posting reserved WM_POINTERWHEEL messages. Exercise the
@@ -725,52 +735,5 @@ pub(super) fn run(
 }
 
 #[cfg(test)]
-mod wheel_tests {
-    use super::*;
-    #[cfg(feature = "gpu-psd-copy")]
-    #[test]
-    fn save_as_requires_exact_nonrepeat_ctrl_shift_s() {
-        let mods = crate::KeyModifiers {
-            control: true,
-            shift: true,
-            ..Default::default()
-        };
-        assert!(save_as_key(WPARAM(0x53), LPARAM(0), mods));
-        assert!(!save_as_key(WPARAM(0x53), LPARAM(1 << 30), mods));
-        assert!(!save_as_key(
-            WPARAM(0x53),
-            LPARAM(0),
-            crate::KeyModifiers {
-                shift: false,
-                ..mods
-            }
-        ));
-        assert!(!save_as_key(
-            WPARAM(0x53),
-            LPARAM(0),
-            crate::KeyModifiers { alt: true, ..mods }
-        ));
-        assert!(!save_as_key(
-            WPARAM(0x53),
-            LPARAM(0),
-            crate::KeyModifiers {
-                system: true,
-                ..mods
-            }
-        ));
-        assert!(!save_as_key(WPARAM(0x42), LPARAM(0), mods));
-    }
-    #[test]
-    fn signed_wheel_fields_preserve_negative_monitor_coordinates() {
-        let x = -1234i16 as u16;
-        let y = -321i16 as u16;
-        let signed = -60i16 as u16;
-        assert_eq!(
-            wheel_fields(
-                WPARAM((usize::from(signed) << 16) | 7),
-                LPARAM(((u32::from(y) << 16) | u32::from(x)) as isize)
-            ),
-            ([-1234., -321.], -60)
-        );
-    }
-}
+#[path = "lifetime_tests.rs"]
+mod wheel_tests;

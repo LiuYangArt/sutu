@@ -15,6 +15,8 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 mod camera;
 #[cfg(feature = "gpu-psd-copy")]
 mod psd_fixture;
+#[cfg(feature = "gpu-psd-copy")]
+mod save_proof;
 mod shortcut;
 mod wintab_pan;
 #[cfg(feature = "gpu-psd-copy")]
@@ -42,7 +44,7 @@ pub(super) struct HiddenProbe {
     #[cfg(feature = "gpu-psd-copy")]
     open_verified: bool,
     #[cfg(feature = "gpu-psd-copy")]
-    save_expected: Option<Vec<sutu_native_storage::NativeRasterLayer>>,
+    save_expected: Option<save_proof::Expected>,
     #[cfg(feature = "gpu-ora-copy")]
     ora_expected: Option<sutu_native_storage::NativeRasterOra>,
     #[cfg(feature = "gpu-psd-copy")]
@@ -128,6 +130,7 @@ impl HiddenProbe {
         #[cfg(feature = "gpu-psd-copy")]
         if self.phase == Probe::Start
             && owner.opened.is_none()
+            && owner.restored.is_none()
             && owner.save_as.is_some()
             && !self.new_verified
         {
@@ -272,11 +275,12 @@ impl HiddenProbe {
                 {
                     return Ok(());
                 }
-                self.save_expected = Some(super::probe_input::readback_layers(
-                    gpu,
-                    &owner.live.snapshot(),
-                )?);
-                super::save_as::post_probe_save(hwnd, owner.mode.brush.is_class_a())?;
+                self.save_expected = Some(save_proof::capture(owner, gpu)?);
+                let native = owner
+                    .save_as
+                    .as_ref()
+                    .is_some_and(|s| crate::live_psd_copy::is_native_snapshot_target(&s.target));
+                super::save_as::post_probe_save(hwnd, owner.mode.brush.is_class_a(), native)?;
                 self.phase = Probe::CopyRequested;
             }
             (Probe::Cancelled, CloseState::Open) if has_export => {
@@ -341,31 +345,14 @@ impl HiddenProbe {
         has_panel: bool,
         has_export: bool,
     ) -> Result<()> {
-        #[cfg(feature = "gpu-psd-copy")]
-        let expected_saved = if owner.opened.is_some() {
-            if !self.open_verified && !self.new_verified {
-                return Err("missing initial imported/new frame certificate".into());
-            }
-            Some(
-                if owner
-                    .save_as
-                    .as_ref()
-                    .is_some_and(|s| s.target.file_name().is_some_and(|n| n != "collision.psd"))
-                {
-                    1
-                } else {
-                    0
-                },
-            )
-        } else {
-            None
-        };
-        #[cfg(not(feature = "gpu-psd-copy"))]
-        let expected_saved = None;
         let baseline = owner
             .restored
             .as_ref()
             .map_or(0, |origin| origin.head.revision);
+        #[cfg(feature = "gpu-psd-copy")]
+        let expected_saved = save_proof::expected_saved(self, owner, baseline)?;
+        #[cfg(not(feature = "gpu-psd-copy"))]
+        let expected_saved = None;
         let edit_count = if self.layer_probe { 5 } else { 2 };
         let final_revision = baseline + edit_count;
         if self.phase != Probe::Finished
@@ -379,79 +366,7 @@ impl HiddenProbe {
             return Err("hidden native application close state mismatch".into());
         }
         #[cfg(feature = "gpu-psd-copy")]
-        if let Some(save) = owner.save_as.as_ref() {
-            let receipt = owner
-                .copy
-                .as_ref()
-                .and_then(|copy| copy.last_receipt())
-                .ok_or("missing Save As receipt")?;
-            if save
-                .target
-                .file_name()
-                .is_some_and(|n| n == "collision.psd")
-            {
-                let target_retained = if self.new_verified {
-                    owner.opened.is_none() && expected_saved.is_none()
-                } else {
-                    owner.opened.as_ref().is_some_and(|opened| {
-                        opened
-                            .source
-                            .path()
-                            .file_name()
-                            .is_some_and(|n| n == "source.psd")
-                    }) && expected_saved == Some(0)
-                };
-                if receipt.token.revision != 1
-                    || receipt.result.is_ok()
-                    || receipt.written_source.is_some()
-                    || !target_retained
-                    || owner.live.durability().saved != expected_saved
-                    || std::fs::read(&save.target)? != b"external target"
-                {
-                    return Err(
-                        "failed Save As changed saved target, source or existing file".into(),
-                    );
-                }
-                println!("PASS Save As collision: prior target unchanged; saved={expected_saved:?}, committed=2, existing destination untouched");
-            } else {
-                if receipt.token.revision != 1
-                    || receipt.token.document != 7
-                    || receipt.token.save_as_profile.is_none()
-                    || receipt.result.is_err()
-                    || receipt
-                        .written_source
-                        .as_ref()
-                        .is_none_or(|source| source.path() != save.target)
-                    || owner
-                        .opened
-                        .as_ref()
-                        .is_none_or(|opened| opened.source.path() != save.target)
-                    || owner.live.durability().saved != Some(1)
-                    || owner.live.durability().committed != 2
-                {
-                    return Err(format!(
-                        "Save As did not establish expected new target: {receipt:?}"
-                    )
-                    .into());
-                }
-                let expected = self
-                    .save_expected
-                    .as_deref()
-                    .ok_or("missing pinned Save As reference")?;
-                let target = sutu_native_storage::open_native_raster_psd(
-                    &save.target,
-                    32 * 1024 * 1024,
-                    32 * 1024 * 1024,
-                )?;
-                if target.layers != expected
-                    || target.size != owner.live.snapshot().size()
-                    || Some(target.dpi) != receipt.token.save_as_profile.map(|p| p.dpi())
-                {
-                    return Err("saved target did not match pinned ordered layer oracle".into());
-                }
-                println!("PASS actual application Save As: saved=1 committed=2 recoverable=2 target_changed=true full_rev1_rgba8_exact={} layers={} newer_edit_still_unsaved=true",expected.iter().map(|v|v.rgba8.len()).sum::<usize>(),expected.len());
-            }
-        }
+        save_proof::verify(self, owner, baseline, expected_saved)?;
         #[cfg(feature = "gpu-psd-copy")]
         if has_export {
             let receipt = owner

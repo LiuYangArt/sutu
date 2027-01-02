@@ -67,6 +67,8 @@ struct Application {
     #[cfg(feature = "gpu-psd-copy")]
     opened: Option<OpenedMeta>,
     #[cfg(feature = "gpu-psd-copy")]
+    native_saved_target: Option<PathBuf>,
+    #[cfg(feature = "gpu-psd-copy")]
     save_as: Option<save_as::SaveAs>,
     #[cfg(feature = "gpu-psd-copy")]
     save_picker: Option<save_picker::SavePicker>,
@@ -182,6 +184,8 @@ impl Application {
             copy_status: None,
             #[cfg(feature = "gpu-psd-copy")]
             opened,
+            #[cfg(feature = "gpu-psd-copy")]
+            native_saved_target: None,
             #[cfg(feature = "gpu-psd-copy")]
             save_as: save,
             #[cfg(feature = "gpu-psd-copy")]
@@ -300,21 +304,32 @@ impl Application {
         }
 
         #[cfg(feature = "gpu-psd-copy")]
-        if self.opened.is_none() && self.save_as.is_some() {
+        if let Some(path) = &self.native_saved_target {
+            next.push_str(&format!(
+                " | Exact SUTR snapshot saved: {}",
+                path.file_name().unwrap_or_default().to_string_lossy()
+            ));
+        }
+        #[cfg(feature = "gpu-psd-copy")]
+        if self.opened.is_none()
+            && self.native_saved_target.is_none()
+            && self.restored.is_none()
+            && self.save_as.is_some()
+        {
             next.push_str(" | Declared 8-bit PSD (untitled)");
         }
         #[cfg(feature = "gpu-psd-copy")]
         if let Some(copy) = &self.copy {
             let detail = if copy.is_pending() {
                 if d.save_pending {
-                    "PSD 8bit Save As pending".into()
+                    "Save As pending".into()
                 } else {
                     "Raster compatibility copy pending".into()
                 }
             } else if let Some(receipt) = copy.last_receipt() {
                 match &receipt.result {
                     Ok(_) if receipt.token.save_as_profile.is_some() => {
-                        format!("PSD Save As file rev{} written", receipt.token.revision)
+                        format!("Save As file rev{} written", receipt.token.revision)
                     }
                     Ok(_) => format!(
                         "Compatibility copy rev{} written (not Save)",
@@ -324,7 +339,7 @@ impl Application {
                 }
             } else {
                 if self.save_as.is_some() {
-                    "F9: Save As new PSD (8bit)".into()
+                    "F9: Save As new target".into()
                 } else {
                     "F8: export new raster compatibility copy (not Save)".into()
                 }
@@ -340,15 +355,15 @@ impl Application {
 
         #[cfg(feature = "gpu-psd-copy")]
         if self.copy.is_none() && self.save_as.is_some() {
-            next.push_str(" | F9: Save As preselected new PSD");
+            next.push_str(" | F9: Save As preselected new target");
         }
         #[cfg(feature = "gpu-psd-copy")]
-        if self.live.snapshot().profile().format() == sutu_native_engine::DocumentFormat::Psd8 {
-            next.push_str(" | Ctrl+Shift+S: choose new PSD");
+        {
+            next.push_str(" | Ctrl+S / Ctrl+Shift+S: save to new target");
         }
         #[cfg(feature = "gpu-psd-copy")]
         if self.file_picker_pending() {
-            next.push_str(" | Choosing a new PSD target (input paused)");
+            next.push_str(" | Choosing a new save target (input paused)");
         }
         if self.last_title != next {
             title(hwnd, &next)?;
@@ -483,14 +498,24 @@ impl Application {
                 self.request_save_as(hwnd, gpu)?;
             }
             #[cfg(feature = "gpu-psd-copy")]
-            Event::PickSaveAs(epoch) if epoch == ctx.epoch.get() => {
+            Event::PickSaveAs(epoch, only_dirty) if epoch == ctx.epoch.get() => {
                 if ctx.backend == NativeInputBackend::WinTab {
                     self.wintab_wake(hwnd, ctx, gpu)?;
                 }
-                self.request_runtime_picker(hwnd, ctx, gpu)?;
+                if only_dirty
+                    && !self.live.durability().has_unsaved_changes()
+                    && self.admits_edit()
+                    && !self.live.capture_held()
+                    && !self.live.state().drawing
+                {
+                    self.copy_status =
+                        Some("No new edits; no file written. Use Save As for a copy.".into());
+                } else {
+                    self.request_runtime_picker(hwnd, ctx, gpu)?;
+                }
             }
             #[cfg(feature = "gpu-psd-copy")]
-            Event::PickSaveAs(_) => {}
+            Event::PickSaveAs(..) => {}
             Event::Wake => {
                 self.live.gpu_wake(gpu)?;
                 #[cfg(feature = "gpu-psd-copy")]
